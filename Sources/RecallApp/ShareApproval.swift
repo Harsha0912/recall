@@ -2,12 +2,14 @@ import CryptoKit
 import Foundation
 import ImageIO
 import Observation
-import RecallKit
 import UniformTypeIdentifiers
 
 struct ShareRecipient: Hashable, Sendable {
-    let app: AIApp
+    let name: String
     let registration: UUID
+    var launcher: String?
+    var pairing: String?
+    var code: String?
 }
 
 enum ShareWithheld: UInt8, Hashable, Sendable {
@@ -32,6 +34,7 @@ struct ShareStill: Hashable, Sendable {
     let jpeg: Data
     let width: Int
     let height: Int
+    let image: CGImage
 
     init?(frameID: Int64, displayID: UInt32, capturedAt: Date, jpeg: Data) {
         guard jpeg.count <= Self.byteLimit, let size = Self.canonicalSize(jpeg),
@@ -53,6 +56,19 @@ struct ShareStill: Hashable, Sendable {
         self.jpeg = jpeg
         width = size.width
         height = size.height
+        self.image = image
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.frameID == rhs.frameID && lhs.displayID == rhs.displayID
+            && lhs.capturedAt == rhs.capturedAt && lhs.jpeg == rhs.jpeg
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(frameID)
+        hasher.combine(displayID)
+        hasher.combine(capturedAt)
+        hasher.combine(jpeg)
     }
 
     private static func canonicalSize(_ data: Data) -> (width: Int, height: Int)? {
@@ -63,6 +79,7 @@ struct ShareStill: Hashable, Sendable {
         var defined = Set<UInt8>()
         var used = Set<UInt8>()
         var scanned = false
+        var restart: Int?
         while index + 1 < bytes.count {
             guard bytes[index] == 0xFF else { return nil }
             let marker = bytes[index + 1]
@@ -91,7 +108,8 @@ struct ShareStill: Hashable, Sendable {
                 }
                 defined.formUnion(keys)
             case 0xDD:
-                guard body.count == 2 else { return nil }
+                guard restart == nil, body.count == 2 else { return nil }
+                restart = Int(body[start]) << 8 | Int(body[start + 1])
             case 0xC0:
                 guard size == nil, body.count >= 6, body[start] == 8 else { return nil }
                 let count = Int(body[start + 5])
@@ -115,10 +133,16 @@ struct ShareStill: Hashable, Sendable {
                     used.insert(0x14 | tables & 0x0F)
                 }
                 index = end
+                var next: UInt8 = 0xD0
                 while index + 1 < bytes.count,
                     bytes[index] != 0xFF || bytes[index + 1] == 0
                         || (0xD0...0xD7).contains(bytes[index + 1])
                 {
+                    if bytes[index] == 0xFF, bytes[index + 1] != 0 {
+                        guard (restart ?? 0) > 0, bytes[index + 1] == next else { return nil }
+                        next = next == 0xD7 ? 0xD0 : next + 1
+                        index += 1
+                    }
                     index += 1
                 }
                 scanned = true
@@ -208,6 +232,13 @@ struct ShareMaterial: Hashable, Sendable {
         frames.count(where: { if case .screen = $0 { true } else { false } })
     }
 
+    var displayID: UInt32? {
+        frames.lazy.compactMap { frame -> UInt32? in
+            guard case .screen(let still) = frame else { return nil }
+            return still.displayID
+        }.first
+    }
+
     var summary: String {
         let shared =
             switch screenCount {
@@ -234,10 +265,14 @@ struct ShareMaterial: Hashable, Sendable {
         }
         func add(_ id: UUID) { withUnsafeBytes(of: id.uuid) { hasher.update(bufferPointer: $0) } }
         func add(_ date: Date) { add(date.timeIntervalSinceReferenceDate.bitPattern) }
-        add(Data("recall.share.v3".utf8))
+        add(Data("recall.share.v4".utf8))
         add(time)
-        add(Data(recipient.app.rawValue.utf8))
+        add(Data(recipient.name.utf8))
         add(recipient.registration)
+        for label in [recipient.launcher, recipient.pairing, recipient.code] {
+            add(UInt64(label == nil ? 0 : 1))
+            add(Data((label ?? "").utf8))
+        }
         add(UInt64(frames.count))
         for frame in frames {
             switch frame {
@@ -276,8 +311,30 @@ enum ShareRefusal: Hashable, Sendable {
 }
 
 enum ShareHandoff: Hashable, Sendable {
-    case confirmed
+    case confirmed(until: Date)
     case refused(ShareRefusal)
+}
+
+enum ShareEnding: Hashable, Sendable {
+    case sent(Date)
+    case withdrawn
+    case expired
+    case replaced
+    case disconnected
+    case blocked
+
+    var message: String {
+        switch self {
+        case .sent(let time):
+            "Sent once at \(time.formatted(.dateTime.hour().minute().second())). "
+                + "Revoking can’t take it back."
+        case .withdrawn: "Revoked before it was sent. Nothing was shared."
+        case .expired: "Expired before it was fetched. Nothing was shared."
+        case .replaced: "The app replaced or cancelled its request. Nothing was shared."
+        case .disconnected: "The connection ended before it fetched anything. Nothing was shared."
+        case .blocked: "Recall’s final check stopped the send. Nothing was shared."
+        }
+    }
 }
 
 struct ShareSubmission: Hashable, Sendable {
@@ -288,38 +345,46 @@ struct ShareSubmission: Hashable, Sendable {
 @MainActor
 protocol ShareApprovalSink: AnyObject {
     func record(_ submission: ShareSubmission) async -> ShareHandoff
-    func revoke(_ submission: ShareSubmission)
+    func revoke(_ submission: ShareSubmission) -> ShareEnding
+    func ending(of submission: ShareSubmission) async -> ShareEnding
 }
 
 enum ShareApprovalState: Hashable, Sendable {
     case empty
     case reviewing(ShareMaterial)
     case submitting(ShareMaterial)
-    case approved(ShareMaterial)
+    case approved(ShareMaterial, until: Date)
     case refused(ShareMaterial, ShareRefusal)
+    case ended(ShareMaterial, ShareEnding)
     case cancelled
 }
 
 @MainActor @Observable
 final class ShareApprovalModel {
     static let replyLimit = Duration.seconds(30)
+    static let lifetime = Duration.seconds(60)
 
     private(set) var state = ShareApprovalState.empty
     private(set) var presentation = UUID()
     private(set) var replaced = false
     private var current: ShareSubmission?
+    private var deadline = Date.distantPast
     private var timer: Task<Void, Never>?
+    private var watcher: Task<Void, Never>?
     private let sink: any ShareApprovalSink
     private let wait: @MainActor (Duration) async throws -> Void
+    private let now: @MainActor () -> Date
 
     init(
         sink: any ShareApprovalSink,
         wait: @escaping @MainActor (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
-        }
+        },
+        now: @escaping @MainActor () -> Date = Date.init
     ) {
         self.sink = sink
         self.wait = wait
+        self.now = now
     }
 
     func review(_ material: ShareMaterial) {
@@ -327,6 +392,17 @@ final class ShareApprovalModel {
         leave()
         replaced = replacing
         state = .reviewing(material)
+    }
+
+    func requestEnded(_ ending: ShareEnding) {
+        guard case .reviewing(let material) = state else { return }
+        switch ending {
+        case .sent, .withdrawn: return
+        case .expired, .replaced, .disconnected, .blocked: break
+        }
+        leave()
+        replaced = false
+        state = .ended(material, ending)
     }
 
     func useReplacement(_ shown: UUID) {
@@ -342,6 +418,7 @@ final class ShareApprovalModel {
         else { return false }
         let submission = ShareSubmission(id: UUID(), material: material)
         current = submission
+        deadline = now().addingTimeInterval(TimeInterval(Self.lifetime.components.seconds))
         state = .submitting(material)
         Task { finish(submission, await sink.record(submission)) }
         timer = Task {
@@ -354,10 +431,23 @@ final class ShareApprovalModel {
 
     func cancel() {
         switch state {
-        case .reviewing, .submitting, .approved, .refused:
+        case .reviewing, .refused, .ended:
             leave()
             replaced = false
             state = .cancelled
+        case .submitting(let material):
+            let answer = leave()
+            replaced = false
+            state =
+                if case .sent(let time) = answer {
+                    .ended(material, .sent(time))
+                } else {
+                    .cancelled
+                }
+        case .approved(let material, _):
+            let answer = leave() ?? .withdrawn
+            replaced = false
+            state = .ended(material, answer)
         case .empty, .cancelled:
             return
         }
@@ -365,13 +455,21 @@ final class ShareApprovalModel {
 
     private func finish(_ submission: ShareSubmission, _ handoff: ShareHandoff) {
         guard current == submission, case .submitting(let material) = state else {
-            if handoff == .confirmed { sink.revoke(submission) }
+            if case .confirmed = handoff { _ = sink.revoke(submission) }
             return
         }
-        stopTimer()
+        stopTimers()
         switch handoff {
-        case .confirmed:
-            state = .approved(material)
+        case .confirmed(let until):
+            deadline = min(deadline, until)
+            state = .approved(material, until: deadline)
+            let remaining = max(0, deadline.timeIntervalSince(now()))
+            timer = Task {
+                try? await wait(.seconds(remaining))
+                guard !Task.isCancelled else { return }
+                lapse(submission)
+            }
+            watcher = Task { conclude(submission, await sink.ending(of: submission)) }
         case .refused(let reason):
             current = nil
             state = .refused(material, reason)
@@ -380,26 +478,44 @@ final class ShareApprovalModel {
 
     private func expire(_ submission: ShareSubmission) {
         guard current == submission, case .submitting(let material) = state else { return }
-        current = nil
-        timer = nil
-        sink.revoke(submission)
-        state = .refused(material, .timedOut)
+        state =
+            if case .sent(let time) = leave() {
+                .ended(material, .sent(time))
+            } else {
+                .refused(material, .timedOut)
+            }
     }
 
-    private func leave() {
-        switch state {
-        case .submitting, .approved:
-            if let current { sink.revoke(current) }
-        case .empty, .reviewing, .refused, .cancelled:
-            break
-        }
+    private func lapse(_ submission: ShareSubmission) {
+        guard current == submission, case .approved(let material, _) = state else { return }
+        let answer = leave() ?? .withdrawn
+        state = .ended(material, answer == .withdrawn ? .expired : answer)
+    }
+
+    private func conclude(_ submission: ShareSubmission, _ ending: ShareEnding) {
+        guard current == submission, case .approved(let material, _) = state else { return }
+        current = nil
+        stopTimers()
+        state = .ended(material, ending)
+    }
+
+    @discardableResult
+    private func leave() -> ShareEnding? {
+        let answer: ShareEnding? =
+            switch state {
+            case .submitting, .approved: current.map(sink.revoke)
+            case .empty, .reviewing, .refused, .ended, .cancelled: nil
+            }
         current = nil
         presentation = UUID()
-        stopTimer()
+        stopTimers()
+        return answer
     }
 
-    private func stopTimer() {
+    private func stopTimers() {
         timer?.cancel()
         timer = nil
+        watcher?.cancel()
+        watcher = nil
     }
 }

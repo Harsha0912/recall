@@ -1,5 +1,4 @@
 import AppKit
-import RecallKit
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
@@ -12,7 +11,9 @@ private final class ReceiptSink: ShareApprovalSink {
     var revoked: [ShareSubmission] = []
     var replies: [ShareHandoff] = []
     var holding = false
+    var answer = ShareEnding.withdrawn
     private var held: [CheckedContinuation<ShareHandoff, Never>] = []
+    private var watchers: [UUID: CheckedContinuation<ShareEnding, Never>] = [:]
 
     var waiting: Int { held.count }
 
@@ -21,7 +22,7 @@ private final class ReceiptSink: ShareApprovalSink {
         if holding {
             return await withCheckedContinuation { held.append($0) }
         }
-        return replies.isEmpty ? .confirmed : replies.removeFirst()
+        return replies.isEmpty ? confirmed : replies.removeFirst()
     }
 
     func reply(_ handoff: ShareHandoff) async throws {
@@ -30,14 +31,31 @@ private final class ReceiptSink: ShareApprovalSink {
         await settle()
     }
 
-    func revoke(_ submission: ShareSubmission) {
+    func revoke(_ submission: ShareSubmission) -> ShareEnding {
         revoked.append(submission)
+        watchers.removeValue(forKey: submission.id)?.resume(returning: answer)
+        return answer
+    }
+
+    func ending(of submission: ShareSubmission) async -> ShareEnding {
+        await withCheckedContinuation { watchers[submission.id] = $0 }
+    }
+
+    func end(_ submission: ShareSubmission, _ ending: ShareEnding) async throws {
+        let waiting = watchers.removeValue(forKey: submission.id)
+        let watcher = try #require(waiting)
+        watcher.resume(returning: ending)
+        await settle()
     }
 
     func drain() {
         while !held.isEmpty {
             held.removeFirst().resume(returning: .refused(.failed))
         }
+        for watcher in watchers.values {
+            watcher.resume(returning: .withdrawn)
+        }
+        watchers.removeAll()
     }
 }
 
@@ -59,22 +77,34 @@ private struct BrokenClock: Error {}
 
 @MainActor
 private final class Clock {
-    private var sleepers: [CheckedContinuation<Void, any Error>] = []
+    private var sleepers: [(id: UUID, sleeper: CheckedContinuation<Void, any Error>)] = []
+    private(set) var waits: [Duration] = []
 
     func wait(_ duration: Duration) async throws {
-        #expect(duration == ShareApprovalModel.replyLimit)
-        try await withCheckedThrowingContinuation { sleepers.append($0) }
+        waits.append(duration)
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { sleepers.append((id, $0)) }
+        } onCancel: {
+            Task { @MainActor in self.wake(id) }
+        }
     }
 
     func fire() async throws {
-        try #require(!sleepers.isEmpty)
-        sleepers.removeFirst().resume()
         await settle()
+        try #require(sleepers.count == 1)
+        sleepers.removeFirst().sleeper.resume()
+        await settle()
+    }
+
+    private func wake(_ id: UUID) {
+        sleepers.first { $0.id == id }?.sleeper.resume(throwing: CancellationError())
+        sleepers.removeAll { $0.id == id }
     }
 
     func drain() {
         while !sleepers.isEmpty {
-            sleepers.removeFirst().resume(throwing: CancellationError())
+            sleepers.removeFirst().sleeper.resume(throwing: CancellationError())
         }
     }
 }
@@ -83,7 +113,33 @@ private let moment = Date(timeIntervalSince1970: 1_800_000_000)
 private let later = moment.addingTimeInterval(2)
 private let registration = UUID(uuid: (0x5E, 0xED, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
 private let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-private let assistant = ShareRecipient(app: .claudeDesktop, registration: registration)
+private let assistant = ShareRecipient(name: "Claude Desktop", registration: registration)
+private let confirmed = ShareHandoff.confirmed(until: .distantFuture)
+
+private func labelled(
+    launcher: String? = nil,
+    pairing: String? = nil,
+    code: String? = nil
+) -> ShareRecipient {
+    ShareRecipient(
+        name: "Claude Desktop",
+        registration: registration,
+        launcher: launcher,
+        pairing: pairing,
+        code: code
+    )
+}
+private let deadline = moment.addingTimeInterval(60)
+
+@MainActor
+private func approved(_ material: ShareMaterial) -> ShareApprovalState {
+    .approved(material, until: deadline)
+}
+
+@MainActor
+private func makeModel(_ sink: ReceiptSink, clock: Clock) -> ShareApprovalModel {
+    ShareApprovalModel(sink: sink, wait: clock.wait, now: { moment })
+}
 
 private func image(width: Int = 64, height: Int = 40, marked: Bool = false, noise: Bool = false)
     -> CGImage
@@ -202,6 +258,47 @@ private func material(
 }
 
 @MainActor
+private struct Node {
+    let object: AnyObject
+
+    var role: NSAccessibility.Role? {
+        let read: (() -> NSAccessibility.Role?)? = object.accessibilityRole
+        return read?() ?? nil
+    }
+
+    var label: String? {
+        let read: (() -> String?)? = object.accessibilityLabel
+        return read?() ?? nil
+    }
+
+    var identifier: String? {
+        let read: (() -> String)? = object.accessibilityIdentifier
+        return read?()
+    }
+
+    var frame: NSRect? {
+        let read: (() -> NSRect)? = object.accessibilityFrame
+        return read?()
+    }
+
+    var enabled: Bool {
+        let read: (() -> Bool)? = object.isAccessibilityEnabled
+        return read?() ?? false
+    }
+
+    var children: [Node] {
+        let read: (() -> [any NSAccessibilityElementProtocol]?)? =
+            object.accessibilityChildrenInNavigationOrder
+        return ((read?() ?? nil) ?? []).map { Node(object: $0 as AnyObject) }
+    }
+
+    func press() -> Bool {
+        let act: (() -> Bool)? = object.accessibilityPerformPress
+        return act?() ?? false
+    }
+}
+
+@MainActor
 private final class Harness {
     let model: ShareApprovalModel
     let appearance: NSAppearance
@@ -209,7 +306,11 @@ private final class Harness {
     var host: NSHostingView<ShareApprovalView>
 
     init(_ model: ShareApprovalModel, appearance: NSAppearance.Name = .aqua) {
-        _ = NSApplication.shared
+        _ = NSApplication.shared.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+            with: NSNumber(value: true),
+            with: "AXEnhancedUserInterface"
+        )
         self.model = model
         guard let resolved = NSAppearance(named: appearance) else {
             preconditionFailure("Unknown appearance")
@@ -266,10 +367,43 @@ private final class Harness {
         return ShareApprovalView(model: model).buttons.first { $0.title == title }
     }
 
-    func press(_ title: String) async throws {
-        let found = try #require(button(title))
-        if found.enabled { found.action() }
+    func element(_ title: String) -> Node? {
+        refresh()
+        func search(_ nodes: [Node]) -> Node? {
+            for node in nodes {
+                if node.role == .button, node.label == title { return node }
+                if let found = search(node.children) { return found }
+            }
+            return nil
+        }
+        return search(
+            (host.accessibilityChildrenInNavigationOrder() ?? []).map {
+                Node(object: $0 as AnyObject)
+            }
+        )
+    }
+
+    func hit(_ point: NSPoint) -> Node? {
+        let screen = window.convertPoint(toScreen: host.convert(point, to: nil))
+        guard let found = host.accessibilityHitTest(screen), !(found is NSView) else { return nil }
+        return Node(object: found as AnyObject)
+    }
+
+    func click(_ point: NSPoint) async -> Bool {
+        let pressed = hit(point)?.press() ?? false
         await settle()
+        return pressed
+    }
+
+    @discardableResult
+    func press(_ title: String) async throws -> Bool {
+        let frame = try #require(element(title)?.frame)
+        let screen = NSPoint(x: frame.midX, y: frame.midY)
+        let point = host.convert(window.convertPoint(fromScreen: screen), from: nil)
+        let found = try #require(hit(point))
+        try #require(found.label == title)
+        try #require(found.role == .button)
+        return await click(point)
     }
 
     func render(_ name: String, bands: Int = 2) throws -> (bands: [Int], runs: Int) {
@@ -328,8 +462,13 @@ struct ShareApprovalTests {
         #expect(try material().fingerprint == base.fingerprint)
         let variants = [
             try material(time: moment.addingTimeInterval(0.001)),
-            try material(recipient: ShareRecipient(app: .codex, registration: registration)),
-            try material(recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())),
+            try material(recipient: ShareRecipient(name: "Codex", registration: registration)),
+            try material(recipient: ShareRecipient(name: "Claude Desktop", registration: UUID())),
+            try material(recipient: labelled(launcher: "T3 Code")),
+            try material(recipient: labelled(pairing: "ABC-DEF")),
+            try material(recipient: labelled(code: "K7QD")),
+            try material(recipient: labelled(launcher: "")),
+            try material(recipient: labelled(code: "")),
             try material(frames: [
                 .screen(still(data: jpeg(image(marked: true)))),
                 .withheld(capturedAt: later, reason: .privacyRule),
@@ -380,8 +519,19 @@ struct ShareApprovalTests {
             [0xFF, 0xE0, 0x00, 0x16] + Array("JFIF\0".utf8) + [1, 1, 0, 0, 1, 0, 1, 2, 1]
             + [UInt8](repeating: 0x41, count: 6)
         #expect(make(Data([0xFF, 0xD8] + thumbnail + [UInt8](clean)[20...])) == nil)
-        let restart: [UInt8] = [0xFF, 0xDD, 0x00, 0x04, 0x00, 0x00]
-        #expect(make(inserting(restart, into: clean, at: 20)) != nil)
+        let interval = try #require(segment(0xDD, in: clean))
+        let restart = Array([UInt8](clean)[interval])
+        #expect(make(inserting(restart, into: clean, at: 20)) == nil)
+        var unbounded = [UInt8](clean)
+        unbounded.removeSubrange(interval)
+        #expect(make(Data(unbounded)) == nil)
+        var swapped = [UInt8](clean)
+        let markers = swapped.indices.dropLast().filter {
+            $0 > interval.upperBound && swapped[$0] == 0xFF && swapped[$0 + 1] == 0xD0
+        }
+        let first = try #require(markers.first)
+        swapped[first + 1] = 0xD1
+        #expect(make(Data(swapped)) == nil)
         let longRestart: [UInt8] = [0xFF, 0xDD, 0x00, 0x05, 0x00, 0x00, 0x00]
         #expect(make(inserting(longRestart, into: clean, at: 20)) == nil)
         let tables = try #require(segment(0xDB, in: clean))
@@ -435,7 +585,9 @@ struct ShareApprovalTests {
     @Test(.timeLimit(.minutes(1))) func nothingIsApprovedUntilApproveOnceIsPressed() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         let harness = Harness(model)
         defer { harness.close() }
@@ -449,7 +601,11 @@ struct ShareApprovalTests {
         model.review(base)
         #expect(try harness.render("reviewing").runs == 1)
         #expect(view.headline == "Share with Claude Desktop?")
-        #expect(view.detail == "Connection 5EED0000")
+        #expect(view.detail == "Connection 5EED0000 · Display 1")
+        #expect(
+            view.consequence
+                == "Claude Desktop can fetch exactly these pixels once, within 60 seconds of approval. Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
+        )
         #expect(view.warning == "Images can show private text. Recall can’t hide it.")
         #expect(view.status == "1 screen, 1 withheld")
         #expect(ShareApprovalModel.replyLimit == .seconds(30))
@@ -461,7 +617,7 @@ struct ShareApprovalTests {
         #expect(model.state == .reviewing(base))
         #expect(sink.recorded.isEmpty)
         try await harness.press("Approve once")
-        #expect(model.state == .approved(base))
+        #expect(model.state == approved(base))
         #expect(sink.recorded.map(\.material) == [base])
         #expect(sink.recorded.first?.material.frames.first == .screen(try still(data: jpeg())))
         if case .screen(let approved) = sink.recorded.first?.material.frames.first {
@@ -481,16 +637,25 @@ struct ShareApprovalTests {
         #expect(view.headline == "No active approval")
         #expect(view.buttons.isEmpty)
         #expect(!model.approve(base.fingerprint))
+        model.review(
+            try material(recipient: labelled(launcher: "T3 Code", pairing: "ABC-DEF", code: "K7QD"))
+        )
+        #expect(
+            view.detail
+                == "Started by T3 Code · Paired ABC-DEF · Request K7QD · Connection 5EED0000 · Display 1"
+        )
     }
 
     @MainActor
     @Test(.timeLimit(.minutes(1))) func changingTheSelectionNeedsAFreshApproval() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         let otherRegistration = try material(
-            recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())
+            recipient: ShareRecipient(name: "Claude Desktop", registration: UUID())
         )
         let otherPixels = try material(frames: [
             .screen(still(data: jpeg(image(marked: true)))),
@@ -508,7 +673,7 @@ struct ShareApprovalTests {
         #expect(!model.approve(otherRegistration.fingerprint))
         #expect(model.approve(otherPixels.fingerprint))
         await settle()
-        #expect(model.state == .approved(otherPixels))
+        #expect(model.state == approved(otherPixels))
         #expect(sink.recorded.map(\.material) == [otherPixels])
         model.review(base)
         #expect(sink.revoked == sink.recorded)
@@ -519,7 +684,9 @@ struct ShareApprovalTests {
     @Test(.timeLimit(.minutes(1))) func cancelAndRevokeShareNothing() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         model.review(base)
         let harness = Harness(model)
@@ -537,12 +704,16 @@ struct ShareApprovalTests {
         try await harness.press("Approve once")
         #expect(sink.recorded.map(\.material) == [base])
         harness.key("\u{1b}", code: 53)
-        #expect(model.state == .cancelled)
+        #expect(model.state == .ended(base, .withdrawn))
         #expect(sink.revoked == sink.recorded)
         model.review(base)
         try await harness.press("Use this preview")
         try await harness.press("Approve once")
         try await harness.press("Revoke")
+        #expect(model.state == .ended(base, .withdrawn))
+        #expect(ShareApprovalView(model: model).status == ShareEnding.withdrawn.message)
+        #expect(sink.revoked == sink.recorded)
+        try await harness.press("Done")
         #expect(model.state == .cancelled)
         #expect(sink.revoked == sink.recorded)
     }
@@ -551,13 +722,15 @@ struct ShareApprovalTests {
     @Test(.timeLimit(.minutes(1))) func refusalKeepsThePreviewAndNeverResends() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         let harness = Harness(model)
         defer { harness.close() }
         let reasons: [ShareRefusal] = [.expired, .stale, .unavailable, .failed]
         for reason in reasons {
-            sink.replies = [.refused(reason), .confirmed]
+            sink.replies = [.refused(reason), confirmed]
             model.review(base)
             model.useReplacement(model.presentation)
             try await harness.press("Approve once")
@@ -591,8 +764,10 @@ struct ShareApprovalTests {
     {
         let sink = ReceiptSink()
         defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
         sink.holding = true
-        let model = ShareApprovalModel(sink: sink)
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         let other = try material(frames: [.screen(still())])
         let harness = Harness(model)
@@ -611,7 +786,7 @@ struct ShareApprovalTests {
         harness.key("\u{1b}", code: 53)
         #expect(model.state == .cancelled)
         #expect(sink.revoked == [sink.recorded[0]])
-        try await sink.reply(.confirmed)
+        try await sink.reply(confirmed)
         #expect(model.state == .cancelled)
         #expect(sink.revoked == [sink.recorded[0], sink.recorded[0]])
 
@@ -632,12 +807,12 @@ struct ShareApprovalTests {
         try await harness.press("Use this preview")
         try await harness.press("Approve once")
         try #require(sink.recorded.count == 4 && sink.waiting == 2)
-        try await sink.reply(.confirmed)
+        try await sink.reply(confirmed)
         #expect(model.state == .submitting(base))
         #expect(Array(sink.revoked.suffix(2)) == [sink.recorded[2], sink.recorded[2]])
         #expect(sink.revoked.count == 5)
-        try await sink.reply(.confirmed)
-        #expect(model.state == .approved(base))
+        try await sink.reply(confirmed)
+        #expect(model.state == approved(base))
         #expect(!sink.revoked.contains(sink.recorded[3]))
     }
 
@@ -648,7 +823,7 @@ struct ShareApprovalTests {
         sink.holding = true
         let clock = Clock()
         defer { clock.drain() }
-        let model = ShareApprovalModel(sink: sink, wait: clock.wait)
+        let model = makeModel(sink, clock: clock)
         let base = try material()
         let harness = Harness(model)
         defer { harness.close() }
@@ -662,7 +837,7 @@ struct ShareApprovalTests {
         #expect(ShareApprovalView(model: model).status == ShareRefusal.timedOut.message)
         try await harness.press("Approve once")
         #expect(!model.approve(base.fingerprint))
-        try await sink.reply(.confirmed)
+        try await sink.reply(confirmed)
         #expect(model.state == .refused(base, .timedOut))
         #expect(sink.revoked == [sink.recorded[0], sink.recorded[0]])
         #expect(sink.recorded.count == 1)
@@ -670,11 +845,13 @@ struct ShareApprovalTests {
         model.review(base)
         try await harness.press("Use this preview")
         try await harness.press("Approve once")
-        try await sink.reply(.confirmed)
-        #expect(model.state == .approved(base))
-        try await clock.fire()
-        #expect(model.state == .approved(base))
+        try await sink.reply(confirmed)
+        #expect(model.state == approved(base))
         #expect(sink.revoked.count == 2)
+        #expect(clock.waits == [.seconds(30), .seconds(30), .seconds(60)])
+        try await clock.fire()
+        #expect(model.state == .ended(base, .expired))
+        #expect(sink.revoked == [sink.recorded[0], sink.recorded[0], sink.recorded[1]])
 
         let broken = ShareApprovalModel(sink: sink, wait: { _ in throw BrokenClock() })
         broken.review(base)
@@ -682,24 +859,227 @@ struct ShareApprovalTests {
         await settle()
         #expect(broken.state == .refused(base, .timedOut))
         #expect(sink.revoked.last == sink.recorded.last)
-        try await sink.reply(.confirmed)
+        try await sink.reply(confirmed)
         #expect(Array(sink.revoked.suffix(2)) == [sink.recorded[2], sink.recorded[2]])
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func onlyAHostedClickOnTheEnabledApproveButtonApproves()
+        async throws
+    {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        model.review(base)
+        #expect(harness.window.isVisible == false)
+        harness.key("\r", code: 36)
+        #expect(await harness.click(NSPoint(x: 2, y: 2)) == false)
+        let tile = NSPoint(x: harness.host.bounds.midX, y: 140)
+        #expect(harness.hit(tile)?.role != .button)
+        #expect(await harness.click(tile) == false)
+        await settle()
+        #expect(sink.recorded.isEmpty)
+        #expect(model.state == .reviewing(base))
+
+        let approve = try #require(harness.element("Approve once"))
+        #expect(approve.identifier == "recall.share.approve")
+        #expect(approve.enabled)
+        #expect(try await harness.press("Approve once"))
+        #expect(sink.recorded.map(\.material) == [base])
+        #expect(model.state == approved(base))
+        #expect(harness.element("Approve once")?.enabled == false)
+        #expect(try await harness.press("Approve once") == false)
+        #expect(sink.recorded.count == 1)
+
+        let other = makeModel(sink, clock: clock)
+        other.review(base)
+        let elsewhere = Harness(other)
+        defer { elsewhere.close() }
+        #expect(try await elsewhere.press("Cancel"))
+        #expect(other.state == .cancelled)
+        #expect(model.state == approved(base))
+
+        model.review(base)
+        #expect(try await harness.press("Approve once") == false)
+        #expect(sink.recorded.count == 1)
+        #expect(try await harness.press("Use this preview"))
+        #expect(try await harness.press("Approve once"))
+        #expect(sink.recorded.count == 2)
+        #expect(try await harness.press("Revoke"))
+        #expect(model.state == .ended(base, .withdrawn))
+        #expect(sink.revoked == sink.recorded)
+        #expect(harness.element("Revoke") == nil)
+        #expect(try await harness.press("Done"))
+        #expect(model.state == .cancelled)
+        #expect(sink.revoked == sink.recorded)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func everyEndingIsShownAndOnlyASendSaysSent() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        let sent = moment.addingTimeInterval(5)
+        let endings: [ShareEnding] = [.sent(sent), .expired, .replaced, .disconnected, .blocked]
+        for ending in endings {
+            model.review(base)
+            model.useReplacement(model.presentation)
+            try await harness.press("Approve once")
+            try #require(model.state == approved(base))
+            let view = ShareApprovalView(model: model)
+            #expect(view.consequence?.hasPrefix("Waiting for Claude Desktop to fetch") == true)
+            #expect(harness.button("Revoke")?.enabled == true)
+            try await sink.end(try #require(sink.recorded.last), ending)
+            #expect(model.state == .ended(base, ending))
+            #expect(view.status == ending.message)
+            #expect(view.consequence == nil)
+            #expect(view.buttons.map(\.title) == ["Done"])
+            #expect(harness.button("Revoke") == nil && harness.button("Approve once") == nil)
+            #expect(try harness.render("ended-\(ending)").runs == 1)
+            if case .sent = ending {
+                #expect(view.headline == "Sent to Claude Desktop")
+                #expect(ending.message.contains("can’t take it back"))
+                #expect(!ending.message.contains("Nothing was shared"))
+            } else {
+                #expect(view.headline == "Not sent to Claude Desktop")
+                #expect(ending.message.hasSuffix("Nothing was shared."))
+            }
+        }
+        #expect(sink.recorded.count == endings.count)
+        #expect(sink.revoked.isEmpty)
+        try await harness.press("Done")
+        #expect(model.state == .cancelled && sink.revoked.isEmpty)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func revokingAfterASendNeverClaimsItWasRevoked() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        let sent = ShareEnding.sent(moment.addingTimeInterval(3))
+        sink.answer = sent
+
+        model.review(base)
+        try await harness.press("Approve once")
+        try await harness.press("Revoke")
+        #expect(model.state == .ended(base, sent))
+        #expect(ShareApprovalView(model: model).headline == "Sent to Claude Desktop")
+
+        sink.holding = true
+        model.review(base)
+        try await harness.press("Use this preview")
+        try await harness.press("Approve once")
+        harness.key("\u{1b}", code: 53)
+        #expect(model.state == .ended(base, sent))
+
+        model.review(base)
+        try await harness.press("Use this preview")
+        try await harness.press("Approve once")
+        try #require(model.state == .submitting(base))
+        try await clock.fire()
+        #expect(model.state == .ended(base, sent))
+
+        sink.holding = false
+        model.review(base)
+        try await harness.press("Use this preview")
+        try await harness.press("Approve once")
+        try #require(model.state == approved(base))
+        try await clock.fire()
+        #expect(model.state == .ended(base, sent))
+        #expect(sink.revoked.count == 4)
+
+        sink.answer = .withdrawn
+        model.review(base)
+        try await harness.press("Use this preview")
+        try await harness.press("Approve once")
+        try #require(model.state == approved(base))
+        try await clock.fire()
+        #expect(model.state == .ended(base, .expired))
+        for ending in [ShareEnding.withdrawn, .expired, .replaced, .disconnected, .blocked] {
+            #expect(!ending.message.contains("Sent"))
+        }
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func theEarlierDeadlineIsShownAndEnforced() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let base = try material()
+        let gate = moment.addingTimeInterval(10)
+        sink.replies = [.confirmed(until: gate)]
+        model.review(base)
+        #expect(model.approve(base.fingerprint, presentation: model.presentation))
+        await settle()
+        #expect(model.state == .approved(base, until: gate))
+        #expect(clock.waits == [.seconds(30), .seconds(10)])
+        try await clock.fire()
+        #expect(model.state == .ended(base, .expired))
+        #expect(sink.revoked == sink.recorded)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func aRequestTheAppWithdrewCannotBeApproved() async throws {
+        let sink = ReceiptSink()
+        defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
+        let base = try material()
+        let harness = Harness(model)
+        defer { harness.close() }
+        model.review(base)
+        let stale = try #require(harness.button("Approve once"))
+        model.requestEnded(.sent(moment))
+        model.requestEnded(.withdrawn)
+        #expect(model.state == .reviewing(base))
+        model.requestEnded(.replaced)
+        #expect(model.state == .ended(base, .replaced))
+        #expect(harness.button("Approve once") == nil)
+        stale.action()
+        await settle()
+        #expect(!model.approve(base.fingerprint))
+        #expect(sink.recorded.isEmpty && sink.revoked.isEmpty)
+        model.review(base)
+        try await harness.press("Use this preview")
+        try await harness.press("Approve once")
+        model.requestEnded(.disconnected)
+        #expect(model.state == approved(base))
     }
 
     @MainActor
     @Test(.timeLimit(.minutes(1))) func replacingThePreviewNeedsAFreshAction() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
+        let clock = Clock()
+        defer { clock.drain() }
         let first = try material()
         let otherPixels = try material(frames: [
             .screen(still(data: jpeg(image(marked: true)))),
             .withheld(capturedAt: later, reason: .privacyRule),
         ])
         let otherRecipient = try material(
-            recipient: ShareRecipient(app: .claudeDesktop, registration: UUID())
+            recipient: ShareRecipient(name: "Claude Desktop", registration: UUID())
         )
         for replacement in [otherPixels, otherRecipient, first] {
-            let model = ShareApprovalModel(sink: sink)
+            let model = makeModel(sink, clock: clock)
             let harness = Harness(model)
             defer { harness.close() }
             model.review(first)
@@ -732,7 +1112,7 @@ struct ShareApprovalTests {
             await settle()
             #expect(sink.recorded.isEmpty)
             try await harness.press("Approve once")
-            #expect(model.state == .approved(replacement))
+            #expect(model.state == approved(replacement))
             #expect(sink.recorded.map(\.material) == [replacement])
             sink.recorded.removeAll()
             model.cancel()
@@ -746,7 +1126,9 @@ struct ShareApprovalTests {
     @Test(.timeLimit(.minutes(1))) func withheldScreensShowNoPixels() async throws {
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         model.review(try material())
         let harness = Harness(model)
         defer { harness.close() }
@@ -816,7 +1198,9 @@ struct ShareApprovalTests {
         #expect(screen.width == width && screen.height == height && screen.jpeg == data)
         let sink = ReceiptSink()
         defer { sink.drain() }
-        let model = ShareApprovalModel(sink: sink)
+        let clock = Clock()
+        defer { clock.drain() }
+        let model = makeModel(sink, clock: clock)
         model.review(try material(frames: [.screen(screen)]))
         let harness = Harness(model)
         defer { harness.close() }

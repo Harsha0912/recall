@@ -14,8 +14,10 @@ struct ShareApprovalView: View {
     let model: ShareApprovalModel
 
     private enum Phase: Equatable {
-        case open, waiting, approved
+        case open, waiting
+        case approved(until: Date)
         case refused(ShareRefusal)
+        case ended(ShareEnding)
     }
 
     private var shown: (material: ShareMaterial, phase: Phase)? {
@@ -23,8 +25,9 @@ struct ShareApprovalView: View {
         case .empty, .cancelled: nil
         case .reviewing(let material): (material, .open)
         case .submitting(let material): (material, .waiting)
-        case .approved(let material): (material, .approved)
+        case .approved(let material, let until): (material, .approved(until: until))
         case .refused(let material, let reason): (material, .refused(reason))
+        case .ended(let material, let ending): (material, .ended(ending))
         }
     }
 
@@ -40,10 +43,14 @@ struct ShareApprovalView: View {
             leading: true,
             action: { model.useReplacement(presentation) }
         )
+        if case .ended = phase {
+            return [ShareButton(title: "Done", enabled: true, cancels: true, action: model.cancel)]
+        }
+        let approved = if case .approved = phase { true } else { false }
         let checking = phase == .open && model.replaced && material.screenCount > 0
         return (checking ? [check] : []) + [
             ShareButton(
-                title: phase == .approved ? "Revoke" : "Cancel",
+                title: approved ? "Revoke" : "Cancel",
                 enabled: true,
                 cancels: true,
                 action: model.cancel
@@ -61,16 +68,44 @@ struct ShareApprovalView: View {
         guard let shown else {
             return model.state == .empty ? "Nothing selected" : "No active approval"
         }
-        let name = shown.material.recipient.app.displayName
+        let name = shown.material.recipient.name
         return switch shown.phase {
         case .open, .waiting: "Share with \(name)?"
         case .approved: "Approved once for \(name)"
         case .refused: "Not approved for \(name)"
+        case .ended(.sent): "Sent to \(name)"
+        case .ended: "Not sent to \(name)"
         }
     }
 
     var detail: String? {
-        shown.map { "Connection \($0.material.recipient.registration.uuidString.prefix(8))" }
+        guard let material = shown?.material else { return nil }
+        let recipient = material.recipient
+        let parts: [String?] = [
+            recipient.launcher.map { "Started by \($0)" },
+            recipient.pairing.map { "Paired \($0)" },
+            recipient.code.map { "Request \($0)" },
+            "Connection \(recipient.registration.uuidString.prefix(8))",
+            material.displayID.map { "Display \($0)" },
+        ]
+        return parts.compactMap(\.self).joined(separator: " · ")
+    }
+
+    var consequence: String? {
+        guard let shown, shown.material.screenCount > 0 else { return nil }
+        let name = shown.material.recipient.name
+        let limit =
+            "Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
+        let seconds = ShareApprovalModel.lifetime.components.seconds
+        return switch shown.phase {
+        case .open, .waiting, .refused:
+            "\(name) can fetch exactly these pixels once, within \(seconds) seconds of approval. "
+                + limit
+        case .approved(let until):
+            "Waiting for \(name) to fetch these pixels once, until "
+                + "\(until.formatted(.dateTime.hour().minute().second())). \(limit)"
+        case .ended: nil
+        }
     }
 
     var warning: String? {
@@ -86,6 +121,7 @@ struct ShareApprovalView: View {
         case .open, .approved: shown.material.summary
         case .waiting: "Waiting for confirmation…"
         case .refused(let reason): reason.message
+        case .ended(let ending): ending.message
         }
     }
 
@@ -110,17 +146,17 @@ struct ShareApprovalView: View {
                 Text(headline)
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 6) {
-                    Text(detail ?? "")
-                        .accessibilityIdentifier("recall.share.recipient")
-                    Text("·").accessibilityHidden(true)
-                    Text(
-                        material.time,
-                        format: .dateTime.year().month(.abbreviated).day().hour()
-                            .minute(.twoDigits).second(.twoDigits).timeZone()
-                    )
-                    .accessibilityIdentifier("recall.share.time")
-                }
+                Text(detail ?? "")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("recall.share.recipient")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(
+                    material.time,
+                    format: .dateTime.year().month(.abbreviated).day().hour()
+                        .minute(.twoDigits).second(.twoDigits).timeZone()
+                )
+                .accessibilityIdentifier("recall.share.time")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             }
@@ -139,6 +175,13 @@ struct ShareApprovalView: View {
                         .font(.callout)
                         .accessibilityIdentifier("recall.share.warning")
                 }
+                if let consequence {
+                    Text(consequence)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("recall.share.consequence")
+                }
             }
             .padding(24)
             Divider()
@@ -152,6 +195,12 @@ struct ShareApprovalView: View {
                 case .refused:
                     Label(status ?? "", systemImage: "exclamationmark.circle")
                         .accessibilityIdentifier("recall.share.refusal")
+                case .ended(.sent):
+                    Label(status ?? "", systemImage: "paperplane")
+                        .accessibilityIdentifier("recall.share.ending")
+                case .ended:
+                    Label(status ?? "", systemImage: "checkmark.shield")
+                        .accessibilityIdentifier("recall.share.ending")
                 }
                 ForEach(buttons.filter(\.leading), id: \.title, content: footerButton)
                 Spacer(minLength: 0)
@@ -174,11 +223,17 @@ struct ShareApprovalView: View {
             )
     }
 
+    private func caption(_ frame: ShareFrame, time: String) -> String {
+        guard case .screen(let still) = frame else { return time }
+        let size = still.jpeg.count.formatted(.byteCount(style: .file))
+        return "\(time) · \(still.width)×\(still.height) px · \(size)"
+    }
+
     private func tile(_ frame: ShareFrame, height: CGFloat) -> some View {
         let time = frame.capturedAt.formatted(.dateTime.hour().minute().second())
         let label =
             switch frame {
-            case .screen: "Screen at \(time)"
+            case .screen(let still): "Screen at \(time), \(still.width) by \(still.height) pixels"
             case .withheld(_, let reason): "\(reason.message) at \(time)"
             }
         return VStack(spacing: 6) {
@@ -186,9 +241,7 @@ struct ShareApprovalView: View {
                 RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.08))
                 switch frame {
                 case .screen(let still):
-                    if let image = NSImage(data: still.jpeg) {
-                        Image(nsImage: image).resizable().scaledToFit()
-                    }
+                    Image(decorative: still.image, scale: 1).resizable().scaledToFit()
                 case .withheld(_, let reason):
                     VStack(spacing: 6) {
                         Image(systemName: "eye.slash")
@@ -205,7 +258,7 @@ struct ShareApprovalView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            Text(time)
+            Text(caption(frame, time: time))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
