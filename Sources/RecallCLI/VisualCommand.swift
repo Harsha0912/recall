@@ -81,7 +81,7 @@ struct VisualSpikeCommand: ParsableCommand {
         }
     }
 
-    private func makeContext(folder: URL, key: Data) throws -> CaptureContext {
+    func makeContext(folder: URL, key: Data) throws -> CaptureContext {
         let config = RecallConfig(
             dataDirectory: folder,
             visualRecord: VisualRecordSettings(
@@ -94,7 +94,13 @@ struct VisualSpikeCommand: ParsableCommand {
             config: config,
             hardware: HardwareTier.current(),
             database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
-            mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: key,
+                    playbackFolder: folder.appendingPathComponent("playback", isDirectory: true)
+                )
+            }
         )
     }
 

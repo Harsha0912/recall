@@ -19,7 +19,13 @@ import Testing
         ),
         hardware: .heavy,
         database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
-        mediaFiles: LazyMediaFiles { try EncryptedFileStore(dataDirectory: folder, key: key) }
+        mediaFiles: LazyMediaFiles {
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: key,
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
+        }
     )
     let report = try RunLoopWait.run {
         await VisualSpike.runSynthetic(
@@ -42,6 +48,28 @@ import Testing
     for arguments in [[], ["--keep"]] {
         try VisualSpikeCommand.parse(arguments).readOneFrameBack(context: guarded, live: true)
     }
+}
+
+@Test @MainActor func visualSpikeReadsAFrameBackWithoutLeavingItsThrowawayFolder() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let command = try VisualSpikeCommand.parse(["--synthetic"])
+    let context = try command.makeContext(folder: folder, key: DatabaseKey.random())
+    let playback = try context.mediaFiles.store().playbackFolder
+    #expect(playback.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/"))
+
+    let report = try RunLoopWait.run {
+        await VisualSpike.runSynthetic(
+            context: context,
+            minutes: 1,
+            screen: SyntheticScreen(width: 640, height: 480)
+        )
+    }
+    try #require(report.problem == nil)
+    try command.readOneFrameBack(context: context, live: false)
+
+    #expect(FileManager.default.fileExists(atPath: playback.path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: playback.path).isEmpty)
 }
 
 @Test func frameRejectsMalformedMomentID() {
