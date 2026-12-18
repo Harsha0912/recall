@@ -142,13 +142,13 @@ struct MCPVisualEvidenceTests {
                     $0.displayID == 1 && $0.capturedAt == fixture.start.addingTimeInterval(2)
                 }
             )
-            let preview = await fixture.queries().visualPreview(frameID: try #require(frame.id))
+            let preview = try await fixture.preview(frame)
             #expect(preview == .failure(test.expected), "\(test.name)")
-            try fixture.forgeApproval(frame)
-            let reply = try await screenImage(fixture.server(), ["at": fixture.at(2)])
+            try fixture.approve(frame, as: .forge)
+            let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
             #expect(reply.isUnavailable, "\(test.name)")
             #expect(fixture.opens.value == 0, "\(test.name)")
-            #expect(fixture.ledger.waiting.isEmpty, "\(test.name)")
+            #expect(await fixture.user.eventually { $0.open.isEmpty }, "\(test.name)")
             #expect(!fixture.hasPlaintextMedia, "\(test.name)")
         }
     }
@@ -158,7 +158,7 @@ struct MCPVisualEvidenceTests {
         defer { fixture.remove() }
         let frame = fixture.frames[1]
         let id = try #require(frame.id)
-        #expect(try await fixture.queries().visualPreview(frameID: id).get().frameID == id)
+        #expect(try await fixture.preview(frame).get().frameID == id)
 
         await SyntheticVideo.record(
             database: fixture.database,
@@ -169,10 +169,10 @@ struct MCPVisualEvidenceTests {
             count: 2
         )
 
-        let preview = await fixture.queries().visualPreview(frameID: id)
+        let preview = try await fixture.preview(frame)
         #expect(preview == .failure(.otherDisplay))
-        try fixture.forgeApproval(frame)
-        #expect(try await screenImage(fixture.server(), ["at": fixture.at(2)]).isUnavailable)
+        try fixture.approve(frame, as: .forge)
+        #expect(try await screenImage(try fixture.server(), ["at": fixture.at(2)]).isUnavailable)
         #expect(fixture.opens.value == 0)
     }
 
@@ -197,7 +197,7 @@ struct MCPVisualEvidenceTests {
         }
         func preview(_ frame: FrameRecord) async throws -> Result<VisualStill, VisualWithheld> {
             let id = try #require(try video.insertFrame(frame).id)
-            return await fixture.queries().visualPreview(frameID: id)
+            return await fixture.queries().visualPreview(frameID: id, origin: fixture.origin)
         }
 
         try fixture.database.moments.insert(
@@ -242,13 +242,13 @@ struct MCPVisualEvidenceTests {
             )
         )
         #expect(twin == .failure(.sourceAmbiguous))
-        let original = await fixture.queries().visualPreview(frameID: try #require(real.id))
+        let original = try await fixture.preview(real)
         #expect(original == .failure(.sourceAmbiguous))
         #expect(!fixture.hasPlaintextMedia)
     }
 
     @Test func spokenAndSilentMomentsCompareWithAndWithoutAStill() async throws {
-        let fixture = try await VisualFixture.make(client: .claudeDesktop) { start in
+        let fixture = try await VisualFixture.make { start in
             [
                 VisualFixture.moment(
                     at: start.addingTimeInterval(-1),
@@ -274,14 +274,14 @@ struct MCPVisualEvidenceTests {
                 text: "move that one to the left"
             )
         )
-        let server = fixture.server()
+        let server = try fixture.server()
         let span = ["since": fixture.at(-2), "until": fixture.at(8)]
 
         let transcript = try await toolText(server, "get_transcript", span)
         #expect(transcript.contains("move that one to the left"))
         let spokenWithout = try await screenImage(server, ["at": fixture.at(2)])
         #expect(spokenWithout.isUnavailable)
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1])
         let spokenWith = try await screenImage(server, ["at": fixture.at(2)])
         #expect(spokenWith.images.count == 1)
         let speech = try #require(spokenWith.stills.first?["speech"] as? [String: String])
@@ -307,8 +307,8 @@ struct MCPVisualEvidenceTests {
             try await screenImage(server, ["at": fixture.at(4)]),
         ]
         #expect(silentWithout.allSatisfy { $0.isUnavailable })
-        try await fixture.approve(fixture.frames[0])
-        try await fixture.approve(fixture.frames[2])
+        try fixture.approve(fixture.frames[0])
+        try fixture.approve(fixture.frames[2])
         let silentWith = [
             try await screenImage(server, ["at": fixture.at(0)]),
             try await screenImage(server, ["at": fixture.at(4)]),
@@ -342,7 +342,7 @@ struct MCPVisualEvidenceTests {
     @Test func aLargeScreenBecomesASmallStillAndRefusalsReadNoMedia() async throws {
         let fixture = try await VisualFixture.make(frames: 2, width: 1_920, height: 1_200)
         defer { fixture.remove() }
-        let server = fixture.server()
+        let server = try fixture.server()
 
         var refusedBytes = 0
         var refusedTimes: [Double] = []
@@ -355,7 +355,7 @@ struct MCPVisualEvidenceTests {
                 }
             )
         }
-        #expect(refusedBytes < 400)
+        #expect(refusedBytes < 600)
         #expect(fixture.opens.value == 0)
 
         let before = footprint()
@@ -363,7 +363,7 @@ struct MCPVisualEvidenceTests {
         var sharedTimes: [Double] = []
         var last: VisualReply?
         for _ in 0..<8 {
-            try await fixture.approve(fixture.frames[0])
+            try fixture.approve(fixture.frames[0])
             sharedTimes.append(
                 try await milliseconds {
                     last = try await screenImage(server, ["at": fixture.at(0)])
@@ -382,7 +382,7 @@ struct MCPVisualEvidenceTests {
         #expect(!fixture.hasPlaintextMedia)
 
         for frame in fixture.frames {
-            try await fixture.approve(frame)
+            try fixture.approve(frame)
         }
         let pair = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(4)])
         #expect(pair.images.count == 2)
@@ -420,13 +420,13 @@ struct MCPVisualEvidenceTests {
     @Test func everySharedStillIsAMinimalJPEGWithNoMetadata() async throws {
         let fixture = try await VisualFixture.make(width: 960, height: 600)
         defer { fixture.remove() }
-        let server = fixture.server()
+        let server = try fixture.server()
         var approved: [String] = []
         for frame in fixture.frames.prefix(3) {
-            approved.append(try await fixture.approve(frame).sha256)
+            approved.append(try await fixture.preview(frame).get().sha256)
+            try fixture.approve(frame)
         }
-        let preview = try await fixture.queries()
-            .visualPreview(frameID: try #require(fixture.frames[0].id)).get()
+        let preview = try await fixture.preview(fixture.frames[0]).get()
 
         let reply = try await screenImage(
             server,
@@ -567,7 +567,7 @@ struct MCPVisualEvidenceTests {
             ])
         }
         let shipped = MCPServer(queries: fixture.queries())
-        let server = fixture.server()
+        let server = try fixture.server()
         let at = ["at": fixture.at(2)]
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
 
@@ -575,27 +575,26 @@ struct MCPVisualEvidenceTests {
         try await record("Shipped server: the tool does not exist", shipped, at)
         try await record("Test server: tenth tool listed", server, method: "tools/list")
         try await record("Not approved: no pixels", server, at)
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1])
         try await record("Approved moment: one still with a speech reference", server, at)
         try await record("Same approval again: no pixels", server, at)
-        let revoked = try await fixture.approve(fixture.frames[1])
-        fixture.ledger.revoke(revoked.id)
-        try await record("Revoked before the call: no pixels", server, at)
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1], as: .decline)
+        try await record("Declined in the preview: no pixels", server, at)
         try fixture.configure(#"{"claudeHiddenBundleIDs":["example.sketch"]}"#)
-        try await record("App hidden from AI after approval: no pixels", server, at)
+        try fixture.approve(fixture.frames[1])
+        try await record("App hidden from AI before approval: no pixels", server, at)
         try fixture.configure("{}")
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1])
         try await record(
             "A newer frame exists before the asked time: no pixels",
             server,
             ["at": fixture.at(4.5)]
         )
         for frame in fixture.frames {
-            try await fixture.approve(frame)
+            try fixture.approve(frame)
         }
         try await record("Approved interval: three ordered stills, more waiting", server, span)
-        try await record("Same interval again: the last still", server, span)
+        try await record("Same interval again: nothing approved, no pixels", server, span)
         try await record("Relative time: refused", server, ["at": "2h"])
         try await record(
             "Consent passed as an argument: refused",

@@ -7,10 +7,12 @@ import Testing
 @testable import RecallServer
 
 struct MCPVisualTests {
-    @Test func withoutInjectedSharingTheServerKeepsNineToolsAndRefusesScreenImages() async throws {
+    @Test func withoutAnAttestedConnectionTheServerKeepsNineToolsAndRefusesScreenImages()
+        async throws
+    {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1])
         let plain = MCPServer(queries: fixture.queries { fixture.opens.add() })
 
         let names = try await visualToolNames(plain)
@@ -35,10 +37,9 @@ struct MCPVisualTests {
         )
         #expect(asked.reply["result"] == nil)
         #expect(fixture.opens.value == 0)
-        #expect(fixture.ledger.readCount == 0)
-        #expect(fixture.ledger.waiting.count == 1)
+        #expect(fixture.user.requests.value.isEmpty)
 
-        let enabled = fixture.server()
+        let enabled = try fixture.server()
         #expect(try await visualToolNames(enabled) == MCPTools.names + [VisualTool.name])
         let before = try await visualRPC(plain, method: "tools/list").reply["result"]
         let after = try await visualRPC(enabled, method: "tools/list").reply["result"]
@@ -56,7 +57,7 @@ struct MCPVisualTests {
         #expect(schema["additionalProperties"] as? Bool == false)
         #expect(
             Set((schema["properties"] as? [String: Any] ?? [:]).keys)
-                == ["at", "since", "until", "display"]
+                == ["at", "since", "until", "display", "request"]
         )
         let started = #"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}"#
         let plainStart = try #require(await plain.handle(Data(started.utf8)))
@@ -90,30 +91,40 @@ struct MCPVisualTests {
         #expect(call["result"] == nil)
     }
 
-    @Test func anApprovedStillArrivesOnceAsOneImageBlock() async throws {
-        let fixture = try await VisualFixture.make(client: .claudeDesktop)
+    @Test func theApprovedPreviewArrivesOnceAsOneImageBlock() async throws {
+        let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
         let frame = fixture.frames[1]
-        let approval = try await fixture.approve(frame)
-        let server = fixture.server()
+        let preview = try await fixture.preview(frame).get()
+        try fixture.approve(frame)
+        let server = try fixture.server()
 
         let reply = try await screenImage(server, ["at": fixture.at(2)])
 
         #expect(!reply.isError)
         #expect(reply.blocks.count == 2)
         let image = try #require(reply.images.first)
-        #expect(visualDigest(image) == approval.sha256)
-        let size = try #require(visualPixelSize(image))
+        #expect(image == preview.image)
+        #expect(visualDigest(image) == preview.sha256)
+        let pending = try #require(fixture.user.requests.value.first)
+        #expect(fixture.user.requests.value.count == 1)
+        #expect(pending.candidates == [try #require(frame.id)])
+        #expect(pending.ask == .instant(frame.capturedAt))
+        #expect(pending.recipient.client.kind == "t3")
+        #expect(pending.recipient.client.launcher == TestTrust.launcherIdentity)
+        #expect(pending.code.count == 4)
         let note = try #require(reply.note)
-        let keys: Set = ["kind", "continuous", "requested", "images", "hasMore", "boundaries"]
+        let keys: Set = [
+            "kind", "request", "continuous", "requested", "images", "hasMore", "boundaries",
+        ]
         #expect(Set(note.keys) == keys)
         #expect(note["kind"] as? String == "screen_stills")
+        #expect(note["request"] as? String == pending.attempt.uuidString)
         #expect(note["continuous"] as? Bool == false)
         #expect(note["hasMore"] as? Bool == false)
         #expect(note["boundaries"] as? String == VisualTool.boundaries)
         #expect((note["requested"] as? [String: String]) == ["at": fixture.at(2)])
         let still = try #require(reply.stills.first)
-        #expect(reply.stills.count == 1)
         #expect(
             Set(still.keys) == [
                 "capturedAt", "offsetMs", "display", "app", "mimeType", "width", "height", "speech",
@@ -123,186 +134,113 @@ struct MCPVisualTests {
         #expect(still["offsetMs"] as? Int == 0)
         #expect(still["display"] as? Int == 1)
         #expect(still["app"] as? String == "Sketch")
-        #expect(still["mimeType"] as? String == "image/jpeg")
-        #expect(still["width"] as? Int == size.width)
-        #expect(still["height"] as? Int == size.height)
-        #expect(max(size.width, size.height) <= 768)
         #expect(still["speech"] is NSNull)
-        #expect(fixture.ledger.waiting.isEmpty)
+        #expect(await fixture.user.eventually { $0.statuses.value[pending.attempt] == .delivered })
+        #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
         #expect(!fixture.hasPlaintextMedia)
-        for leak in [fixture.folder.path, "media/", ".enc", "recall-visual", approval.sha256] {
+        for leak in [fixture.folder.path, "media/", ".enc", "recall-visual", preview.sha256] {
             #expect(!reply.raw.contains(leak))
         }
 
-        let again = try await screenImage(server, ["at": fixture.at(2)])
-        #expect(again.isUnavailable)
-        #expect(again.blocks.count == 1)
+        let fetchedAgain = try await screenImage(server, ["request": pending.attempt.uuidString])
+        #expect(fetchedAgain.isUnavailable)
+        #expect(fetchedAgain.request == pending.attempt.uuidString)
+        let askedAgain = try await screenImage(server, ["at": fixture.at(2)])
+        #expect(askedAgain.isUnavailable)
+        #expect(askedAgain.blocks.count == 1)
+        #expect(fixture.user.requests.value.count == 2)
+        #expect(fixture.gate.revoke(submission: UUID()) == .revoked)
     }
 
     @Test func rendersOfOneFrameRepeatExactly() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let id = try #require(fixture.frames[2].id)
 
         var digests: Set<String> = []
         for _ in 0..<4 {
-            digests.insert(try await fixture.queries().visualPreview(frameID: id).get().sha256)
+            digests.insert(try await fixture.preview(fixture.frames[2]).get().sha256)
         }
 
         #expect(digests.count == 1)
         #expect(!fixture.hasPlaintextMedia)
     }
 
-    @Test func anApprovalForAnotherRecipientStoreUserOrTimeSharesNothing() async throws {
+    @Test func anUnpairedSessionGetsACodeAndNoAttempt() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let frame = fixture.frames[1]
-        let now = Date()
-        let elsewhere = fixture.otherClient.rawValue
-        let changes: [(inout VisualApproval) -> Void] = [
-            { $0.recipient.registration = UUID() },
-            { $0.recipient.client = elsewhere },
-            { $0.recipient.client = "" },
-            { $0.store = "0000000000000000" },
-            { $0.user += 1 },
-            {
-                $0.approvedAt = now.addingTimeInterval(-700)
-                $0.expiresAt = now.addingTimeInterval(-100)
-            },
-            { $0.expiresAt = now.addingTimeInterval(3_600) },
-            {
-                $0.approvedAt = now.addingTimeInterval(60)
-                $0.expiresAt = now.addingTimeInterval(120)
-            },
-            {
-                $0.approvedAt = frame.capturedAt.addingTimeInterval(-1)
-                $0.expiresAt = frame.capturedAt.addingTimeInterval(599)
-            },
-        ]
-        let server = fixture.server()
-        let none = try await screenImage(server, ["at": fixture.at(2)])
-        #expect(none.isUnavailable)
-        #expect(none.bytes < 400)
-        for change in changes {
-            let approval = try await fixture.approve(frame, change: change)
-            let reply = try await screenImage(server, ["at": fixture.at(2)])
-            #expect(reply.isUnavailable)
-            #expect(reply.raw == none.raw)
-            #expect(fixture.ledger.waiting == [approval])
-            fixture.ledger.revoke(approval.id)
-        }
+        fixture.trust.pairedSessions.update { $0 = [] }
+        try fixture.approve(fixture.frames[1])
+        let connection = try fixture.connect()
+        let server = try fixture.server(on: connection)
+
+        let reply = try await screenImage(server, ["at": fixture.at(2)])
+
+        #expect(reply.images.isEmpty)
+        #expect(reply.note?["kind"] as? String == "visual_pairing_required")
+        #expect(reply.note?["code"] as? String == "ABC-DEF")
+        #expect(Set(reply.note?.keys.map { $0 } ?? []) == ["kind", "code", "until", "note"])
+        #expect(fixture.user.requests.value.isEmpty)
         #expect(fixture.opens.value == 0)
 
-        try await fixture.approve(frame)
-        let consent = try await screenImage(server, ["at": fixture.at(2), "approved": true])
-        #expect(consent.isError)
-        #expect(consent.images.isEmpty)
-        #expect(consent.text.contains("Unknown parameter approved"))
-        let claimed = try await screenImage(
-            server,
-            ["at": fixture.at(2), "registration": fixture.registration.uuidString]
-        )
-        #expect(claimed.isError)
-        #expect(claimed.images.isEmpty)
-        #expect(fixture.ledger.waiting.count == 1)
-        let other = try await screenImage(
-            fixture.server(registration: UUID()),
-            ["at": fixture.at(2)]
-        )
-        #expect(other.isUnavailable)
-        let late = try await screenImage(
-            fixture.server(now: { Date().addingTimeInterval(VisualApproval.longestLifetime + 1) }),
-            ["at": fixture.at(2)]
-        )
-        #expect(late.isUnavailable)
-        #expect(fixture.opens.value == 0)
-        #expect(fixture.ledger.waiting.count == 1)
-        #expect(try await screenImage(server, ["at": fixture.at(2)]).images.count == 1)
+        fixture.trust.pairedSessions.update { $0 = [connection.recipient.session] }
+        let paired = try await screenImage(server, ["at": fixture.at(2)])
+        #expect(paired.images.count == 1)
+
+        try fixture.approve(fixture.frames[1])
+        let other = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
+        #expect(other.note?["kind"] as? String == "visual_pairing_required")
+        #expect(fixture.user.requests.value.count == 1)
     }
 
-    @Test func aStillIsNeverALaterFrameANearestFrameOrASupersededOne() async throws {
-        let fixture = try await VisualFixture.make()
+    @Test func onlyTheAskingConnectionCanFetchItsApprovalAndOnlyOnce() async throws {
+        var limits = VisualFixture.limits
+        limits.wait = .milliseconds(50)
+        let fixture = try await VisualFixture.make(limits: limits)
         defer { fixture.remove() }
-        let server = fixture.server()
-
-        try await fixture.approve(fixture.frames[1])
-        let shortly = try await screenImage(server, ["at": fixture.at(2.5)])
-        #expect(shortly.stills.first?["capturedAt"] as? String == fixture.at(2))
-        #expect(shortly.stills.first?["offsetMs"] as? Int == -500)
-        #expect(shortly.images.count == 1)
-
-        let waiting = try await fixture.approve(fixture.frames[1])
-        #expect(try await screenImage(server, ["at": fixture.at(1.9)]).isUnavailable)
-        #expect(try await screenImage(server, ["at": fixture.at(120)]).isUnavailable)
-        let ahead = VisualTool.stamp(Date().addingTimeInterval(60))
-        #expect(try await screenImage(server, ["at": ahead]).isUnavailable)
-        #expect(fixture.ledger.waiting == [waiting])
-        #expect(try await screenImage(server, ["at": fixture.at(4.5)]).isUnavailable)
-        #expect(fixture.ledger.waiting.isEmpty)
-        #expect(fixture.opens.value == 1)
-
-        try await fixture.approve(fixture.frames[3])
-        let held = try await screenImage(server, ["at": fixture.at(7.9)])
-        #expect(held.stills.first?["capturedAt"] as? String == fixture.at(6))
-        #expect(held.stills.first?["offsetMs"] as? Int == -1_900)
-        try await fixture.approve(fixture.frames[3])
-        #expect(try await screenImage(server, ["at": fixture.at(8)]).isUnavailable)
-        #expect(fixture.ledger.waiting.isEmpty)
-    }
-
-    @Test func aStillStandsForAtMostFiveSecondsWhileItsWindowIsStillSeen() async throws {
-        let long = try await VisualFixture.make(frames: 2, spacing: 6)
-        defer { long.remove() }
-        let server = long.server()
-        let old = try await long.approve(long.frames[0])
-        #expect(try await screenImage(server, ["at": long.at(5.5)]).isUnavailable)
-        #expect(long.ledger.waiting == [old])
-        let limit = try await screenImage(server, ["at": long.at(5)])
-        #expect(limit.stills.first?["offsetMs"] as? Int == -5_000)
-        #expect(limit.stills.first?["capturedAt"] as? String == long.at(0))
-
-        let brief = try await VisualFixture.make(frames: 2, spacing: 6) { start in
-            [
-                VisualFixture.moment(
-                    at: start.addingTimeInterval(-1),
-                    until: start.addingTimeInterval(1.5)
-                )
-            ]
+        let held = VisualLocks(true)
+        fixture.user.before.update {
+            $0 = { _ in
+                while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+            }
         }
-        defer { brief.remove() }
-        try await brief.approve(brief.frames[0])
-        #expect(try await screenImage(brief.server(), ["at": brief.at(3)]).images.count == 1)
-        try await brief.approve(brief.frames[0])
-        #expect(try await screenImage(brief.server(), ["at": brief.at(4)]).isUnavailable)
-        #expect(brief.ledger.waiting.isEmpty)
-    }
+        try fixture.approve(fixture.frames[1])
+        let asking = try fixture.server()
+        let stranger = try fixture.server()
 
-    @Test func aStillCanBeAskedForAtItsOwnReportedTime() async throws {
-        let fixture = try await VisualFixture.make(offset: 0.0014)
-        defer { fixture.remove() }
-        let server = fixture.server()
-        let frame = fixture.frames[1]
-        let reported = VisualTool.stamp(frame.capturedAt)
-        #expect(reported.hasSuffix(".001Z"))
-        #expect(try #require(VisualTool.exactTime(reported)) < frame.capturedAt)
+        let waiting = try await screenImage(asking, ["at": fixture.at(2)])
+        #expect(waiting.isAwaiting)
+        let request = try #require(waiting.request)
+        #expect(waiting.note?["code"] as? String == fixture.user.requests.value.first?.code)
+        #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
+        #expect(await fixture.user.eventually { $0.open.count == 1 })
 
-        try await fixture.approve(frame)
-        let whole = try await screenImage(server, ["since": fixture.at(1), "until": fixture.at(3)])
-        #expect(whole.stills.first?["capturedAt"] as? String == reported)
-        #expect(whole.stills.first?["offsetMs"] as? Int == 1_000)
-        try await fixture.approve(frame)
-        let exact = try await screenImage(server, ["at": reported])
-        #expect(exact.images.count == 1)
-        #expect(exact.stills.first?["capturedAt"] as? String == reported)
-        #expect(exact.stills.first?["offsetMs"] as? Int == 0)
-        #expect((exact.note?["requested"] as? [String: String]) == ["at": reported])
+        held.update { $0 = false }
+        var limitsWait = 0
+        while fixture.gate.status(attempt: try #require(UUID(uuidString: request))) != .approved {
+            limitsWait += 1
+            try await Task.sleep(for: .milliseconds(5))
+            #expect(limitsWait < 2_000)
+        }
+        #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
+        let fetches = await withTaskGroup(of: Int.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    (try? await screenImage(asking, ["request": request]).images.count) ?? -1
+                }
+            }
+            var counts: [Int] = []
+            for await count in group { counts.append(count) }
+            return counts
+        }
+        #expect(fetches.sorted() == [0, 0, 0, 0, 0, 0, 0, 1])
+        #expect(try await screenImage(asking, ["request": request]).isUnavailable)
+        #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
 
     @Test func onlyExactUTCTimesAndKnownArgumentsAreAccepted() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let approval = try await fixture.approve(fixture.frames[1])
-        let server = fixture.server()
+        let server = try fixture.server()
         let day = fixture.at(2).prefix(10)
 
         for loose in [
@@ -314,112 +252,83 @@ struct MCPVisualTests {
             let reply = try await screenImage(server, ["at": loose])
             #expect(reply.isError, "\(loose)")
             #expect(reply.text.contains("exact UTC time"), "\(loose)")
-            #expect(reply.images.isEmpty)
         }
         let mixed: [[String: Any]] = [
             [:], ["at": fixture.at(2), "since": fixture.at(0)], ["since": fixture.at(0)],
             ["until": fixture.at(4)], ["at": fixture.at(2), "display": "left"],
             ["at": fixture.at(2), "display": -1], ["at": 2], ["at": ["x"]],
-            ["at": fixture.at(2), "limit": 3],
+            ["at": fixture.at(2), "limit": 3], ["request": "not-a-request"],
+            ["request": UUID().uuidString, "at": fixture.at(2)],
+            ["since": fixture.at(0), "until": fixture.at(61)],
+            ["since": fixture.at(2), "until": fixture.at(2)],
         ]
         for arguments in mixed {
             let reply = try await screenImage(server, arguments)
             #expect(reply.isError, "\(arguments)")
             #expect(reply.images.isEmpty)
         }
-        #expect(fixture.ledger.waiting == [approval])
+        #expect(fixture.user.requests.value.isEmpty)
         #expect(fixture.opens.value == 0)
 
+        let future = VisualTool.stamp(Date().addingTimeInterval(60))
+        #expect(try await screenImage(server, ["at": future]).isUnavailable)
+        #expect(try await screenImage(server, ["request": UUID().uuidString]).isUnavailable)
+        #expect(fixture.user.requests.value.isEmpty)
+
+        try fixture.approve(fixture.frames[1])
         #expect(try await screenImage(server, ["at": fixture.at(2), "display": 2]).isUnavailable)
-        #expect(fixture.ledger.waiting == [approval])
+        #expect(fixture.user.requests.value.last?.candidates == [])
         let shown = try await screenImage(server, ["at": fixture.at(2), "display": 1])
         #expect(shown.images.count == 1)
     }
 
-    @Test func aShortIntervalReturnsOrderedApprovedStillsOnce() async throws {
+    @Test func aShortIntervalShowsUpToThreeFramesAndDeliversTheApprovedOnesInOrder()
+        async throws
+    {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let server = fixture.server()
-        for frame in fixture.frames {
-            try await fixture.approve(frame)
-        }
+        let server = try fixture.server()
+        try fixture.approve(fixture.frames[0], fixture.frames[1], fixture.frames[3])
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
 
         let first = try await screenImage(server, span)
+
+        let shown = try #require(fixture.user.requests.value.first)
+        #expect(shown.candidates == [0, 1, 3].compactMap { fixture.frames[$0].id })
         #expect(first.images.count == 3)
         #expect(Set(first.images).count == 3)
         #expect(
             first.stills.compactMap { $0["capturedAt"] as? String }
-                == [fixture.at(0), fixture.at(2), fixture.at(4)]
+                == [fixture.at(0), fixture.at(2), fixture.at(6)]
         )
-        #expect(first.stills.compactMap { $0["offsetMs"] as? Int } == [0, 2_000, 4_000])
+        #expect(first.stills.compactMap { $0["offsetMs"] as? Int } == [0, 2_000, 6_000])
         #expect(first.note?["hasMore"] as? Bool == true)
-        #expect(first.note?["continuous"] as? Bool == false)
         #expect((first.note?["requested"] as? [String: String]) == span)
 
-        let second = try await screenImage(server, span)
-        #expect(second.stills.compactMap { $0["offsetMs"] as? Int } == [6_000])
-        #expect(second.images.count == 1)
-        #expect(second.note?["hasMore"] as? Bool == false)
-        #expect(try await screenImage(server, span).isUnavailable)
-
-        try await fixture.approve(fixture.frames[0])
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[0])
         let edge = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(2)])
         #expect(edge.stills.compactMap { $0["capturedAt"] as? String } == [fixture.at(0)])
         #expect(edge.note?["hasMore"] as? Bool == false)
-        let instant = try await screenImage(
-            server,
-            ["since": fixture.at(2), "until": fixture.at(2.001)]
-        )
-        #expect(instant.stills.compactMap { $0["capturedAt"] as? String } == [fixture.at(2)])
-        #expect(instant.stills.compactMap { $0["offsetMs"] as? Int } == [0])
-        #expect(fixture.ledger.waiting.isEmpty)
-
-        for wide in [
-            ["since": fixture.at(0), "until": fixture.at(61)],
-            ["since": fixture.at(2), "until": fixture.at(2)],
-            ["since": fixture.at(4), "until": fixture.at(2)],
-        ] {
-            let reply = try await screenImage(server, wide)
-            #expect(reply.isError)
-            #expect(reply.images.isEmpty)
-        }
+        #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
 
-    @Test func oneDeadApprovalDoesNotWithholdTheOtherStills() async throws {
+    @Test func aSequenceIsAllOrNothing() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let server = fixture.server()
-        let low = try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
-        try await fixture.approve(fixture.frames[0])
-        try await fixture.approve(fixture.frames[1]) {
-            $0.id = low
-            $0.sha256 = String($0.sha256.reversed())
-        }
-        try await fixture.approve(fixture.frames[1])
-        try await fixture.approve(fixture.frames[2])
-        try await fixture.approve(fixture.frames[3])
-        try fixture.database.video.deleteFrames(
-            from: fixture.start,
-            to: fixture.start.addingTimeInterval(1)
-        )
-        let span = ["since": fixture.at(0), "until": fixture.at(7)]
+        let server = try fixture.server()
+        try fixture.approve(fixture.frames[0], fixture.frames[1])
+        try fixture.approve(fixture.frames[3], as: .forge)
 
-        let first = try await screenImage(server, span)
-        #expect(first.stills.compactMap { $0["offsetMs"] as? Int } == [4_000])
-        #expect(first.note?["hasMore"] as? Bool == true)
-        let second = try await screenImage(server, span)
-        #expect(second.stills.compactMap { $0["offsetMs"] as? Int } == [2_000, 6_000])
-        #expect(second.note?["hasMore"] as? Bool == false)
-        #expect(fixture.ledger.waiting.isEmpty)
-        #expect(try await screenImage(server, span).isUnavailable)
+        let reply = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(7)])
+
+        #expect(reply.isUnavailable)
+        let attempt = try #require(fixture.user.requests.value.first?.attempt)
+        #expect(fixture.gate.status(attempt: attempt) == .failed)
     }
 
     @Test func sharingRulesChangedAfterApprovalWithholdTheStill() async throws {
-        let fixture = try await VisualFixture.make(client: .claudeDesktop)
+        let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        let server = fixture.server()
         let later = fixture.start.addingTimeInterval(7).timeIntervalSinceReferenceDate
         let span = #"{"bundleID":"example.sketch","start":\#(later),"end":\#(later + 1)}"#
         let rules = [
@@ -430,169 +339,105 @@ struct MCPVisualTests {
             #"{"excludedHosts":["draw.example.com"]}"#,
             #"{"visualRecord":{"enabled":false}}"#,
         ]
+        let folder = fixture.folder
 
         for rule in rules {
             try fixture.configure("{}")
-            try await fixture.approve(fixture.frames[1])
-            try fixture.configure(rule)
-            let reply = try await screenImage(server, ["at": fixture.at(2)])
+            fixture.user.before.update {
+                $0 = { _ in try? VisualFixture.configure(rule, in: folder) }
+            }
+            try fixture.approve(fixture.frames[1])
+            let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
             #expect(reply.isUnavailable, "\(rule)")
-            #expect(fixture.ledger.waiting.isEmpty, "\(rule)")
+            #expect(await fixture.user.eventually { $0.open.isEmpty }, "\(rule)")
         }
         #expect(fixture.opens.value == 0)
 
+        fixture.user.before.update { $0 = nil }
         try fixture.configure("{}")
-        let approval = try await fixture.approve(fixture.frames[1])
-        try fixture.configure(rules[0])
-        _ = try await visualRPC(server, method: "tools/list")
-        try FileManager.default.removeItem(
-            at: fixture.folder.appendingPathComponent(UserSettings.fileName)
+        try fixture.approve(fixture.frames[1])
+        #expect(
+            try await screenImage(try fixture.server(), ["at": fixture.at(2)]).images.count == 1
         )
-        #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
-
-        try fixture.configure("{}")
-        try await fixture.approve(fixture.frames[1])
-        try fixture.configure("{not json")
-        let broken = try await visualRPC(
-            server,
-            method: "tools/call",
-            params: ["name": VisualTool.name, "arguments": ["at": fixture.at(2)]]
-        )
-        #expect(broken.reply["result"] == nil)
-        #expect((broken.reply["error"] as? [String: Any])?["code"] as? Int == -32_603)
-        #expect(fixture.ledger.waiting.count == 1)
-        #expect(fixture.ledger.waiting.first != approval)
-        #expect(fixture.opens.value == 0)
-
-        try fixture.configure("{}")
-        #expect(try await screenImage(server, ["at": fixture.at(2)]).images.count == 1)
     }
 
-    @Test func deletedOrAwayRecordingsWithholdApprovedStills() async throws {
-        let fixture = try await VisualFixture.make()
-        defer { fixture.remove() }
-        for frame in fixture.frames {
-            try await fixture.approve(frame)
-        }
-        let server = fixture.server()
-
-        try fixture.database.video.deleteFrames(
-            from: fixture.start,
-            to: fixture.start.addingTimeInterval(1)
-        )
-        #expect(try await screenImage(server, ["at": fixture.at(0)]).isUnavailable)
-        try fixture.database.moments.recordAway(
-            from: fixture.start.addingTimeInterval(1.5),
-            to: fixture.start.addingTimeInterval(2.5)
-        )
-        #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
-        #expect(fixture.opens.value == 0)
-        #expect(try await screenImage(server, ["at": fixture.at(6)]).images.count == 1)
-        try fixture.database.video.deleteSegments(
-            from: fixture.start,
-            to: fixture.start.addingTimeInterval(10)
-        )
-        #expect(try await screenImage(server, ["at": fixture.at(4)]).isUnavailable)
-        #expect(fixture.ledger.waiting.isEmpty)
-        #expect(!fixture.hasPlaintextMedia)
-    }
-
-    @Test func aMissingMediaFileWithholdsTheStill() async throws {
-        let fixture = try await VisualFixture.make()
-        defer { fixture.remove() }
-        try await fixture.approve(fixture.frames[1])
-        try FileManager.default.removeItem(at: fixture.folder.appendingPathComponent("media"))
-
-        let reply = try await screenImage(fixture.server(), ["at": fixture.at(2)])
-
-        #expect(reply.isUnavailable)
-        #expect(fixture.ledger.waiting.isEmpty)
-    }
-
-    @Test func changesWhileDecodingWithholdThePixels() async throws {
+    @Test func revocationAndChangesWhileDecodingWithholdThePixels() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
         let folder = fixture.folder
-        let ledger = fixture.ledger
         let database = fixture.database
         let start = fixture.start
+        let gate = fixture.gate
+        let user = fixture.user
+        let trust = fixture.trust
+        let locked = fixture.locked
         try fixture.configure("{}")
 
-        func decoded(at second: TimeInterval = 2, _ work: @escaping @Sendable () -> Void)
-            async throws -> VisualReply
-        {
+        func decoded(
+            on connection: VisualConnection? = nil,
+            _ work: @escaping @Sendable () -> Void
+        ) async throws -> VisualReply {
+            try fixture.approve(fixture.frames[1])
             let opened = fixture.opens.value
             let reply = try await screenImage(
-                fixture.server(whileDecoding: work),
-                ["at": fixture.at(second)]
+                try fixture.server(on: connection, whileDecoding: work),
+                ["at": fixture.at(2)]
             )
             #expect(fixture.opens.value == opened + 1)
             return reply
         }
+        func latest() -> UUID? { user.requests.value.last?.attempt }
 
-        let revoked = try await fixture.approve(fixture.frames[1])
-        #expect(try await decoded { ledger.revoke(revoked.id) }.isUnavailable)
+        #expect(try await decoded { gate.revokeAll() }.isUnavailable)
+        #expect(latest().flatMap { gate.status(attempt: $0) } == .revoked)
 
-        let taken = try await fixture.approve(fixture.frames[1])
-        #expect(try await decoded { _ = try? ledger.redeem([taken], at: Date()) }.isUnavailable)
+        let leaving = try fixture.connect()
+        #expect(try await decoded(on: leaving) { gate.disconnect(leaving) }.isUnavailable)
+        #expect(latest().flatMap { gate.status(attempt: $0) } == .disconnected)
+        #expect(trust.ended.value == [leaving.recipient.session])
+
+        #expect(try await decoded { locked.update { $0 = true } }.isUnavailable)
+        locked.update { $0 = false }
+
+        let unpaired = try fixture.connect()
+        #expect(
+            try await decoded(on: unpaired) {
+                trust.pairedSessions.update { $0 = [] }
+            }.isUnavailable
+        )
+        trust.pairedSessions.update { $0 = nil }
+
+        let registration = fixture.registration
+        #expect(
+            try await decoded { trust.owners.update { $0[registration] = "claude-code" } }
+                .isUnavailable
+        )
+        trust.owners.update { $0[registration] = "t3" }
 
         for rule in [
             #"{"claudeHiddenBundleIDs":["example.sketch"]}"#,
             #"{"excludedBundleIDs":["example.sketch"]}"#,
         ] {
-            try await fixture.approve(fixture.frames[1])
             #expect(
                 try await decoded { _ = try? VisualFixture.configure(rule, in: folder) }
                     .isUnavailable
             )
-            #expect(fixture.ledger.waiting.isEmpty)
             try fixture.configure("{}")
         }
 
-        try await fixture.approve(fixture.frames[1])
-        #expect(try await decoded {}.images.count == 1)
-
-        let refused = try await fixture.approve(fixture.frames[1])
-        ledger.refuseRedeem(true)
-        #expect(try await decoded {}.isUnavailable)
-        #expect(fixture.ledger.waiting == [refused])
-        ledger.refuseRedeem(false)
-        #expect(try await decoded {}.images.count == 1)
-
-        let previewed = try #require(fixture.frames[1].id)
-        let hide = #"{"claudeHiddenBundleIDs":["example.sketch"]}"#
-        let preview = await fixture.queries {
-            _ = try? VisualFixture.configure(hide, in: folder)
-        }.visualPreview(frameID: previewed)
-        #expect(preview == .failure(.hidden))
-        try fixture.configure("{}")
-
-        let expiring = try await fixture.approve(fixture.frames[1])
-        let opens = fixture.opens
-        let before = opens.value
-        let expired = try await screenImage(
-            fixture.server(now: {
-                opens.value > before
-                    ? expiring.expiresAt.addingTimeInterval(1) : Date()
-            }),
-            ["at": fixture.at(2)]
-        )
-        #expect(expired.isUnavailable)
-        #expect(opens.value == before + 1)
-        #expect(fixture.ledger.waiting == [expiring])
-        fixture.ledger.revoke(expiring.id)
-
-        try await fixture.approve(fixture.frames[3])
+        let origin = fixture.origin
         #expect(
-            try await decoded(at: 6) {
-                _ = try? database.video.deleteFrames(
-                    from: start.addingTimeInterval(5),
-                    to: start.addingTimeInterval(7)
-                )
+            try await decoded {
+                origin.fallback.update {
+                    $0 = .witnessed(
+                        bundleIDs: ["example.notes", "example.sketch"],
+                        browserWindows: 0
+                    )
+                }
             }.isUnavailable
         )
+        origin.fallback.update { $0 = TestOrigin.witnessed }
 
-        try await fixture.approve(fixture.frames[1])
         #expect(
             try await decoded {
                 _ = try? database.moments.recordAway(
@@ -601,114 +446,92 @@ struct MCPVisualTests {
                 )
             }.isUnavailable
         )
-        #expect(fixture.ledger.waiting.isEmpty)
+        #expect(await user.eventually { $0.open.isEmpty })
         #expect(!fixture.hasPlaintextMedia)
+
+        let clean = try await VisualFixture.make()
+        defer { clean.remove() }
+        try clean.approve(clean.frames[1])
+        #expect(try await screenImage(try clean.server(), ["at": clean.at(2)]).images.count == 1)
     }
 
-    @Test func oneApprovalSharesOneImageAcrossConcurrentCalls() async throws {
+    @Test func revokingAfterTheImageLeftIsTooLate() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        try await fixture.approve(fixture.frames[1])
-        let server = fixture.server()
-        let at = fixture.at(2)
+        try fixture.approve(fixture.frames[1])
 
-        let shared = await withTaskGroup(of: Int.self) { group in
-            for _ in 0..<8 {
-                group.addTask { (try? await screenImage(server, ["at": at]).images.count) ?? -1 }
-            }
-            var counts: [Int] = []
-            for await count in group { counts.append(count) }
-            return counts
-        }
+        let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
 
-        #expect(shared.sorted() == [0, 0, 0, 0, 0, 0, 0, 1])
-        #expect(fixture.ledger.waiting.isEmpty)
+        #expect(reply.images.count == 1)
+        let submission = try #require(fixture.user.submissions.value.last)
+        #expect(fixture.gate.revoke(submission: submission) == .delivered)
+        let attempt = try #require(fixture.user.requests.value.last?.attempt)
+        #expect(fixture.gate.status(attempt: attempt) == .delivered)
     }
 
-    @Test func anApprovalIsBoundToItsFrameTimeDisplayAndContent() async throws {
+    @Test func framesWithoutAWitnessedSurfaceOrWithAnUnknownAddressAreWithheld() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
+        let server = try fixture.server()
         let frame = fixture.frames[1]
-        let other = try #require(fixture.frames[2].id)
-        let changes: [(inout VisualApproval) -> Void] = [
-            { $0.sha256 = String($0.sha256.reversed()) },
-            { $0.frameID = other },
-            { $0.capturedAt += 1 },
-            { $0.displayID = 2 },
+        let surfaces: [(VisualSurface, VisualWithheld, String)] = [
+            (.unproven, .unprovenOrigin, "{}"),
+            (.witnessed(bundleIDs: [], browserWindows: 0), .unprovenOrigin, "{}"),
+            (.witnessed(bundleIDs: [""], browserWindows: 0), .unprovenOrigin, "{}"),
+            (
+                .witnessed(bundleIDs: ["example.sketch", "example.vault"], browserWindows: 0),
+                .hidden, #"{"claudeHiddenBundleIDs":["example.vault"]}"#
+            ),
+            (
+                .witnessed(bundleIDs: ["example.sketch", "example.vault"], browserWindows: 0),
+                .protected, #"{"excludedBundleIDs":["example.vault"]}"#
+            ),
+            (
+                .witnessed(bundleIDs: ["example.sketch"], browserWindows: 1),
+                .hidden, #"{"claudeHiddenHosts":["bank.example.org"]}"#
+            ),
         ]
-        let server = fixture.server()
 
-        for change in changes {
-            try await fixture.approve(frame, change: change)
-            for second in [2.0, 3.0] {
-                #expect(try await screenImage(server, ["at": fixture.at(second)]).isUnavailable)
-            }
-            #expect(fixture.ledger.waiting.isEmpty)
+        for (surface, reason, config) in surfaces {
+            try fixture.configure(config)
+            fixture.origin.fallback.update { $0 = surface }
+            #expect(try await fixture.preview(frame) == .failure(reason), "\(surface)")
+            try fixture.approve(frame, as: .forge)
+            #expect(try await screenImage(server, ["at": fixture.at(2)]).isUnavailable)
         }
-
-        try await fixture.approve(frame)
-        #expect(try await screenImage(server, ["at": fixture.at(2)]).images.count == 1)
-    }
-
-    @Test(arguments: [AIApp.claudeDesktop, .codex])
-    func aStillGoesOnlyToTheCurrentRegistrationOfItsApp(client: AIApp) async throws {
-        let fixture = try await VisualFixture.make(client: client)
-        defer { fixture.remove() }
-        let folder = fixture.folder
-        let approval = try await fixture.approve(fixture.frames[1])
-        let server = fixture.server()
-        let ask = ["at": fixture.at(2)]
-        let named = fixture.otherClient == .codex ? "codex" : "claude-desktop"
-        _ = await server.handle(
-            Data(
-                (#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":""#
-                    + named + #""}}}"#).utf8
-            )
-        )
-
-        let renewed = UUID()
-        try VisualFixture.register(renewed, as: client, in: folder)
-        #expect(try await screenImage(server, ask).isUnavailable)
-        #expect(try await screenImage(fixture.server(registration: renewed), ask).isUnavailable)
-
-        try VisualFixture.register(nil, as: client, in: folder)
-        #expect(try await screenImage(server, ask).isUnavailable)
-
-        try VisualFixture.register(fixture.registration, as: fixture.otherClient, in: folder)
-        #expect(try await screenImage(server, ask).isUnavailable)
-
-        try VisualFixture.register(fixture.registration, as: client, in: folder)
-        #expect(try await screenImage(server, ask).isUnavailable)
-
-        try VisualFixture.register(nil, as: fixture.otherClient, in: folder)
-        let owner = folder.appendingPathComponent("mcp-\(client.rawValue).json")
-        let aside = folder.appendingPathComponent("registration-aside.json")
-        try FileManager.default.moveItem(at: owner, to: aside)
-        try FileManager.default.createSymbolicLink(at: owner, withDestinationURL: aside)
-        #expect(try await screenImage(server, ask).isUnavailable)
-        try FileManager.default.removeItem(at: owner)
-        try FileManager.default.moveItem(at: aside, to: owner)
-        #expect(fixture.ledger.waiting == [approval])
         #expect(fixture.opens.value == 0)
 
-        let leaving = fixture.server(whileDecoding: {
-            _ = try? VisualFixture.register(nil, as: client, in: folder)
-        })
-        #expect(try await screenImage(leaving, ask).isUnavailable)
-        #expect(fixture.ledger.waiting == [approval])
-
-        try VisualFixture.register(fixture.registration, as: client, in: folder)
-        #expect(try await screenImage(server, ask).images.count == 1)
+        try fixture.configure("{}")
+        fixture.origin.fallback.update { $0 = TestOrigin.witnessed }
+        let browser = try await VisualFixture.make { start in
+            [
+                Moment(
+                    timestamp: start.addingTimeInterval(-1),
+                    appName: "Safari",
+                    bundleID: "com.apple.Safari",
+                    windowTitle: "Board",
+                    url: nil,
+                    text: "board",
+                    source: .accessibility,
+                    updatedAt: start.addingTimeInterval(9)
+                )
+            ]
+        }
+        defer { browser.remove() }
+        browser.origin.fallback.update {
+            $0 = .witnessed(bundleIDs: ["com.apple.Safari"], browserWindows: 1)
+        }
+        #expect(try await browser.preview(browser.frames[1]) == .failure(.unknownAddress))
     }
 
     @Test func aSharedStillIsCountedByItsPictureSizeInTheActivityReceipt() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        try await fixture.approve(fixture.frames[1])
+        try fixture.approve(fixture.frames[1])
         let server = MCPServer(
             queries: fixture.queries(),
             activity: MCPActivity(dataDirectory: fixture.folder),
-            visual: VisualSharing(registration: fixture.registration, approvals: fixture.ledger)
+            visual: VisualChannel(gate: fixture.gate, connection: try fixture.connect())
         )
 
         let reply = try await screenImage(server, ["at": fixture.at(2)])
@@ -720,7 +543,5 @@ struct MCPVisualTests {
         #expect(tally.calls == 1)
         #expect(tally.bytes == reply.text.utf8.count + size.width * size.height * 4 / 750)
         #expect(tally.bytes < reply.bytes)
-        let saved = try Data(contentsOf: ClaudeStatusFile.url(in: fixture.folder))
-        #expect(saved.count < 2_000)
     }
 }

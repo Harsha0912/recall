@@ -1,74 +1,137 @@
 import Foundation
-import RecallKit
 import RecallStorage
 
-package struct VisualRecipient: Codable, Equatable, Sendable {
-    package var client: String
-    package var registration: UUID
+package enum VisualTransport: Sendable {
+    case signedRelay
+}
 
-    package static func current(registration: UUID, in dataDirectory: URL) -> VisualRecipient? {
-        AIApp.registered(as: registration, in: dataDirectory).map {
-            VisualRecipient(client: $0.rawValue, registration: registration)
+package struct VisualCodeIdentity: Hashable, Sendable {
+    package let team: String
+    package let identifier: String
+
+    package init(team: String, identifier: String) {
+        self.team = team
+        self.identifier = identifier
+    }
+
+    static let genericRuntimes: Set<String> = [
+        "bash", "bun", "cargo", "csh", "dash", "deno", "dotnet", "electron", "fish", "go",
+        "java", "julia", "ksh", "lua", "node", "nodejs", "npm", "npx", "osascript", "perl",
+        "php", "pwsh", "powershell", "python", "rscript", "ruby", "sh", "swift", "tclsh",
+        "tcsh", "uv", "wish", "zsh",
+    ]
+
+    var isSpecific: Bool {
+        let name = identifier.lowercased()
+        guard !team.isEmpty, !name.isEmpty, !name.hasPrefix("com.apple.") else { return false }
+        let parts = name.split(separator: ".").map { part in
+            String(part.reversed().drop { $0.isNumber || $0 == "-" || $0 == "_" }.reversed())
         }
+        return !parts.contains(where: Self.genericRuntimes.contains)
     }
 }
 
-package struct VisualApproval: Codable, Equatable, Sendable {
-    package static let longestLifetime: TimeInterval = 600
-
-    package var id: UUID
-    package var recipient: VisualRecipient
-    package var store: String
-    package var user: UInt32
-    package var frameID: Int64
-    package var capturedAt: Date
-    package var displayID: UInt32
-    package var sha256: String
-    package var approvedAt: Date
-    package var expiresAt: Date
+package struct VisualPeerEvidence: Sendable {
+    package let transport: VisualTransport
+    package let nonce: Data
+    package let observedAt: ContinuousClock.Instant
+    package let userID: UInt32
+    package let relay: VisualCodeIdentity
+    package let relayProcess: UInt64
+    package let launcher: VisualCodeIdentity?
+    package let launcherProcess: UInt64
+    package let registration: UUID
 
     package init(
-        id: UUID = UUID(),
-        still: VisualStill,
-        recipient: VisualRecipient,
-        dataDirectory: URL,
-        approvedAt: Date,
-        lifetime: TimeInterval = longestLifetime
+        transport: VisualTransport,
+        nonce: Data,
+        observedAt: ContinuousClock.Instant,
+        userID: UInt32,
+        relay: VisualCodeIdentity,
+        relayProcess: UInt64,
+        launcher: VisualCodeIdentity?,
+        launcherProcess: UInt64,
+        registration: UUID
     ) {
-        self.id = id
-        self.recipient = recipient
-        store = Self.store(of: dataDirectory)
-        user = Self.currentUser
-        frameID = still.frameID
-        capturedAt = still.capturedAt
-        displayID = still.displayID
-        sha256 = still.sha256
-        self.approvedAt = approvedAt
-        expiresAt = approvedAt.addingTimeInterval(min(lifetime, Self.longestLifetime))
-    }
-
-    package static func store(of dataDirectory: URL) -> String {
-        MediaFolder.id(of: dataDirectory)
-    }
-
-    package static var currentUser: UInt32 { getuid() }
-
-    func allows(_ wanted: VisualRecipient, store wantedStore: String, at time: Date) -> Bool {
-        recipient == wanted && store == wantedStore && user == Self.currentUser
-            && approvedAt <= time && time < expiresAt
-            && expiresAt.timeIntervalSince(approvedAt) <= Self.longestLifetime
-            && capturedAt <= approvedAt
+        self.transport = transport
+        self.nonce = nonce
+        self.observedAt = observedAt
+        self.userID = userID
+        self.relay = relay
+        self.relayProcess = relayProcess
+        self.launcher = launcher
+        self.launcherProcess = launcherProcess
+        self.registration = registration
     }
 }
 
-package protocol VisualApprovals: Sendable {
-    func open(for recipient: VisualRecipient, from start: Date, through end: Date) throws
-        -> [VisualApproval]
-    func redeem(_ approvals: [VisualApproval], at time: Date) throws -> Bool
+package struct VisualClient: Hashable, Sendable {
+    package let kind: String
+    package let launcher: VisualCodeIdentity
 }
 
-struct VisualSharing: Sendable {
-    let registration: UUID
-    let approvals: any VisualApprovals
-    var now: @Sendable () -> Date = { Date() }
+package struct VisualRecipient: Hashable, Sendable {
+    package let client: VisualClient
+    package let registration: UUID
+    package let session: UUID
+}
+
+package enum VisualPairing: Equatable, Sendable {
+    case paired
+    case pending(code: String, until: Date)
+    case refused
+}
+
+package protocol VisualTrust: Sendable {
+    var relay: VisualCodeIdentity? { get }
+    func owner(of registration: UUID) -> String?
+    func pair(_ recipient: VisualRecipient) -> VisualPairing
+    func isPaired(_ recipient: VisualRecipient) -> Bool
+    func end(session: UUID)
+}
+
+package struct VisualApprovedStill: Equatable, Sendable {
+    package let frameID: Int64
+    package let displayID: UInt32
+    package let capturedAt: Date
+    package let sha256: String
+
+    package init(frameID: Int64, displayID: UInt32, capturedAt: Date, sha256: String) {
+        self.frameID = frameID
+        self.displayID = displayID
+        self.capturedAt = capturedAt
+        self.sha256 = sha256
+    }
+
+    package init(_ still: VisualStill) {
+        self.init(
+            frameID: still.frameID,
+            displayID: still.displayID,
+            capturedAt: still.capturedAt,
+            sha256: still.sha256
+        )
+    }
+}
+
+package enum VisualSurface: Equatable, Sendable {
+    case unproven
+    case witnessed(bundleIDs: [String], browserWindows: Int)
+}
+
+package protocol VisualOrigin: Sendable {
+    func surface(
+        of frame: FrameRecord,
+        database: RecallDatabase,
+        files: LazyMediaFiles?
+    ) throws -> VisualSurface
+}
+
+package struct VisualUnprovenOrigin: VisualOrigin {
+    package init() {}
+
+    package func surface(
+        of frame: FrameRecord,
+        database: RecallDatabase,
+        files: LazyMediaFiles?
+    ) throws -> VisualSurface { .unproven }
 }

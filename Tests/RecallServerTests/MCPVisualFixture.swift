@@ -9,42 +9,145 @@ import Testing
 
 @testable import RecallServer
 
-final class ApprovalLedger: VisualApprovals, @unchecked Sendable {
+final class VisualLocks<Value>: @unchecked Sendable {
     private let lock = NSLock()
-    private var approvals: [VisualApproval] = []
-    private var reads = 0
-    private var refusing = false
+    private var stored: Value
 
-    var waiting: [VisualApproval] { lock.withLock { approvals } }
-    var readCount: Int { lock.withLock { reads } }
+    init(_ value: Value) { stored = value }
 
-    func add(_ approval: VisualApproval) {
-        lock.withLock { approvals.append(approval) }
+    var value: Value { lock.withLock { stored } }
+
+    func update<Result>(_ change: (inout Value) -> Result) -> Result {
+        lock.withLock { change(&stored) }
+    }
+}
+
+final class TestTrust: VisualTrust, @unchecked Sendable {
+    static let relayIdentity = VisualCodeIdentity(team: "RELAYTEAM1", identifier: "recall.relay")
+    static let launcherIdentity = VisualCodeIdentity(team: "HOSTTEAM01", identifier: "example.host")
+
+    let owners: VisualLocks<[UUID: String]>
+    let pairedSessions = VisualLocks<Set<UUID>?>(nil)
+    let ended = VisualLocks<[UUID]>([])
+    let relay: VisualCodeIdentity? = TestTrust.relayIdentity
+
+    init(owners: [UUID: String]) {
+        self.owners = VisualLocks(owners)
     }
 
-    func revoke(_ id: UUID) {
-        lock.withLock { approvals.removeAll { $0.id == id } }
+    func owner(of registration: UUID) -> String? { owners.value[registration] }
+
+    func pair(_ recipient: VisualRecipient) -> VisualPairing {
+        isPaired(recipient)
+            ? .paired : .pending(code: "ABC-DEF", until: Date().addingTimeInterval(120))
     }
 
-    func open(for recipient: VisualRecipient, from start: Date, through end: Date) throws
-        -> [VisualApproval]
-    {
-        lock.withLock {
-            reads += 1
-            return approvals
+    func isPaired(_ recipient: VisualRecipient) -> Bool {
+        pairedSessions.value?.contains(recipient.session) ?? true
+    }
+
+    func end(session: UUID) { ended.update { $0.append(session) } }
+}
+
+final class TestOrigin: VisualOrigin, @unchecked Sendable {
+    static let witnessed = VisualSurface.witnessed(
+        bundleIDs: [VisualFixture.bundleID],
+        browserWindows: 0
+    )
+
+    let surfaces = VisualLocks<[Int64: VisualSurface]>([:])
+    let fallback = VisualLocks(TestOrigin.witnessed)
+
+    func surface(
+        of frame: FrameRecord,
+        database: RecallDatabase,
+        files: LazyMediaFiles?
+    ) throws -> VisualSurface {
+        frame.id.flatMap { surfaces.value[$0] } ?? fallback.value
+    }
+}
+
+final class VisualUser: @unchecked Sendable {
+    enum Plan: Equatable { case approve, forge, decline }
+
+    let queries: RecallQueries
+    let origin: any VisualOrigin
+    let plans = VisualLocks<[Int64: Plan]>([:])
+    let requests = VisualLocks<[VisualPending]>([])
+    let statuses = VisualLocks<[UUID: VisualAttemptStatus]>([:])
+    let outcomes = VisualLocks<[VisualApproveOutcome]>([])
+    let submissions = VisualLocks<[UUID]>([])
+    let before = VisualLocks<(@Sendable (VisualPending) async -> Void)?>(nil)
+    let gate = VisualLocks<VisualGate?>(nil)
+
+    init(queries: RecallQueries, origin: any VisualOrigin) {
+        self.queries = queries
+        self.origin = origin
+    }
+
+    func handle(_ event: VisualEvent) {
+        switch event {
+        case .requested(let pending):
+            requests.update { $0.append(pending) }
+            statuses.update { $0[pending.attempt] = .awaiting }
+            Task { await self.review(pending) }
+        case .changed(let attempt, let status, _):
+            statuses.update { $0[attempt] = status }
         }
     }
 
-    func refuseRedeem(_ refuse: Bool) {
-        lock.withLock { refusing = refuse }
+    func eventually(_ condition: (VisualUser) -> Bool) async -> Bool {
+        for _ in 0..<400 where !condition(self) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition(self)
     }
 
-    func redeem(_ spent: [VisualApproval], at time: Date) throws -> Bool {
-        lock.withLock {
-            guard !refusing, spent.allSatisfy(approvals.contains) else { return false }
-            approvals.removeAll(where: spent.contains)
-            return true
+    var open: [UUID] {
+        statuses.value.filter { [.awaiting, .approved, .delivering].contains($0.value) }.map(\.key)
+    }
+
+    func review(_ pending: VisualPending) async {
+        await before.value?(pending)
+        guard let gate = gate.value else { return }
+        let wanted = plans.update { plans in
+            pending.candidates.compactMap { id in plans.removeValue(forKey: id).map { (id, $0) } }
         }
+        guard !wanted.isEmpty, !wanted.contains(where: { $0.1 == .decline }) else {
+            gate.decline(attempt: pending.attempt)
+            return
+        }
+        var stills: [VisualApprovedStill] = []
+        for (id, plan) in wanted {
+            if plan == .forge, let frame = try? queries.database.video.frame(id: id) {
+                stills.append(
+                    VisualApprovedStill(
+                        frameID: id,
+                        displayID: frame.displayID,
+                        capturedAt: frame.capturedAt,
+                        sha256: String(repeating: "0", count: 64)
+                    )
+                )
+            } else if case .success(let still) = await queries.visualPreview(
+                frameID: id,
+                origin: origin
+            ) {
+                stills.append(VisualApprovedStill(still))
+            }
+        }
+        guard !stills.isEmpty else {
+            gate.decline(attempt: pending.attempt)
+            return
+        }
+        let submission = UUID()
+        submissions.update { $0.append(submission) }
+        let outcome = gate.approve(
+            attempt: pending.attempt,
+            submission: submission,
+            recipient: pending.recipient,
+            stills: stills
+        )
+        outcomes.update { $0.append(outcome) }
     }
 }
 
@@ -69,7 +172,10 @@ struct VisualReply {
     let blocks: [[String: Any]]
 
     var stills: [[String: Any]] { note?["images"] as? [[String: Any]] ?? [] }
-    var isUnavailable: Bool { !isError && images.isEmpty && text == VisualTool.unavailable }
+    var status: String? { note?["status"] as? String }
+    var request: String? { note?["request"] as? String }
+    var isUnavailable: Bool { !isError && images.isEmpty && status == "unavailable" }
+    var isAwaiting: Bool { !isError && images.isEmpty && status == "awaiting_approval" }
 }
 
 struct VisualFixture {
@@ -77,13 +183,17 @@ struct VisualFixture {
 
     let folder: URL
     let registration: UUID
-    let client: AIApp
+    let client: String
     let database: RecallDatabase
     let mediaKey: Data
     let start: Date
     let frames: [FrameRecord]
-    let ledger = ApprovalLedger()
     let opens = MediaOpens()
+    let trust: TestTrust
+    let origin: TestOrigin
+    let user: VisualUser
+    let gate: VisualGate
+    let locked: VisualLocks<Bool>
 
     static func moment(
         at time: Date,
@@ -110,8 +220,9 @@ struct VisualFixture {
         width: Int = 320,
         height: Int = 192,
         displays: [UInt32] = [1],
-        client: AIApp = .codex,
+        client: String = "t3",
         offset: TimeInterval = 0,
+        limits: VisualLimits = VisualFixture.limits,
         moments: ((Date) -> [Moment])? = nil
     ) async throws -> VisualFixture {
         let folder = temporaryFolder("recall-visual")
@@ -140,7 +251,27 @@ struct VisualFixture {
         }
         let frames = try database.video.frames(from: start.addingTimeInterval(-1), to: seen)
         let registration = UUID()
-        try register(registration, as: client, in: folder)
+        let trust = TestTrust(owners: [registration: client])
+        let origin = TestOrigin()
+        let user = VisualUser(
+            queries: RecallQueries(
+                database: database,
+                searcher: ServiceSearch(database: database, engine: nil),
+                control: RecordingControl(dataDirectory: folder),
+                dataDirectory: folder,
+                mediaFiles: media(folder, mediaKey)
+            ),
+            origin: origin
+        )
+        let locked = VisualLocks(false)
+        let gate = VisualGate(
+            trust: trust,
+            origin: origin,
+            locked: { locked.value },
+            limits: limits,
+            onEvent: { user.handle($0) }
+        )
+        user.gate.update { $0 = gate }
         return VisualFixture(
             folder: folder,
             registration: registration,
@@ -148,8 +279,47 @@ struct VisualFixture {
             database: database,
             mediaKey: mediaKey,
             start: start,
-            frames: frames
+            frames: frames,
+            trust: trust,
+            origin: origin,
+            user: user,
+            gate: gate,
+            locked: locked
         )
+    }
+
+    static var limits: VisualLimits {
+        var limits = VisualLimits()
+        limits.wait = .seconds(10)
+        limits.poll = .milliseconds(5)
+        return limits
+    }
+
+    static func evidence(
+        registration: UUID,
+        nonce: Data = Data((0..<32).map { _ in UInt8.random(in: 0...255) }),
+        observedAt: ContinuousClock.Instant = .now,
+        userID: UInt32 = getuid(),
+        relay: VisualCodeIdentity = TestTrust.relayIdentity,
+        launcher: VisualCodeIdentity? = TestTrust.launcherIdentity,
+        relayProcess: UInt64 = 7 << 32 | 1,
+        launcherProcess: UInt64 = 6 << 32 | 1
+    ) -> VisualPeerEvidence {
+        VisualPeerEvidence(
+            transport: .signedRelay,
+            nonce: nonce,
+            observedAt: observedAt,
+            userID: userID,
+            relay: relay,
+            relayProcess: relayProcess,
+            launcher: launcher,
+            launcherProcess: launcherProcess,
+            registration: registration
+        )
+    }
+
+    func connect() throws -> VisualConnection {
+        try gate.attest(Self.evidence(registration: registration)).get()
     }
 
     static func media(
@@ -177,82 +347,33 @@ struct VisualFixture {
         )
     }
 
-    static func register(_ registration: UUID?, as client: AIApp, in folder: URL) throws {
-        let owner = folder.appendingPathComponent("mcp-\(client.rawValue).json")
-        try? FileManager.default.removeItem(at: owner)
-        if let registration {
-            try JSONEncoder().encode(registration).write(to: owner)
-        }
-    }
-
-    var recipient: VisualRecipient {
-        VisualRecipient(client: client.rawValue, registration: registration)
-    }
-
-    var otherClient: AIApp { client == .codex ? .claudeDesktop : .codex }
-
     func server(
-        registration: UUID? = nil,
-        now: (@Sendable () -> Date)? = nil,
+        on connection: VisualConnection? = nil,
         whileDecoding work: (@Sendable () -> Void)? = nil
-    ) -> MCPServer {
+    ) throws -> MCPServer {
         let opens = opens
-        var sharing = VisualSharing(
-            registration: registration ?? self.registration,
-            approvals: ledger
-        )
-        if let now { sharing.now = now }
         return MCPServer(
             queries: queries {
                 opens.add()
                 work?()
             },
-            visual: sharing
+            visual: VisualChannel(gate: gate, connection: try connection ?? connect())
         )
+    }
+
+    func preview(_ frame: FrameRecord) async throws -> Result<VisualStill, VisualWithheld> {
+        await queries().visualPreview(frameID: try #require(frame.id), origin: origin)
     }
 
     func at(_ seconds: TimeInterval) -> String {
         VisualTool.stamp(start.addingTimeInterval(seconds))
     }
 
-    @discardableResult
-    func approve(
-        _ frame: FrameRecord,
-        change: (inout VisualApproval) -> Void = { _ in }
-    ) async throws -> VisualApproval {
-        let still = try await queries().visualPreview(frameID: try #require(frame.id)).get()
-        var approval = VisualApproval(
-            still: still,
-            recipient: recipient,
-            dataDirectory: folder,
-            approvedAt: Date()
-        )
-        change(&approval)
-        ledger.add(approval)
-        return approval
-    }
-
-    @discardableResult
-    func forgeApproval(_ frame: FrameRecord) throws -> VisualApproval {
-        let still = VisualStill(
-            frameID: try #require(frame.id),
-            capturedAt: frame.capturedAt,
-            displayID: frame.displayID,
-            appName: "Sketch",
-            image: Data(),
-            mimeType: "image/jpeg",
-            width: 0,
-            height: 0,
-            sha256: String(repeating: "0", count: 64)
-        )
-        let approval = VisualApproval(
-            still: still,
-            recipient: recipient,
-            dataDirectory: folder,
-            approvedAt: Date()
-        )
-        ledger.add(approval)
-        return approval
+    func approve(_ frames: FrameRecord..., as plan: VisualUser.Plan = .approve) throws {
+        for frame in frames {
+            let id = try #require(frame.id)
+            user.plans.update { $0[id] = plan }
+        }
     }
 
     func configure(_ json: String) throws {

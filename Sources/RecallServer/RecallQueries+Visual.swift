@@ -7,9 +7,9 @@ import RecallScreen
 import RecallStorage
 
 package enum VisualWithheld: Error, Equatable, Sendable {
-    case notApproved
     case approvalMismatch
-    case revoked
+    case unprovenOrigin
+    case unknownAddress
     case deleted
     case sourceMissing
     case sourceAmbiguous
@@ -38,9 +38,28 @@ package struct VisualStill: Equatable, Sendable {
     package let sha256: String
 }
 
-enum VisualAsk: Equatable, Sendable {
+package enum VisualAsk: Equatable, Sendable {
     case instant(Date)
     case interval(since: Date, until: Date)
+
+    var instant: Date? {
+        guard case .instant(let at) = self else { return nil }
+        return at
+    }
+
+    var start: Date {
+        switch self {
+        case .instant(let at): at
+        case .interval(let since, _): since
+        }
+    }
+
+    var end: Date {
+        switch self {
+        case .instant(let at): at
+        case .interval(_, let until): until
+        }
+    }
 }
 
 struct VisualSpeech: Equatable, Sendable {
@@ -79,12 +98,20 @@ struct VisualSource: Equatable, Sendable {
     let segment: VideoSegment
     let momentID: UUID
     let appName: String
+    let surface: VisualSurface
 }
 
 struct VisualEvidence: Sendable {
     let raw: RecallDatabase
     let shared: RecallDatabase
     let policy: VisualPolicy
+    let origin: any VisualOrigin
+    let files: LazyMediaFiles?
+
+    static func unknownAddress(bundleID: String, url: String?) -> Bool {
+        BrowserURLReader.isBrowser(bundleID: bundleID)
+            && (url?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
 
     func source(frameID: Int64, through asked: Date?, now: Date) throws -> VisualSource {
         if policy.visualRecordOff { throw VisualWithheld.visualRecordOff }
@@ -93,6 +120,20 @@ struct VisualEvidence: Sendable {
         let captured = frame.capturedAt
         let through = asked ?? captured
         guard through <= now else { throw VisualWithheld.future }
+        let surface = try origin.surface(of: frame, database: shared, files: files)
+        guard case .witnessed(let apps, let browserWindows) = surface, !apps.isEmpty,
+            browserWindows >= 0
+        else { throw VisualWithheld.unprovenOrigin }
+        for app in apps {
+            guard !app.isEmpty else { throw VisualWithheld.unprovenOrigin }
+            if policy.exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) != nil {
+                throw VisualWithheld.protected
+            }
+            if policy.hidden.hides(bundleID: app, url: nil, at: captured, through: through) {
+                throw VisualWithheld.hidden
+            }
+        }
+        if browserWindows > 0, !policy.hidden.hosts.isEmpty { throw VisualWithheld.hidden }
         guard let segment = try raw.video.segment(id: frame.videoSegmentID) else {
             throw VisualWithheld.deleted
         }
@@ -161,6 +202,9 @@ struct VisualEvidence: Sendable {
             ) {
                 throw VisualWithheld.hidden
             }
+            if Self.unknownAddress(bundleID: moment.bundleID, url: moment.url) {
+                throw VisualWithheld.unknownAddress
+            }
         }
         guard window.contains(where: { $0.id == linked.id }) else {
             throw VisualWithheld.sourceAmbiguous
@@ -174,7 +218,8 @@ struct VisualEvidence: Sendable {
             frame: frame,
             segment: segment,
             momentID: inEffect.id,
-            appName: inEffect.appName
+            appName: inEffect.appName,
+            surface: surface
         )
     }
 }
@@ -187,14 +232,16 @@ extension RecallQueries {
     static let visualStillLimit = 3
     static let visualLongestInterval: TimeInterval = 60
 
-    func visualEvidence() throws -> VisualEvidence {
+    func visualEvidence(origin: any VisualOrigin) throws -> VisualEvidence {
         do {
             let current = try refreshingClaudeFilter()
             let config = try ConfigFile.load(dataDirectory: dataDirectory)
             return VisualEvidence(
                 raw: database.hiding(ShareFilter()),
                 shared: current.database,
-                policy: VisualPolicy(config: config)
+                policy: VisualPolicy(config: config),
+                origin: origin,
+                files: mediaFiles
             )
         } catch {
             throw VisualWithheld.settingsUnreadable
@@ -233,13 +280,17 @@ extension RecallQueries {
 
     package func visualPreview(
         frameID: Int64,
+        origin: any VisualOrigin,
         now: @Sendable () -> Date = { Date() }
     ) async -> Result<VisualStill, VisualWithheld> {
         do {
-            let source = try visualEvidence().source(frameID: frameID, through: nil, now: now())
+            let source = try visualEvidence(origin: origin)
+                .source(frameID: frameID, through: nil, now: now())
             var movies: [String: VisualMovie] = [:]
             let still = try await visualRender(source, movies: &movies)
-            guard try visualEvidence().source(frameID: frameID, through: nil, now: now()) == source
+            guard
+                try visualEvidence(origin: origin)
+                    .source(frameID: frameID, through: nil, now: now()) == source
             else { return .failure(.sourceAmbiguous) }
             return .success(still)
         } catch let reason as VisualWithheld {
@@ -249,11 +300,42 @@ extension RecallQueries {
         }
     }
 
-    func visualStills(_ ask: VisualAsk, display: UInt32?, sharing: VisualSharing) async
-        -> Result<VisualShare, VisualWithheld>
-    {
+    func visualCandidates(_ ask: VisualAsk, display: UInt32?) throws -> (
+        frames: [Int64], more: Bool
+    ) {
+        let raw = database.hiding(ShareFilter())
+        switch ask {
+        case .instant(let at):
+            let newest = try raw.video.frames(
+                from: at - Self.visualStaleLimit,
+                to: at + Self.visualTimeGrain
+            )
+            .last { $0.capturedAt <= at && (display == nil || $0.displayID == display) }
+            return (newest?.id.map { [$0] } ?? [], false)
+        case .interval(let since, let until):
+            let frames = try raw.video.frames(from: since, to: until)
+                .filter { display == nil || $0.displayID == display }
+            guard let first = frames.first else { return ([], false) }
+            let shown = frames.filter { $0.displayID == first.displayID }
+            let limit = Self.visualStillLimit
+            let picked =
+                shown.count <= limit
+                ? shown
+                : (0..<limit).map { shown[$0 * (shown.count - 1) / (limit - 1)] }
+            return (picked.compactMap(\.id), shown.count > picked.count)
+        }
+    }
+
+    func visualDelivery(
+        _ ask: VisualAsk,
+        approved: [VisualApprovedStill],
+        origin: any VisualOrigin,
+        now: @Sendable () -> Date
+    ) async -> Result<[SharedStill], VisualWithheld> {
         do {
-            return .success(try await redeemedStills(ask, display: display, sharing: sharing))
+            return .success(
+                try await deliveredStills(ask, approved: approved, origin: origin, now: now)
+            )
         } catch let reason as VisualWithheld {
             return .failure(reason)
         } catch {
@@ -261,101 +343,51 @@ extension RecallQueries {
         }
     }
 
-    private func redeemedStills(_ ask: VisualAsk, display: UInt32?, sharing: VisualSharing)
-        async throws -> VisualShare
-    {
-        let start: Date
-        let end: Date
-        let instant: Date?
-        switch ask {
-        case .instant(let at):
-            (start, end, instant) = (at - Self.visualStaleLimit, at + Self.visualTimeGrain, at)
-        case .interval(let since, let until):
-            (start, end, instant) = (since, until, nil)
+    private func deliveredStills(
+        _ ask: VisualAsk,
+        approved: [VisualApprovedStill],
+        origin: any VisualOrigin,
+        now: @Sendable () -> Date
+    ) async throws -> [SharedStill] {
+        guard !approved.isEmpty, ask.end <= now() else { throw VisualWithheld.future }
+        func through(_ approval: VisualApprovedStill) -> Date? {
+            ask.instant.map { max($0, approval.capturedAt) }
         }
-        guard (instant ?? end) <= sharing.now() else { throw VisualWithheld.future }
-        let store = VisualApproval.store(of: dataDirectory)
-        func open() throws -> [VisualApproval] {
-            let recipient = VisualRecipient.current(
-                registration: sharing.registration,
-                in: dataDirectory
-            )
-            guard let recipient else { return [] }
-            let time = sharing.now()
-            return try sharing.approvals.open(for: recipient, from: start, through: end)
-                .filter { approval in
-                    let captured = approval.capturedAt
-                    return approval.allows(recipient, store: store, at: time)
-                        && captured >= start && (instant == nil ? captured < end : captured <= end)
-                        && (display == nil || approval.displayID == display)
-                }
-        }
-        var byFrame: [Int64: VisualApproval] = [:]
-        for approval in try open().sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
-            byFrame[approval.frameID] = byFrame[approval.frameID] ?? approval
-        }
-        let ordered = byFrame.values.sorted {
-            ($0.capturedAt, $0.frameID) < ($1.capturedAt, $1.frameID)
-        }
-        guard !ordered.isEmpty else { throw VisualWithheld.notApproved }
-        guard Set(ordered.map(\.displayID)).count == 1 else { throw VisualWithheld.otherDisplay }
-        let chosen =
-            instant == nil ? Array(ordered.prefix(Self.visualStillLimit)) : Array(ordered.suffix(1))
-        func through(_ approval: VisualApproval) -> Date? {
-            instant.map { max($0, approval.capturedAt) }
-        }
-
-        let before = try visualEvidence()
+        let before = try visualEvidence(origin: origin)
         var movies: [String: VisualMovie] = [:]
-        var rendered: [(approval: VisualApproval, source: VisualSource, still: VisualStill)] = []
-        var firstReason: VisualWithheld?
-        for approval in chosen {
-            do {
-                let source = try before.source(
-                    frameID: approval.frameID,
-                    through: through(approval),
-                    now: sharing.now()
-                )
-                let still = try await visualRender(source, movies: &movies)
-                guard
-                    abs(still.capturedAt.timeIntervalSince(approval.capturedAt))
-                        < Self.visualTimeGrain,
-                    still.displayID == approval.displayID, still.sha256 == approval.sha256
-                else { throw VisualWithheld.approvalMismatch }
-                rendered.append((approval, source, still))
-            } catch let reason as VisualWithheld {
-                firstReason = firstReason ?? reason
-            }
+        var rendered: [(approval: VisualApprovedStill, source: VisualSource, still: VisualStill)] =
+            []
+        for approval in approved {
+            let source = try before.source(
+                frameID: approval.frameID,
+                through: through(approval),
+                now: now()
+            )
+            let still = try await visualRender(source, movies: &movies)
+            guard
+                abs(still.capturedAt.timeIntervalSince(approval.capturedAt)) < Self.visualTimeGrain,
+                still.displayID == approval.displayID, still.sha256 == approval.sha256
+            else { throw VisualWithheld.approvalMismatch }
+            rendered.append((approval, source, still))
         }
         movies = [:]
-
-        let after = try visualEvidence()
-        let stillOpen = try open()
-        let proven = rendered.filter { item in
-            let current = try? after.source(
+        let after = try visualEvidence(origin: origin)
+        for item in rendered {
+            let current = try after.source(
                 frameID: item.approval.frameID,
                 through: through(item.approval),
-                now: sharing.now()
+                now: now()
             )
-            return current == item.source && stillOpen.contains(item.approval)
+            guard current == item.source else { throw VisualWithheld.sourceAmbiguous }
         }
-        let speech = try proven.map { try visualSpeech(at: $0.still.capturedAt) }
-        guard try sharing.approvals.redeem(chosen.filter(stillOpen.contains), at: sharing.now())
-        else { throw VisualWithheld.revoked }
-        guard !proven.isEmpty else { throw firstReason ?? VisualWithheld.revoked }
-        return VisualShare(
-            stills: zip(proven, speech).map { item, speech in
-                let offset = Int(
-                    (item.still.capturedAt.timeIntervalSince(instant ?? start) * 1000).rounded()
-                )
-                return SharedStill(
-                    still: item.still,
-                    offsetMilliseconds: instant == nil ? offset : min(0, offset),
-                    speech: speech
-                )
-            },
-            hasMore: instant == nil && ordered.count > chosen.count
-        )
+        return try rendered.map { item in
+            let offset = Int((item.still.capturedAt.timeIntervalSince(ask.start) * 1000).rounded())
+            return SharedStill(
+                still: item.still,
+                offsetMilliseconds: ask.instant == nil ? offset : min(0, offset),
+                speech: try visualSpeech(at: item.still.capturedAt)
+            )
+        }
     }
 
     private func visualSpeech(at time: Date) throws -> VisualSpeech? {

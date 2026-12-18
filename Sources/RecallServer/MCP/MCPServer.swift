@@ -11,7 +11,7 @@ public struct MCPServer: Sendable {
     }
 
     private let mode: Mode
-    private let visual: VisualSharing?
+    private let visual: VisualChannel?
     let activity: MCPActivity?
     private let pendingClient = OSAllocatedUnfairLock(initialState: Optional<String>.none)
 
@@ -21,7 +21,7 @@ public struct MCPServer: Sendable {
         self.activity = activity
     }
 
-    init(queries: RecallQueries, activity: MCPActivity? = nil, visual: VisualSharing) {
+    package init(queries: RecallQueries, activity: MCPActivity? = nil, visual: VisualChannel) {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         self.visual = visual
         self.activity = activity
@@ -296,7 +296,7 @@ public struct MCPServer: Sendable {
             let reply = await VisualTool.call(
                 arguments: arguments,
                 queries: tools.queries,
-                sharing: visual
+                channel: visual
             )
             activity?.calledTool(name, bytes: reply.contextBytes)
             return reply.result
