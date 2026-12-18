@@ -62,7 +62,7 @@ extension TimelinePlayerModel {
         case 126: stepLine(-1)
         case 125: stepLine(1)
         case 115: seek(to: 0)
-        case 119: seek(to: .greatestFiniteMagnitude)
+        case 119: if recent == nil { seek(to: .greatestFiniteMagnitude) } else { goLive() }
         case 3: expanded.toggle()
         case 46: toggleSound()
         case 37: goLive()

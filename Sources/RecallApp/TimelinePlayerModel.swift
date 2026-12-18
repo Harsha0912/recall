@@ -172,7 +172,10 @@ final class TimelinePlayerModel {
     func seek(to value: TimeInterval) {
         guard allowed(), let evidence else { return }
         guard recent == nil || !evidence.selection.stretches.isEmpty else { return }
-        if recent?.live == true { leaveLive() }
+        if recent?.live == true {
+            guard value < evidence.selection.length else { return }
+            leaveLive()
+        }
         offset = min(max(value, 0), evidence.selection.length)
         quiet()
         showFrame()
@@ -552,7 +555,7 @@ final class TimelinePlayerModel {
                 sounds = (stretch, [:])
                 guard !soundStale else { return true }
                 soundStale = true
-                Task { [weak self] in await self?.refreshRecent() }
+                reloadTask = Task { [weak self] in await self?.refreshRecent() }
                 return true
             }
             pause()
@@ -745,7 +748,7 @@ extension TimelinePlayerModel {
             )
             evidence = loaded
             self.window = window
-            silent = Self.silent(in: loaded)
+            silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
             if mode.live {
                 offset = window.duration
             } else if let kept {

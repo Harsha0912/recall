@@ -528,3 +528,46 @@ func recentReplayPlaysTheCurrentVersionOfSpeechRelabelledBeforePlay() async thro
     #expect(model.silent.isEmpty)
     #expect(sounds.sounding.isEmpty)
 }
+
+@Test func recentReplayTailMergePrefersTheTailCopyOfAnOldSource() throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let stale = try fixture.moment(0, updated: 10, app: "Notes")
+    guard case .screen(var moment) = stale.source else {
+        Issue.record("expected screen")
+        return
+    }
+    moment.updatedAt = fixture.start.addingTimeInterval(200)
+    let grown = SearchItem(source: .screen(moment), snippet: "", score: 1, foundBy: [.keyword])
+    let merged = RecentReplay.merged(
+        [stale],
+        tail: [grown],
+        from: fixture.start.addingTimeInterval(150),
+        start: fixture.start
+    )
+    #expect(merged.map(\.source) == [grown.source])
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayStaysLiveOnEndOrAStepPastNow() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(5, updated: 9, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    model.key(124)
+    #expect(model.isLive)
+    model.key(119)
+    #expect(model.isLive)
+    model.key(123)
+    #expect(!model.isLive)
+    #expect(model.offset == 29)
+    #expect(model.recent?.refresh == .seconds(15))
+    model.key(119)
+    await model.finished()
+    #expect(model.isLive)
+    #expect(model.recent?.refresh == .seconds(1))
+}

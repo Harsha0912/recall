@@ -53,7 +53,8 @@ struct RecentReplay: Equatable, Sendable {
     }
 
     var refresh: Duration {
-        switch seconds {
+        guard live else { return .seconds(15) }
+        return switch seconds {
         case ..<60: .seconds(1)
         case ..<3_600: .seconds(2)
         default: .seconds(4)
@@ -78,8 +79,11 @@ struct RecentReplay: Equatable, Sendable {
     static func merged(_ old: [SearchItem], tail: [SearchItem], from: Date, start: Date)
         -> [SearchItem]
     {
+        let fresh = Set(tail.compactMap { TimelinePeriod($0)?.source })
         let kept = old.filter { item in
-            guard let span = span(of: item) else { return false }
+            guard let period = TimelinePeriod(item), !fresh.contains(period.source),
+                let span = span(of: item)
+            else { return false }
             return span.upperBound < from && span.upperBound >= start
         }
         return kept + tail
