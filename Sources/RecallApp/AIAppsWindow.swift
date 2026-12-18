@@ -5,8 +5,9 @@ import SwiftUI
 @MainActor
 final class AIAppsWindow: NSObject, NSWindowDelegate {
     private let model: AIAppsModel
+    private let visual: VisualAccessModel?
     private lazy var window: NSWindow = {
-        let view = AIAppsView(model: model)
+        let view = AIAppsView(model: model, visual: visual)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "AI Apps"
         window.styleMask = [.titled, .closable]
@@ -16,17 +17,19 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
         return window
     }()
 
-    init(dataDirectory: URL) {
+    init(dataDirectory: URL, visual: VisualAccessModel? = nil) {
         let setup = AIAppSetup(
             recall: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/recall"),
             dataDirectory: dataDirectory
         )
         model = AIAppsModel(setup: setup)
+        self.visual = visual
     }
 
     func show() {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        visual?.refresh()
         Task { await model.detect() }
     }
 
@@ -117,6 +120,7 @@ extension AIAppsModel {
 
 private struct AIAppsView: View {
     let model: AIAppsModel
+    let visual: VisualAccessModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -131,6 +135,9 @@ private struct AIAppsView: View {
                 ForEach(AIApp.allCases, id: \.self) { app in
                     row(app)
                 }
+                if let visual {
+                    ScrollView { VisualAccessSection(model: visual) }
+                }
                 Spacer(minLength: 0)
                 HStack {
                     if model.busy {
@@ -140,7 +147,7 @@ private struct AIAppsView: View {
             }
         }
         .padding(22)
-        .frame(width: 540, height: 452, alignment: .topLeading)
+        .frame(width: 540, height: visual == nil ? 452 : 720, alignment: .topLeading)
     }
 
     private func row(_ app: AIApp) -> some View {

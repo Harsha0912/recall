@@ -1,0 +1,145 @@
+import Foundation
+
+public enum VisualClientKind: String, CaseIterable, Codable, Sendable {
+    case claudeCode = "claude-code"
+    case t3
+
+    public var displayName: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .t3: "T3 Code"
+        }
+    }
+}
+
+public struct VisualRegistration: Codable, Equatable, Sendable {
+    public let kind: VisualClientKind
+    public let id: UUID
+    public let created: Date
+}
+
+public struct VisualRegistrations: Sendable {
+    public let dataDirectory: URL
+
+    public init(dataDirectory: URL) {
+        self.dataDirectory = dataDirectory
+    }
+
+    public func registration(for kind: VisualClientKind) throws -> VisualRegistration? {
+        try guarded {
+            guard let bytes = try file(kind).read() else { return nil }
+            let saved = try JSONDecoder().decode(VisualRegistration.self, from: bytes)
+            guard saved.kind == kind else { throw AISetupError.unsafe }
+            return saved
+        }
+    }
+
+    public func register(_ kind: VisualClientKind, now: Date) throws -> VisualRegistration {
+        if let saved = try registration(for: kind) { return saved }
+        let made = VisualRegistration(kind: kind, id: UUID(), created: now)
+        do {
+            try guarded { try file(kind).replace(nil, with: Self.encode(made)) }
+        } catch AISetupError.changed {
+            guard let saved = try registration(for: kind) else { throw AISetupError.changed }
+            return saved
+        }
+        return made
+    }
+
+    @discardableResult
+    public func revoke(_ kind: VisualClientKind) throws -> VisualRegistration? {
+        try guarded {
+            let owner = file(kind)
+            guard let bytes = try owner.read() else { return nil }
+            try owner.replace(bytes, with: nil)
+            let receipt = receiptFile(kind)
+            try receipt.replace(receipt.read(), with: nil)
+            return try? JSONDecoder().decode(VisualRegistration.self, from: bytes)
+        }
+    }
+
+    public func owner(of id: UUID) -> VisualClientKind? {
+        let owners = VisualClientKind.allCases.filter { (try? registration(for: $0))?.id == id }
+        return owners.count == 1 ? owners.first : nil
+    }
+
+    @discardableResult
+    public func recordConnection(registration id: UUID, at date: Date) -> VisualClientKind? {
+        guard let kind = owner(of: id) else { return nil }
+        let receipt = receiptFile(kind)
+        guard let data = try? Self.encode(VisualReceipt(id: id, date: date)),
+            (try? receipt.replace(receipt.read(), with: data)) != nil
+        else { return nil }
+        return kind
+    }
+
+    public func lastConnection(for kind: VisualClientKind) -> Date? {
+        guard let current = try? registration(for: kind),
+            let bytes = try? receiptFile(kind).read(),
+            let receipt = try? JSONDecoder().decode(VisualReceipt.self, from: bytes),
+            receipt.id == current.id
+        else { return nil }
+        return receipt.date
+    }
+
+    private func file(_ kind: VisualClientKind) -> ProfileFile {
+        ProfileFile(url: dataDirectory.appendingPathComponent("visual-\(kind.rawValue).json"))
+    }
+
+    private func receiptFile(_ kind: VisualClientKind) -> ProfileFile {
+        ProfileFile(
+            url: dataDirectory.appendingPathComponent("visual-\(kind.rawValue)-connected.json")
+        )
+    }
+
+    private static func encode(_ value: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(value)
+    }
+
+    private func guarded<T>(_ work: () throws -> T) throws -> T {
+        do {
+            return try work()
+        } catch let error as AISetupError {
+            throw error
+        } catch {
+            throw AISetupError.unsafe
+        }
+    }
+}
+
+private struct VisualReceipt: Codable {
+    let id: UUID
+    let date: Date
+}
+
+public struct VisualLaunch: Equatable, Sendable {
+    public static let serverName = "recall-visual"
+    public static let subcommand = ["mcp-visual"]
+
+    public let command: String
+    public let arguments: [String]
+
+    public init(recall: URL, dataDirectory: URL, registration: VisualRegistration) {
+        command = recall.path
+        arguments =
+            Self.subcommand + [
+                "--data-dir", dataDirectory.standardizedFileURL.path,
+                "--registration", registration.id.uuidString,
+            ]
+    }
+
+    public var t3Entry: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        let entry = T3Entry(command: command, args: arguments, env: [:])
+        return (try? encoder.encode(entry)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+}
+
+private struct T3Entry: Encodable {
+    let command: String
+    let args: [String]
+    let env: [String: String]
+}

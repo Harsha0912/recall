@@ -56,20 +56,31 @@ extension ClaudeSetup {
     }
 
     public func connect(using claude: URL, output: FileHandle? = nil) throws -> Int32 {
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = ([claude.deletingLastPathComponent().path] + [environment["PATH"]])
-            .compactMap { $0 }.joined(separator: ":")
+        try Self.replace(
+            using: claude,
+            remove: Self.removeArguments,
+            add: arguments,
+            output: output
+        )
+    }
+
+    static func replace(
+        using claude: URL,
+        remove removal: [String],
+        add addition: [String],
+        output: FileHandle?
+    ) throws -> Int32 {
         let remove = Process()
         remove.executableURL = claude
-        remove.arguments = Self.removeArguments
-        remove.environment = environment
+        remove.arguments = removal
+        remove.environment = environment(for: claude)
         remove.standardError = FileHandle.nullDevice
         remove.standardOutput = FileHandle.nullDevice
         try remove.run()
         remove.waitUntilExit()
         let add = Process()
         add.executableURL = claude
-        add.arguments = arguments
+        add.arguments = addition
         add.environment = remove.environment
         if let output {
             add.standardOutput = output
@@ -78,5 +89,12 @@ extension ClaudeSetup {
         try add.run()
         add.waitUntilExit()
         return add.terminationStatus
+    }
+
+    static func environment(for claude: URL) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = ([claude.deletingLastPathComponent().path] + [environment["PATH"]])
+            .compactMap { $0 }.joined(separator: ":")
+        return environment
     }
 }
