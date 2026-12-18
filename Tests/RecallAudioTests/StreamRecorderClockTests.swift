@@ -91,6 +91,11 @@ private func retryDelays(steadyTimeBetweenReads step: Duration) async throws -> 
     await rig.mic.started(times: 2)
 
     rig.mic.pushInOnePiece(TestAudio.syllables(seconds: 1), startingAt: Date())
+    var away = RecordingState()
+    away.isAway = true
+    await rig.recorder.apply(away)
+    await rig.recorder.apply(RecordingState())
+    await rig.mic.started(times: 3)
     rig.mic.interrupt()
     let delays = await waits.requested(2)
     await rig.recorder.stop()
