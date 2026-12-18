@@ -47,6 +47,14 @@ public actor FrameRecorder: CaptureSource {
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
     var saving: Task<Void, Never>?
+    var settling: [SettlingSegment] = []
+    var appending: Set<ObjectIdentifier> = []
+    var earlyCut: EarlyCut?
+    var earlyCutEnd: Task<Void, Never>?
+    var earlySaves: [UUID: Task<Void, Never>] = [:]
+    var lastEarlySave: Date?
+    var lastEarlySaveTask: Task<Void, Never>?
+    let earlySaveTiming: EarlySaveTiming
     let saveQueue = DispatchQueue(label: "recall.frame-recorder.save")
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
@@ -106,9 +114,11 @@ public actor FrameRecorder: CaptureSource {
         ledger: FrameLedger = FrameLedger(),
         displaysAwake: @escaping @Sendable () -> Bool = FrameRecorder.anyDisplayAwake,
         isAway: @escaping @Sendable () -> Bool = { false },
-        recentFrames: RecentFrames? = nil
+        recentFrames: RecentFrames? = nil,
+        earlySaveTiming: EarlySaveTiming = EarlySaveTiming()
     ) {
         self.recentFrames = recentFrames
+        self.earlySaveTiming = earlySaveTiming
         self.makeEncoder = makeEncoder
         self.isAway = isAway
         self.restartTiming = restartTiming

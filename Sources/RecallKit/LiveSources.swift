@@ -166,6 +166,35 @@ public actor LiveSources {
         }
     }
 
+    public func saveBuffered(
+        capturedIn ranges: [ClosedRange<Date>],
+        isWanted: @escaping @Sendable () async -> Bool = { true }
+    ) async {
+        let previous = lastWork
+        let begin = Task { () -> [Task<Void, Never>] in
+            await previous?.value
+            guard await isWanted() else { return [] }
+            return await self.beginSaves(ranges)
+        }
+        lastWork = Task { _ = await begin.value }
+        for save in await begin.value {
+            await save.value
+        }
+    }
+
+    private func beginSaves(_ ranges: [ClosedRange<Date>]) async -> [Task<Void, Never>] {
+        guard started, let control = startedControl else { return [] }
+        let state = currentState(control)
+        guard !state.paused, state.discardBuffersRequestedAt == handledDiscardRequest else {
+            return []
+        }
+        var saves: [Task<Void, Never>] = []
+        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
+            if let save = await source.saveBuffered(capturedIn: ranges) { saves.append(save) }
+        }
+        return saves
+    }
+
     public func apply(_ state: RecordingState) async {
         await inOrder { await self.applyNow(state) }
     }
