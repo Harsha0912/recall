@@ -74,8 +74,9 @@ struct ShareApprovalView: View {
         case .open, .waiting: "Share with \(name)?"
         case .approved: "Approved once for \(name)"
         case .refused: "Not approved for \(name)"
-        case .ended(.sent): "Sent to \(name)"
-        case .ended: "Not sent to \(name)"
+        case .ended(.released): "Released to \(name)"
+        case .ended(.uncertain): "Possibly released to \(name)"
+        case .ended: "Not released to \(name)"
         }
     }
 
@@ -101,7 +102,7 @@ struct ShareApprovalView: View {
         guard let shown, shown.material.screenCount > 0 else { return nil }
         let name = Self.name(shown.material.recipient)
         let limit =
-            "Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
+            "Revoke stops a release that hasn’t happened. It can’t take back screens already released."
         let seconds = ShareApprovalModel.lifetime.components.seconds
         return switch shown.phase {
         case .open, .waiting:
@@ -126,9 +127,15 @@ struct ShareApprovalView: View {
     var status: String? {
         guard let shown else { return nil }
         let earlier =
-            model.earlierSent.map {
-                "The earlier approval was already sent at "
-                    + "\($0.formatted(.dateTime.hour().minute().second())). "
+            model.earlierRelease.flatMap { ending in
+                ending.released.map {
+                    let time = $0.formatted(.dateTime.hour().minute().second())
+                    return if case .uncertain = ending {
+                        "The earlier approval may have been released at \(time). "
+                    } else {
+                        "The earlier approval was released at \(time). "
+                    }
+                }
             } ?? ""
         let current =
             switch shown.phase {
@@ -214,7 +221,7 @@ struct ShareApprovalView: View {
                 case .refused:
                     Label(status ?? "", systemImage: "exclamationmark.circle")
                         .accessibilityIdentifier("recall.share.refusal")
-                case .ended(.sent):
+                case .ended(.released), .ended(.uncertain):
                     Label(status ?? "", systemImage: "paperplane")
                         .accessibilityIdentifier("recall.share.ending")
                 case .ended:

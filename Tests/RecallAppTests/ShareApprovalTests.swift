@@ -638,7 +638,7 @@ struct ShareApprovalTests {
         #expect(view.detail == "Paired K7QF-M2PX\nRequest K7QD\nConnection 5EED0000\nDisplay 1")
         #expect(
             view.consequence
-                == "Claude Desktop can fetch exactly these pixels once, within 60 seconds of approval. Revoke stops a fetch that hasn’t happened. It can’t take back screens already sent."
+                == "Claude Desktop can fetch exactly these pixels once, within 60 seconds of approval. Revoke stops a release that hasn’t happened. It can’t take back screens already released."
         )
         #expect(view.warning == "Images can show private text. Recall can’t hide it.")
         #expect(view.status == "1 screen, 1 withheld")
@@ -978,13 +978,21 @@ struct ShareApprovalTests {
         let harness = Harness(model)
         defer { harness.close() }
         let sent = moment.addingTimeInterval(5)
-        let endings: [ShareEnding] = [.sent(sent), .expired, .replaced, .disconnected, .blocked]
-        let notice =
-            "The earlier approval was already sent at "
-            + "\(sent.formatted(.dateTime.hour().minute().second())). "
+        let clockTime = sent.formatted(.dateTime.hour().minute().second())
+        let endings: [ShareEnding] = [
+            .released(sent), .expired, .uncertain(sent), .unreleased, .replaced, .disconnected,
+            .blocked,
+        ]
+        let notices = [
+            1: "The earlier approval was released at \(clockTime). ",
+            3: "The earlier approval may have been released at \(clockTime). ",
+        ]
         for (index, ending) in endings.enumerated() {
             model.review(base)
-            #expect(model.earlierSent == (index == 1 ? sent : nil))
+            #expect(
+                model.earlierRelease
+                    == (index > 0 ? [endings[index - 1]] : []).first { $0.released != nil }
+            )
             model.useReplacement(model.presentation)
             try await harness.press("Approve once")
             try #require(model.state == approved(base))
@@ -993,18 +1001,32 @@ struct ShareApprovalTests {
             #expect(harness.button("Revoke")?.enabled == true)
             try await sink.end(try #require(sink.recorded.last), ending)
             #expect(model.state == .ended(base, ending))
-            #expect(view.status == (index == 1 ? notice : "") + ending.message)
+            #expect(view.status == (notices[index] ?? "") + ending.message)
             #expect(view.consequence == nil)
             #expect(view.buttons.map(\.title) == ["Done"])
             #expect(harness.button("Revoke") == nil && harness.button("Approve once") == nil)
             #expect(try harness.render("ended-\(ending)").runs == 1)
-            if case .sent = ending {
-                #expect(view.headline == "Sent to Claude Desktop")
-                #expect(ending.message.contains("can’t take it back"))
-                #expect(!ending.message.contains("Nothing was shared"))
-            } else {
-                #expect(view.headline == "Not sent to Claude Desktop")
-                #expect(ending.message.hasSuffix("Nothing was shared."))
+            let message = ending.message
+            for claim in ["seen", "saw", "received", "viewed", "delivered"] {
+                #expect(!message.lowercased().contains(claim))
+            }
+            switch ending {
+            case .released:
+                #expect(view.headline == "Released to Claude Desktop")
+                #expect(message.contains("Recall can’t confirm it arrived or was read."))
+                #expect(message.hasSuffix("Revoking can’t take it back."))
+            case .uncertain:
+                #expect(view.headline == "Possibly released to Claude Desktop")
+                #expect(message.contains("treat it as sent"))
+                #expect(message.hasSuffix("This approval is used up and won’t be retried."))
+            case .unreleased:
+                #expect(view.headline == "Not released to Claude Desktop")
+                #expect(
+                    message == "Nothing left Recall. This approval is used up and won’t be retried."
+                )
+            case .withdrawn, .expired, .replaced, .disconnected, .blocked:
+                #expect(view.headline == "Not released to Claude Desktop")
+                #expect(message.hasSuffix("Nothing was shared."))
             }
         }
         #expect(sink.recorded.count == endings.count)
@@ -1023,37 +1045,46 @@ struct ShareApprovalTests {
         let base = try material()
         let harness = Harness(model)
         defer { harness.close() }
-        let sent = ShareEnding.sent(moment.addingTimeInterval(3))
-        sink.answer = sent
+        let left = moment.addingTimeInterval(3)
+        let headlines = [
+            ShareEnding.released(left): "Released to Claude Desktop",
+            .uncertain(left): "Possibly released to Claude Desktop",
+            .unreleased: "Not released to Claude Desktop",
+        ]
+        for (sent, headline) in headlines {
+            sink.answer = sent
+            sink.holding = false
+            model.review(base)
+            model.useReplacement(model.presentation)
+            try await harness.press("Approve once")
+            try await harness.press("Revoke")
+            #expect(model.state == .ended(base, sent))
+            #expect(ShareApprovalView(model: model).headline == headline)
+            #expect(harness.element("Revoke") == nil && harness.element("Approve once") == nil)
 
-        model.review(base)
-        try await harness.press("Approve once")
-        try await harness.press("Revoke")
-        #expect(model.state == .ended(base, sent))
-        #expect(ShareApprovalView(model: model).headline == "Sent to Claude Desktop")
+            sink.holding = true
+            model.review(base)
+            try await harness.press("Use this preview")
+            try await harness.press("Approve once")
+            harness.key("\u{1b}", code: 53)
+            #expect(model.state == .ended(base, sent))
 
-        sink.holding = true
-        model.review(base)
-        try await harness.press("Use this preview")
-        try await harness.press("Approve once")
-        harness.key("\u{1b}", code: 53)
-        #expect(model.state == .ended(base, sent))
+            model.review(base)
+            try await harness.press("Use this preview")
+            try await harness.press("Approve once")
+            try #require(model.state == .submitting(base))
+            try await clock.fire()
+            #expect(model.state == .ended(base, sent))
 
-        model.review(base)
-        try await harness.press("Use this preview")
-        try await harness.press("Approve once")
-        try #require(model.state == .submitting(base))
-        try await clock.fire()
-        #expect(model.state == .ended(base, sent))
-
-        sink.holding = false
-        model.review(base)
-        try await harness.press("Use this preview")
-        try await harness.press("Approve once")
-        try #require(model.state == approved(base))
-        try await clock.fire()
-        #expect(model.state == .ended(base, sent))
-        #expect(sink.revoked.count == 4)
+            sink.holding = false
+            model.review(base)
+            try await harness.press("Use this preview")
+            try await harness.press("Approve once")
+            try #require(model.state == approved(base))
+            try await clock.fire()
+            #expect(model.state == .ended(base, sent))
+        }
+        #expect(sink.revoked.count == 12)
 
         sink.answer = .withdrawn
         model.review(base)
@@ -1064,7 +1095,7 @@ struct ShareApprovalTests {
         #expect(model.state == .ended(base, .expired))
         for ending in [ShareEnding.withdrawn, .expired, .replaced, .disconnected, .blocked] {
             #expect(ending.message.hasSuffix("Nothing was shared."))
-            #expect(!ending.message.hasPrefix("Sent"))
+            #expect(!ending.spent && ending.released == nil)
         }
     }
 
@@ -1083,11 +1114,11 @@ struct ShareApprovalTests {
 
         model.review(base)
         #expect(try await harness.press("Approve once"))
-        sink.answer = .sent(sentAt)
+        sink.answer = .released(sentAt)
         model.review(other)
-        #expect(model.earlierSent == sentAt)
+        #expect(model.earlierRelease == .released(sentAt))
         let replacedStatus = try #require(ShareApprovalView(model: model).status)
-        #expect(replacedStatus.hasPrefix("The earlier approval was already sent at "))
+        #expect(replacedStatus.hasPrefix("The earlier approval was released at "))
         #expect(replacedStatus.hasSuffix("Check both before approving."))
         for answer in [ShareEnding.withdrawn, .blocked] {
             sink.answer = answer
@@ -1096,7 +1127,7 @@ struct ShareApprovalTests {
             let live = try #require(sink.recorded.last?.material)
             try #require(model.state == approved(live))
             model.review(live == base ? other : base)
-            #expect(model.earlierSent == nil)
+            #expect(model.earlierRelease == nil)
             #expect(
                 ShareApprovalView(model: model).status
                     == "The preview or recipient changed. Check both before approving."
@@ -1104,7 +1135,7 @@ struct ShareApprovalTests {
         }
         #expect(try await harness.press("Use this preview"))
         #expect(try await harness.press("Approve once"))
-        sink.answer = .sent(sentAt)
+        sink.answer = .uncertain(sentAt)
         let hidden = try material(frames: [
             .withheld(capturedAt: moment, reason: .notSaved),
             .withheld(capturedAt: later, reason: .privacyRule),
@@ -1114,13 +1145,13 @@ struct ShareApprovalTests {
         let sentClock = sentAt.formatted(.dateTime.hour().minute().second())
         #expect(
             hiddenStatus
-                == "The earlier approval was already sent at \(sentClock). Nothing to share, 2 withheld"
+                == "The earlier approval may have been released at \(sentClock). Nothing to share, 2 withheld"
         )
         model.requestEnded(.replaced, for: hidden.fingerprint)
         #expect(model.state == .ended(hidden, .replaced))
         #expect(
             ShareApprovalView(model: model).status
-                == "The earlier approval was already sent at \(sentClock). \(ShareEnding.replaced.message)"
+                == "The earlier approval may have been released at \(sentClock). \(ShareEnding.replaced.message)"
         )
         sink.answer = .withdrawn
 
@@ -1334,7 +1365,9 @@ struct ShareApprovalTests {
         model.review(base)
         let stale = try #require(harness.button("Approve once"))
         let other = try material(frames: [.screen(still())])
-        model.requestEnded(.sent(moment), for: base.fingerprint)
+        model.requestEnded(.released(moment), for: base.fingerprint)
+        model.requestEnded(.uncertain(moment), for: base.fingerprint)
+        model.requestEnded(.unreleased, for: base.fingerprint)
         model.requestEnded(.withdrawn, for: base.fingerprint)
         model.requestEnded(.replaced, for: other.fingerprint)
         #expect(model.state == .reviewing(base))

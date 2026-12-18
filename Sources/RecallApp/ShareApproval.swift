@@ -380,24 +380,50 @@ enum ShareHandoff: Hashable, Sendable {
 }
 
 enum ShareEnding: Hashable, Sendable {
-    case sent(Date)
+    case released(Date)
+    case uncertain(Date)
+    case unreleased
     case withdrawn
     case expired
     case replaced
     case disconnected
     case blocked
 
+    var released: Date? {
+        switch self {
+        case .released(let time), .uncertain(let time): time
+        case .unreleased, .withdrawn, .expired, .replaced, .disconnected, .blocked: nil
+        }
+    }
+
+    var spent: Bool {
+        switch self {
+        case .released, .uncertain, .unreleased: true
+        case .withdrawn, .expired, .replaced, .disconnected, .blocked: false
+        }
+    }
+
     var message: String {
         switch self {
-        case .sent(let time):
-            "Sent once at \(time.formatted(.dateTime.hour().minute().second())). "
-                + "Revoking can’t take it back."
-        case .withdrawn: "Revoked before it was sent. Nothing was shared."
+        case .released(let time):
+            "Released once to the paired session at \(Self.clock(time)). "
+                + "Recall can’t confirm it arrived or was read. Revoking can’t take it back."
+        case .uncertain(let time):
+            "Releasing to the paired session stopped at \(Self.clock(time)). "
+                + "Part of it may have left Recall, so treat it as sent. "
+                + "This approval is used up and won’t be retried."
+        case .unreleased:
+            "Nothing left Recall. This approval is used up and won’t be retried."
+        case .withdrawn: "Revoked before it was released. Nothing was shared."
         case .expired: "Expired before it was fetched. Nothing was shared."
         case .replaced: "The app replaced or cancelled its request. Nothing was shared."
         case .disconnected: "The connection ended before it fetched anything. Nothing was shared."
-        case .blocked: "Recall’s final check stopped the send. Nothing was shared."
+        case .blocked: "Recall’s final check stopped the release. Nothing was shared."
         }
+    }
+
+    private static func clock(_ time: Date) -> String {
+        time.formatted(.dateTime.hour().minute().second())
     }
 }
 
@@ -431,7 +457,7 @@ final class ShareApprovalModel {
     private(set) var state = ShareApprovalState.empty
     private(set) var presentation = UUID()
     private(set) var replaced = false
-    private(set) var earlierSent: Date?
+    private(set) var earlierRelease: ShareEnding?
     private var current: ShareSubmission?
     private var deadline = Date.distantPast
     private var timer: Task<Void, Never>?
@@ -454,17 +480,17 @@ final class ShareApprovalModel {
 
     func review(_ material: ShareMaterial) {
         let replacing = state != .empty
-        let shownSent: Date? = if case .ended(_, .sent(let time)) = state { time } else { nil }
+        let shown: ShareEnding? = if case .ended(_, let ending) = state { ending } else { nil }
         let answer = leave()
         replaced = replacing
-        earlierSent = if case .sent(let time) = answer { time } else { shownSent }
+        earlierRelease = [answer, shown].lazy.compactMap { $0 }.first { $0.released != nil }
         state = .reviewing(material)
     }
 
     func requestEnded(_ ending: ShareEnding, for shown: ShareFingerprint) {
         guard case .reviewing(let material) = state, material.fingerprint == shown else { return }
         switch ending {
-        case .sent, .withdrawn: return
+        case .released, .uncertain, .unreleased, .withdrawn: return
         case .expired, .replaced, .disconnected, .blocked: break
         }
         leave()
@@ -505,12 +531,7 @@ final class ShareApprovalModel {
         case .submitting(let material):
             let answer = leave()
             replaced = false
-            state =
-                if case .sent(let time) = answer {
-                    .ended(material, .sent(time))
-                } else {
-                    .cancelled
-                }
+            state = if let answer, answer.spent { .ended(material, answer) } else { .cancelled }
         case .approved(let material, _):
             let answer = leave() ?? .withdrawn
             replaced = false
