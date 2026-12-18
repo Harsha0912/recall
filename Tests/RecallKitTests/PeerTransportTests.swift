@@ -23,12 +23,20 @@ private final class EchoSession: PeerSession {
         guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any],
             let id = object["id"] as? Int
         else { return nil }
-        if object["method"] as? String == "wait" {
+        let method = object["method"] as? String ?? ""
+        if method == "wait" || method == "quiet" {
             try? await Task.sleep(for: .seconds(30))
-            if Task.isCancelled { cancelled.withLock { $0.append(id) } }
+            if Task.isCancelled {
+                cancelled.withLock { $0.append(id) }
+                if method == "quiet" { return nil }
+                return try? JSONSerialization.data(
+                    withJSONObject: ["id": id, "result": "cancelled"],
+                    options: .sortedKeys
+                )
+            }
         }
         return try? JSONSerialization.data(
-            withJSONObject: ["id": id, "result": object["method"] ?? ""],
+            withJSONObject: ["id": id, "result": method],
             options: .sortedKeys
         )
     }
@@ -407,18 +415,27 @@ struct PeerTransportTests {
         #expect(!app.listener.recheck(session: admission.session))
     }
 
-    @Test func aCancelledRequestEndsItsTaskAndSendsNoReply() throws {
+    @Test func aCancelledRequestCancelsItsTaskAndTheSessionDecidesTheReply() throws {
         let app = try App(data: try folder(), policy: try own())
         defer { app.listener.stop() }
         let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":6,"method":"quiet"}"#)
         relay.send(#"{"id":7,"method":"wait"}"#)
+        relay.send(#"{"method":"notifications/cancelled","params":{"requestId":6}}"#)
         relay.send(#"{"method":"notifications/cancelled","params":{"requestId":7}}"#)
         relay.send(#"{"id":8,"method":"ping"}"#)
-        #expect(relay.reply()?["id"] as? Int == 8)
+        let replies = [relay.reply(), relay.reply()].compactMap { $0 }
+        let results = Dictionary(
+            replies.compactMap { reply in
+                (reply["id"] as? Int).map { ($0, reply["result"] as? String ?? "") }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        #expect(results == [7: "cancelled", 8: "ping"])
         let admission = try #require(app.admissions.withLock { $0.first })
         let session = try #require(app.session(admission))
-        for _ in 0..<200 where session.cancelled.withLock({ $0.isEmpty }) { usleep(10_000) }
-        #expect(session.cancelled.withLock { $0 } == [7])
+        for _ in 0..<200 where session.cancelled.withLock({ $0.count < 2 }) { usleep(10_000) }
+        #expect(Set(session.cancelled.withLock { $0 }) == [6, 7])
         usleep(100_000)
         relay.send(#"{"id":9,"method":"ping"}"#)
         #expect(relay.reply()?["id"] as? Int == 9)

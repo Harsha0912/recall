@@ -314,7 +314,7 @@ final class PeerConnection: Sendable {
             flight.next += 1
             flight.tasks[number] = Task { [self] in
                 let reply = await session.handle(line)
-                finish(number, id: message.id, reply: Task.isCancelled ? nil : reply)
+                finish(number, id: message.id, reply: reply)
             }
             return true
         }
