@@ -143,6 +143,7 @@ recall quit                    # Quit Recall
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
 - **Search Recall…** opens native search. Press Control-Option-Command-F from any app. Search works with the local server off.
+- **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. Press Control-Option-Command-T from any app. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens a window with the controls below.
@@ -164,6 +165,8 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
 
+Pause does not go back further than that. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
+
 The timed pauses under **Pause For** and the shortcut's 1-hour pause start recording again on their own when the time is up. The end time is saved in `control.json`, so if Recall quits during a timed pause, it starts paused and resumes on time. Any pause or resume you make, from the menu, a shortcut, `recall pause`, `recall resume` or `POST /v1/control`, cancels the timer, so an old timer never resumes over a pause you chose. Quitting Recall from its menu stops everything too.
 
 ```sh
@@ -173,7 +176,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search panel, and Control-Option-Command-K copies context for Claude, from any app. The shortcuts need no permission. "Settings" shows how to change them.
+Recall has six shortcuts that work from any app. Control-Option-Command-R pauses and resumes, Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search panel, Control-Option-Command-K copies context for Claude, Control-Option-Command-P pins the front window, and Control-Option-Command-T opens Replay. The shortcuts need no permission. "Settings" shows how to change them.
 
 ## Delete recent history
 
@@ -295,7 +298,7 @@ RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch
 
 Recall turns recorded audio into text on the Mac with NVIDIA's Parakeet TDT 0.6B v2 (English), run by [FluidAudio](https://github.com/FluidInference/FluidAudio) on the Neural Engine, and labels who spoke with FluidAudio's speaker models. Both tiers use the same speech model. `"audio": {"multilingual": true}` in `config.json` switches the app to Parakeet v3, which knows 25 European languages but is weaker in English. The models download once from Hugging Face on first use, about 490 MB, into `~/Library/Application Support/FluidAudio/Models`.
 
-Audio is cut into chunks of about 30 seconds. Each chunk is saved as an encrypted AAC file and then transcribed. A chunk that is plainly silent is not saved. Nothing inside a chunk is ever cut out.
+Audio is cut into chunks of about 30 seconds. Each chunk is saved as an encrypted AAC file and then transcribed. A chunk that is plainly silent is not saved. Nothing inside a chunk is ever cut out. Opening Replay can save the first part of a chunk early, at a pause in speech. The same audio is saved, in two clips instead of one.
 
 ```sh
 recall transcript                                 # what was said in the last 30 minutes
@@ -388,7 +391,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the five shortcuts: pause, Call mode, opening the search panel, copying context for Claude, and pinning the front window (app, title and web address only, listed by `recall pins`). A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. If another app already owns a shortcut, `recall status` says "not registered" next to it. Choose a different shortcut in `config.json` and reopen Recall.
+- `hotKeys` changes the six shortcuts: pause, Call mode, opening the search panel, copying context for Claude, pinning the front window (app, title and web address only, listed by `recall pins`), and opening Replay. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. Replay's default, Control-Option-Command-T, is used only when none of the other five shortcuts already uses it. If one does and `hotKeys.replay` is not set, Replay has no shortcut from other apps. The menu item and the button in the search panel still open it. If another app already owns a shortcut, `recall status` says "not registered" next to it. Choose a different shortcut in `config.json` and reopen Recall.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -597,6 +600,21 @@ Press Control-Option-Command-F to see recent moments. Type words you saw on scre
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 
 To avoid recording its own playback, Recall drops microphone and system audio buffers that overlap playback and the next half second. Anything you say during that gap is also lost.
+
+## Replay
+
+Choose **Replay Last 30 Seconds** in the menu, press Control-Option-Command-T from any app, or press Option-Command-R in the search panel. Replay opens on the last 30 seconds. **Replay length** changes that to the last 5 minutes or the last hour.
+
+Replay shows only what Recall has saved. Left alone, Recall saves a stretch of speech about 3 seconds after you stop talking, or when its chunk is full, and it saves video in 5-minute files. So that the last moments get there sooner, opening Replay asks the recorders to start saving early:
+
+- **Speech.** If a chunk of speech is open, Recall saves the part heard so far at the next short pause, once about one more second of audio has come in. It does this once for each time you open Replay, only if the pause comes within about 5 seconds, only if that part is heard as speech, and not again within 10 seconds of audio. The rest of the chunk is saved when it would have been saved anyway. No audio is added, dropped or repeated. Only the point where one clip ends and the next begins moves.
+- **Frames.** Recall saves the frames for the screen moments Replay shows without waiting for the 5-minute file to end, and asks again while Replay stays open.
+
+Starting to save sooner is not the same as ready to play. Speech shows up in Replay, and can be played, only after its clip has been transcribed. That takes a few more seconds, and longer when earlier audio is still waiting its turn. Frames show up once they are saved. Audio with no transcript yet is never played. Replay checks again while it stays open.
+
+Replay does not change what is recorded. What is excluded, paused or deleted stays out. While Recall is paused, opening Replay asks for nothing.
+
+Pause works as it did before. It throws away what is still open or waiting, as "Pause" describes, and it does not delete a clip that is already being transcribed or frames that are already saved. Because Replay starts saving sooner, speech and frames from just before a pause may already be saved when you pause, where they would otherwise still have been in memory. **Delete Recent** and `recall delete` remove them like any other recording.
 
 ## Search page
 

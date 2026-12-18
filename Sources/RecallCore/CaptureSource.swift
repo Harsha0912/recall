@@ -10,6 +10,30 @@ public protocol CaptureSource: StatusSource {
     func discardBuffered() async
 
     func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>?
+
+    func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool
+
+    func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer
+}
+
+public struct EarlySaveRetry: Equatable, Sendable {
+    public var at: Date
+    public var ranges: [ClosedRange<Date>]
+
+    public init(at: Date, ranges: [ClosedRange<Date>]) {
+        self.at = at
+        self.ranges = ranges
+    }
+}
+
+public struct EarlySaveAnswer: Sendable {
+    public var save: Task<Void, Never>?
+    public var retry: EarlySaveRetry?
+
+    public init(save: Task<Void, Never>?, retry: EarlySaveRetry? = nil) {
+        self.save = save
+        self.retry = retry
+    }
 }
 
 extension CaptureSource {
@@ -17,5 +41,13 @@ extension CaptureSource {
 
     public func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>? {
         nil
+    }
+
+    public func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
+        false
+    }
+
+    public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
+        EarlySaveAnswer(save: await saveBuffered(capturedIn: ranges))
     }
 }

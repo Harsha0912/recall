@@ -12,6 +12,7 @@ public struct AudioChunk: Equatable, Sendable {
     public var audioSegment: AudioSegment?
     public var audioSegmentID: Int64? { audioSegment?.id }
     var startsNewStretch = false
+    var skipsSpeechCheck = false
 
     public init(
         stream: AudioStream,

@@ -55,6 +55,20 @@ enum RecentFrameRanges {
     }
 }
 
+enum RecentSpeechCut {
+    typealias Cut = @Sendable (Date, @escaping @Sendable () async -> Bool) async -> Void
+
+    @MainActor
+    static func request(
+        at cutoff: Date,
+        isShowing: @escaping @MainActor () -> Bool,
+        cut: @escaping Cut
+    ) {
+        guard isShowing() else { return }
+        Task { await cut(cutoff) { await MainActor.run { isShowing() } } }
+    }
+}
+
 extension RecentCapture {
     init?(_ state: MenuState?, visualAllowed: Bool) {
         guard let state else { return nil }
@@ -96,16 +110,20 @@ extension AppDelegate {
                 return
             }
             let database = context.database
+            let isShowing: @MainActor () -> Bool = { [weak self, weak model, weak session] in
+                guard let self, let model, let session,
+                    !self.controller.state.control.paused,
+                    self.searchPanel.model === model, model.timeline === session
+                else { return false }
+                return self.canAccess(context)
+            }
+            RecentSpeechCut.request(at: Date(), isShowing: isShowing) { cutoff, isWanted in
+                await sources.saveSpeechAtNextPause(heardBy: cutoff, isWanted: isWanted)
+            }
             session.player.requestSave = self.timelineFrames.timelineOpened(
                 [],
                 ranges: { _ in [] },
-                isShowing: { [weak self, weak model, weak session] in
-                    guard let self, let model, let session,
-                        !self.controller.state.control.paused,
-                        self.searchPanel.model === model, model.timeline === session
-                    else { return false }
-                    return self.canAccess(context)
-                },
+                isShowing: isShowing,
                 save: { asked, isWanted in
                     guard await isWanted() else { return }
                     let wanted = await RecentFrameRanges.load(

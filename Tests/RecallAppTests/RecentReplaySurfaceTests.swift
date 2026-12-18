@@ -458,3 +458,35 @@ private final class SaveCount: @unchecked Sendable {
     try await Task.sleep(for: .milliseconds(50))
     #expect(count.entries == [[at(10)...at(15)]])
 }
+
+private final class CutLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [(Date, @Sendable () async -> Bool)] = []
+
+    var entries: [(Date, @Sendable () async -> Bool)] { lock.withLock { asked } }
+
+    func add(_ cutoff: Date, _ isWanted: @escaping @Sendable () async -> Bool) {
+        lock.withLock { asked.append((cutoff, isWanted)) }
+    }
+}
+
+@MainActor @Test func recentReplayAsksForOneSpeechCutAtEntryWhileShown() async throws {
+    let log = CutLog()
+    let showing = Flag()
+    RecentSpeechCut.request(at: at(5), isShowing: { showing.on }) { cutoff, isWanted in
+        log.add(cutoff, isWanted)
+    }
+    for _ in 0..<50 where log.entries.isEmpty { await Task.yield() }
+    let entry = try #require(log.entries.first)
+    #expect(log.entries.count == 1)
+    #expect(entry.0 == at(5))
+    #expect(await entry.1())
+    showing.on = false
+    #expect(!(await entry.1()))
+
+    RecentSpeechCut.request(at: at(9), isShowing: { false }) { cutoff, isWanted in
+        log.add(cutoff, isWanted)
+    }
+    for _ in 0..<20 { await Task.yield() }
+    #expect(log.entries.count == 1)
+}

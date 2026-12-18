@@ -8,6 +8,12 @@ public enum SpeechVerdict: Equatable, Sendable {
 
 public protocol SpeechCheck: Sendable {
     func verdict(on samples: [Float]) async -> SpeechVerdict
+
+    var windowSamples: Int { get }
+}
+
+extension SpeechCheck {
+    public var windowSamples: Int { 1 }
 }
 
 enum SpeechOutcome: Sendable, Equatable {

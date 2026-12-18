@@ -4,6 +4,7 @@ import Foundation
 public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
     public static let threshold: Float = 0.5
     public static let retryDelay: TimeInterval = 300
+    public nonisolated let windowSamples = VadManager.chunkSize
 
     typealias Detector = @Sendable ([Float]) async throws -> Bool
 

@@ -48,6 +48,15 @@ public actor AwayStoppingSource: CaptureSource {
         await wrapped.saveBuffered(capturedIn: ranges)
     }
 
+    public func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
+        guard running, !gate.stopsAudio else { return false }
+        return await wrapped.saveSpeechAtNextPause(heardBy: cutoff)
+    }
+
+    public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
+        await wrapped.askToSaveBuffered(capturedIn: ranges)
+    }
+
     private func follow() async throws {
         let shouldRun = wanted && !gate.stopsAudio
         if shouldRun, !running {

@@ -110,6 +110,11 @@ actor StreamRecorder {
         discardedUntil = now()
     }
 
+    func cutOpenChunkAtNextPause(heardBy cutoff: Date) -> Bool {
+        guard wanted, running, !discardOnStop else { return false }
+        return chunker.cutAtNextPause(heardBy: cutoff)
+    }
+
     func statusDetails() -> [String] {
         guard case .recording = phase else { return [] }
         guard reportsStreamCounts else { return input.statusDetails() }
@@ -315,7 +320,54 @@ actor StreamRecorder {
                     guard drained == session, !discardOnStop else { break }
                     await save(chunk)
                 }
+                if drained == session, !discardOnStop { await saveReplayCut() }
             }
+        }
+    }
+
+    private enum Judged {
+        case kept(SpeechOutcome?, heardSpeech: Bool)
+        case noSpeech
+        case invalidated
+    }
+
+    private func judge(_ samples: [Float]) async -> Judged {
+        guard let speechCheck else { return .kept(nil, heardSpeech: true) }
+        var outcome: SpeechOutcome?
+        let before = (session, discards)
+        chunker.gates?.checks += 1
+        chunker.gates?.pending += 1
+        let verdict: SpeechVerdict
+        if chunker.gates != nil, let detailed = speechCheck as? any DetailedSpeechCheck {
+            let result = await detailed.outcome(on: samples)
+            outcome = result
+            verdict = result.verdict
+        } else {
+            verdict = await speechCheck.verdict(on: samples)
+        }
+        chunker.gates?.pending -= 1
+        guard before == (session, discards) else {
+            chunker.gates?.invalidated += 1
+            return .invalidated
+        }
+        return verdict == .noSpeech ? .noSpeech : .kept(outcome, heardSpeech: verdict == .speech)
+    }
+
+    private func saveReplayCut() async {
+        guard let head = chunker.replayCutHead else { return }
+        let window = max(1, speechCheck?.windowSamples ?? 1)
+        let whole = head.prefix(head.count - head.count % window)
+        guard !whole.isEmpty else {
+            chunker.skipReplayCut()
+            return
+        }
+        switch await judge(Array(whole)) {
+        case .kept(let outcome, heardSpeech: true):
+            if let chunk = chunker.cutForReplay() { store(chunk, outcome: outcome) }
+        case .kept, .noSpeech:
+            chunker.skipReplayCut()
+        case .invalidated:
+            return
         }
     }
 
@@ -327,28 +379,21 @@ actor StreamRecorder {
 
     private func save(_ chunk: AudioChunk) async {
         var outcome: SpeechOutcome?
-        if let speechCheck {
-            let before = (session, discards)
-            chunker.gates?.checks += 1
-            chunker.gates?.pending += 1
-            let verdict: SpeechVerdict
-            if chunker.gates != nil, let detailed = speechCheck as? any DetailedSpeechCheck {
-                let result = await detailed.outcome(on: chunk.samples)
-                outcome = result
-                verdict = result.verdict
-            } else {
-                verdict = await speechCheck.verdict(on: chunk.samples)
-            }
-            chunker.gates?.pending -= 1
-            guard before == (session, discards) else {
-                chunker.gates?.invalidated += 1
-                return
-            }
-            if verdict == .noSpeech {
+        if !chunk.skipsSpeechCheck {
+            switch await judge(chunk.samples) {
+            case .kept(let known, _):
+                outcome = known
+            case .noSpeech:
                 skippedWithoutSpeech += 1
+                return
+            case .invalidated:
                 return
             }
         }
+        store(chunk, outcome: outcome)
+    }
+
+    private func store(_ chunk: AudioChunk, outcome: SpeechOutcome?) {
         do {
             let segment = try saver.save(chunk)
             savedCount += 1

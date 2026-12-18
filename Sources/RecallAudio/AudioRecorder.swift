@@ -62,6 +62,7 @@ public actor AudioRecorder: CaptureSource {
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
+        replayCut: ReplayCutRules = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
@@ -79,7 +80,7 @@ public actor AudioRecorder: CaptureSource {
             return StreamRecorder(
                 input: input,
                 saver: saver,
-                chunker: AudioChunker(stream: stream, rules: options.rules),
+                chunker: AudioChunker(stream: stream, rules: options.rules, replayCut: replayCut),
                 timing: timing,
                 speechCheck: speechCheck,
                 reportsStreamCounts: reportsStreamCounts,
@@ -126,6 +127,16 @@ public actor AudioRecorder: CaptureSource {
         }
         await chunkHandler.discardBuffered()
         saver.forgetMicEnd()
+    }
+
+    @discardableResult
+    public func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
+        guard started, !asleep, !state.isStopped else { return false }
+        var asked = false
+        for recorder in recorders where await recorder.cutOpenChunkAtNextPause(heardBy: cutoff) {
+            asked = true
+        }
+        return asked
     }
 
     public func isHoldingAudio() async -> Bool {
