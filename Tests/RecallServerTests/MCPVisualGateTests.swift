@@ -225,8 +225,8 @@ struct MCPVisualGateTests {
 
     @Test func concurrentFetchesConsumeExactlyOnce() async throws {
         let rig = GateRig()
-        let connection = try rig.connect()
         for _ in 0..<20 {
+            let connection = try rig.connect()
             let pending = try rig.request(on: connection)
             guard case .recorded = rig.approve(pending) else {
                 Issue.record("not recorded")
