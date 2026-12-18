@@ -22,11 +22,12 @@ public enum DiskSpace: Equatable, Sendable {
         }
     }
 
-    public func menuLine(videoEnabled: Bool) -> String? {
+    public func menuLine(videoEnabled: Bool, actionable: Bool) -> String? {
         switch self {
         case .enough: nil
-        case .low: videoEnabled ? "Low Disk: Video Paused" : "Low Disk Space…"
-        case .nearlyFull: "Free Up Disk Space…"
+        case .low where videoEnabled: "Low Disk: Video Paused"
+        case .low: actionable ? "Low Disk Space…" : "Low Disk Space"
+        case .nearlyFull: actionable ? "Free Up Disk Space…" : "Disk Almost Full"
         }
     }
 }
