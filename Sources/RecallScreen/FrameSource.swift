@@ -12,10 +12,18 @@ public protocol FrameSource: AnyObject, Sendable {
     func stop() async
 
     func leftOutNote() async -> String?
+
+    func steadyCounts() async -> SteadyCounts?
 }
 
 extension FrameSource {
     public func leftOutNote() async -> String? { nil }
+
+    public func steadyCounts() async -> SteadyCounts? { nil }
+}
+
+public enum FrameOrigin: String, Sendable {
+    case stream, snapshot
 }
 
 public struct FrameSourceSettings: Equatable, Sendable {
@@ -67,6 +75,7 @@ public struct ScreenFrame: @unchecked Sendable {
     public var displayID: UInt32
     public var heldAt: ContinuousClock.Instant
     public var filter: FilterInEffect?
+    public var origin: FrameOrigin
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
 
@@ -74,12 +83,14 @@ public struct ScreenFrame: @unchecked Sendable {
         pixelBuffer: CVPixelBuffer,
         capturedAt: Date,
         displayID: UInt32,
-        heldAt: ContinuousClock.Instant = .now
+        heldAt: ContinuousClock.Instant = .now,
+        origin: FrameOrigin = .stream
     ) {
         self.pixelBuffer = pixelBuffer
         self.capturedAt = capturedAt
         self.displayID = displayID
         self.heldAt = heldAt
+        self.origin = origin
     }
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
