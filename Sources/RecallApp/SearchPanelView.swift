@@ -1,3 +1,4 @@
+import AppKit
 import RecallKit
 import RecallStorage
 import SwiftUI
@@ -11,6 +12,9 @@ struct SearchPanelView: View {
     var openMenu: () -> Void = {}
     var actions = SearchSelectionActions()
     var replay: () -> Void = {}
+    @ObservedObject var keepOpen = KeepOpen()
+    var toggleKeepOpen: (() -> Void)?
+    var moved: () -> Void = {}
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -64,6 +68,7 @@ struct SearchPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) { handle }
         .background {
             if solid {
                 Color(nsColor: .windowBackgroundColor)
@@ -139,6 +144,24 @@ struct SearchPanelView: View {
         }
         .padding(.horizontal, 22)
         .frame(height: 70)
+    }
+
+    private var handle: some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: 26, height: 18).accessibilityHidden(true)
+            PanelGrip(moved: moved)
+                .frame(width: 72, height: 18)
+                .overlay {
+                    Capsule()
+                        .fill(.secondary.opacity(0.5))
+                        .frame(width: 36, height: 5)
+                        .allowsHitTesting(false)
+                }
+                .help("Drag to move")
+            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
+                .frame(width: 26, height: 18)
+        }
+        .padding(.top, 1)
     }
 
     private var periodMenu: some View {
@@ -415,5 +438,127 @@ struct SearchPanelView: View {
                 .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
             Text(title)
         }.fixedSize()
+    }
+}
+
+struct PanelGrip: NSViewRepresentable {
+    let moved: () -> Void
+
+    final class Handle: NSView {
+        var moved: () -> Void = {}
+        private var start: (pointer: NSPoint, origin: NSPoint)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            guard let window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(
+                NSPoint(
+                    x: start.origin.x + pointer.x - start.pointer.x,
+                    y: start.origin.y + pointer.y - start.pointer.y
+                )
+            )
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            moved()
+        }
+    }
+
+    func makeNSView(context: Context) -> Handle {
+        let view = Handle()
+        view.moved = moved
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.handle)
+        view.setAccessibilityLabel("Move Quick Search")
+        view.setAccessibilityIdentifier("recall.search.grip")
+        return view
+    }
+
+    func updateNSView(_ view: Handle, context: Context) {
+        view.moved = moved
+    }
+}
+
+struct KeepOpenToggle: NSViewRepresentable {
+    @ObservedObject var keepOpen: KeepOpen
+    let flip: () -> Void
+
+    final class Toggle: NSButton {
+        var flip: () -> Void = {}
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+
+        override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            super.mouseDown(with: event)
+        }
+
+        @objc func toggled() {
+            flip()
+        }
+    }
+
+    func makeNSView(context: Context) -> Toggle {
+        let view = Toggle()
+        view.setButtonType(.pushOnPushOff)
+        view.isBordered = false
+        view.imagePosition = .imageOnly
+        view.refusesFirstResponder = true
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            view.setContentHuggingPriority(.defaultLow, for: axis)
+            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
+        }
+        view.target = view
+        view.action = #selector(Toggle.toggled)
+        view.setAccessibilityLabel("Keep open")
+        view.setAccessibilityIdentifier("recall.search.keepOpen")
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: Toggle, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: Toggle) {
+        let on = keepOpen.on
+        view.flip = flip
+        view.state = on ? .on : .off
+        view.image = NSImage(
+            systemSymbolName: on ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle",
+            accessibilityDescription: nil
+        )?
+        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.toolTip =
+            on
+            ? "Kept open. Click to let it close when you click elsewhere."
+            : "Keep open while you work in other apps. This does not save a moment."
     }
 }
