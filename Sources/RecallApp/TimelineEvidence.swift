@@ -26,6 +26,29 @@ struct TimelineSpeech: Equatable, Sendable {
     let record: TranscriptRecord
     let segment: AudioSegment
     let range: ClosedRange<TimeInterval>
+    var window: RecentReplayWindow? = nil
+
+    func clipped(to window: RecentReplayWindow) -> TimelineSpeech? {
+        let from = max(record.startedAt, window.start)
+        let to = min(record.endedAt, window.end)
+        let lower = range.lowerBound + from.timeIntervalSince(record.startedAt)
+        let upper = min(range.lowerBound + to.timeIntervalSince(record.startedAt), range.upperBound)
+        guard lower < upper else { return nil }
+        return TimelineSpeech(
+            record: record,
+            segment: segment,
+            range: lower...upper,
+            window: window
+        )
+    }
+
+    func isCurrent(in database: RecallDatabase) throws -> Bool {
+        guard let id = record.id,
+            try database.transcripts.segments(ids: [id])[id] == record,
+            let fresh = try TimelineEvidence.speech(for: record, database: database)
+        else { return false }
+        return (window.map { fresh.clipped(to: $0) } ?? fresh) == self
+    }
 }
 
 struct TimelineLine: Identifiable, Equatable, Sendable {
@@ -65,6 +88,21 @@ struct TimelineEvidence: Sendable {
         }
     }
 
+    static func continues(_ current: SearchItem.Source, from original: SearchItem.Source) -> Bool {
+        switch (original, current) {
+        case (.screen(let old), .screen(let new)):
+            return new.id == old.id && new.timestamp == old.timestamp
+                && new.appName == old.appName && new.bundleID == old.bundleID
+                && new.source == old.source
+                && (new.updatedAt ?? new.timestamp) >= (old.updatedAt ?? old.timestamp)
+        case (.audio(let old), .audio(var new)):
+            new.speaker = old.speaker
+            return new == old && new.audioSegmentID != nil && !new.text.isEmpty
+        default:
+            return false
+        }
+    }
+
     static func speech(for record: TranscriptRecord, database: RecallDatabase) throws
         -> TimelineSpeech?
     {
@@ -80,7 +118,11 @@ struct TimelineEvidence: Sendable {
     }
 
     @concurrent
-    static func load(items: [SearchItem], context: CaptureContext) async throws -> Self {
+    static func load(
+        items: [SearchItem],
+        context: CaptureContext,
+        window: RecentReplayWindow? = nil
+    ) async throws -> Self {
         try Task.checkCancellation()
         let database = context.database
         let resolved = TimelineSelection.periods(from: items)
@@ -110,18 +152,30 @@ struct TimelineEvidence: Sendable {
                 continue
             }
             guard current == period.item.source else {
-                withhold(period.item, .changed)
+                var item = period.item
+                item.source = current
+                if let window, Self.continues(current, from: period.item.source),
+                    let fresh = TimelinePeriod(item), fresh.source == period.source,
+                    fresh.clipped(to: window) != nil
+                {
+                    kept.append(fresh)
+                } else {
+                    withhold(period.item, .changed)
+                }
                 continue
             }
             kept.append(period)
         }
 
-        let selection = TimelineSelection(periods: kept)
+        let selection =
+            window.map { TimelineSelection(window: $0, periods: kept) }
+            ?? TimelineSelection(periods: kept)
         var audio: [TimelineSource: TimelineSpeech] = [:]
         for period in selection.periods {
             try Task.checkCancellation()
             if case .audio(let record) = period.item.source {
-                audio[period.source] = try Self.speech(for: record, database: database)
+                let speech = try Self.speech(for: record, database: database)
+                audio[period.source] = window.map { speech?.clipped(to: $0) } ?? speech
             }
         }
         let frames = try selection.stretches.map {
@@ -200,14 +254,26 @@ struct TimelineEvidence: Sendable {
             }
             guard let rowID = try database.moments.rowID(for: moment.id) else { continue }
             let linked = try database.video.frames(forMomentRowID: rowID)
-            let inside = linked.filter { $0.capturedAt < stretch.end }
-            found += inside.isEmpty ? Array(linked.prefix(1)) : inside
+            guard stretch.bounded else {
+                let inside = linked.filter { $0.capturedAt < stretch.end }
+                found += inside.isEmpty ? Array(linked.prefix(1)) : inside
+                continue
+            }
+            let inside = linked.filter {
+                $0.capturedAt >= stretch.start && $0.capturedAt < stretch.end
+            }
+            let spansStart = moment.timestamp < stretch.start && period.start == stretch.start
+            found += (spansStart ? linked.filter { $0.capturedAt < stretch.start } : []) + inside
         }
-        return try Self.shown(found, database: database)
+        return try Self.shown(
+            found,
+            database: database,
+            from: stretch.bounded ? stretch.start : nil
+        )
     }
 
-    private static func shown(_ found: [FrameRecord], database: RecallDatabase) throws
-        -> [TimelineFrame]
+    private static func shown(_ found: [FrameRecord], database: RecallDatabase, from start: Date?)
+        throws -> [TimelineFrame]
     {
         var seen = Set<Int64>()
         let unique = found.filter { frame in
@@ -222,15 +288,32 @@ struct TimelineEvidence: Sendable {
                 TimelineFrame(record: frame, momentID: $0.id)
             }
         }
-        let counts = Dictionary(grouping: linked, by: \.record.displayID).mapValues(\.count)
+        let groups =
+            start == nil ? [linked] : Array(Dictionary(grouping: linked, by: \.momentID).values)
+        return groups.flatMap { Self.onBusiestDisplay($0, from: start) }.sorted {
+            $0.record.capturedAt != $1.record.capturedAt
+                ? $0.record.capturedAt < $1.record.capturedAt
+                : ($0.record.id ?? 0) < ($1.record.id ?? 0)
+        }
+    }
+
+    private static func onBusiestDisplay(_ frames: [TimelineFrame], from start: Date?)
+        -> [TimelineFrame]
+    {
+        let inside =
+            start.map { start in frames.filter { $0.record.capturedAt >= start } } ?? frames
+        let counts = Dictionary(grouping: inside.isEmpty ? frames : inside, by: \.record.displayID)
+            .mapValues(\.count)
         guard
             let display = counts.max(by: { a, b in
                 a.value != b.value ? a.value < b.value : a.key > b.key
             })?.key
         else { return [] }
-        return linked.filter { $0.record.displayID == display }.sorted {
-            $0.record.capturedAt < $1.record.capturedAt
-        }
+        let kept = frames.filter { $0.record.displayID == display }
+        guard let start else { return kept }
+        let carried = kept.filter { $0.record.capturedAt < start }
+            .max { $0.record.capturedAt < $1.record.capturedAt }
+        return (carried.map { [$0] } ?? []) + kept.filter { $0.record.capturedAt >= start }
     }
 
     private static func line(_ period: TimelinePeriod) -> TimelineLine {
@@ -260,6 +343,9 @@ struct TimelineEvidence: Sendable {
             selection.stretches.indices.contains(place.stretch)
         else { return nil }
         let candidates = frames[place.stretch]
+        if selection.stretches[place.stretch].bounded {
+            return bounded(candidates, at: place.time, in: selection.stretches[place.stretch])
+        }
         let latest = candidates.last { $0.record.capturedAt <= place.time } ?? candidates.first
         let newest = selection.stretches[place.stretch].periods
             .filter { period in
@@ -276,6 +362,27 @@ struct TimelineEvidence: Sendable {
         }
         let own = candidates.filter { $0.momentID == id }
         return own.last { $0.record.capturedAt <= place.time } ?? own.first
+    }
+
+    private func bounded(_ candidates: [TimelineFrame], at time: Date, in stretch: TimelineStretch)
+        -> TimelineFrame?
+    {
+        guard
+            let showing = stretch.periods.last(where: { period in
+                guard case .screen = period.source else { return false }
+                let shownUntil =
+                    period.isInstant
+                    ? period.start.addingTimeInterval(TimelineStretch.instantDwell) : period.end
+                let atEnd = time == stretch.end && period.end == stretch.end && !period.isInstant
+                return period.start <= time && (time < shownUntil || atEnd)
+            }),
+            case .screen(let id) = showing.source
+        else { return nil }
+        let own = candidates.filter { $0.momentID == id }
+        if let past = own.last(where: { $0.record.capturedAt <= time }) { return past }
+        return own.first {
+            $0.record.capturedAt.timeIntervalSince(time) <= PendingMediaRows.momentLinkAllowance
+        }
     }
 
     func showsScreen(in stretch: Int) -> Bool {
