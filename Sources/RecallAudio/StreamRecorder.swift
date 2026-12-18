@@ -33,9 +33,12 @@ actor StreamRecorder {
     private var discardOnStop = false
     private var startsNewStretch = false
     private var busy = false
+    private var starting = false
     private var session = 0
     private var runningSince: ContinuousClock.Instant?
     private var discardedUntil: ContinuousClock.Instant?
+    private var offSince: ContinuousClock.Instant?
+    private var offDuringStart: [Range<ContinuousClock.Instant>] = []
     private var failuresInARow = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
@@ -67,12 +70,22 @@ actor StreamRecorder {
 
     func turnOn(sendingTo queue: ChunkQueue) async {
         self.queue = queue
+        if !wanted, starting {
+            if discardOnStop {
+                discardedUntil = now()
+                discardOnStop = false
+            } else if let offSince {
+                offDuringStart.append(offSince..<max(offSince, now()))
+            }
+        }
+        offSince = nil
         wanted = true
         guard !running, !busy, retryTask == nil else { return }
         await tryStart()
     }
 
     func turnOff(keepingOpenChunk keep: Bool) async {
+        if wanted, starting { offSince = now() }
         wanted = false
         if !keep {
             discardOnStop = true
@@ -95,6 +108,11 @@ actor StreamRecorder {
         chunker.discard()
         input.discardHeld()
         discardedUntil = now()
+    }
+
+    func cutOpenChunkAtNextPause(heardBy cutoff: Date) -> Bool {
+        guard wanted, running, !discardOnStop else { return false }
+        return chunker.cutAtNextPause(heardBy: cutoff)
     }
 
     func statusDetails() -> [String] {
@@ -137,13 +155,21 @@ actor StreamRecorder {
             return
         }
         busy = true
-        defer { busy = false }
+        starting = true
+        defer {
+            busy = false
+            starting = false
+        }
         session += 1
         stopDuringStart = nil
+        discardOnStop = false
+        offSince = nil
+        offDuringStart = []
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
         let isAway = self.isAway
+        let stream = self.stream
         do {
             try await input.start(
                 onSamples: { batch in
@@ -152,7 +178,7 @@ actor StreamRecorder {
                         return
                     }
                     if batch.startsAfterGap { continuation.yield(nil) }
-                    guard let excluded = previews.excludedParts(of: batch) else {
+                    guard let excluded = previews.excludedParts(of: batch, in: stream) else {
                         continuation.yield(batch)
                         return
                     }
@@ -192,6 +218,7 @@ actor StreamRecorder {
         guard wanted else {
             await input.stop()
             continuation.finish()
+            if wanted { scheduleRetry(after: timing.afterInterruption) }
             return
         }
         running = true
@@ -266,6 +293,10 @@ actor StreamRecorder {
                 guard drained == session else { return }
                 let piece = batch.part(index)
                 guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
+                guard !wasOff(piece) else {
+                    interrupted = true
+                    continue
+                }
                 guard !discardOnStop else {
                     chunker.discard()
                     continue
@@ -291,34 +322,80 @@ actor StreamRecorder {
                     guard drained == session, !discardOnStop else { break }
                     await save(chunk)
                 }
+                if drained == session, !discardOnStop { await saveReplayCut() }
             }
+        }
+    }
+
+    private enum Judged {
+        case kept(SpeechOutcome?, heardSpeech: Bool)
+        case noSpeech
+        case invalidated
+    }
+
+    private func judge(_ samples: [Float]) async -> Judged {
+        guard let speechCheck else { return .kept(nil, heardSpeech: true) }
+        var outcome: SpeechOutcome?
+        let before = (session, discards)
+        chunker.gates?.checks += 1
+        chunker.gates?.pending += 1
+        let verdict: SpeechVerdict
+        if chunker.gates != nil, let detailed = speechCheck as? any DetailedSpeechCheck {
+            let result = await detailed.outcome(on: samples)
+            outcome = result
+            verdict = result.verdict
+        } else {
+            verdict = await speechCheck.verdict(on: samples)
+        }
+        chunker.gates?.pending -= 1
+        guard before == (session, discards) else {
+            chunker.gates?.invalidated += 1
+            return .invalidated
+        }
+        return verdict == .noSpeech ? .noSpeech : .kept(outcome, heardSpeech: verdict == .speech)
+    }
+
+    private func saveReplayCut() async {
+        guard let head = chunker.replayCutHead else { return }
+        let window = max(1, speechCheck?.windowSamples ?? 1)
+        let whole = head.prefix(head.count - head.count % window)
+        guard !whole.isEmpty else {
+            chunker.skipReplayCut()
+            return
+        }
+        switch await judge(Array(whole)) {
+        case .kept(let outcome, heardSpeech: true):
+            if let chunk = chunker.cutForReplay() { store(chunk, outcome: outcome) }
+        case .kept, .noSpeech:
+            chunker.skipReplayCut()
+        case .invalidated:
+            return
+        }
+    }
+
+    private func wasOff(_ piece: AudioSamples.Part) -> Bool {
+        offDuringStart.contains {
+            piece.heardAt < $0.upperBound && piece.heardUntil > $0.lowerBound
         }
     }
 
     private func save(_ chunk: AudioChunk) async {
         var outcome: SpeechOutcome?
-        if let speechCheck {
-            let before = (session, discards)
-            chunker.gates?.checks += 1
-            chunker.gates?.pending += 1
-            let verdict: SpeechVerdict
-            if chunker.gates != nil, let detailed = speechCheck as? any DetailedSpeechCheck {
-                let result = await detailed.outcome(on: chunk.samples)
-                outcome = result
-                verdict = result.verdict
-            } else {
-                verdict = await speechCheck.verdict(on: chunk.samples)
-            }
-            chunker.gates?.pending -= 1
-            guard before == (session, discards) else {
-                chunker.gates?.invalidated += 1
-                return
-            }
-            if verdict == .noSpeech {
+        if !chunk.skipsSpeechCheck {
+            switch await judge(chunk.samples) {
+            case .kept(let known, _):
+                outcome = known
+            case .noSpeech:
                 skippedWithoutSpeech += 1
+                return
+            case .invalidated:
                 return
             }
         }
+        store(chunk, outcome: outcome)
+    }
+
+    private func store(_ chunk: AudioChunk, outcome: SpeechOutcome?) {
         do {
             let segment = try saver.save(chunk)
             savedCount += 1

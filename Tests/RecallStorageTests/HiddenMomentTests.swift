@@ -38,6 +38,10 @@ private let filter = ShareFilter(bundleIDs: ["com.example.Vault"], hosts: ["bank
     #expect(
         try shared.recentMoments(from: start, to: end, limit: 10).map(\.windowTitle) == ["Garden"]
     )
+    #expect(
+        try shared.recentMoments(from: start, to: end, before: nil, limit: 10)
+            .map(\.moment.windowTitle) == ["Garden"]
+    )
     #expect(try shared.newestMoments(since: start, limit: 10).map(\.windowTitle) == ["Garden"])
     #expect(try shared.moments(rowIDs: Array(1...10)).values.map(\.windowTitle) == ["Garden"])
     #expect(try shared.windowVisits(from: start, to: end, limit: 10).map(\.app) == ["Notes"])

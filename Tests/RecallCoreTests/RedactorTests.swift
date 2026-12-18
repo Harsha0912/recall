@@ -197,3 +197,68 @@ func leavesOrdinaryTextAlone(text: String) {
     #expect(redactor.redact("abc") == "abc")
     #expect(redactor.redact("abc zzz") == "[REDACTED:test] zzz")
 }
+
+@Test(arguments: ["notes", "public"])
+func unmatchedAndRejectedWordsPreserveCarriedMasks(word: String) {
+    let rule = RedactionRule(
+        name: "Visibility",
+        label: "word",
+        regex: "public|private",
+        isSecret: { $0 == "private" }
+    )
+    let custom = Redactor(rules: [rule])
+    let carried = [Redactor.Secret(text: "旧🔑", mask: "•••")]
+    let text = "e\u{301} \(word) 旧🔑 [REDACTED:word] 旧🔑"
+    let result = custom.redactCollectingSecrets(text, carrying: carried)
+    #expect(result.text.utf8.elementsEqual("e\u{301} \(word) ••• [REDACTED:word] •••".utf8))
+    #expect(result.secrets.isEmpty)
+
+    let next = custom.redactCollectingSecrets("private \(text)", carrying: carried)
+    #expect(next.text == "[REDACTED:word] e\u{301} \(word) ••• [REDACTED:word] •••")
+    #expect(next.secrets == [Redactor.Secret(text: "private", mask: "[REDACTED:word]")])
+}
+
+@Test(arguments: [":", "="])
+func masksUnicodeAssignmentsWithEitherSeparator(separator: String) {
+    let key = redactor.redactCollectingSecrets("東京 🔑 api_key\(separator)\(FakeSecrets.randomValue)")
+    #expect(key.text == "東京 🔑 api_key\(separator)[REDACTED:api-key]")
+    #expect(
+        key.secrets == [Redactor.Secret(text: FakeSecrets.randomValue, mask: "[REDACTED:api-key]")]
+    )
+
+    let password = redactor.redactCollectingSecrets("🔒 p\u{200B}assword\(separator)café東京")
+    #expect(password.text == "🔒 p\u{200B}assword\(separator)[REDACTED:password]")
+    #expect(password.secrets == [Redactor.Secret(text: "café東京", mask: "[REDACTED:password]")])
+}
+
+@Test func masksUnicodeURLCredentialsAndKeepsTheHost() {
+    let result = redactor.redactCollectingSecrets("🔗 https://例:café@example.invalid/東京")
+    #expect(result.text == "🔗 https://[REDACTED:password]@example.invalid/東京")
+    #expect(result.secrets == [Redactor.Secret(text: "例:café", mask: "[REDACTED:password]")])
+}
+
+@Test func redactionPrefiltersAgreeWithTheUnderlyingPatterns() {
+    func check(_ rule: RedactionRule, _ text: String) {
+        let unfiltered = RedactionRule(
+            name: rule.name,
+            label: rule.label,
+            regex: rule.pattern.pattern,
+            caseInsensitive: rule.pattern.options.contains(.caseInsensitive),
+            secretGroup: rule.secretGroup,
+            secretParts: rule.secretParts
+        )
+        let expected = Redactor(rules: [unfiltered]).redactCollectingSecrets(text)
+        let actual = Redactor(rules: [rule]).redactCollectingSecrets(text)
+        #expect(actual.text.utf8.elementsEqual(expected.text.utf8), "\(text)")
+        #expect(actual.secrets == expected.secrets, "\(text)")
+    }
+
+    for separator in [":", "=", "：", "＝", " ", ""] {
+        check(.keyAssignment, "東京 🔑 API_KEY\(separator)\(FakeSecrets.randomValue)")
+        check(.passwordAssignment, "🔒 p\u{200B}assword\(separator)café東京\npwd\(separator)second")
+    }
+    for separator in ["@", "＠", ""] {
+        check(.urlCredentials, "🔗 https://例:café\(separator)example.invalid/東京")
+    }
+    check(.urlCredentials, "🔗 https://example.invalid:8443/東京")
+}

@@ -170,3 +170,16 @@ extension MomentStore {
 
     static let overlapsSQL = "timestamp < ?2 AND coalesce(updated_at, timestamp) >= ?1"
 }
+
+extension MomentStore {
+    public func nextTimestamp(after date: Date) throws -> Date? {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT min(timestamp) FROM moments WHERE timestamp > ?1"
+            )
+            try statement.bind(date, at: 1)
+            guard try statement.step(), !statement.isNull(at: 0) else { return nil }
+            return statement.date(at: 0)
+        }
+    }
+}

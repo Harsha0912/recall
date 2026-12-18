@@ -30,6 +30,15 @@ enum MenuModel {
             ),
             .button(
                 MenuButton(
+                    title: "Replay Last 30 Seconds",
+                    action: .openRecentReplay,
+                    isEnabled: state.isDatabaseOpen && state.openFailure == nil && !state.isAway
+                        && !state.isAsleep,
+                    shortcut: state.replayHotKey
+                )
+            ),
+            .button(
+                MenuButton(
                     title: "Pin This Window",
                     action: .pinFrontWindow,
                     isEnabled: state.isDatabaseOpen && state.openFailure == nil && !state.isAway

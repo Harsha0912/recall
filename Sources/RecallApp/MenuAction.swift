@@ -8,6 +8,8 @@ enum ControlAction: Equatable {
     case pauseFor(minutes: Int)
     case toggleCallMode
     case toggleVisualRecord
+    case toggleSteadySampling
+    case toggleKeepUnreadAddressLocally
 }
 
 enum MenuAction: Equatable {
@@ -19,10 +21,12 @@ enum MenuAction: Equatable {
     case settings(SettingsSection)
     case openDataFolder
     case openSearchPage
+    case openRecentReplay
     case copyContext
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
     case toggleLocalServer
+    case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
     case updateNow(UUID)

@@ -223,8 +223,9 @@ private struct SettingsView: View {
 
     @ViewBuilder private func control(_ item: MenuButton) -> some View {
         switch item.action {
-        case .control(.toggleCallMode), .control(.toggleVisualRecord), .toggleGoogleDrive,
-            .toggleLocalServer:
+        case .control(.toggleCallMode), .control(.toggleVisualRecord),
+            .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
+            .toggleGoogleDrive, .toggleLocalServer, .toggleScreenImages:
             Toggle(
                 item.title,
                 isOn: Binding(

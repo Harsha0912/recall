@@ -117,7 +117,15 @@ actor StreamWorker {
             record(failure: "a chunk came at \(chunk.sampleRate) Hz, not 16 kHz")
             return
         }
-        await extendStretch(with: chunk)
+        let generation = stretchGeneration
+        let finished = extendStretch(with: chunk)
+        let savesWordsFirst = chunk.audioSegment != nil
+        if let finished, !savesWordsFirst { await relabel(finished, generation: generation) }
+        await transcribe(chunk)
+        if let finished, savesWordsFirst { await relabel(finished, generation: generation) }
+    }
+
+    private func transcribe(_ chunk: AudioChunk) async {
         do {
             if let id = chunk.audioSegmentID,
                 try saver.isTranscribed(
@@ -166,15 +174,19 @@ actor StreamWorker {
             labels: &labels,
             previous: &lastSpoken
         )
-        if records.isEmpty && AudioLevel.hasSound(samples) {
-            try saver.requireSource(audioSegment)
-            let error = TranscriptionError.noTextForSound(level: AudioLevel.rms(samples))
-            counts.emptyWithSound += 1
-            counts.lastError = error.localizedDescription
-            logger.error(
-                "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
-            )
-            throw error
+        if records.isEmpty {
+            let level =
+                audioSegment == nil ? AudioLevel.rms(samples) : AudioLevel.recordedLevel(samples)
+            if level > AudioLevel.soundThreshold {
+                try saver.requireSource(audioSegment)
+                let error = TranscriptionError.noTextForSound(level: level)
+                counts.emptyWithSound += 1
+                counts.lastError = error.localizedDescription
+                logger.error(
+                    "\(self.stream.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                throw error
+            }
         }
         do {
             try saver.save(

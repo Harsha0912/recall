@@ -46,7 +46,8 @@ struct UpdateCoordinator {
     private func verifiedStatus(
         _ transaction: UpdateTransaction,
         installed: URL,
-        candidate: URL
+        candidate: URL,
+        stage: UpdateStage? = nil
     ) throws -> (Status, UpdateCheck) {
         let approval = UpdateCheck.Approval(
             installed: transaction.previous.build,
@@ -56,7 +57,9 @@ struct UpdateCoordinator {
         try assessment.identity.verifyUpgrade(
             installed: installed,
             candidate: candidate,
-            approval: approval
+            approval: approval,
+            review: stage.map { ($0.review.payload, assessment.publicKey.rawRepresentation) },
+            requireEnrollment: stage != nil
         ) {
             observed = try observe()
         }
@@ -70,14 +73,21 @@ struct UpdateCoordinator {
         return (status, check)
     }
 
-    func verifyBeforeStop(expected: UUID, installed: URL, candidate: URL) throws -> ConfirmedStop {
+    func verifyBeforeStop(
+        expected: UUID,
+        installed: URL,
+        candidate: URL,
+        stage: UpdateStage? = nil,
+        stop: ((UpdateJournal.Checkpoint) throws -> Void)? = nil
+    ) throws -> ConfirmedStop {
         try history.withExclusiveAccess { stored, _ in
             guard let stored else { throw UpdateCadence.Failure.discontinuity }
             let pending = try journal.recheckStop(expected: expected)
             let (status, check) = try verifiedStatus(
                 pending.transaction,
                 installed: installed,
-                candidate: candidate
+                candidate: candidate,
+                stage: stage
             )
             let time = now()
             let unchanged =
@@ -101,6 +111,7 @@ struct UpdateCoordinator {
                 validated.confirmedLaunch == pending.transaction.originalLaunch,
                 validated.sequence?.authorizesForwardProgress(at: time) == true
             else { throw UpdateJournal.Failure.ineligible }
+            try stop?(validated)
             return ConfirmedStop(id: validated.id, check: check)
         }
     }
@@ -111,14 +122,15 @@ struct UpdateCoordinator {
         installed: URL,
         candidate: URL,
         review: UpdateAssessment.SignedReview?,
-        segment: UpdateTransaction.Segment
+        segment: UpdateTransaction.Segment,
+        activation: UpdateActivation.Receipt? = nil
     ) throws -> Result {
         return try history.withExclusiveAccess { stored, save in
             guard let stored else { throw UpdateCadence.Failure.discontinuity }
             let prior = try journal.current()
             if let prior {
                 switch prior.transaction.step {
-                case .updated, .rolledBack: break
+                case .updated, .rolledBack, .cancelled: break
                 default: return .pending(prior.id)
                 }
             }
@@ -173,7 +185,8 @@ struct UpdateCoordinator {
                     paused: initial.paused,
                     segment: segment,
                     observation: observation,
-                    awaitingConfirmation: true
+                    awaitingConfirmation: true,
+                    activation: activation
                 ) {
                     guard try observe() == initial else { throw UpdateJournal.Failure.ineligible }
                     confirmed = now()

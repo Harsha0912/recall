@@ -23,7 +23,7 @@ extension RecallDatabase {
             sharing: self,
             moments: MomentStore(database: database, hidden: filter),
             pins: PinStore(database: database, hidden: filter),
-            video: VideoStore(database: database, hidden: filter)
+            video: VideoStore(database: database, hidden: filter, coverage: video.coverage)
         )
     }
 }

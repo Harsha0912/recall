@@ -10,6 +10,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
+    private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -23,6 +24,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var receivedAtLastSurvey = 0
     private var streamsResting = false
     private(set) var lastSurveyAt = ContinuousClock.now
+    private var surveyPace = SurveyPace()
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
@@ -41,6 +43,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
+    public func steadyCounts() async -> SteadyCounts? {
+        let reports = streams.compactMap { $0.steadyCounts() }
+        guard !reports.isEmpty else { return nil }
+        return reports.reduce(into: SteadyCounts()) { $0.add($1) }
+    }
+
     public func start(
         settings: FrameSourceSettings,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
@@ -50,6 +58,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             throw FrameSourceError.permissionMissing
         }
         exclusions = settings.exclusions
+        unreadAddress = settings.trial.unreadAddress
         deliver = onFrame
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
@@ -73,11 +82,13 @@ public actor ScreenCaptureFrameSource: FrameSource {
             for display in content.displays {
                 let filter = content.filter(for: display, plan: plan)
                 settings.ledger.countSurvey { $0.startupFilters += 1 }
+                let displayFrame = display.frame
                 let stream = try DisplayStream(
                     display: display,
                     filter: filter,
                     settings: settings,
-                    onFrame: gated(flow: flow, displayFrame: display.frame),
+                    fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
+                    onFrame: gated(flow: flow, displayFrame: displayFrame),
                     onStop: onStop
                 )
                 try await stream.start()
@@ -117,6 +128,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams = []
         streamsResting = false
+        surveyPace = SurveyPace()
         windowEvents?.stop()
         windowEvents = nil
         await flow?.stopped()
@@ -132,10 +144,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func periodicRefresh(resting: Bool) async {
         await restStreams(resting)
         guard let flow else { return }
-        let due = Self.surveyDue(
+        let denied = streams.map { $0.takeTicketDenial() }.contains(true)
+        let due = surveyPace.due(
             resting: resting,
             heldFrames: flow.held.count,
-            sinceLast: ContinuousClock.now - lastSurveyAt
+            sinceLast: ContinuousClock.now - lastSurveyAt,
+            ticketDenied: denied
         )
         if due { await refresh() }
     }
@@ -165,6 +179,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         try await CaptureSurvey(
             exclusions: exclusions,
+            unreadAddress: unreadAddress,
             detection: detection,
             addresses: addresses,
             records: records

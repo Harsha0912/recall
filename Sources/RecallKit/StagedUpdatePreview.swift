@@ -35,6 +35,38 @@ package struct StagedUpdatePreview: Sendable {
         inspect(identity: UpdateIdentity(), now: Date.init)
     }
 
+    package func inspectAndRecord() -> Status {
+        let status = inspect()
+        let data = directory.deletingLastPathComponent()
+        let enrolled = data.appendingPathComponent(UpdateEnrollment.fileName).path
+        if access(enrolled, F_OK) != 0 {
+            try? receipt(status, at: Date()).publish(in: data)
+        }
+        return status
+    }
+
+    func receipt(_ status: Status, at time: Date) -> UpdateAutomationReport {
+        var report: UpdateAutomationReport
+        switch status {
+        case .empty: report = .init(phase: .idle)
+        case .unavailable: report = .init(phase: .unverified)
+        case .onDisk(let revision):
+            report = .init(phase: .attention)
+            report.installed = String(revision.prefix(12))
+        case .verified(let revision, _, _):
+            report = .init(phase: .waiting, wait: .notAuthorized)
+            report.verified = String(revision.prefix(12))
+        }
+        report.running = String(running.revision.prefix(12))
+        let workspace = directory.deletingLastPathComponent()
+            .appendingPathComponent("Current.app", isDirectory: true)
+        let placed = bundle.standardizedFileURL.path == workspace.standardizedFileURL.path
+        report.blockers = (placed ? [] : [.workspace]) + UpdateAutomation.productionGaps
+        let seconds = time.timeIntervalSince1970.rounded(.down)
+        report.checkedAt = seconds.isFinite ? Date(timeIntervalSince1970: seconds) : nil
+        return report
+    }
+
     func inspect(identity: UpdateIdentity, now: () -> Date) -> Status {
         do {
             let start = now()

@@ -39,6 +39,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var noteDetails: [String] = []
     var loggedSurvey: String?
     let logSurvey: @Sendable (String) -> Void
+    let ownApp: ListedApp?
+    let previews: PreviewAudioGate
+    var selfExcludedSince: ContinuousClock.Instant? {
+        didSet { previews.systemLeavesOutRecall(from: selfExcludedSince) }
+    }
 
     init(
         silencedApps: @escaping SilencedApps,
@@ -59,9 +64,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         reportsSurveyCounts: Bool = false,
         logSurvey: @escaping @Sendable (String) -> Void = {
             AudioLog.logger.log("\($0, privacy: .public)")
-        }
+        },
+        ownApp: ListedApp? = .playerHost,
+        previews: PreviewAudioGate = .shared
     ) {
         self.logSurvey = logSurvey
+        self.ownApp = ownApp
+        self.previews = previews
         self.silencedApps = silencedApps
         self.source = source
         self.runningApps = runningApps
@@ -182,11 +191,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             if active { outputWatch?.stop() }
             throw error
         }
+        let ownLeftOut = leavesOutOwnApp(session: current)
         let active = lock.withLock {
             guard session == current else { return false }
             sourceStarted = true
             appliedFilter = effective
             lastAudibleFilter = effective
+            selfExcludedSince = ownLeftOut ? surveyedAt : nil
             _ = scheduleFilterUpdate()
             return true
         }
@@ -208,6 +219,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 onSamples = nil
                 filter = nil
                 appliedFilter = nil
+                selfExcludedSince = nil
                 sourceStarted = false
                 filterTask = nil
                 surveying = false
@@ -265,7 +277,41 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 ledger.dropped(.settling, piece.seconds)
                 return
             }
+            var piece = piece
+            piece.leavesOutRecall = selfExcludedSince.map { piece.heardAt >= $0 } ?? false
             ledger.dropped(held.hold(piece))
         }
+    }
+
+    func leavesOutOwnApp(session current: Int) -> Bool {
+        guard let ownApp else { return false }
+        return source.leavesOut(ownApp, session: current)
+    }
+}
+
+extension ListedApp {
+    static var playerHost: ListedApp? {
+        let app = NSRunningApplication.current
+        return playerHost(
+            processID: app.processIdentifier,
+            bundleID: app.bundleIdentifier,
+            policy: app.activationPolicy,
+            executable: app.executableURL,
+            bundleExecutable: Bundle.main.executableURL
+        )
+    }
+
+    static func playerHost(
+        processID: Int32,
+        bundleID: String?,
+        policy: NSApplication.ActivationPolicy,
+        executable: URL?,
+        bundleExecutable: URL?
+    ) -> ListedApp? {
+        guard policy != .prohibited, let bundleID, let executable, let bundleExecutable,
+            executable.resolvingSymlinksInPath().standardizedFileURL
+                == bundleExecutable.resolvingSymlinksInPath().standardizedFileURL
+        else { return nil }
+        return ListedApp(processID: processID, bundleID: bundleID)
     }
 }

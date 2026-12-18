@@ -10,18 +10,25 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var failuresLeft: Int
     private var stopsLeft: Int
     private let stopDelay: Duration
-    private let startDelay: Duration
+    private let startDelay = Duration.milliseconds(100)
+    private let holdsStoppingStarts: Bool
+    private let holdsStops: Bool
     private let heard: @Sendable (Date) -> ContinuousClock.Instant
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var heldStart: CheckedContinuation<Void, Never>?
+    private var startReleased = false
+    private var heldStop: CheckedContinuation<Void, Never>?
+    private var stopReleased = false
 
     init(
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
         stoppingStarts: Int = 0,
         stopDelay: Duration = .zero,
-        startDelay: Duration = .milliseconds(100),
+        holdingStoppingStarts: Bool = false,
+        holdingStops: Bool = false,
         heard: @escaping @Sendable (Date) -> ContinuousClock.Instant = heardMatchingWallClock
     ) {
         self.heard = heard
@@ -29,10 +36,15 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         failuresLeft = failingStarts
         stopsLeft = stoppingStarts
         self.stopDelay = stopDelay
-        self.startDelay = startDelay
+        holdsStoppingStarts = holdingStoppingStarts
+        holdsStops = holdingStops
     }
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
+
+    var isHoldingStart: Bool { lock.withLock { heldStart != nil } }
+
+    var isHoldingStop: Bool { lock.withLock { heldStop != nil } }
 
     func permission() -> AudioPermission {
         lock.withLock {
@@ -63,10 +75,29 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             return startWatchers.filter { $0.count <= count }.map(\.continuation)
         }
         ready.forEach { $0.resume() }
-        if stopsNow {
-            onStop("the audio device changed")
+        guard stopsNow else { return }
+        onStop("the audio device changed")
+        guard holdsStoppingStarts else {
             try? await Task.sleep(for: startDelay)
+            return
         }
+        await withCheckedContinuation { continuation in
+            let released = lock.withLock {
+                if startReleased { return true }
+                heldStart = continuation
+                return false
+            }
+            if released { continuation.resume() }
+        }
+    }
+
+    func releaseStart() {
+        let held = lock.withLock {
+            startReleased = true
+            defer { heldStart = nil }
+            return heldStart
+        }
+        held?.resume()
     }
 
     func started(times count: Int) async {
@@ -80,8 +111,28 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
+    func releaseStop() {
+        let held = lock.withLock {
+            stopReleased = true
+            defer { heldStop = nil }
+            return heldStop
+        }
+        held?.resume()
+    }
+
     func stop() async {
-        try? await Task.sleep(for: stopDelay)
+        if holdsStops {
+            await withCheckedContinuation { continuation in
+                let released = lock.withLock {
+                    if stopReleased { return true }
+                    heldStop = continuation
+                    return false
+                }
+                if released { continuation.resume() }
+            }
+        } else {
+            try? await Task.sleep(for: stopDelay)
+        }
         lock.withLock {
             onSamples = nil
             onStop = nil

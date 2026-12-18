@@ -1,0 +1,11 @@
+# Keep staged switches separate from preview
+
+The background file check grants no activation authority. The isolated path takes a private workspace with Current.app, existing authenticated cadence history, trusted release history and a separate activation session. No application starts it automatically.
+
+UpdateProducer prepares the signing bytes from an enrolled pair. The independent reviewer must check the artifacts and release evidence before signing. The producer only accepts a signed review, checks both inputs and the copy, and publishes the candidate and review together without overwriting pending-update.
+
+UpdateSupervisor offers the release through UpdateDelivery. A consumed manual or due daily request binds the trigger and benchmark to the encrypted journal. Each advance requires the latest checkpoint ID. The host must provide fresh observations, enforce exclusive access to the workspace, fence active writes, preserve exclusions and check the exact launch before stopping it. A late hold before stop dispatch permits fresh confirmation. After dispatch intent, ambiguous delivery requires attention. These rules also protect the rollback stop. Never repeat a stop on speculation.
+
+UpdateHost checks both builds again at each step. It can reconcile an interrupted atomic exchange. A failed release consumes its sequence. If a request expires before dispatch, explicitly cancel against the same running original. Cancellation keeps the sequence consumed and leaves its source interval open. A new release still needs a fresh request. Only after an updated, rolled-back or cancelled checkpoint may stageNext exchange the pending directory for a newer reviewed pair. Keep the returned directory for recovery. Use a fresh activation session for a new installed revision. Nothing prunes retained copies.
+
+The isolation tests use disposable directories, ephemeral review keys and simulated signatures, workers, time and health. They check elapsed eligibility to health separately from the interval between source samples. They cannot measure real downtime or prove recording quality. They assume a trusted clock and protection against replacing the entire journal with an older valid copy. No scheduler, signing service, installer or production worker is connected.

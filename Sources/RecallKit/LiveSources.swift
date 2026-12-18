@@ -11,6 +11,13 @@ public actor LiveSources {
     }
 
     public static let stopTimeout: TimeInterval = 10
+    static let longestRetryWait: TimeInterval = 15
+
+    private struct Retry {
+        let at: Date
+        var asks: [(ranges: [ClosedRange<Date>], isWanted: @Sendable () async -> Bool)]
+        let task: Task<Void, Never>
+    }
 
     public nonisolated let sources: [any CaptureSource]
     private nonisolated let reporters: [any StatusSource]
@@ -25,18 +32,28 @@ public actor LiveSources {
     private var stillStopping: Set<Int> = []
     private var lateStops: [Int: Task<Void, Never>] = [:]
     private var reportHandler: (@Sendable (Report) -> Void)?
+    private var retry: Retry?
+    private var retryDrops = 0
+    private let now: @Sendable () -> Date
+    private let retryWait: @Sendable (TimeInterval) async -> Void
 
     public init(
         sources: [any StatusSource],
         onDiscard: @escaping @Sendable (Date?) -> Void = { _ in },
         stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(for: .seconds($0))
+        },
+        now: @escaping @Sendable () -> Date = { Date() },
+        retryWait: @escaping @Sendable (TimeInterval) async -> Void = {
+            try? await Task.sleep(for: .seconds($0))
         }
     ) {
         self.reporters = sources
         self.sources = sources.compactMap { $0 as? any CaptureSource }
         self.stopWait = stopWait
         self.onDiscard = onDiscard
+        self.now = now
+        self.retryWait = retryWait
     }
 
     public func onReport(_ handler: @escaping @Sendable (Report) -> Void) {
@@ -61,7 +78,8 @@ public actor LiveSources {
         screenText: ScreenTextSource,
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
-        frames: RecentFrames? = nil
+        frames: RecentFrames? = nil,
+        liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
         guard let launch = VerificationLaunch.current else { return [] }
         let detection = BrowserDetection(config: context.config)
@@ -95,7 +113,8 @@ public actor LiveSources {
                 context: context,
                 isAway: isAway,
                 recentFrames: frames,
-                reportsSurveyCounts: VerificationLaunch.marked
+                reportsSurveyCounts: VerificationLaunch.marked,
+                liveCoverage: liveCoverage
             ),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
@@ -157,6 +176,7 @@ public actor LiveSources {
     }
 
     private func discardNow() async {
+        dropRetry()
         for (index, source) in sources.enumerated() {
             if stillStopping.contains(index) {
                 Task { await source.discardBuffered() }
@@ -164,6 +184,135 @@ public actor LiveSources {
                 await source.discardBuffered()
             }
         }
+    }
+
+    public func saveBuffered(
+        capturedIn ranges: [ClosedRange<Date>],
+        isWanted: @escaping @Sendable () async -> Bool = { true }
+    ) async {
+        let asks = [(ranges: ranges, isWanted: isWanted)]
+        guard let later = await saveInOrder(asks) else { return }
+        await retryLater(later, isWanted: isWanted).value
+    }
+
+    private func saveInOrder(
+        _ asks: [(ranges: [ClosedRange<Date>], isWanted: @Sendable () async -> Bool)]
+    ) async -> EarlySaveRetry? {
+        let previous = lastWork
+        let begin = Task { () -> EarlySaveAnswers in
+            await previous?.value
+            var wanted: [ClosedRange<Date>] = []
+            for ask in asks {
+                if await ask.isWanted() { wanted += ask.ranges }
+            }
+            guard !wanted.isEmpty else { return EarlySaveAnswers() }
+            return await self.beginSaves(wanted)
+        }
+        lastWork = Task { _ = await begin.value }
+        let began = await begin.value
+        for save in began.saves {
+            await save.value
+        }
+        guard began.drops == retryDrops else { return nil }
+        return began.retry
+    }
+
+    private func retryLater(
+        _ later: EarlySaveRetry,
+        isWanted: @escaping @Sendable () async -> Bool
+    ) -> Task<Void, Never> {
+        if var pending = retry {
+            pending.asks.append((later.ranges, isWanted))
+            retry = pending
+            return pending.task
+        }
+        let task = Task { await self.fireRetry() }
+        retry = Retry(at: later.at, asks: [(later.ranges, isWanted)], task: task)
+        return task
+    }
+
+    private func dropRetry() {
+        retryDrops += 1
+        retry?.task.cancel()
+        retry = nil
+    }
+
+    private func fireRetry() async {
+        guard let first = retry else { return }
+        var at = first.at
+        for attempt in 0..<2 {
+            await wait(until: at)
+            guard let due = retry, due.task == first.task else { return }
+            retry = nil
+            let drops = retryDrops
+            guard let later = await saveInOrder(due.asks), attempt == 0, later.at > at,
+                retry == nil, retryDrops == drops
+            else { return }
+            retry = Retry(at: later.at, asks: due.asks, task: first.task)
+            at = later.at
+        }
+    }
+
+    private func wait(until at: Date) async {
+        for _ in 0..<2 {
+            let delay = at.timeIntervalSince(now())
+            guard delay > 0, !Task.isCancelled else { return }
+            await retryWait(min(delay, Self.longestRetryWait))
+        }
+    }
+
+    private struct EarlySaveAnswers {
+        var saves: [Task<Void, Never>] = []
+        var retry: EarlySaveRetry?
+        var drops = 0
+    }
+
+    private func beginSaves(_ ranges: [ClosedRange<Date>]) async -> EarlySaveAnswers {
+        guard started, let control = startedControl else { return EarlySaveAnswers() }
+        let state = currentState(control)
+        guard !state.paused, state.discardBuffersRequestedAt == handledDiscardRequest else {
+            return EarlySaveAnswers()
+        }
+        var answers = EarlySaveAnswers(drops: retryDrops)
+        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
+            let answer = await source.askToSaveBuffered(capturedIn: ranges)
+            if let save = answer.save { answers.saves.append(save) }
+            guard let later = answer.retry else { continue }
+            let at = max(answers.retry?.at ?? later.at, later.at)
+            answers.retry = EarlySaveRetry(
+                at: at,
+                ranges: (answers.retry?.ranges ?? []) + later.ranges
+            )
+        }
+        return answers
+    }
+
+    @discardableResult
+    public func saveSpeechAtNextPause(
+        heardBy cutoff: Date,
+        isWanted: @escaping @Sendable () async -> Bool = { true }
+    ) async -> Bool {
+        let previous = lastWork
+        let ask = Task { () -> Bool in
+            await previous?.value
+            guard await isWanted() else { return false }
+            return await self.askForSpeech(heardBy: cutoff)
+        }
+        lastWork = Task { _ = await ask.value }
+        return await ask.value
+    }
+
+    private func askForSpeech(heardBy cutoff: Date) async -> Bool {
+        guard started, let control = startedControl else { return false }
+        let state = currentState(control)
+        guard !state.paused, state.discardBuffersRequestedAt == handledDiscardRequest else {
+            return false
+        }
+        var taken = false
+        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
+            if await source.saveSpeechAtNextPause(heardBy: cutoff) { taken = true }
+        }
+        return taken
     }
 
     public func apply(_ state: RecordingState) async {
@@ -195,6 +344,7 @@ public actor LiveSources {
     }
 
     private func stopNow() async {
+        dropRetry()
         observation?.cancel()
         observation = nil
         started = false

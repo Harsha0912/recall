@@ -239,6 +239,47 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     }
 }
 
+@Test func synchronousMCPRepliesMatchTheHandlerAndReloadSharingSettings() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let mcp = MCPServer(queries: test.queries)
+    let config = test.folder.appendingPathComponent(UserSettings.fileName)
+    let requests = [
+        #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        #"{"jsonrpc":"2.0","id":2,"method":"prompts/list"}"#,
+        #"{"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"standup"}}"#,
+        #"{"jsonrpc":"2.0","id":4,"method":"resources/list"}"#,
+        #"{"jsonrpc":"2.0","id":5,"method":"ping"}"#,
+        #"{"jsonrpc":"2.0","id":6,"method":"nothing/here"}"#,
+        #"{"jsonrpc":"2.0","method":"tools/list"}"#,
+        #"{"jsonrpc":"2.0","id":7}"#,
+        "not json",
+    ]
+    for settings in ["{}", #"{"captureIntervalSeconds":0}"#, "{}"] {
+        try Data(settings.utf8).write(to: config, options: .atomic)
+        for request in requests {
+            let data = Data(request.utf8)
+            let handled = await mcp.handle(data)
+            #expect(mcp.handleSynchronously(data) == handled, "\(request) with \(settings)")
+        }
+    }
+    let list = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
+    let listed = String(decoding: try #require(mcp.handleSynchronously(list)), as: UTF8.self)
+    #expect(listed.contains(#""tools":[{"#))
+    try Data(#"{"captureIntervalSeconds":0}"#.utf8).write(to: config, options: .atomic)
+    let failed = String(decoding: try #require(mcp.handleSynchronously(list)), as: UTF8.self)
+    #expect(failed.contains("Cannot read the sharing settings."))
+    #expect(!failed.contains(#""tools""#))
+    try Data("{}".utf8).write(to: config, options: .atomic)
+    let call =
+        #"{"jsonrpc":"2.0","id":8,"method":"tools/call","#
+        + #""params":{"name":"get_current_context","arguments":{}}}"#
+    let deferred = try #require(mcp.handleSynchronously(Data(call.utf8)))
+    let text = String(decoding: deferred, as: UTF8.self)
+    #expect(text.contains("needs an asynchronous reply"))
+    #expect(!text.contains("Groceries"))
+}
+
 @Test func repeatedContextCopiesKeepTheirLastFilterWhenSettingsDisappear() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }

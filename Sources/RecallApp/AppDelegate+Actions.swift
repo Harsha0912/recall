@@ -12,7 +12,7 @@ extension AppDelegate {
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
         case .openAIApps:
-            aiApps.show()
+            showAIApps()
         case .browserAudioSettings:
             showBrowserAudioSettings()
         case .requestPermissions:
@@ -44,6 +44,8 @@ extension AppDelegate {
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
             openSearchPage()
+        case .openRecentReplay:
+            openRecentReplay()
         case .copyContext:
             copyContext()
         case .pinFrontWindow:
@@ -52,6 +54,8 @@ extension AppDelegate {
             setAppHide(app, duration: duration)
         case .toggleLocalServer:
             toggleLocalServer()
+        case .toggleScreenImages:
+            setScreenImages(controller.state.screenImages != .on)
         case .toggleGoogleDrive:
             toggleGoogleDrive()
         case .signInToGoogleDrive:
@@ -99,6 +103,7 @@ extension AppDelegate {
             ("Search", settings.searchCombo, .openSearchPage),
             ("Context", settings.contextCombo, .copyContext),
             ("Pin", settings.pinCombo, .pinFrontWindow),
+            ("Replay", settings.replayCombo, .openRecentReplay),
         ]
         for (name, combo, action) in wanted {
             guard let combo else {
@@ -113,6 +118,7 @@ extension AppDelegate {
                 case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
                 case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
+                case .openRecentReplay: controller.update { $0.replayHotKey = combo }
                 default: break
                 }
             } catch {

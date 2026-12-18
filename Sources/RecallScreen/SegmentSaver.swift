@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 public struct SegmentSaver: Sendable {
@@ -51,6 +52,124 @@ public struct SegmentSaver: Sendable {
             }
             throw error
         }
+    }
+}
+
+package enum SavedSegment: Equatable, Sendable {
+    case shareable(VideoSegment, attested: Bool)
+    case localOnly(LocalOnlyMovie)
+}
+
+extension SegmentSaver {
+    @discardableResult
+    package func save(_ segment: ClosedSegment, evidence: SegmentEvidence) throws -> SavedSegment {
+        let writer = CoverageWriter(database: database, files: mediaFiles, busyRetry: busyRetry)
+        let frames = segment.frames.map {
+            PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
+        }
+        let localOnly: Bool
+        do {
+            localOnly = try CoverageWriter.isLocalOnly(evidence, frames: frames)
+        } catch {
+            if let files = try? mediaFiles.store() {
+                MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+            }
+            throw error
+        }
+        guard localOnly else {
+            let saved = try save(segment)
+            let attested = (try? writer.attest(saved, evidence: evidence)) != nil
+            return .shareable(saved, attested: attested)
+        }
+        return .localOnly(
+            try writer.saveLocalOnly(
+                movie: segment.movie,
+                displayID: segment.displayID,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                width: segment.width,
+                height: segment.height,
+                evidence: evidence
+            )
+        )
+    }
+}
+
+extension SegmentEvidence {
+    package struct Kept: Sendable {
+        package var frame: KeptFrame
+        package var source: SampleSource
+        package var restriction: FrameRestriction
+        package var affectedWindows: [UInt32]
+        package var apps: VisibleApps?
+
+        package init(
+            frame: KeptFrame,
+            source: SampleSource = .stream,
+            restriction: FrameRestriction = .shareable,
+            affectedWindows: [UInt32] = [],
+            apps: VisibleApps? = nil
+        ) {
+            self.frame = frame
+            self.source = source
+            self.restriction = restriction
+            self.affectedWindows = affectedWindows
+            self.apps = apps
+        }
+    }
+
+    package struct Blocked: Equatable, Sendable {
+        package var at: Date
+        package var reason: BlockReason
+
+        package init(at: Date, reason: BlockReason) {
+            self.at = at
+            self.reason = reason
+        }
+    }
+
+    package static func kept(
+        session: CaptureSessionID,
+        frames: [Kept],
+        blocked: [Blocked] = [],
+        endingAt last: Date? = nil
+    ) -> SegmentEvidence {
+        let keptAt = Set(frames.map(\.frame.capturedAt))
+        let first = frames.first?.frame.capturedAt
+        let marks = blocked.filter { mark in
+            guard let first, mark.at > first, !keptAt.contains(mark.at) else { return false }
+            return last.map { mark.at < $0 } ?? true
+        }
+        var points: [(at: Date, kept: Kept?, reason: BlockReason?)] = frames.map {
+            ($0.frame.capturedAt, $0, nil)
+        }
+        points += marks.map { ($0.at, nil, $0.reason) }
+        points.sort { $0.at < $1.at }
+        var slots: [CoverageSlot] = []
+        for (index, point) in points.enumerated() {
+            var end = point.at.addingTimeInterval(0.001)
+            if index + 1 < points.count { end = min(end, points[index + 1].at) }
+            if let last { end = min(end, last) }
+            guard let kept = point.kept else {
+                guard let reason = point.reason, end > point.at else { continue }
+                slots.append(CoverageSlot(start: point.at, end: end, state: .blocked(reason)))
+                continue
+            }
+            slots.append(
+                CoverageSlot(
+                    start: point.at,
+                    end: end,
+                    state: .fresh(
+                        offsetMilliseconds: kept.frame.offsetMilliseconds,
+                        source: kept.source
+                    ),
+                    restriction: kept.restriction,
+                    affectedWindows: kept.affectedWindows.sorted(),
+                    apps: kept.apps
+                )
+            )
+        }
+        return SegmentEvidence(session: session, slots: slots)
     }
 }
 

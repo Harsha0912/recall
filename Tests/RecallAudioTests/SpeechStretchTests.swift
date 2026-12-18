@@ -85,3 +85,43 @@ private func second(_ value: Float) -> [Float] {
     #expect(speakers[1] != nil)
     #expect(speakers[1] != speakers[0])
 }
+
+private actor RecordingDiarizer: Diarizer {
+    private(set) var heard: [[Float]] = []
+
+    func prepare() async throws {}
+
+    func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+        heard.append(samples)
+        return []
+    }
+}
+
+@Test func eachStretchHandsRelabellingOnlyItsOwnSamples() async throws {
+    let database = try makeTestDatabase()
+    let engine = ScriptedEngine { _ in [TranscriptSegment(start: 0, end: 1, text: "hello")] }
+    let diarizer = RecordingDiarizer()
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in diarizer },
+        database: database,
+        storedAudio: nil
+    )
+    let base = Date(timeIntervalSince1970: 0)
+    let parts: [(TimeInterval, Float)] = [(0, 0.1), (1, 0.2), (2, 0.3), (62, 0.4), (63, 0.5)]
+
+    for (seconds, value) in parts {
+        let chunk = AudioChunk(
+            stream: .system,
+            startedAt: base.addingTimeInterval(seconds),
+            samples: second(value)
+        )
+        try await pipeline.handle(chunk)
+    }
+    await pipeline.waitUntilIdle()
+    await pipeline.finishStretches()
+
+    let heard = await diarizer.heard
+    #expect(heard == [second(0.1) + second(0.2) + second(0.3), second(0.4) + second(0.5)])
+}

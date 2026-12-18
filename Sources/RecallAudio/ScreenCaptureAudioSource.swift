@@ -7,6 +7,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.system-audio")
     private var callbacks = AudioStreamCallbacks<SCStream>()
     private var listings = AudioSourceListings<SCShareableContent>()
+    private var leftOut: [Int32: String] = [:]
 
     private let reportsDelivery: Bool
     private var tally: AudioDelivery?
@@ -46,7 +47,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        let contentFilter = try contentFilter(for: filter, session: session)
+        let (contentFilter, excluded) = try contentFilter(for: filter, session: session)
         let stream = SCStream(
             filter: contentFilter,
             configuration: Self.configuration,
@@ -60,25 +61,42 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
             tally?.begin(session: session, at: .now)
         }
         try await stream.startCapture()
-        guard lock.withLock({ callbacks.stream === stream }) else {
+        let current = lock.withLock {
+            guard callbacks.stream === stream else { return false }
+            leftOut = excluded
+            return true
+        }
+        guard current else {
             try? await stream.stopCapture()
             throw CancellationError()
         }
     }
 
     func update(session: Int, filter: SystemAudioFilter) async throws {
-        let contentFilter = try contentFilter(for: filter, session: session)
+        let (contentFilter, excluded) = try contentFilter(for: filter, session: session)
         let stream = try lock.withLock { () throws -> SCStream in
             try listings.check(session: session)
             guard let stream = callbacks.stream else { throw CancellationError() }
+            leftOut = [:]
             return stream
         }
         try await stream.updateContentFilter(contentFilter)
+        lock.withLock {
+            if callbacks.stream === stream { leftOut = excluded }
+        }
+    }
+
+    func leavesOut(_ app: ListedApp, session: Int) -> Bool {
+        lock.withLock {
+            (try? listings.check(session: session)) != nil
+                && leftOut[app.processID] == app.bundleID
+        }
     }
 
     func stop(session: Int) async {
         let running = lock.withLock { () -> SCStream? in
             guard listings.reset(to: session) else { return nil }
+            leftOut = [:]
             defer { callbacks = AudioStreamCallbacks() }
             return callbacks.stream
         }
@@ -88,7 +106,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
     private func contentFilter(
         for filter: SystemAudioFilter,
         session: Int
-    ) throws -> SCContentFilter {
+    ) throws -> (SCContentFilter, [Int32: String]) {
         let latest = try lock.withLock {
             try listings.check(session: session)
             return listings.content
@@ -98,14 +116,19 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
         }
         switch filter {
         case .hearingNothing:
-            return SCContentFilter(display: display, including: [], exceptingWindows: [])
+            return (SCContentFilter(display: display, including: [], exceptingWindows: []), [:])
         case .leavingOut(let excluded):
-            return SCContentFilter(
-                display: display,
-                excludingApplications: content.applications.filter {
-                    excluded.contains($0.processID)
-                },
-                exceptingWindows: []
+            let apps = content.applications.filter { excluded.contains($0.processID) }
+            return (
+                SCContentFilter(
+                    display: display,
+                    excludingApplications: apps,
+                    exceptingWindows: []
+                ),
+                Dictionary(
+                    apps.map { ($0.processID, $0.bundleIdentifier) },
+                    uniquingKeysWith: { first, _ in first }
+                )
             )
         }
     }

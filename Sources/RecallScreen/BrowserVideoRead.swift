@@ -2,10 +2,16 @@ import RecallCore
 
 enum BrowserVideoRead: Equatable, Sendable {
     case cleared
+    case localOnly
     case leftOut(AudioDoubt?)
 
-    init(window: ScreenWindow, app: ScreenApp, reads: BrowserWindowReads, exclusions: ExclusionList)
-    {
+    init(
+        window: ScreenWindow,
+        app: ScreenApp,
+        reads: BrowserWindowReads,
+        exclusions: ExclusionList,
+        unreadAddress: UnreadAddressPolicy = .leaveOut
+    ) {
         let name = app.displayName
         let id = window.windowID
         let titlePrivacy = reads.titlePrivacy(of: id, exclusions: exclusions)
@@ -31,6 +37,13 @@ enum BrowserVideoRead: Equatable, Sendable {
         }
         guard address != nil, titlePrivacy == .notPrivate else {
             let isOwnPage = reads.internalPages.contains(id) || reads.sourceViews[id] != nil
+            if unreadAddress == .keepLocalOnly, !isOwnPage, reads.unreadable.contains(id),
+                let title = reads.unreadAddressTitles[id],
+                !exclusions.isPrivateWindow(title: title)
+            {
+                self = .localOnly
+                return
+            }
             self = .leftOut(
                 isOwnPage && titlePrivacy == .notPrivate ? nil : .unreadWindow(app: name)
             )

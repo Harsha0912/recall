@@ -1,0 +1,158 @@
+import Foundation
+import RecallCore
+import RecallKit
+import Testing
+
+@testable import RecallApp
+
+private final class HeldSaves: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saved: [[ClosedRange<Date>]] = []
+    private var wanted: [@Sendable () async -> Bool] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var holding = true
+
+    var entries: [[ClosedRange<Date>]] { lock.withLock { saved } }
+    var checks: [@Sendable () async -> Bool] { lock.withLock { wanted } }
+
+    func save(
+        _ ranges: [ClosedRange<Date>],
+        _ isWanted: @escaping @Sendable () async -> Bool
+    ) async {
+        await withCheckedContinuation { continuation in
+            let hold = lock.withLock { () -> Bool in
+                saved.append(ranges)
+                wanted.append(isWanted)
+                if holding { waiting.append(continuation) }
+                return holding
+            }
+            if !hold { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            holding = false
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+}
+
+private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+private func at(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offset) }
+
+private func screen() -> SearchItem {
+    SearchItem(
+        source: .screen(
+            Moment(
+                timestamp: at(0),
+                appName: "Notes",
+                bundleID: "test.Notes",
+                windowTitle: "Synthetic",
+                text: "Synthetic planning notes",
+                source: .accessibility
+            )
+        ),
+        snippet: "",
+        score: 1,
+        foundBy: [.keyword]
+    )
+}
+
+private func waitFor(_ count: Int, in saves: HeldSaves) async throws {
+    for _ in 0..<500 where saves.entries.count < count {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(saves.entries.count >= count)
+}
+
+@MainActor
+private func open(
+    _ saves: HeldSaves,
+    in frames: TimelineFrameSaves,
+    first: ClosedRange<Date> = at(0)...at(30),
+    isShowing: @escaping @MainActor () -> Bool = { true }
+) -> TimelineFrameSaves.Request {
+    frames.timelineOpened(
+        [screen()],
+        ranges: { _ in [first] },
+        isShowing: isShowing,
+        save: { await saves.save($0, $1) }
+    )
+}
+
+@MainActor
+@Test func requestsMadeWhileASaveRunsAreSentOnceAfterItAsOneMergedAsk() async throws {
+    let frames = TimelineFrameSaves()
+    let saves = HeldSaves()
+    let request = open(saves, in: frames)
+    try await waitFor(1, in: saves)
+
+    for second in 30..<36 {
+        request(at(Double(second))...at(Double(second + 1)))
+    }
+    request(at(50)...at(51))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(saves.entries.count == 1)
+
+    saves.release()
+    try await waitFor(2, in: saves)
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(saves.entries == [[at(0)...at(30)], [at(30)...at(36), at(50)...at(51)]])
+    #expect(await saves.checks[1]())
+}
+
+@MainActor
+@Test func anEarlierTimelinesRequestsNeverReachALaterOne() async throws {
+    let frames = TimelineFrameSaves()
+    let saves = HeldSaves()
+    saves.release()
+    let earlier = open(saves, in: frames)
+    try await waitFor(1, in: saves)
+    let later = open(saves, in: frames, first: at(100)...at(130))
+    try await waitFor(2, in: saves)
+
+    earlier(at(30)...at(40))
+    later(at(130)...at(131))
+    try await waitFor(3, in: saves)
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(saves.entries == [[at(0)...at(30)], [at(100)...at(130)], [at(130)...at(131)]])
+    #expect(await !saves.checks[0]())
+    #expect(await saves.checks[2]())
+}
+
+@MainActor
+@Test func aTimelineHiddenBeforeItsMergedAskIsSentAsksForNothingMore() async throws {
+    let frames = TimelineFrameSaves()
+    let saves = HeldSaves()
+    var showing = true
+    let request = open(saves, in: frames) { showing }
+    try await waitFor(1, in: saves)
+
+    request(at(30)...at(31))
+    showing = false
+    saves.release()
+    try await Task.sleep(for: .milliseconds(100))
+    request(at(31)...at(32))
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(saves.entries == [[at(0)...at(30)]])
+    #expect(await !saves.checks[0]())
+}
+
+@MainActor
+@Test func mergingJoinsOnlyRangesThatTouchAndNeverTheGapsBetween() {
+    let merged = TimelineFrameSaves.merged([
+        at(20)...at(25), at(0)...at(5), at(5)...at(8), at(3)...at(4), at(9)...at(10),
+    ])
+
+    #expect(merged == [at(0)...at(8), at(9)...at(10), at(20)...at(25)])
+    #expect(TimelineFrameSaves.merged([]).isEmpty)
+}

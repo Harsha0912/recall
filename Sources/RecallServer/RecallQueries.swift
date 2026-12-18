@@ -131,15 +131,28 @@ public struct RecallQueries: Sendable {
                 newestFirst: true,
                 withTextOnly: true
             )
-            let entries =
-                moments.map { RecordEntry(moment: $0) }
-                + transcripts.map(RecordEntry.init(transcript:))
-            let newestFirst = entries.sorted { $0.startedAt > $1.startedAt }
-            let page = TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
-            let screens = page.entries.filter { $0.kind == .screen }.count
-            let screensCut = moments.count == fetch && screens == fetch
-            let speechCut = transcripts.count == fetch && page.entries.count - screens == fetch
-            if !screensCut, !speechCut {
+            let speech = transcripts.map(RecordEntry.init(transcript:))
+            func makePage(_ screens: [RecordEntry]) -> TimelinePage {
+                let newestFirst = (screens + speech).sorted { $0.startedAt > $1.startedAt }
+                return TimelinePage(newestFirst: newestFirst, limit: limit, since: range.since)
+            }
+
+            var screens: [RecordEntry] = []
+            var textBytes = 0
+            for moment in moments {
+                let entry = RecordEntry(moment: moment)
+                screens.append(entry)
+                textBytes += entry.text.utf8.count
+                if textBytes > RecordEntry.pageByteBudget { break }
+            }
+            var page = makePage(screens)
+            var shown = page.entries.filter { $0.kind == .screen }.count
+            if shown == screens.count, screens.count < moments.count {
+                screens += moments.dropFirst(screens.count).map { RecordEntry(moment: $0) }
+                page = makePage(screens)
+                shown = page.entries.filter { $0.kind == .screen }.count
+            }
+            if shown < fetch, page.entries.count - shown < fetch {
                 return page
             }
             fetch *= 2

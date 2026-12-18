@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 
 public actor AwayStoppingSource: CaptureSource {
@@ -41,6 +42,19 @@ public actor AwayStoppingSource: CaptureSource {
 
     public func discardBuffered() async {
         await wrapped.discardBuffered()
+    }
+
+    public func saveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> Task<Void, Never>? {
+        await wrapped.saveBuffered(capturedIn: ranges)
+    }
+
+    public func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
+        guard running, !gate.audioCheck() else { return false }
+        return await wrapped.saveSpeechAtNextPause(heardBy: cutoff)
+    }
+
+    public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
+        await wrapped.askToSaveBuffered(capturedIn: ranges)
     }
 
     private func follow() async throws {

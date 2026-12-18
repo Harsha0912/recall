@@ -1,3 +1,4 @@
+import AppKit
 import RecallKit
 import RecallStorage
 import SwiftUI
@@ -5,25 +6,36 @@ import SwiftUI
 @MainActor
 struct SearchPanelView: View {
     @ObservedObject var model: SearchPanelModel
+    @ObservedObject var marks: SearchSelectionModel
     let canAccess: @MainActor (CaptureContext) -> Bool
     let dismiss: () -> Void
     var openMenu: () -> Void = {}
+    var actions = SearchSelectionActions()
+    var replay: () -> Void = {}
+    @ObservedObject var keepOpen = KeepOpen()
+    var toggleKeepOpen: (() -> Void)?
+    var moved: () -> Void = {}
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
-        Group {
-            if let item = model.detail, let context = model.search?.context {
-                MomentDetail(
-                    item: item,
-                    context: context,
-                    canAccess: { model.detail == item && canAccess(context) },
-                    onBack: model.back,
-                    offloaded: model.search?.offloaded
-                )
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("recall.search.detail")
+        let context = model.search?.context
+        let session = context == nil ? nil : model.timeline
+        return ZStack {
+            if let item = model.detail, let context {
+                if session == nil {
+                    MomentDetail(
+                        item: item,
+                        context: context,
+                        canAccess: { model.detail == item && canAccess(context) },
+                        onBack: model.back,
+                        offloaded: model.search?.offloaded,
+                        audio: { model.audioCapture }
+                    )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("recall.search.detail")
+                }
             } else {
                 VStack(spacing: 0) {
                     header
@@ -37,9 +49,26 @@ struct SearchPanelView: View {
                     await Task.yield()
                     focused = true
                 }
+                .opacity(session == nil ? 1 : 0)
+                .disabled(session != nil)
+                .allowsHitTesting(session == nil)
+                .accessibilityHidden(session != nil)
+            }
+            if let session, let context {
+                MomentTimeline(
+                    items: session.items,
+                    context: context,
+                    canAccess: model.gate(session) { canAccess(context) },
+                    onBack: model.closeTimeline,
+                    offloaded: model.search?.offloaded,
+                    player: session.player
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("recall.search.timeline")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) { handle }
         .background {
             if solid {
                 Color(nsColor: .windowBackgroundColor)
@@ -55,6 +84,18 @@ struct SearchPanelView: View {
         }
         .task(id: model.search == nil ? nil : model.request) {
             if let search = model.search { await model.refresh(model.request, using: search) }
+        }
+        .task(id: model.latestWatch) {
+            guard model.latestWatch != nil, let search = model.search else { return }
+            await model.watchLatest(using: search) { canAccess(search.context) }
+        }
+        .task(id: model.pageDemand) {
+            guard model.pageDemand != nil, let search = model.search else { return }
+            await model.loadMore(using: search) { canAccess(search.context) }
+        }
+        .task(id: model.latestDemand) {
+            guard model.latestDemand != nil, let search = model.search else { return }
+            await model.showLatest(using: search) { canAccess(search.context) }
         }
         .task(id: model.search != nil) {
             if let options = try? await model.search?.filters(), !Task.isCancelled {
@@ -89,11 +130,38 @@ struct SearchPanelView: View {
                 .accessibilityLabel("Clear search")
             }
             Divider().frame(height: 22)
+            Button(action: replay) {
+                Image(systemName: "gobackward.30").font(.system(size: 19))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(model.search == nil)
+            .help("Replay the last 30 seconds (⌥⌘R)")
+            .accessibilityLabel("Replay the last 30 seconds")
+            .accessibilityIdentifier("recall.search.replay")
             periodMenu
             filters
         }
         .padding(.horizontal, 22)
         .frame(height: 70)
+    }
+
+    private var handle: some View {
+        HStack(spacing: 4) {
+            Color.clear.frame(width: 26, height: 18).accessibilityHidden(true)
+            PanelGrip(moved: moved)
+                .frame(width: 72, height: 18)
+                .overlay {
+                    Capsule()
+                        .fill(.secondary.opacity(0.5))
+                        .frame(width: 36, height: 5)
+                        .allowsHitTesting(false)
+                }
+                .help("Drag to move")
+            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
+                .frame(width: 26, height: 18)
+        }
+        .padding(.top, 1)
     }
 
     private var periodMenu: some View {
@@ -256,37 +324,59 @@ struct SearchPanelView: View {
     }
 
     private var results: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(model.listTitle)
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.leading, 23).padding(.top, 13)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(model.items.indices, id: \.self) { index in
-                            let item = model.items[index]
-                            Button {
-                                model.selection = index
-                                model.open()
-                            } label: {
-                                SearchPanelRow(
-                                    item: item,
-                                    query: model.request.phrase ? "" : model.request.query,
-                                    selected: model.selection == index
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("recall.search.row.\(index)")
-                            .accessibilityAddTraits(model.selection == index ? .isSelected : [])
-                            .id(index)
-                        }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                SearchListHeader(
+                    title: model.listTitle,
+                    summary: marks.isDragging ? SearchSelectionBar.title(marks.summary) : nil,
+                    offer: model.latestOffer,
+                    busy: model.latestDemand != nil,
+                    action: model.requestLatest
+                )
+                .padding(.horizontal, 23).padding(.top, 13)
+                SearchResultsList(
+                    marks: marks,
+                    query: model.request.phrase ? "" : model.request.query,
+                    cursor: model.selection,
+                    completed: model.completed,
+                    open: { index in
+                        model.selection = index
+                        model.open()
+                    },
+                    focus: { model.selection = $0 },
+                    reachedRow: { index in
+                        model.reachedRow(index)
+                        actions.reachedRow(index)
+                    },
+                    trailer: model.hasMore ? AnyView(more) : nil,
+                    trailerHeight: 44
+                )
+            }
+            if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
+                Divider()
+                SearchSelectionBar(marks: marks, actions: actions, notice: marks.withdrawnNotice) {
+                    model.search.flatMap {
+                        marks.handoff(context: $0.context, canAccess: canAccess)
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 8)
                 }
-                .onChange(of: model.selection, initial: true) { proxy.scrollTo(model.selection) }
-                .onChange(of: model.completed) { proxy.scrollTo(0, anchor: .top) }
             }
         }
+    }
+
+    private var more: some View {
+        HStack(spacing: 8) {
+            if let pageError = model.pageError {
+                Text(pageError).foregroundStyle(.secondary).lineLimit(1)
+                Button("Try again", action: model.retryPage).buttonStyle(.link)
+            } else if model.loadingMore || model.pageDemand != nil {
+                ProgressView().controlSize(.small).accessibilityLabel("Loading more results")
+            } else {
+                Button("Show more", action: model.retryPage).buttonStyle(.link)
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityIdentifier("recall.search.more")
     }
 
     private var footer: some View {
@@ -322,12 +412,19 @@ struct SearchPanelView: View {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
+            let marking = !marks.selection.isEmpty && !model.loading
             if !model.items.isEmpty && !model.loading {
                 hint("↑ ↓", "Select")
+                hint("⇧ ↑ ↓", "Extend")
                 hint("↩", "Open")
             }
-            Button(action: dismiss) { hint("esc", "Close") }
-                .buttonStyle(.plain).accessibilityLabel("Close search")
+            Button {
+                if !marking || !marks.escape() { dismiss() }
+            } label: {
+                hint("esc", marking ? "Clear" : "Close")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(marking ? "Clear selection" : "Close search")
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -341,5 +438,127 @@ struct SearchPanelView: View {
                 .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
             Text(title)
         }.fixedSize()
+    }
+}
+
+struct PanelGrip: NSViewRepresentable {
+    let moved: () -> Void
+
+    final class Handle: NSView {
+        var moved: () -> Void = {}
+        private var start: (pointer: NSPoint, origin: NSPoint)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            guard let window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(
+                NSPoint(
+                    x: start.origin.x + pointer.x - start.pointer.x,
+                    y: start.origin.y + pointer.y - start.pointer.y
+                )
+            )
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            moved()
+        }
+    }
+
+    func makeNSView(context: Context) -> Handle {
+        let view = Handle()
+        view.moved = moved
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.handle)
+        view.setAccessibilityLabel("Move Quick Search")
+        view.setAccessibilityIdentifier("recall.search.grip")
+        return view
+    }
+
+    func updateNSView(_ view: Handle, context: Context) {
+        view.moved = moved
+    }
+}
+
+struct KeepOpenToggle: NSViewRepresentable {
+    @ObservedObject var keepOpen: KeepOpen
+    let flip: () -> Void
+
+    final class Toggle: NSButton {
+        var flip: () -> Void = {}
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+
+        override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            NSApplication.shared.preventWindowOrdering()
+            super.mouseDown(with: event)
+        }
+
+        @objc func toggled() {
+            flip()
+        }
+    }
+
+    func makeNSView(context: Context) -> Toggle {
+        let view = Toggle()
+        view.setButtonType(.pushOnPushOff)
+        view.isBordered = false
+        view.imagePosition = .imageOnly
+        view.refusesFirstResponder = true
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            view.setContentHuggingPriority(.defaultLow, for: axis)
+            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
+        }
+        view.target = view
+        view.action = #selector(Toggle.toggled)
+        view.setAccessibilityLabel("Keep open")
+        view.setAccessibilityIdentifier("recall.search.keepOpen")
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: Toggle, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: Toggle) {
+        let on = keepOpen.on
+        view.flip = flip
+        view.state = on ? .on : .off
+        view.image = NSImage(
+            systemSymbolName: on ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle",
+            accessibilityDescription: nil
+        )?
+        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.toolTip =
+            on
+            ? "Kept open. Click to let it close when you click elsewhere."
+            : "Keep open while you work in other apps. This does not save a moment."
     }
 }

@@ -77,6 +77,7 @@ struct UpdateIdentity {
         candidate: URL,
         approval: UpdateCheck.Approval,
         review: (payload: UpdateAssessment.Review, key: Data)? = nil,
+        requireEnrollment: Bool = false,
         beforeFinalDigest: () throws -> Void = {}
     ) throws {
         let prior = try read(installed)
@@ -85,6 +86,7 @@ struct UpdateIdentity {
             prior.build.team == next.build.team, prior.build.bundleID == next.build.bundleID,
             prior.build.permissionIdentity == next.build.permissionIdentity,
             prior.build.schema == next.build.schema,
+            !requireEnrollment || prior.channel != nil,
             prior.channel?.permits(next.channel, review: review) ?? (next.channel == nil),
             prior.drive == nil || prior.drive == next.drive,
             prior.digestWorker == nil || prior.digestWorker == next.digestWorker

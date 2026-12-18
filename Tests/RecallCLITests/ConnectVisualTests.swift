@@ -1,0 +1,215 @@
+import ArgumentParser
+import Foundation
+import RecallKit
+import RecallServer
+import Testing
+
+@testable import RecallCLI
+
+@Test func connectKeepsItsDefaultsWithoutVisual() throws {
+    let plain = try ConnectCommand.parse([])
+    #expect(plain.client == .claude)
+    #expect(!plain.visual)
+    #expect(plain.visualKind == nil)
+    #expect(try ConnectCommand.parse(["--client", "codex"]).visualKind == nil)
+    #expect(try ConnectCommand.parse(["--prompt-hook"]).promptHook)
+}
+
+@Test func connectVisualSelectsOnlyClaudeCodeOrT3() throws {
+    #expect(try ConnectCommand.parse(["--client", "t3", "--visual"]).visualKind == .t3)
+    #expect(try ConnectCommand.parse(["--visual"]).visualKind == .claudeCode)
+    #expect(try ConnectCommand.parse(["--client", "t3", "--visual", "--revoke"]).revoke)
+
+    for refused in [
+        ["--client", "t3"],
+        ["--client", "codex", "--visual"],
+        ["--revoke"],
+        ["--visual", "--prompt-hook"],
+        ["--client", "t3", "--visual", "--prompt-hook"],
+    ] {
+        #expect(throws: (any Error).self) { try ConnectCommand.parse(refused) }
+    }
+}
+
+@Test func connectVisualRefusesThePromptHookWithItsOwnReason() {
+    do {
+        _ = try ConnectCommand.parse(["--visual", "--prompt-hook"])
+        Issue.record("expected a validation error")
+    } catch {
+        #expect(ConnectCommand.message(for: error).contains("does not apply to --visual"))
+    }
+}
+
+private func visualFolder() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-connect-visual-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    return root
+}
+
+private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall")
+
+@Test func connectVisualFindsTheShippedRelay() {
+    #expect(ConnectCommand.relayAvailable)
+}
+
+@Test func connectVisualDefaultPathFollowsRelayAvailability() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    if ConnectCommand.relayAvailable {
+        try command.runVisual(.t3, recall: shippedRecall)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"]
+        )
+    } else {
+        #expect(throws: ExitCode.self) { try command.runVisual(.t3, recall: shippedRecall) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+}
+
+@Test func connectVisualRevokeWorksOnTheDefaultPathWithOrWithoutAnything() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let revoke = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--revoke", "--data-dir", root.path]
+    )
+
+    try revoke.runVisual(.t3, recall: shippedRecall)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+
+    let store = VisualRegistrations(dataDirectory: root)
+    let t3 = try store.register(.t3, now: Date())
+    store.recordConnection(registration: t3.id, at: Date())
+    try revoke.runVisual(.t3, recall: shippedRecall)
+    #expect(store.owner(of: t3.id) == nil)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+@Test func connectVisualUnavailableNoteStaysTruthful() {
+    #expect(ConnectCommand.unavailableNote.contains("nothing was set up"))
+    #expect(!ConnectCommand.unavailableNote.contains("relay"))
+}
+
+@Test func connectVisualSetsNothingUpWithoutTheRelay() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    #expect(throws: (any Error).self) {
+        try command.runVisual(.t3, recall: shippedRecall, relay: false)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+@Test func connectVisualWithTheRelayWritesOnlyTheT3Selector() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+
+    try command.runVisual(.t3, recall: shippedRecall, relay: true)
+    try command.runVisual(.t3, recall: shippedRecall, relay: true)
+
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"])
+    let store = VisualRegistrations(dataDirectory: root)
+    let registration = try #require(try store.registration(for: .t3))
+    let launch = VisualLaunch(
+        recall: shippedRecall,
+        dataDirectory: root,
+        registration: registration
+    )
+    #expect(launch.arguments.first == "mcp-visual")
+    #expect(!launch.arguments.contains("mcp"))
+    #expect(!launch.t3Entry.contains("RECALL_"))
+}
+
+@Test func aNewSetupIsUnpairedSoItsSessionsGetACodeNotPixels() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try ConnectCommand.parse(["--client", "t3", "--visual", "--data-dir", root.path])
+        .runVisual(.t3, recall: shippedRecall, relay: true)
+    let store = VisualRegistrations(dataDirectory: root)
+    let registration = try #require(try store.registration(for: .t3))
+    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
+    let pairings = VisualPairings(registrations: store)
+    let session = UUID()
+
+    #expect(
+        !pairings.isPaired(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    )
+    guard
+        case .pending = pairings.request(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    else {
+        Issue.record("expected a pairing code")
+        return
+    }
+    #expect(
+        !pairings.isPaired(
+            session: session,
+            kind: .t3,
+            registration: registration.id,
+            host: host
+        )
+    )
+}
+
+@Test func standardMCPStillListsOnlyItsNineTextTools() async throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let server = MCPServer(nothingRecordedIn: root)
+    let reply = try #require(
+        await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8))
+    )
+    let json = try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    let tools = try #require((json["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+    let names = tools.compactMap { $0["name"] as? String }
+
+    #expect(names.count == 9)
+    #expect(!names.contains("get_screen_image"))
+}
+
+@Test func connectVisualNotesStayTruthful() {
+    let note = ConnectCommand.visualNote(.t3)
+    #expect(note.contains("T3 Code"))
+    #expect(note.contains("pair that session only"))
+    #expect(note.contains("approve every image"))
+    #expect(ConnectCommand.revokeNote(.t3, removed: true).contains("recall-visual"))
+    #expect(
+        ConnectCommand.revokeNote(.claudeCode, removed: false).contains("No screen image setup")
+    )
+}
+
+@Test func connectVisualRevokeRemovesOnlyItsRegistration() throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-connect-visual-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let t3 = try store.register(.t3, now: Date())
+    let claude = try store.register(.claudeCode, now: Date())
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--revoke", "--data-dir", root.path]
+    )
+
+    try command.runVisual(.t3, recall: URL(fileURLWithPath: "/nonexistent/recall"))
+
+    #expect(store.owner(of: t3.id) == nil)
+    #expect(store.owner(of: claude.id) == .claudeCode)
+}

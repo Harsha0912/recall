@@ -27,7 +27,10 @@ public final class RecallDatabase: @unchecked Sendable {
         moments = MomentStore(database: database)
         audioSegments = AudioSegmentStore(database: database)
         transcripts = TranscriptStore(database: database)
-        video = VideoStore(database: database)
+        video = VideoStore(
+            database: database,
+            coverage: CoverageFiles(dataDirectory: databaseURL.deletingLastPathComponent())
+        )
         embeddings = EmbeddingStore(database: database)
         pins = PinStore(database: database)
     }

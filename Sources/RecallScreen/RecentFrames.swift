@@ -103,6 +103,10 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
 
     func keep(_ frame: ScreenFrame) {
         lock.withLock {
+            guard !frame.visibility.isLocalOnly else {
+                kept[frame.displayID] = nil
+                return
+            }
             guard let filter = frame.filter, let front = frame.front,
                 !filter.hides(windowID: front.windowID, processID: front.place.processID),
                 front.place.frame.intersects(front.display)

@@ -12,8 +12,15 @@ extension FrameRecorder {
         await change.value
     }
 
+    private var wantsCapture: Bool {
+        started && context.visualRecord.enabled && state.recordsScreenPixels
+    }
+
     private func startOrStopCapture() async {
-        let wanted = started && context.visualRecord.enabled && state.recordsScreenPixels
+        if wantsCapture && capturing && state.visualTrial != trialInEffect {
+            await stopCapture(keepOpenSegments: true)
+        }
+        let wanted = wantsCapture
         if wanted && !capturing {
             await startCapture()
         } else if !wanted && capturing {
@@ -32,21 +39,27 @@ extension FrameRecorder {
     private func startCapture() async {
         restartTask?.cancel()
         restartTask = nil
-        keeper.reset()
+        let trial = state.visualTrial
+        let rate =
+            trial.steadySampling
+            ? FrameKeeper.steadyFramesPerSecond : context.visualRecord.maxFramesPerSecond
+        keeper.reset(steady: trial.steadySampling)
+        keeper.maxFramesPerSecond = rate
         captureCount += 1
         let current = captureCount
         let inbox = FrameInbox(
             capacity: FrameInbox.capacity(
-                maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
+                maxFramesPerSecond: rate,
                 displays: FrameInbox.activeDisplays()
             ),
             ledger: ledger
         )
         let settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
-            maxFramesPerSecond: context.visualRecord.maxFramesPerSecond,
+            maxFramesPerSecond: rate,
             exclusions: context.config.exclusions,
-            ledger: ledger
+            ledger: ledger,
+            trial: trial
         )
         let frontWindow = self.frontWindow
         let isAway = self.isAway
@@ -55,12 +68,10 @@ extension FrameRecorder {
             try await source.start(
                 settings: settings,
                 onFrame: { frame in
-                    let block = frontWindow.block(for: frame)
                     inbox.put(
-                        CheckedFrame(
-                            frame: frame,
-                            blockedBy: block?.reason,
-                            blockedApp: block?.app,
+                        frontWindow.checked(
+                            frame,
+                            unreadAddress: trial.unreadAddress,
                             capturedWhileAway: isAway()
                         )
                     )
@@ -76,6 +87,8 @@ extension FrameRecorder {
         }
         problem = nil
         capturing = true
+        trialInEffect = trial
+        session = trial == .off ? nil : CaptureSessionID()
         self.inbox = inbox
         consumer = Task {
             for await frame in inbox.frames {

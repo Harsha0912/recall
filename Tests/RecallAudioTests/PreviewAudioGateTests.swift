@@ -136,3 +136,116 @@ func delayedPreviewSamplesNeverReachStorageOrTranscription(stream: AudioStream) 
     #expect(!gate.excludes(sample(at: 197.5)))
     #expect(!gate.excludes(sample(at: 200)))
 }
+
+private func recallLeftOut(_ piece: AudioSamples) -> AudioSamples {
+    var piece = piece
+    piece.leavesOutRecall = true
+    return piece
+}
+
+@Test func thePlanPausesSystemAudioUntilTheLiveStreamLeavesRecallOut() {
+    let gate = PreviewAudioGate()
+    #expect(gate.plan(recording: [.mic, .system]).pausing == [.mic, .system])
+    #expect(
+        gate.plan(recording: [.mic, .system]).warning == [
+            "Microphone recording pauses while sound plays.",
+            "System audio recording pauses while sound plays.",
+        ]
+    )
+    gate.systemLeavesOutRecall(from: steady - .seconds(1))
+    let plan = gate.plan(recording: [.mic, .system])
+    #expect(plan.pausing == [.mic])
+    #expect(
+        plan.warning == [
+            "Microphone recording pauses while sound plays.",
+            "System audio keeps recording without Recall's own sound.",
+            "If Recall's sound can no longer be left out, playback stops and asks again.",
+        ]
+    )
+    #expect(plan.status == ["Microphone paused while Recall plays sound"])
+    #expect(
+        gate.plan(recording: [.mic]).warning == ["Microphone recording pauses while sound plays."]
+    )
+    gate.systemLeavesOutRecall(from: nil)
+    #expect(gate.plan(recording: [.mic, .system]).pausing == [.mic, .system])
+}
+
+@Test func theExistingStartStillPausesSystemAudioThatLeavesRecallOut() {
+    let clock = TestClock(origin, origin: steady)
+    let gate = PreviewAudioGate(clock: { clock.instant })
+    gate.systemLeavesOutRecall(from: steady - .seconds(1))
+    var playback = gate.start { true }
+    #expect(playback != nil)
+    #expect(gate.excludes(recallLeftOut(sample(at: 0.5)), in: .system))
+    clock.set(origin + 1)
+    playback = nil
+    #expect(gate.excludes(recallLeftOut(sample(at: 1.25)), in: .system))
+    #expect(!gate.excludes(recallLeftOut(sample(at: 2)), in: .system))
+}
+
+@Test func aConfirmedPlanLetsOnlySystemAudioWithoutRecallThrough() {
+    let clock = TestClock(origin, origin: steady)
+    let gate = PreviewAudioGate(clock: { clock.instant })
+    gate.systemLeavesOutRecall(from: steady - .seconds(1))
+    let plan = gate.plan(recording: [.mic, .system])
+    var playback: PreviewAudioGate.Playback?
+    if case .playing(let started) = gate.start(
+        confirmed: plan,
+        recording: [.mic, .system],
+        { true }
+    ) {
+        playback = started
+    }
+    #expect(playback != nil)
+    #expect(!gate.excludes(recallLeftOut(sample(at: 0.5)), in: .system))
+    #expect(gate.excludes(sample(at: 0.5), in: .system))
+    #expect(gate.excludes(sample(at: 0.5), in: .mic))
+    #expect(gate.excludes(recallLeftOut(sample(at: 0.5)), in: .mic))
+    clock.set(origin + 2)
+    playback = nil
+    #expect(gate.excludes(sample(at: 2.25), in: .mic))
+    #expect(gate.excludes(sample(at: 2.25), in: .system))
+    #expect(!gate.excludes(recallLeftOut(sample(at: 2.25)), in: .system))
+    #expect(!gate.excludes(sample(at: 3), in: .system))
+    #expect(!gate.excludes(sample(at: 3), in: .mic))
+}
+
+@Test func aConfirmedStartAsksAgainWhenTheTruthChangedAfterTheWarning() {
+    let gate = PreviewAudioGate()
+    gate.systemLeavesOutRecall(from: steady - .seconds(1))
+    let shown = gate.plan(recording: [.mic])
+    var played = 0
+    let play = {
+        played += 1
+        return true
+    }
+    guard case .changed(let wider) = gate.start(confirmed: shown, recording: [.mic, .system], play)
+    else {
+        Issue.record("a stream that started recording after the warning was not announced")
+        return
+    }
+    #expect(wider == gate.plan(recording: [.mic, .system]))
+    gate.systemLeavesOutRecall(from: nil)
+    guard case .changed(let lost) = gate.start(confirmed: wider, recording: [.mic, .system], play)
+    else {
+        Issue.record("losing self-exclusion after the warning did not ask again")
+        return
+    }
+    #expect(lost.pausing == [.mic, .system])
+    #expect(played == 0)
+    guard case .failed = gate.start(confirmed: lost, recording: [.mic, .system], { false }) else {
+        Issue.record("a player that did not start was reported as playing")
+        return
+    }
+    #expect(!gate.excludes(sample(at: 0.1), in: .mic))
+    #expect(!gate.excludes(sample(at: 0.1), in: .system))
+}
+
+@Test func aSelfExclusionThatHasNotSettledStillPausesSystemAudio() {
+    let clock = TestClock(origin, origin: steady)
+    let gate = PreviewAudioGate(clock: { clock.instant })
+    gate.systemLeavesOutRecall(from: steady + .seconds(2))
+    #expect(gate.plan(recording: [.system]).pausing == [.mic, .system])
+    clock.set(origin + 2)
+    #expect(gate.plan(recording: [.system]).pausing == [.mic])
+}

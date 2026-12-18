@@ -4,25 +4,29 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     public static let defaultSearch = "ctrl+opt+cmd+F"
     public static let defaultContext = "ctrl+opt+cmd+K"
     public static let defaultPin = "ctrl+opt+cmd+P"
+    public static let defaultReplay = "ctrl+opt+cmd+T"
 
     public var pause: String?
     public var callMode: String?
     public var search: String?
     public var context: String?
     public var pin: String?
+    public var replay: String?
 
     public init(
         pause: String? = nil,
         callMode: String? = nil,
         search: String? = nil,
         context: String? = nil,
-        pin: String? = nil
+        pin: String? = nil,
+        replay: String? = nil
     ) {
         self.pause = pause
         self.callMode = callMode
         self.search = search
         self.context = context
         self.pin = pin
+        self.replay = replay
     }
 
     public var pauseCombo: HotKeyCombo? {
@@ -45,6 +49,13 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
         Self.combo(pin, default: Self.defaultPin)
     }
 
+    public var replayCombo: HotKeyCombo? {
+        guard replay == nil else { return Self.combo(replay, default: Self.defaultReplay) }
+        let fallback = HotKeyCombo(parsing: Self.defaultReplay)
+        let taken = [pauseCombo, callModeCombo, searchCombo, contextCombo, pinCombo]
+        return taken.contains(fallback) ? nil : fallback
+    }
+
     public func check() throws {
         let named = [
             ("hotKeys.pause", pause, pauseCombo),
@@ -52,6 +63,7 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
             ("hotKeys.search", search, searchCombo),
             ("hotKeys.context", context, contextCombo),
             ("hotKeys.pin", pin, pinCombo),
+            ("hotKeys.replay", replay, replayCombo),
         ]
         var taken: Set<HotKeyCombo> = []
         for (key, value, combo) in named {
@@ -70,6 +82,6 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case pause, callMode, search, context, pin
+        case pause, callMode, search, context, pin, replay
     }
 }

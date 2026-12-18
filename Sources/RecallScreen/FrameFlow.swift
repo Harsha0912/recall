@@ -11,6 +11,7 @@ actor FrameFlow {
     nonisolated let gate: CaptureGate
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
+    nonisolated let witness = AppWitness()
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -47,6 +48,7 @@ actor FrameFlow {
         session += 1
         self.plan = plan
         sync.started(on: displays, plan: plan)
+        witness.streamShows(plan, on: displays, since: nil)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -56,15 +58,51 @@ actor FrameFlow {
         sync.reset()
         gate.reset()
         held.reset()
+        witness.reset()
+    }
+
+    nonisolated func fillTicket(onDisplay displayID: UInt32, at frame: CGRect) -> FillTicket? {
+        gate.ticket(onDisplay: displayID, at: frame, requestedAt: now())
     }
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
-        switch gate.verdict(onDisplayAt: displayFrame) {
-        case .allowed(let filter):
-            var stamped = frame
-            stamped.filter = filter
+        guard frame.origin != .snapshot || frame.fillTicket != nil else {
+            witness.forget(frame.displayID)
+            ledger.dropped(.filterChanging)
+            return false
+        }
+        switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
+        case .allowed(let admitted):
             let front = gate.frontWindow()
+            if let ticket = frame.fillTicket,
+                let refusal = ticket.refusal(
+                    issuer: gate.identity,
+                    change: gate.change,
+                    displayID: frame.displayID,
+                    admitted: admitted,
+                    front: FrontWindowStamp(front),
+                    at: now()
+                )
+            {
+                witness.forget(frame.displayID)
+                ledger.dropped(refusal)
+                return refusal == .unjudgedWindow
+            }
+            var stamped = frame
+            stamped.filter = admitted.filter
+            stamped.visibility = frame.visibility.merged(with: admitted.visibility)
+                .merged(with: frame.fillTicket?.visibility ?? .eligible)
+            let exact = witness.apps(
+                for: admitted,
+                displayID: frame.displayID,
+                from: frame.earliestCapture,
+                listedAt: frame.heldAt
+            )
+            stamped.apps = exact
+            stamped.shareApps = exact.flatMap {
+                witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
+            }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.front = front.map {
                 FrameFront(
@@ -76,9 +114,11 @@ actor FrameFlow {
             held.add(stamped)
             return false
         case .filterChanging:
+            witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
             return false
         case .unjudgedWindow:
+            witness.forget(frame.displayID)
             ledger.dropped(.unjudgedWindow)
             return true
         }
@@ -97,14 +137,21 @@ actor FrameFlow {
         let current = session
         ledger.surveyTook(now() - startedAt)
         var state = sync
+        let witness = witness
+        witness.learn(target)
+        let clock = now
         let outcome = await state.sync(
             to: target,
             displays: displays,
             now: now(),
             gate: gate,
-            exclusions: exclusions,
-            apply: apply
-        )
+            exclusions: exclusions
+        ) { display in
+            witness.streamMayShow(target, on: display)
+            let applied = await apply(display)
+            if applied { witness.streamShows(target, on: [display], since: clock()) }
+            return applied
+        }
         guard current == session else { return Surveyed() }
         sync = state
         var result = Surveyed()

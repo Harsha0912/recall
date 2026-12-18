@@ -4,6 +4,7 @@ import RecallCore
 public struct AudioSamples: Sendable {
     private var parts: [Part] = []
     var startsAfterGap = false
+    var leavesOutRecall = false
     public var samples: [Float]
     public var startedAt: Date
     public var heardAt: ContinuousClock.Instant
@@ -26,6 +27,7 @@ extension AudioSamples {
         let startedAt: Date
         let heardAt: ContinuousClock.Instant
         let heardUntil: ContinuousClock.Instant
+        let leavesOutRecall: Bool
     }
 
     private func part(at offset: Int) -> Part {
@@ -33,7 +35,8 @@ extension AudioSamples {
             range: offset..<(offset + samples.count),
             startedAt: startedAt,
             heardAt: heardAt,
-            heardUntil: heardUntil
+            heardUntil: heardUntil,
+            leavesOutRecall: leavesOutRecall
         )
     }
 

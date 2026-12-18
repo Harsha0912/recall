@@ -13,14 +13,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let dataDirectory = DataDirectory.resolve()
     lazy var controller = AppController(control: RecordingControl(dataDirectory: dataDirectory))
-    lazy var statusWriter = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+    lazy var statusWriter: AppStatusWriter = {
+        let writer = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+        if localUpdates != nil {
+            writer.updateReady = { [unowned self] in
+                updateWorkIdle() && !controller.state.backupRemovalPending
+            }
+            writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
+        }
+        return writer
+    }()
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
+    let visualShareWindow = VisualShareWindow()
+    var visualAIApps: (window: AIAppsWindow, access: VisualAccessModel)?
+    var announcedPairings: Set<UUID> = []
+    var knownPairings: Set<UUID> = []
+    lazy var visualSharing = VisualSharingService(
+        make: screenImagesMaker(),
+        away: { [awayGate] in awayGate.isAway },
+        present: { [visualShareWindow] in visualShareWindow.present($0) },
+        dismiss: { [visualShareWindow] in visualShareWindow.dismiss() }
+    )
     var settingsWindow: SettingsWindow?
     let searchPanel = SearchPanelController()
+    let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
         gate: awayGate,
@@ -48,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
+    var handledUpdateStop: Date?
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
@@ -62,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
+        saveFramesWhenTimelineOpens()
+        wireRecentReplay()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
@@ -91,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         housekeeping?.invalidate()
+        visualSharing.quit()
         lifecycleCoordinator.detach()
         controlObservation?.cancel()
         guard sources != nil else { return .terminateNow }
@@ -129,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
+                applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
                 runRetentionIfDue()
             } catch {
                 controller.update { $0.openFailure = "\(error)" }
@@ -181,6 +206,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if case .captured(let outcome, let total) = report {
             statusWriter.captured(at: Date())
+            switch outcome {
+            case .saved, .updated: statusWriter.saved(at: Date())
+            default: break
+            }
             logger.log(
                 "capture: \(outcome.logLabel, privacy: .public), total \(total, privacy: .public)"
             )
@@ -221,11 +250,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
+                self?.followUpdateStop(state)
                 self?.refreshSourceLines()
             }
         }
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
+        handledUpdateStop = observation.initial.updateStop?.requestedAt
         controller.controlChanged(observation.initial)
     }
 

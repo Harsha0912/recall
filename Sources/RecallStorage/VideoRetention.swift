@@ -39,7 +39,7 @@ extension VideoStore {
                     + "RETURNING \(Self.segmentColumns)"
             )
             try statement.bind(cutoff, at: 1)
-            return try Self.segments(from: statement)
+            return dropped(try Self.segments(from: statement))
         }
     }
 }

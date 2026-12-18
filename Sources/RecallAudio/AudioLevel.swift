@@ -9,6 +9,24 @@ public enum AudioLevel {
         return (sumOfSquares / Float(samples.count)).squareRoot()
     }
 
+    static func recordedLevel(_ samples: [Float]) -> Float {
+        let average = rms(samples)
+        let window = AudioChunk.transcriptionSampleRate
+        guard average <= soundThreshold, samples.count > window else { return average }
+        var energy = 0.0
+        var peak = 0.0
+        for index in samples.indices {
+            let next = Double(samples[index])
+            energy += next * next
+            if index >= window {
+                let previous = Double(samples[index - window])
+                energy -= previous * previous
+            }
+            peak = max(peak, energy)
+        }
+        return max(average, Float((peak / Double(window)).squareRoot()))
+    }
+
     public static func hasSound(_ samples: [Float]) -> Bool {
         rms(samples) > soundThreshold
     }

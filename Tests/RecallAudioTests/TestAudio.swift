@@ -57,8 +57,8 @@ struct SeededGenerator: RandomNumberGenerator {
 struct ThresholdDetector: VoiceActivityDetector {
     var threshold: Float = -40
 
-    mutating func isSpeech(_ frame: [Float]) -> Bool {
-        frame.decibels > threshold
+    mutating func isSpeech(_ frame: ArraySlice<Float>, decibels: Float) -> Bool {
+        decibels > threshold
     }
 }
 

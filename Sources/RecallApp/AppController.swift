@@ -33,6 +33,10 @@ final class AppController {
             try save { $0.callMode.toggle() }
         case .toggleVisualRecord:
             try save { $0.visualRecordEnabled.toggle() }
+        case .toggleSteadySampling:
+            try save { $0.visualTrial.steadySampling.toggle() }
+        case .toggleKeepUnreadAddressLocally:
+            try save { $0.visualTrial.keepUnreadAddressLocally.toggle() }
         }
     }
 

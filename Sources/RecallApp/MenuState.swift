@@ -44,10 +44,13 @@ struct MenuState: Equatable {
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
+    var replayHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false
+    var screenImages = VisualSharingState.off
+    var screenImagesOffered = false
     var menuBarItemShown: Bool?
     var recordsPrivateWindows: Bool?
     var claudeLine: String?

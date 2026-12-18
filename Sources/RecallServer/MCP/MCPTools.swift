@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 struct MCPTools: Sendable {
     let queries: RecallQueries?
@@ -49,9 +50,11 @@ struct MCPTools: Sendable {
                 default: throw APIError.badRequest("phrase must be a boolean.")
                 }
                 let byDay = try Self.groupsByDay(group, format: format)
+                let evidence = format == .string("evidence")
+                let bounds = evidence ? try MCPSearchEvidence.pinned(parameters) : parameters
                 let reply = try await queries.search(
-                    parameters,
-                    answerLines: true,
+                    bounds,
+                    answerLines: !evidence,
                     phrase: contiguous
                 )
                 let preview = try parameters.wholeNumber("limit") == nil
@@ -69,7 +72,16 @@ struct MCPTools: Sendable {
                             ? MCPSearchLines.text(reply, preview: true)
                             : MCPSearchLines.compact(reply)
                     )
-                default: throw APIError.badRequest("format must be json, lines or compact.")
+                case .some(.string("evidence")):
+                    return Self.content(
+                        try MCPSearchEvidence.answer(
+                            reply,
+                            parameters: bounds,
+                            queries: queries
+                        )
+                    )
+                default:
+                    throw APIError.badRequest("format must be json, lines, compact or evidence.")
                 }
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript": return try Self.result(queries.transcript(parameters))
@@ -156,9 +168,28 @@ struct MCPTools: Sendable {
         return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
     }
 
+    static let withheldSnippet = "[REDACTED:snippet]"
+
+    static func outgoingSnippet(_ text: String) -> String {
+        let shown = visible(text)
+        let marked = redactor.redact(shown)
+        let plain = unhighlighted(shown)
+        guard plain != shown else { return marked }
+        let unmarked = redactor.redact(plain)
+        if marked == shown { return unmarked == plain ? marked : unmarked }
+        return unhighlighted(marked) == unmarked ? marked : withheldSnippet
+    }
+
+    private static let highlights = Set([MomentStore.highlightStart, MomentStore.highlightEnd])
+
+    private static func unhighlighted(_ text: String) -> String {
+        highlights.reduce(text) { $0.replacingOccurrences(of: $1, with: "", options: .literal) }
+    }
+
     static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {
         switch value {
-        case .string(let text): .string(outgoing(text, isURL: key == "url"))
+        case .string(let text):
+            .string(key == "snippet" ? outgoingSnippet(text) : outgoing(text, isURL: key == "url"))
         case .array(let items): .array(items.map { masked($0, key: key) })
         case .object(let fields):
             .object(Dictionary(uniqueKeysWithValues: fields.map { ($0, masked($1, key: $0)) }))
@@ -209,8 +240,9 @@ struct MCPTools: Sendable {
                 "limit": count("Omit for preview, 20 for full results, max 100."),
                 "format": choice(
                     "Default json for fresh details. Ranked lines show "
-                        + "time, app, title and snippet per hit. With limit, compact reuses labels.",
-                    ["json", "lines", "compact"]
+                        + "time, app, title and snippet per hit. With limit, compact reuses labels. "
+                        + "Evidence gives up to 3 grouped moments with UTC since and until.",
+                    ["json", "lines", "compact", "evidence"]
                 ),
                 "cwd": text(
                     "Working directory filters title or URL by Git repo folder or remote name. No speech."

@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -6,26 +7,38 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     let displayID: UInt32
     private let stream: SCStream
     private let streamConfiguration: SCStreamConfiguration
+    private let snapshotConfiguration: SCStreamConfiguration
     private let maxFramesPerSecond: Double
+    private let steady: Bool
     private let stopWatcher: StreamStopWatcher
     private let onFrame: @Sendable (ScreenFrame) -> Void
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.frames")
+    private let lock = NSLock()
+    private var filter: SCContentFilter
+    private var filterGeneration = 0
+    private var cadence: SteadyCadence?
+    private var timer: DispatchSourceTimer?
+    private let fillTicket: @Sendable (UInt32) -> FillTicket?
 
     init(
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
+        fillTicket: @escaping @Sendable (UInt32) -> FillTicket?,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
+        self.fillTicket = fillTicket
         self.onFrame = onFrame
-        streamConfiguration = Self.configuration(
-            for: display,
-            filter: filter,
-            settings: settings
-        )
+        self.filter = filter
+        let scale = Double(filter.pointPixelScale) * settings.resolutionScale
+        let width = Int(Double(display.width) * scale)
+        let height = Int(Double(display.height) * scale)
+        streamConfiguration = Self.configuration(width: width, height: height, settings: settings)
+        snapshotConfiguration = Self.configuration(width: width, height: height, settings: settings)
         maxFramesPerSecond = settings.maxFramesPerSecond
+        steady = settings.trial.steadySampling
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
         stream = SCStream(
             filter: filter,
@@ -38,15 +51,21 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
     func start() async throws {
         try await stream.startCapture()
+        if steady { startSteady() }
     }
 
     func stop() async {
+        stopSteady()
         try? await stream.stopCapture()
     }
 
     func rest(_ resting: Bool) async {
         streamConfiguration.minimumFrameInterval = CMTime(
-            seconds: Self.frameInterval(maxFramesPerSecond: maxFramesPerSecond, resting: resting),
+            seconds: Self.frameInterval(
+                maxFramesPerSecond: maxFramesPerSecond,
+                resting: resting,
+                steady: steady
+            ),
             preferredTimescale: 600
         )
         try? await stream.updateConfiguration(streamConfiguration)
@@ -54,18 +73,35 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
     static let restingFrameInterval: Double = 5
 
-    static func frameInterval(maxFramesPerSecond: Double, resting: Bool) -> Double {
+    static func frameInterval(
+        maxFramesPerSecond: Double,
+        resting: Bool,
+        steady: Bool = false
+    ) -> Double {
         let normal = 1 / maxFramesPerSecond
-        return resting ? max(normal, restingFrameInterval) : normal
+        return resting && !steady ? max(normal, restingFrameInterval) : normal
     }
 
     func update(_ filter: SCContentFilter) async -> Bool {
+        lock.withLock { filterGeneration += 1 }
         do {
             try await stream.updateContentFilter(filter)
+            lock.withLock {
+                self.filter = filter
+                filterGeneration += 1
+            }
             return true
         } catch {
             return false
         }
+    }
+
+    func takeTicketDenial() -> Bool {
+        lock.withLock { cadence?.takeDenial() ?? false }
+    }
+
+    func steadyCounts() -> SteadyCounts? {
+        lock.withLock { cadence?.report(at: .now) }
     }
 
     func stream(
@@ -74,11 +110,14 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         of type: SCStreamOutputType
     ) {
         let heldAt = ContinuousClock.Instant.now
-        guard type == .screen, Self.isCompleteFrame(sampleBuffer),
-            let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
-        else {
-            return
+        guard type == .screen else { return }
+        let status = Self.frameStatus(sampleBuffer)
+        let pixelBuffer = status == .complete ? CMSampleBufferGetImageBuffer(sampleBuffer) : nil
+        if steady {
+            let reported = pixelBuffer == nil ? Self.steadyStatus(status) : .fresh
+            lock.withLock { cadence?.streamReported(reported, at: heldAt) }
         }
+        guard let pixelBuffer else { return }
         onFrame(
             ScreenFrame(
                 pixelBuffer: pixelBuffer,
@@ -89,35 +128,145 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         )
     }
 
-    private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    private func startSteady() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let cadence = SteadyCadence(startedAt: .now)
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
+        timer.resume()
+        lock.withLock {
+            self.cadence = cadence
+            self.timer = timer
+        }
+    }
+
+    private func stopSteady() {
+        lock.withLock {
+            cadence = nil
+            timer?.cancel()
+            timer = nil
+        }
+    }
+
+    private func tick() {
+        let now = ContinuousClock.Instant.now
+        let asleep = CGDisplayIsAsleep(displayID) != 0
+        let requestedAt = Date()
+        lock.withLock {
+            guard var cadence else { return }
+            let token = cadence.tick(at: now, displayAsleep: asleep, filter: filterGeneration)
+            self.cadence = cadence
+            timer?.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
+            guard let token else { return }
+            guard let ticket = fillTicket(displayID) else {
+                cadence.withdraw(token)
+                self.cadence = cadence
+                return
+            }
+            snapshot(token: token, filter: filter, requestedAt: requestedAt, ticket: ticket)
+        }
+    }
+
+    private func snapshot(
+        token: Int,
+        filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) {
+        let displayID = displayID
+        SCScreenshotManager.captureSampleBuffer(
+            contentFilter: filter,
+            configuration: snapshotConfiguration
+        ) { [weak self] sampleBuffer, error in
+            let pixelBuffer =
+                error == nil ? sampleBuffer.flatMap(CMSampleBufferGetImageBuffer) : nil
+            let frame = pixelBuffer.map {
+                var frame = ScreenFrame(
+                    pixelBuffer: $0,
+                    capturedAt: requestedAt,
+                    displayID: displayID,
+                    origin: .snapshot
+                )
+                frame.fillTicket = ticket
+                return frame
+            }
+            guard let self else { return }
+            queue.async {
+                self.snapshotArrived(frame, token: token)
+            }
+        }
+    }
+
+    private func snapshotArrived(_ snapshot: ScreenFrame?, token: Int) {
+        let heldAt = ContinuousClock.Instant.now
+        var frame = snapshot
+        frame?.heldAt = heldAt
+        let delivered = lock.withLock {
+            guard var cadence else { return false }
+            let delivered = cadence.snapshotFinished(
+                token,
+                at: heldAt,
+                filter: filterGeneration,
+                failure: Self.snapshotFailure(frame)
+            )
+            self.cadence = cadence
+            return delivered
+        }
+        guard delivered, let frame else { return }
+        onFrame(frame)
+    }
+
+    static func snapshotFailure(_ frame: ScreenFrame?) -> SteadyCounts.Failure? {
+        guard let frame else { return .error }
+        return CVPixelBufferGetPixelFormatType(frame.pixelBuffer) == PixelFormat.screen
+            ? nil : .format
+    }
+
+    private static func deadline(_ instant: ContinuousClock.Instant) -> DispatchTime {
+        let wait = max(.zero, instant - .now)
+        let nanoseconds =
+            wait.components.seconds * 1_000_000_000
+            + wait.components.attoseconds / 1_000_000_000
+        return .now() + .nanoseconds(Int(nanoseconds))
+    }
+
+    private static func frameStatus(_ sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
         guard
             let attachments = CMSampleBufferGetSampleAttachmentsArray(
                 sampleBuffer,
                 createIfNecessary: false
             ) as? [[SCStreamFrameInfo: Any]],
-            let rawStatus = attachments.first?[.status] as? Int,
-            let status = SCFrameStatus(rawValue: rawStatus)
+            let rawStatus = attachments.first?[.status] as? Int
         else {
-            return false
+            return nil
         }
-        return status == .complete
+        return SCFrameStatus(rawValue: rawStatus)
     }
 
-    private static func configuration(
-        for display: SCDisplay,
-        filter: SCContentFilter,
+    static func steadyStatus(_ status: SCFrameStatus?) -> SteadyCadence.StreamStatus {
+        switch status {
+        case .idle: .idle
+        case .blank: .blank
+        case .suspended: .suspended
+        case .stopped: .stopped
+        default: .other
+        }
+    }
+
+    static func configuration(
+        width: Int,
+        height: Int,
         settings: FrameSourceSettings
     ) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        let scale = Double(filter.pointPixelScale) * settings.resolutionScale
-        configuration.width = max(2, Int(Double(display.width) * scale) / 2 * 2)
-        configuration.height = max(2, Int(Double(display.height) * scale) / 2 * 2)
+        configuration.width = max(2, width / 2 * 2)
+        configuration.height = max(2, height / 2 * 2)
         configuration.pixelFormat = PixelFormat.screen
         configuration.minimumFrameInterval = CMTime(
             seconds: frameInterval(maxFramesPerSecond: settings.maxFramesPerSecond, resting: false),
             preferredTimescale: 600
         )
-        configuration.showsCursor = false
+        configuration.showsCursor = settings.trial.steadySampling
         configuration.queueDepth = 4
         return configuration
     }

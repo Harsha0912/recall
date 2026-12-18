@@ -26,6 +26,7 @@ public actor FrameRecorder: CaptureSource {
     let makeEncoder: MakeVideoEncoder
     let isAway: @Sendable () -> Bool
     let recentFrames: RecentFrames?
+    let liveCoverage: CaptureCoverage?
 
     var keeper: FrameKeeper
     var openSegments: [UInt32: OpenSegment] = [:]
@@ -34,9 +35,13 @@ public actor FrameRecorder: CaptureSource {
     var lastFailure: String?
     var discardedUntil: ContinuousClock.Instant?
     var discardCount = 0
+    var bufferDiscards = 0
     var privacySkip = PrivacySkip()
+    var session: CaptureSessionID?
+    var localOnlyDisplays: Set<UInt32> = []
 
     var state = RecordingState()
+    var trialInEffect = VisualTrial.off
     var started = false
     var capturing = false
     var inbox: FrameInbox?
@@ -47,6 +52,14 @@ public actor FrameRecorder: CaptureSource {
     var failuresInARow = 0
     var restartTask: Task<Void, Never>?
     var saving: Task<Void, Never>?
+    var settling: [SettlingSegment] = []
+    var appending: Set<ObjectIdentifier> = []
+    var earlyCut: EarlyCut?
+    var earlyCutEnd: Task<Void, Never>?
+    var earlySaves: [UUID: Task<Void, Never>] = [:]
+    var lastEarlySave: Date?
+    var lastEarlySaveTask: Task<Void, Never>?
+    let earlySaveTiming: EarlySaveTiming
     let saveQueue = DispatchQueue(label: "recall.frame-recorder.save")
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
@@ -55,7 +68,8 @@ public actor FrameRecorder: CaptureSource {
         context: CaptureContext,
         isAway: @escaping @Sendable () -> Bool = { false },
         recentFrames: RecentFrames? = nil,
-        reportsSurveyCounts: Bool = false
+        reportsSurveyCounts: Bool = false,
+        liveCoverage: CaptureCoverage? = nil
     ) {
         let detection = BrowserDetection(config: context.config)
         self.init(
@@ -70,7 +84,8 @@ public actor FrameRecorder: CaptureSource {
             makeEncoder: makeHEVCEncoder,
             ledger: FrameLedger(reportsSurveyCounts: reportsSurveyCounts),
             isAway: isAway,
-            recentFrames: recentFrames
+            recentFrames: recentFrames,
+            liveCoverage: liveCoverage
         )
     }
 
@@ -106,9 +121,13 @@ public actor FrameRecorder: CaptureSource {
         ledger: FrameLedger = FrameLedger(),
         displaysAwake: @escaping @Sendable () -> Bool = FrameRecorder.anyDisplayAwake,
         isAway: @escaping @Sendable () -> Bool = { false },
-        recentFrames: RecentFrames? = nil
+        recentFrames: RecentFrames? = nil,
+        liveCoverage: CaptureCoverage? = nil,
+        earlySaveTiming: EarlySaveTiming = EarlySaveTiming()
     ) {
         self.recentFrames = recentFrames
+        self.liveCoverage = liveCoverage
+        self.earlySaveTiming = earlySaveTiming
         self.makeEncoder = makeEncoder
         self.isAway = isAway
         self.restartTiming = restartTiming
@@ -148,6 +167,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func stop() async {
+        liveCoverage?.forgetStops()
         started = false
         restartTask?.cancel()
         restartTask = nil
@@ -155,8 +175,19 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
+        let changedAt = now()
         self.state = state
+        let reason = stopReason
         await followState()
+        liveCoverage?.stopped(started ? reason : nil, at: changedAt)
+    }
+
+    private var stopReason: BlockReason? {
+        guard started, context.visualRecord.enabled, state.visualRecordEnabled,
+            state.visualTrial != .off
+        else { return nil }
+        if state.paused { return .paused }
+        return state.isAway || state.screenAway ? .away : nil
     }
 
     public func statusLine() async -> String {
@@ -174,7 +205,11 @@ public actor FrameRecorder: CaptureSource {
         }
         guard capturing else { return "stopped" }
         var line = activity()
+        if keeper.steady { line += ", steady 1/s trial" }
         line += ", \(counts.kept) frames kept, \(counts.segmentsSaved) segments saved"
+        if counts.localOnlySegmentsSaved > 0 {
+            line += ", \(counts.localOnlySegmentsSaved) kept on this Mac only"
+        }
         if let skipping = privacySkip.note(now: now()) {
             line += ", \(skipping)"
         }
@@ -185,11 +220,16 @@ public actor FrameRecorder: CaptureSource {
         if behind > 0 {
             line += ", \(behind) frames dropped because saving fell behind"
         }
+        if let leftAfterDelete, lastFailure == nil {
+            line += ", \(leftAfterDelete)"
+        }
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
     }
 
     public func discardBuffered() async {
+        liveCoverage?.forgetStops()
+        bufferDiscards += 1
         discardedUntil = .now
         recentFrames?.forgetAll()
         discardOpenSegments()
@@ -203,11 +243,19 @@ public actor FrameRecorder: CaptureSource {
             guard let counts = snapshot.surveyCounts, counts.enumerations > 0 else { return [] }
             return [counts.line]
         }
-        return snapshot.lines
+        guard let steady = await steadyLine() else { return snapshot.lines }
+        return snapshot.lines + [steady]
     }
 
     func problemLine() -> String? {
-        problem ?? lastFailure
+        problem ?? lastFailure ?? leftAfterDelete
+    }
+
+    var leftAfterDelete: String? {
+        let count = counts.savesLeftAfterDelete
+        guard count > 0 else { return nil }
+        let videos = count == 1 ? "video" : "videos"
+        return "\(count) \(videos) saved during a delete could not be removed"
     }
 
     public func frameCounts() -> FrameCounts {

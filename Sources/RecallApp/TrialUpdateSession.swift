@@ -1,6 +1,8 @@
+import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import RecallCore
 import RecallKit
 
 struct TrialUpdateSession: Sendable {
@@ -84,6 +86,51 @@ struct TrialUpdateSession: Sendable {
 }
 
 extension AppDelegate {
+    func updateWorkIdle() -> Bool {
+        context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
+            && googleSignIn == nil && !isFreePageScrubDue
+    }
+
+    func followUpdateStop(_ state: RecordingState) {
+        guard let stop = state.updateStop, stop.requestedAt != handledUpdateStop,
+            localUpdates != nil
+        else { return }
+        handledUpdateStop = stop.requestedAt
+        let allowed = updateStopAllowed(stop)
+        logger.log("update stop request \(allowed ? "accepted" : "refused", privacy: .public)")
+        guard allowed else { return }
+        RunLoopCall.soon { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.controller.control.currentOrPaused().updateStop == stop,
+                    self.updateStopAllowed(stop)
+                else {
+                    self.logger.log("update stop request withdrawn before quitting")
+                    return
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func updateStopAllowed(_ stop: UpdateStopRequest) -> Bool {
+        let now = Date()
+        let current = controller.state
+        let recording = if case .recording = current.phase { true } else { false }
+        let stamp = current.buildStamp
+        return UpdateStopGate.allows(
+            stop,
+            launch: UpdateLaunchID.current,
+            revision: stamp?.verificationOnly == false ? stamp?.revision : nil,
+            enrollment: try? UpdateEnrollment.read(in: dataDirectory, at: now),
+            ready: recording && updateWorkIdle() && !current.backupRemovalPending,
+            control: controller.control.currentOrPaused(),
+            writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
+                && googleSignIn == nil,
+            now: now
+        )
+    }
+
     func checkForUpdate(manual: UUID? = nil) {
         if let database = context?.database,
             manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
@@ -98,9 +145,7 @@ extension AppDelegate {
         let state = controller.state
         func idle() -> Bool { ScreenTextSource.secondsSinceLastInput() >= Self.awayAfter }
         func ready() -> Bool {
-            context != nil && !awayGate.isAway && !isRetentionRunning
-                && !isGoogleBackUpRunning && googleSignIn == nil && !isFreePageScrubDue
-                && controller.control.currentOrPaused() == state.control
+            updateWorkIdle() && controller.control.currentOrPaused() == state.control
         }
         var display: UpdateMenuState?
         do {

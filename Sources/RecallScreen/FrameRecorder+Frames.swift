@@ -1,11 +1,16 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 extension FrameRecorder {
     func handle(_ checked: CheckedFrame) async {
-        let frame = checked.frame
+        var frame = checked.frame
+        if session == nil {
+            frame.apps = nil
+            frame.shareApps = nil
+        }
         counts.seen += 1
-        if let discardedUntil, frame.heldAt <= discardedUntil { return }
+        if let discardedUntil, frame.earliestCapture <= discardedUntil { return }
         if checked.capturedWhileAway || isAway() {
             keeper.forgetThumbnail(displayID: frame.displayID)
             recentFrames?.forget(displayID: frame.displayID)
@@ -20,12 +25,29 @@ extension FrameRecorder {
             let drop = FrameDrop.front(reason)
             ledger.dropped(drop)
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt, drop: drop)
+            if session != nil {
+                openSegments[frame.displayID]?.noteBlocked(
+                    BlockReason(reason),
+                    at: frame.capturedAt
+                )
+            }
+            return
+        }
+        if frame.visibility.isLocalOnly && session == nil {
+            keeper.forgetThumbnail(displayID: frame.displayID)
+            recentFrames?.forget(displayID: frame.displayID)
+            counts.droppedForPrivacy += 1
+            ledger.dropped(.browserAddressUnavailable)
             return
         }
         privacySkip.allowed()
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return
+        }
+        let localOnly = frame.visibility.isLocalOnly
+        if localOnlyDisplays.contains(frame.displayID) != localOnly {
+            keeper.forgetThumbnail(displayID: frame.displayID)
         }
         let changed = keeper.changedFraction(thumbnail, displayID: frame.displayID)
         guard keeper.shouldKeep(changed: changed, displayID: frame.displayID, at: frame.capturedAt)
@@ -34,34 +56,58 @@ extension FrameRecorder {
             return
         }
         let discardsBefore = discardCount
+        let previous = keeper.lastKeptAt(displayID: frame.displayID)
         do {
-            guard try await append(frame), discardCount == discardsBefore else { return }
+            guard try await append(frame, localOnly: localOnly), discardCount == discardsBefore
+            else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
-            if capturing && !isAway() { recentFrames?.keep(frame) }
+            if localOnly {
+                localOnlyDisplays.insert(frame.displayID)
+                recentFrames?.forget(displayID: frame.displayID)
+            } else {
+                localOnlyDisplays.remove(frame.displayID)
+                if capturing && !isAway() { recentFrames?.keep(frame) }
+            }
             counts.kept += 1
+            if keeper.steady { counts.countSteady(frame, changed: changed, after: previous) }
             failuresInARow = 0
         } catch {
             lastFailure = "could not encode a frame: \(error)"
         }
     }
 
-    private func append(_ frame: ScreenFrame) async throws -> Bool {
-        if let open = openSegments[frame.displayID],
-            !open.accepts(frame, maxDuration: segmentDuration)
-        {
-            openSegments[frame.displayID] = nil
-            await save(open, endingAt: frame.capturedAt)
-            if let discardedUntil, frame.heldAt <= discardedUntil { return false }
+    private func append(_ frame: ScreenFrame, localOnly: Bool) async throws -> Bool {
+        if let open = openSegments[frame.displayID] {
+            if !open.accepts(frame, maxDuration: segmentDuration) || open.localOnly != localOnly {
+                openSegments[frame.displayID] = nil
+                await save(open, endingAt: frame.capturedAt)
+                if let discardedUntil, frame.earliestCapture <= discardedUntil { return false }
+            } else if cutsEarly(frame, after: open) {
+                openSegments[frame.displayID] = nil
+                saveEarly([open], endingAt: frame.capturedAt)
+            }
+        }
+        if openSegments[frame.displayID] == nil {
+            settlingEnds(displayID: frame.displayID, at: frame.capturedAt)
         }
         let segment =
             try openSegments[frame.displayID]
-            ?? OpenSegment(startingWith: frame, makeEncoder: makeEncoder)
+            ?? OpenSegment(
+                startingWith: frame,
+                localOnly: localOnly,
+                session: session,
+                coverage: liveCoverage,
+                makeEncoder: makeEncoder
+            )
         openSegments[frame.displayID] = segment
+        appending.insert(ObjectIdentifier(segment))
+        defer { appending.remove(ObjectIdentifier(segment)) }
         return try await segment.append(frame)
     }
 
     func saveOpenSegments(endingAt end: Date) async {
         let discardsBefore = discardCount
+        await finishEarlySaves()
         let segments = openSegments.values
         openSegments = [:]
         for segment in segments {
@@ -74,58 +120,123 @@ extension FrameRecorder {
         await savesFinished()
     }
 
+    func steadyLine() async -> String? {
+        guard keeper.steady, capturing, let source = await source.steadyCounts() else {
+            return nil
+        }
+        let gap = counts.longestKeptGap.formatted(.number.precision(.fractionLength(1)))
+        return source.line
+            + ", kept \(counts.kept) (\(counts.keptUnchanged) unchanged, "
+            + "\(counts.keptFromSnapshots) filled), longest kept gap \(gap) s"
+    }
+
     func savesFinished() async {
         await saving?.value
     }
 
     func discardOpenSegments() {
         discardCount += 1
+        if !openSegments.isEmpty {
+            let from = now().addingTimeInterval(-CoverageLimits.maxSegmentSpan)
+            liveCoverage?.forgetStops(from: from)
+        }
         for segment in openSegments.values {
             segment.cancel()
         }
         openSegments = [:]
+        discardEarlySaves()
     }
 
-    private func save(_ segment: OpenSegment, endingAt end: Date) async {
-        guard !segment.frames.isEmpty else {
+    func save(_ segment: OpenSegment, endingAt end: Date) async {
+        guard !segment.frames.isEmpty, !segment.localOnly || segment.session != nil else {
             segment.cancel()
             return
         }
         let discardsBefore = discardCount
         do {
             let closed = try await segment.finish(at: end)
-            guard discardCount == discardsBefore else { return }
-            queueSave(closed)
+            guard discardCount == discardsBefore else {
+                segment.releasePending()
+                return
+            }
+            queueSave(
+                closed,
+                evidence: segment.evidence(endingAt: closed.endedAt),
+                pending: segment
+            )
         } catch is CancellationError {
+            segment.releasePending()
             return
         } catch {
+            segment.releasePending()
             lastFailure = "could not save video: \(error)"
         }
     }
 
-    private func queueSave(_ closed: ClosedSegment) {
+    private func queueSave(
+        _ closed: ClosedSegment,
+        evidence: SegmentEvidence?,
+        pending segment: OpenSegment
+    ) {
         let previous = saving
         let saver = saver
         let queue = saveQueue
+        let context = context
+        let discards = bufferDiscards
         saving = Task {
             await previous?.value
-            let result: Result<VideoSegment, any Error> = await withCheckedContinuation {
+            defer { segment.releasePending() }
+            if evidence != nil, bufferDiscards != discards { return }
+            let result: Result<SavedSegment, any Error> = await withCheckedContinuation {
                 continuation in
-                queue.async { continuation.resume(returning: Result { try saver.save(closed) }) }
+                queue.async {
+                    continuation.resume(
+                        returning: Result {
+                            guard let evidence else {
+                                return .shareable(try saver.save(closed), attested: true)
+                            }
+                            return try saver.save(closed, evidence: evidence)
+                        }
+                    )
+                }
+            }
+            if evidence != nil, bufferDiscards != discards, case .success(let saved) = result {
+                let removed = await withCheckedContinuation { continuation in
+                    queue.async {
+                        continuation.resume(
+                            returning: (try? Self.retract(saved, context: context)) != nil
+                        )
+                    }
+                }
+                if !removed {
+                    counts.savesLeftAfterDelete += 1
+                    lastFailure = "could not remove video saved during a delete"
+                }
+                return
             }
             finishSave(result)
         }
     }
 
-    private func finishSave(_ result: Result<VideoSegment, any Error>) {
+    private func finishSave(_ result: Result<SavedSegment, any Error>) {
         switch result {
-        case .success(let saved):
-            lastFailure = nil
+        case .success(.shareable(let saved, let attested)):
+            lastFailure = attested ? nil : "could not record coverage for saved video"
             counts.segmentsSaved += 1
             counts.bytesWritten += saved.bytes
+        case .success(.localOnly(let movie)):
+            lastFailure = nil
+            counts.localOnlySegmentsSaved += 1
+            counts.bytesWritten += movie.bytes
         case .failure(let error):
             lastFailure = "could not save video: \(error)"
         }
+    }
+}
+
+extension ScreenFrame {
+    var earliestCapture: ContinuousClock.Instant {
+        fillTicket.map { min($0.requestedAt, heldAt) } ?? heldAt
     }
 }
 
@@ -135,12 +246,25 @@ public struct FrameCounts: Equatable, Sendable {
     public var droppedForPrivacy = 0
     public var droppedWhileAway = 0
     public var segmentsSaved = 0
+    public var localOnlySegmentsSaved = 0
+    public var savesLeftAfterDelete = 0
     public var bytesWritten = 0
     public var skippedUnchanged = 0
     public var skippedTinyChange = 0
     public var skippedSmallChange = 0
+    public var keptUnchanged = 0
+    public var keptFromSnapshots = 0
+    public var longestKeptGap: TimeInterval = 0
 
     public init() {}
+
+    mutating func countSteady(_ frame: ScreenFrame, changed: Double?, after previous: Date?) {
+        if changed == 0 { keptUnchanged += 1 }
+        if frame.origin == .snapshot { keptFromSnapshots += 1 }
+        if let previous {
+            longestKeptGap = max(longestKeptGap, frame.capturedAt.timeIntervalSince(previous))
+        }
+    }
 
     mutating func countSkipped(_ changedFraction: Double?) {
         guard let changedFraction else { return }

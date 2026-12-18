@@ -12,6 +12,17 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case advanced = "Advanced"
     case diagnostics = "Diagnostics"
 
+    static let screenImagesSetup =
+        "When on, a paired AI app can ask for recorded screens, or a close-up of part of one, "
+        + "which can show small text. You review each request before any image is sent. For new "
+        + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
+        + "in Recording. Screens recorded without them can’t be shared."
+
+    static let trialNotes =
+        "With either trial on, Recall can keep the time and reason a picture was skipped, "
+        + "such as a blocked app. These notes stay encrypted on this Mac and leave out "
+        + "names and addresses."
+
     var id: Self { self }
 
     var symbol: String {
@@ -58,6 +69,18 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.visualRecordEnabled
             )
             entries.append(.info("Turning off video still allows screen text capture."))
+            entries += Self.steadyTrialEntries(for: state)
+            button(
+                "Keep Browser Video Without an Address",
+                .control(.toggleKeepUnreadAddressLocally),
+                checked: state.control.visualTrial.keepUnreadAddressLocally
+            )
+            entries.append(
+                .info(
+                    "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
+                )
+            )
+            entries.append(.info(Self.trialNotes))
             if let records = state.recordsPrivateWindows {
                 entries.append(
                     .info(records ? "Private windows included" : "Private windows excluded")
@@ -79,6 +102,17 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     )
                 )
             )
+            if state.screenImagesOffered {
+                button(
+                    "Screen Images for Paired Sessions",
+                    .toggleScreenImages,
+                    checked: state.screenImages == .on
+                )
+                if case .unavailable(let reason) = state.screenImages {
+                    entries.append(.info(reason))
+                }
+                entries.append(.info(Self.screenImagesSetup))
+            }
         case .hiddenApps:
             entries.append(.info(FrontApp.sharingScope))
         case .storage:
@@ -133,6 +167,21 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries
+    }
+
+    static func steadyTrialEntries(for state: MenuState) -> [MenuEntry] {
+        [
+            .button(
+                MenuButton(
+                    title: "Steady Video Sampling",
+                    action: .control(.toggleSteadySampling),
+                    isChecked: state.control.visualTrial.steadySampling
+                )
+            ),
+            .info(
+                "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
+            ),
+        ]
     }
 
     private func localUpdateItems(

@@ -1,0 +1,324 @@
+import Foundation
+import RecallCore
+import RecallStorage
+import Testing
+
+@testable import RecallServer
+
+private func attest(
+    _ fixture: VisualFixture,
+    apps: VisibleApps?,
+    attribution: AppAttribution
+) throws {
+    let writer = CoverageWriter(
+        database: fixture.database,
+        files: VisualFixture.media(fixture.folder, fixture.mediaKey)
+    )
+    let segments = try fixture.database.video.segments(
+        from: fixture.start.addingTimeInterval(-60),
+        to: fixture.start.addingTimeInterval(60)
+    )
+    for segment in segments {
+        let slots = fixture.frames.filter { $0.videoSegmentID == segment.id }.map { frame in
+            CoverageSlot(
+                start: frame.capturedAt,
+                end: frame.capturedAt.addingTimeInterval(0.001),
+                state: .fresh(offsetMilliseconds: frame.offsetMilliseconds, source: .stream),
+                apps: apps
+            )
+        }
+        try writer.attest(
+            segment,
+            evidence: SegmentEvidence(
+                session: CaptureSessionID(),
+                slots: slots,
+                attribution: attribution
+            )
+        )
+    }
+}
+
+private struct CoveredSharing {
+    let user: VisualUser
+    let gate: VisualGate
+    let server: VisualRelay
+
+    init(
+        _ fixture: VisualFixture,
+        origin: any VisualOrigin = VisualCoverageOrigin(),
+        limits: VisualLimits = VisualFixture.limits
+    ) throws {
+        let user = VisualUser(queries: fixture.queries(), origin: VisualCoverageOrigin())
+        let gate = VisualGate(
+            trust: fixture.trust,
+            origin: origin,
+            locked: { false },
+            limits: limits,
+            onEvent: { user.handle($0) }
+        )
+        user.gate.update { $0 = gate }
+        let connection = try gate.attest(VisualFixture.evidence(registration: fixture.registration))
+            .get()
+        let channel = VisualChannel(gate: gate, connection: connection)
+        server = VisualRelay(
+            server: MCPServer(queries: fixture.queries(), visual: channel),
+            channel: channel,
+            release: .whole
+        )
+        self.user = user
+        self.gate = gate
+    }
+
+    func approveNext(_ frame: FrameRecord) throws {
+        let id = try #require(frame.id)
+        user.plans.update { $0[id] = .approve }
+    }
+}
+
+private struct OriginCheck: Equatable {
+    let surface: VisualSurface
+    let approved: Bool
+}
+
+private struct ChangeAfterApproval: VisualOrigin {
+    let inner = VisualCoverageOrigin()
+    let user = VisualLocks<VisualUser?>(nil)
+    let checks = VisualLocks<[OriginCheck]>([])
+    let beforeReading: Bool
+    let change: @Sendable () -> Void
+
+    func surface(
+        of frame: FrameRecord,
+        database: RecallDatabase,
+        files: LazyMediaFiles?
+    ) throws -> VisualSurface {
+        let approved = user.value?.submissions.value.isEmpty == false
+        let first = approved && !checks.value.contains(where: \.approved)
+        if first, beforeReading { change() }
+        let surface = try inner.surface(of: frame, database: database, files: files)
+        checks.update { $0.append(OriginCheck(surface: surface, approved: approved)) }
+        if first, !beforeReading { change() }
+        return surface
+    }
+}
+
+struct MCPVisualCoverageTests {
+    static let sketch = VisibleApps(bundleIDs: [VisualFixture.bundleID], browserWindows: 0)
+    static let wide = VisibleApps(
+        bundleIDs: [VisualFixture.bundleID, "example.vault"],
+        browserWindows: 1
+    )
+    static let rules = [
+        #"{"claudeHiddenBundleIDs":["example.vault"]}"#,
+        #"{"claudeHiddenHosts":["bank.example.org"]}"#,
+    ]
+
+    @Test func onlyAFrameWithAVerifiedCaptureWitnessIsSharedOnce() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let sharing = try CoveredSharing(fixture)
+        let frame = fixture.frames[1]
+        let id = try #require(frame.id)
+        let origin = VisualCoverageOrigin()
+
+        let legacy = await fixture.queries().visualPreview(frameID: id, origin: origin)
+        #expect(legacy == .failure(.unprovenOrigin))
+        try sharing.approveNext(frame)
+        #expect(try await screenImage(sharing.server, ["at": fixture.at(2)]).isUnavailable)
+
+        try attest(fixture, apps: nil, attribution: .captureFilter)
+        let unattributed = await fixture.queries().visualPreview(frameID: id, origin: origin)
+        #expect(unattributed == .failure(.unprovenOrigin))
+
+        let attested = try await VisualFixture.make()
+        defer { attested.remove() }
+        try attest(attested, apps: Self.sketch, attribution: .captureFilter)
+        let shared = try CoveredSharing(attested)
+        let shown = try await attested.queries()
+            .visualPreview(frameID: try #require(attested.frames[1].id), origin: origin).get()
+        try shared.approveNext(attested.frames[1])
+
+        let reply = try await screenImage(shared.server, ["at": attested.at(2)])
+
+        #expect(reply.images == [shown.image])
+        let request = try #require(reply.request)
+        #expect(try await screenImage(shared.server, ["request": request]).isUnavailable)
+        #expect(await shared.user.eventually { $0.open.isEmpty })
+    }
+
+    @Test func onlyAPageMarkedAsTheCaptureFilterProvesAStill() async throws {
+        for attribution in [AppAttribution.windowListings, .captureFilter] {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(fixture, apps: Self.sketch, attribution: attribution)
+            let sharing = try CoveredSharing(fixture)
+            let frame = fixture.frames[1]
+            let id = try #require(frame.id)
+            let preview = await fixture.queries()
+                .visualPreview(frameID: id, origin: VisualCoverageOrigin())
+            try sharing.approveNext(frame)
+
+            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+
+            let offered = sharing.user.requests.value.map(\.candidates)
+            if attribution == .captureFilter {
+                let shown = try preview.get()
+                #expect(offered == [[id]], "\(attribution)")
+                #expect(reply.images == [shown.image], "\(attribution)")
+            } else {
+                #expect(preview == .failure(.unprovenOrigin), "\(attribution)")
+                #expect(offered == [[]], "\(attribution)")
+                #expect(reply.isUnavailable, "\(attribution)")
+            }
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(attribution)")
+            #expect(!fixture.hasPlaintextMedia, "\(attribution)")
+        }
+    }
+
+    @Test func theCaptureReaderUsesTheHideRulesInEffectAtEachCheck() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+        let frame = fixture.frames[1]
+        let id = try #require(frame.id)
+        let origin = VisualCoverageOrigin()
+        let queries = fixture.queries()
+        func check() throws -> VisualSurface {
+            let evidence = try queries.visualEvidence(origin: origin)
+            return try origin.surface(of: frame, database: evidence.shared, files: evidence.files)
+        }
+        let open = VisualSurface.witnessed(
+            bundleIDs: Self.wide.bundleIDs,
+            browserWindows: Self.wide.browserWindows
+        )
+
+        #expect(try check() == open)
+        #expect((try? await queries.visualPreview(frameID: id, origin: origin).get()) != nil)
+        for rule in Self.rules {
+            try fixture.configure(rule)
+            #expect(try check() == .unproven, "\(rule)")
+            let hidden = await queries.visualPreview(frameID: id, origin: origin)
+            #expect(hidden == .failure(.unprovenOrigin), "\(rule)")
+            try fixture.configure("{}")
+            #expect(try check() == open, "\(rule)")
+        }
+    }
+
+    @Test func hideRulesChangedAfterTheApprovedPreviewWithholdThePixels() async throws {
+        let cases: [String?] = [nil] + Self.rules.map { $0 }
+        for rule in cases {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+            var limits = VisualFixture.limits
+            limits.wait = .milliseconds(200)
+            let sharing = try CoveredSharing(fixture, limits: limits)
+            let go = VisualLocks(false)
+            sharing.user.before.update { hook in
+                hook = { _ in
+                    for _ in 0..<2_000 where !go.value {
+                        try? await Task.sleep(for: .milliseconds(5))
+                    }
+                }
+            }
+            let frame = fixture.frames[1]
+            try sharing.approveNext(frame)
+            let label = rule ?? "unchanged"
+
+            let asked = try await screenImage(sharing.server, ["at": fixture.at(2)])
+            #expect(asked.isAwaiting, "\(label)")
+            let request = try #require(asked.request)
+            go.update { $0 = true }
+            #expect(await sharing.user.eventually { $0.statuses.value.values.contains(.approved) })
+            let shown = try await fixture.queries()
+                .visualPreview(frameID: try #require(frame.id), origin: VisualCoverageOrigin())
+                .get()
+            if let rule { try fixture.configure(rule) }
+
+            let reply = try await screenImage(sharing.server, ["request": request])
+
+            if rule == nil {
+                #expect(reply.images == [shown.image], "\(label)")
+            } else {
+                #expect(reply.isUnavailable, "\(label)")
+            }
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(label)")
+            #expect(!fixture.hasPlaintextMedia, "\(label)")
+        }
+    }
+
+    @Test func hideRulesChangedWhileRetrievingWithholdThePixels() async throws {
+        let open = VisualSurface.witnessed(
+            bundleIDs: Self.wide.bundleIDs,
+            browserWindows: Self.wide.browserWindows
+        )
+        let cases: [String?] = [nil] + Self.rules.map { $0 }
+        for rule in cases {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+            let folder = fixture.folder
+            let origin = ChangeAfterApproval(beforeReading: false) {
+                try? VisualFixture.configure(rule ?? "{}", in: folder)
+            }
+            let sharing = try CoveredSharing(fixture, origin: origin)
+            origin.user.update { $0 = sharing.user }
+            let frame = fixture.frames[1]
+            let shown = try await fixture.queries()
+                .visualPreview(frameID: try #require(frame.id), origin: VisualCoverageOrigin())
+                .get()
+            try sharing.approveNext(frame)
+            let label = rule ?? "unchanged"
+
+            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+
+            #expect(
+                origin.checks.value == [
+                    OriginCheck(surface: open, approved: false),
+                    OriginCheck(surface: open, approved: true),
+                    OriginCheck(surface: rule == nil ? open : .unproven, approved: true),
+                ],
+                "\(label)"
+            )
+            if rule == nil {
+                #expect(reply.images == [shown.image], "\(label)")
+            } else {
+                #expect(reply.isUnavailable, "\(label)")
+            }
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(label)")
+            #expect(!fixture.hasPlaintextMedia, "\(label)")
+        }
+    }
+
+    @Test func losingTheCaptureRecordAfterApprovalWithholdsThePixels() async throws {
+        let open = VisualSurface.witnessed(
+            bundleIDs: Self.sketch.bundleIDs,
+            browserWindows: Self.sketch.browserWindows
+        )
+        for beforeReading in [true, false] {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(fixture, apps: Self.sketch, attribution: .captureFilter)
+            let coverage = fixture.folder.appendingPathComponent("coverage")
+            let origin = ChangeAfterApproval(beforeReading: beforeReading) {
+                try? FileManager.default.removeItem(at: coverage)
+            }
+            let sharing = try CoveredSharing(fixture, origin: origin)
+            origin.user.update { $0 = sharing.user }
+            try sharing.approveNext(fixture.frames[1])
+
+            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+
+            let delivery = beforeReading ? [] : [OriginCheck(surface: open, approved: true)]
+            #expect(
+                origin.checks.value
+                    == [OriginCheck(surface: open, approved: false)] + delivery
+                    + [OriginCheck(surface: .unproven, approved: true)],
+                "\(beforeReading)"
+            )
+            #expect(reply.isUnavailable, "\(beforeReading)")
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(beforeReading)")
+            #expect(!fixture.hasPlaintextMedia, "\(beforeReading)")
+        }
+    }
+}

@@ -15,21 +15,20 @@ extension StreamWorker {
         stretch = nil
     }
 
-    func extendStretch(with chunk: AudioChunk) async {
-        guard relabeler != nil else { return }
+    func extendStretch(with chunk: AudioChunk) -> SpeechStretch? {
+        guard relabeler != nil else { return nil }
+        var finished: SpeechStretch?
         if let open = stretch, !open.canTake(chunk) {
-            let generation = stretchGeneration
+            finished = open
             stretch = nil
-            await relabel(open, generation: generation)
-            guard generation == stretchGeneration else { return }
         }
-        var current = stretch ?? SpeechStretch(startedAt: chunk.startedAt)
-        current.append(chunk)
-        stretch = current
+        if stretch == nil { stretch = SpeechStretch(startedAt: chunk.startedAt) }
+        stretch?.append(chunk)
+        return finished
     }
 
-    private func relabel(_ finished: SpeechStretch, generation: Int) async {
-        guard let relabeler else { return }
+    func relabel(_ finished: SpeechStretch, generation: Int) async {
+        guard let relabeler, generation == stretchGeneration else { return }
         do {
             let records = try relabeler.records(for: finished)
             let turns = try await relabeler.turns(for: finished)
