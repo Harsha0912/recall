@@ -623,12 +623,20 @@ func partialFailuresPointToRecovery(_ line: String, _ status: String, _ section:
         "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic",
         "Visual record: recording, 5 frames kept, 1 segments saved"
     ),
+    (
+        "Visual record: stop still running after 10 s",
+        "Visual record: recording, 5 frames kept, 1 segments saved"
+    ),
+    ("Screen text: stop still running after 10 s", "Screen text: recording, 5 moments"),
 ])
 func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) {
     var state = MenuState()
     state.lastTick = .recording
+    state.isDatabaseOpen = true
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    state.lastScreenText = now
     state.sourceLines = [failure]
-    let entries = MenuModel.entries(for: state)
+    let entries = MenuModel.entries(for: state, now: now)
     #expect(infoLines(entries) == ["Recording Limited"])
     #expect(
         state.menuWarning
@@ -641,6 +649,7 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(buttons(MenuModel.entries(for: state)).contains { $0.action == .control(.resume) })
     state.control.paused = false
     state.sourceLines = [healthy]
+    #expect(state.savedAges(at: now) != nil)
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
     #expect(!SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
@@ -659,7 +668,8 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.control.callMode = false
     state.control.visualRecordEnabled = false
     state.sourceLines = [
-        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic"
+        "Visual record: stop still running after 10 s",
+        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic",
     ]
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
