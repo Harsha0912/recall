@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 import Testing
 
@@ -23,7 +24,8 @@ private func speechPlayer(
     _ fixture: TimelineFixture,
     at offset: TimeInterval,
     sounds: SilentSounds = SilentSounds(),
-    settle: Duration = .milliseconds(300)
+    settle: Duration = .milliseconds(300),
+    backoff: Duration = .milliseconds(50)
 ) -> TimelinePlayerModel {
     TimelinePlayerModel(
         makeSound: sounds.make,
@@ -34,6 +36,7 @@ private func speechPlayer(
         },
         refreshDelay: .milliseconds(20),
         watchWindow: (.milliseconds(100), settle),
+        speechBackoff: backoff,
         now: { fixture.start.addingTimeInterval(offset) }
     )
 }
@@ -92,7 +95,7 @@ func olderSpeechIsNotWatchedForLateFrames() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
-func aMixedSelectionKeepsItsScreenWatchAndQuietSpeechStaysSpeechOnly() async throws {
+func aMixedSelectionOpensWithOnlyItsScreenSavingAndQuietSpeechStaysSpeechOnly() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
     let spoken = try fixture.speech(20, length: 2)
@@ -104,8 +107,9 @@ func aMixedSelectionKeepsItsScreenWatchAndQuietSpeechStaysSpeechOnly() async thr
     #expect(model.evidence?.saving == [1])
     model.seek(toLine: try timelineSource(spoken))
     #expect(model.frameStage == .speechOnly && !model.canCheckAgain)
-    await model.speechWatched()
+    try await Task.sleep(for: .milliseconds(500))
 
+    #expect(model.evidence?.saving.contains(0) == false)
     #expect(model.evidence?.frames.first == [])
     #expect(model.frameStage == .speechOnly)
 }
@@ -116,7 +120,9 @@ func lateFramesFromTwoDisplaysStayOutOfASelectedSpeech() async throws {
     defer { fixture.clean() }
     _ = try fixture.moment(15, app: "Notes")
     let line = try fixture.speech(20, length: 4)
-    let model = speechPlayer(fixture, at: 30)
+    let segment = FrameRecorder.segmentDuration(environment: ProcessInfo.processInfo.environment)
+    let since = min(segment + 0.3, TimelineEvidence.recentLimit) - 0.2
+    let model = speechPlayer(fixture, at: 24 + since)
     defer { model.stop() }
 
     await model.load(items: [line], context: fixture.context)
@@ -127,4 +133,77 @@ func lateFramesFromTwoDisplaysStayOutOfASelectedSpeech() async throws {
     #expect(model.evidence?.frames == [[]])
     model.seek(to: 0.6)
     #expect(model.frameStage == .speechOnly)
+}
+
+@MainActor
+private final class Access {
+    var open = true
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSelectedSpeechStillFindsAFrameSavedAfterTheQuickWatch() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(15, app: "Notes")
+    let line = try fixture.speech(20, length: 4)
+    let model = speechPlayer(fixture, at: 30, settle: .milliseconds(100))
+    defer { model.stop() }
+
+    await model.load(items: [line], context: fixture.context)
+    try await Task.sleep(for: .milliseconds(400))
+    model.seek(to: 0.6)
+    #expect(model.frameStage == .speechOnly)
+    try fixture.frameRows([20.5])
+    try await waitUntil { model.frame != nil }
+
+    #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(20.5))
+    #expect(model.evidence?.saving == [])
+    #expect(model.evidence?.selection.length == 4)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSelectedSpeechNoticesAFrameReplacedAtTheSameCount() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(15, app: "Notes")
+    try fixture.frameRows([20.5])
+    let line = try fixture.speech(20, length: 4)
+    let model = speechPlayer(fixture, at: 30)
+    defer { model.stop() }
+    func saved() -> [TimeInterval] {
+        (model.evidence?.frames.first ?? []).map {
+            $0.record.capturedAt.timeIntervalSince(fixture.start)
+        }
+    }
+
+    await model.load(items: [line], context: fixture.context)
+    #expect(saved() == [20.5])
+    try fixture.context.database.video.deleteFrames(
+        from: fixture.start.addingTimeInterval(20.4),
+        to: fixture.start.addingTimeInterval(20.6)
+    )
+    try fixture.frameRows([21])
+
+    try await waitUntil { saved() == [21] }
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSelectedSpeechStopsWatchingWhenAccessEnds() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(15, app: "Notes")
+    let line = try fixture.speech(20, length: 4)
+    let access = Access()
+    let model = speechPlayer(fixture, at: 30)
+    defer { model.stop() }
+
+    await model.load(items: [line], context: fixture.context, canAccess: { access.open })
+    #expect(model.evidence != nil)
+    access.open = false
+    await model.speechWatched()
+
+    #expect(model.evidence == nil)
+    try fixture.frameRows([20.5])
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.evidence == nil)
 }
