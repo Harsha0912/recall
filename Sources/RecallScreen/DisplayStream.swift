@@ -145,15 +145,14 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         let now = ContinuousClock.Instant.now
         let asleep = CGDisplayIsAsleep(displayID) != 0
         let requestedAt = Date()
-        let request: (token: Int, filter: SCContentFilter)? = lock.withLock {
-            guard var cadence else { return nil }
+        lock.withLock {
+            guard var cadence else { return }
             let token = cadence.tick(at: now, displayAsleep: asleep, filter: filterGeneration)
             self.cadence = cadence
             timer?.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
-            return token.map { ($0, filter) }
+            guard let token else { return }
+            snapshot(token: token, filter: filter, requestedAt: requestedAt)
         }
-        guard let request else { return }
-        snapshot(token: request.token, filter: request.filter, requestedAt: requestedAt)
     }
 
     private func snapshot(token: Int, filter: SCContentFilter, requestedAt: Date) {
@@ -162,7 +161,6 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             contentFilter: filter,
             configuration: snapshotConfiguration
         ) { [weak self] sampleBuffer, error in
-            let heldAt = ContinuousClock.Instant.now
             let pixelBuffer =
                 error == nil ? sampleBuffer.flatMap(CMSampleBufferGetImageBuffer) : nil
             let frame = pixelBuffer.map {
@@ -170,22 +168,20 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
                     pixelBuffer: $0,
                     capturedAt: requestedAt,
                     displayID: displayID,
-                    heldAt: heldAt,
                     origin: .snapshot
                 )
             }
             guard let self else { return }
             queue.async {
-                self.snapshotArrived(frame, token: token, at: heldAt)
+                self.snapshotArrived(frame, token: token)
             }
         }
     }
 
-    private func snapshotArrived(
-        _ frame: ScreenFrame?,
-        token: Int,
-        at heldAt: ContinuousClock.Instant
-    ) {
+    private func snapshotArrived(_ snapshot: ScreenFrame?, token: Int) {
+        let heldAt = ContinuousClock.Instant.now
+        var frame = snapshot
+        frame?.heldAt = heldAt
         let delivered = lock.withLock {
             guard var cadence else { return false }
             let delivered = cadence.snapshotFinished(
