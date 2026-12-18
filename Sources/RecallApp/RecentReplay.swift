@@ -62,7 +62,8 @@ enum RecentFrameRanges {
 }
 
 extension RecentCapture {
-    init?(_ state: MenuState, visualAllowed: Bool) {
+    init?(_ state: MenuState?, visualAllowed: Bool) {
+        guard let state else { return nil }
         switch state.phase {
         case .paused, .asleep, .away:
             self = .paused
@@ -92,11 +93,10 @@ extension AppDelegate {
     func wireRecentReplay() {
         searchPanel.recentOpened = { [weak self] model, session in
             session.player.capture = { [weak self] in
-                guard let self else { return .screenOff }
-                return RecentCapture(
-                    self.controller.state,
-                    visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
-                ) ?? .screenOff
+                RecentCapture(
+                    self?.controller.state,
+                    visualAllowed: self?.lifecycleCoordinator.visualRecordAllowed == true
+                )
             }
             guard let self, let sources = self.sources, let context = model.search?.context else {
                 return

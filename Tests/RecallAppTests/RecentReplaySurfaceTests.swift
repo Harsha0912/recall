@@ -356,4 +356,9 @@ private final class Store {
     unknown = state
     unknown.openFailure = "Synthetic failure"
     #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+    unknown = state
+    unknown.isDatabaseOpen = false
+    unknown.upgrade = UpgradeProgress(toVersion: 6, done: 1, total: 2)
+    #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+    #expect(RecentCapture(nil, visualAllowed: true) == nil)
 }
