@@ -11,6 +11,7 @@ extension AppDelegate {
 
     private func lifecycleChanged(_ status: LifecycleStatus) {
         if status.asleep || awayGate.isAway { searchPanel.dismiss() }
+        visualSharing.sessionChanged(locked: status.asleep || awayGate.isAway)
         let previous = statusWriter.lifecycle
         statusWriter.lifecycle = status
         if status.at != previous?.at, let line = status.transitionLine {
@@ -150,6 +151,7 @@ extension AppDelegate {
         lifecycleCoordinator.forgetSources()
         searchPanel.dismiss()
         panelSearch = nil
+        stopScreenImages()
         context = nil
         todayReadAt = nil
         controller.update {

@@ -90,6 +90,16 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     )
                 )
             )
+            if state.screenImagesOffered {
+                button(
+                    "Screen Images for Paired Sessions",
+                    .toggleScreenImages,
+                    checked: state.screenImages == .on
+                )
+                if case .unavailable(let reason) = state.screenImages {
+                    entries.append(.info(reason))
+                }
+            }
         case .hiddenApps:
             entries.append(.info(FrontApp.sharingScope))
         case .storage:

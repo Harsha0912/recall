@@ -12,7 +12,7 @@ extension AppDelegate {
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
         case .openAIApps:
-            aiApps.show()
+            showAIApps()
         case .browserAudioSettings:
             showBrowserAudioSettings()
         case .requestPermissions:
@@ -54,6 +54,8 @@ extension AppDelegate {
             setAppHide(app, duration: duration)
         case .toggleLocalServer:
             toggleLocalServer()
+        case .toggleScreenImages:
+            setScreenImages(controller.state.screenImages != .on)
         case .toggleGoogleDrive:
             toggleGoogleDrive()
         case .signInToGoogleDrive:
