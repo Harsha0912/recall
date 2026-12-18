@@ -106,6 +106,9 @@ enum MenuModel {
                 )
             ),
             .separator,
+            .button(
+                MenuButton(title: "Quit and Close AI Connections", action: .quitClosingConnections)
+            ),
             .button(MenuButton(title: "Quit Recall", action: .quit)),
         ]
         return entries

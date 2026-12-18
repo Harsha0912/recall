@@ -262,4 +262,17 @@ struct RecallSessionsTests {
         #expect(drained == .drained)
         #expect(pauses == 2)
     }
+
+    @Test func aMissingDataFolderIsNotCreated() throws {
+        let data = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sessions-" + UUID().uuidString.prefix(8), isDirectory: true)
+
+        #expect(throws: SessionFailure.unavailable) {
+            try RecallSessions.requestStop(.quit, hold: 30, in: data, host: host())
+        }
+        #expect(throws: SessionFailure.unavailable) {
+            try RecallSessions.register(.mcp, in: data, host: host())
+        }
+        #expect(!FileManager.default.fileExists(atPath: data.path))
+    }
 }

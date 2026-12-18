@@ -16,6 +16,7 @@ struct MCPCommand: AsyncParsableCommand {
     func run() async throws {
         if let stop = RecallSessions.activeStop(in: data.directory) {
             SessionLines.say("mcp", SessionLines.refused(stop))
+            try? await Task.sleep(for: .seconds(1))
             throw ExitCode(EX_TEMPFAIL)
         }
         let queries: RecallQueries?
@@ -41,7 +42,7 @@ struct MCPCommand: AsyncParsableCommand {
         defer { lease?.end() }
         let drain = MCPDrain {
             lease?.end()
-            Foundation.exit(0)
+            _exit(0)
         }
         lease?.onStop { stop in
             SessionLines.say("mcp", SessionLines.closing(stop))

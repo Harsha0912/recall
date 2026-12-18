@@ -18,6 +18,7 @@ package struct SessionStop: Codable, Equatable, Sendable {
     package enum Reason: String, Codable, Sendable { case quit, update }
 
     package static let grace: TimeInterval = 10
+    package static let closeLimit: TimeInterval = grace + 2
     package static let quitHold: TimeInterval = 30
     package static let longestHold: TimeInterval = 3600
 
@@ -212,13 +213,7 @@ package enum RecallSessions {
 
     static func privateFolder(in data: URL) throws -> URL {
         let folder = Self.folder(in: data)
-        do {
-            try FileManager.default.createDirectory(
-                at: folder,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
+        guard mkdir(folder.path, 0o700) == 0 || errno == EEXIST else {
             throw SessionFailure.unavailable
         }
         guard isPrivate(folder) else { throw SessionFailure.unsafeFolder }

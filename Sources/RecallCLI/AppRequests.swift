@@ -39,7 +39,7 @@ enum AppRequests {
 struct QuitCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "quit",
-        abstract: "Quit Recall.app, like Quit Recall in the menu."
+        abstract: "Quit Recall.app and close its AI connections."
     )
 
     @OptionGroup var data: DataOptions
@@ -47,11 +47,14 @@ struct QuitCommand: ParsableCommand {
     @Option(help: "Seconds to wait for the app to finish saving and exit.")
     var wait: Double = 20
 
+    @Flag(help: "Quit only the app and leave AI connections open, like Quit Recall in the menu.")
+    var appOnly = false
+
     func run() throws {
-        let sessions = closeSessions()
+        let sessions = appOnly ? nil : closeSessions()
+        defer { if let sessions { report(sessions) } }
         guard let app = AppRequests.runningApp(in: data.directory) else {
             print("Recall.app is not running with this data folder.")
-            if let sessions { report(sessions) }
             return
         }
         try AppRequests.send(.quit, dataDirectory: data.directory)
@@ -59,7 +62,6 @@ struct QuitCommand: ParsableCommand {
         while Date() < deadline {
             if !AppStatus.processIsRunning(app.pid) {
                 print("Recall.app (pid \(app.pid)) has quit.")
-                if let sessions { report(sessions) }
                 return
             }
             Thread.sleep(forTimeInterval: 0.2)
@@ -73,19 +75,20 @@ struct QuitCommand: ParsableCommand {
 
     private func closeSessions() -> Int? {
         guard FileManager.default.fileExists(atPath: data.directory.path) else { return nil }
+        let open = RecallSessions.live(in: data.directory).count
         do {
             try RecallSessions.requestStop(.quit, hold: SessionStop.quitHold, in: data.directory)
         } catch {
-            print("Could not ask assistant connections to close (\(error)).")
+            print("Could not ask AI connections to close (\(error)).")
             return nil
         }
-        return RecallSessions.live(in: data.directory).count
+        return open
     }
 
     private func report(_ before: Int) {
         let drain = RecallSessions.waitForDrain(
             in: data.directory,
-            timeout: min(wait, SessionStop.grace + 2)
+            timeout: min(wait, SessionStop.closeLimit)
         )
         if let line = SessionLines.drained(drain, before: before) { print(line) }
     }

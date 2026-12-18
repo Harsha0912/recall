@@ -20,6 +20,7 @@ struct MCPVisualCommand: ParsableCommand {
         }
         if let stop = RecallSessions.activeStop(in: data.directory) {
             SessionLines.say("mcp-visual", SessionLines.refused(stop))
+            Thread.sleep(forTimeInterval: 1)
             throw ExitCode(EX_TEMPFAIL)
         }
         signal(SIGPIPE, SIG_IGN)
@@ -41,6 +42,12 @@ struct MCPVisualCommand: ParsableCommand {
         lease?.onStop { stop in
             SessionLines.say("mcp-visual", SessionLines.closing(stop))
             cancel.cancel(after: SessionStop.grace)
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + SessionStop.closeLimit
+            ) {
+                lease?.end()
+                _exit(0)
+            }
         }
         switch PeerRelay.run(
             dataDirectory: data.directory,

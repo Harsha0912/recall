@@ -20,7 +20,7 @@ enum SessionLines {
     }
 
     static func unregistered(_ error: Error) -> String {
-        "Quit Recall cannot close this connection (\(error))."
+        "Recall cannot ask this connection to close (\(error))."
     }
 
     static func say(_ command: String, _ line: String) {
@@ -30,10 +30,9 @@ enum SessionLines {
     static func drained(_ drain: SessionDrain, before: Int) -> String? {
         switch drain {
         case .drained:
-            before == 0 ? nil : "Assistant connections closed: \(before)."
+            before == 0 ? nil : "AI connections closed: \(before)."
         case .remaining(let open):
-            "Assistant connections still open: \(open.count). Each closes after its current "
-                + "request, within \(Int(SessionStop.grace)) seconds."
+            "AI connections not closed yet: \(open.count)."
         }
     }
 }

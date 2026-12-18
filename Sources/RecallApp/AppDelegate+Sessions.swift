@@ -3,13 +3,13 @@ import RecallKit
 
 extension AppDelegate {
     func askSessionsToClose() {
+        let open = RecallSessions.live(in: dataDirectory).count
         do {
             let stop = try RecallSessions.requestStop(
                 .quit,
                 hold: SessionStop.quitHold,
                 in: dataDirectory
             )
-            let open = RecallSessions.live(in: dataDirectory).count
             let reason = stop.reason.rawValue
             logger.log(
                 "asked \(open) assistant connections to close for \(reason, privacy: .public)"

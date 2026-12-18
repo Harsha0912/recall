@@ -34,6 +34,7 @@ enum MenuAction: Equatable {
     case connectClaude
     case retry
     case quit
+    case quitClosingConnections
 }
 
 struct FrontApp: Equatable {

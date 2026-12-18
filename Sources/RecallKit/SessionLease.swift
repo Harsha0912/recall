@@ -26,7 +26,7 @@ package final class SessionLease: @unchecked Sendable {
     }
 
     package func onStop(
-        every interval: TimeInterval = 1,
+        every interval: TimeInterval = 5,
         now: @escaping @Sendable () -> Date = { Date() },
         _ body: @escaping @Sendable (SessionStop) -> Void
     ) {
