@@ -59,6 +59,25 @@ public struct VisibleApps: Codable, Hashable, Sendable {
         self.bundleIDs = bundleIDs
         self.browserWindows = browserWindows
     }
+
+    public var isWellFormed: Bool {
+        guard !bundleIDs.isEmpty, bundleIDs.count <= CoverageLimits.maxVisibleApps,
+            browserWindows >= 0
+        else { return false }
+        return zip(bundleIDs, bundleIDs.dropFirst()).allSatisfy({ $0 < $1 })
+            && bundleIDs.allSatisfy {
+                !$0.isEmpty && $0.utf8.count <= CoverageLimits.maxTextBytes
+            }
+    }
+
+    var witnessBytes: Int {
+        bundleIDs.reduce(0) { $0 + $1.utf8.count + 3 }
+    }
+}
+
+public enum AppAttribution: String, Codable, Sendable {
+    case windowListings
+    case captureFilter
 }
 
 public enum CoverageState: Codable, Equatable, Sendable {
@@ -106,10 +125,16 @@ public struct CoverageSlot: Codable, Equatable, Sendable {
 public struct SegmentEvidence: Equatable, Sendable {
     public var session: CaptureSessionID
     public var slots: [CoverageSlot]
+    public var attribution: AppAttribution
 
-    public init(session: CaptureSessionID, slots: [CoverageSlot]) {
+    public init(
+        session: CaptureSessionID,
+        slots: [CoverageSlot],
+        attribution: AppAttribution = .windowListings
+    ) {
         self.session = session
         self.slots = slots
+        self.attribution = attribution
     }
 }
 
@@ -133,8 +158,10 @@ public enum CoverageLimits {
     public static let version = 1
     public static let maxSlots = 4096
     public static let maxAffectedWindows = 16
-    public static let maxVisibleApps = 16
+    public static let maxVisibleApps = 128
+    public static let earlierVisibleApps = 16
     public static let maxAppSets = 256
+    public static let maxWitnessBytes = 1 << 19
     public static let maxTextBytes = 255
     public static let maxSegmentSpan: TimeInterval = 600
     public static let maxGapSpan: TimeInterval = 86_400
@@ -161,6 +188,7 @@ public struct CoveragePage: Equatable, Sendable {
     public var end: Date
     public var movie: CoverageMovie?
     public var slots: [CoverageSlot]
+    public var attribution: AppAttribution
 
     public init(
         version: Int = CoverageLimits.version,
@@ -170,8 +198,10 @@ public struct CoveragePage: Equatable, Sendable {
         start: Date,
         end: Date,
         movie: CoverageMovie?,
-        slots: [CoverageSlot]
+        slots: [CoverageSlot],
+        attribution: AppAttribution = .windowListings
     ) {
+        self.attribution = attribution
         self.version = version
         self.path = path
         self.displayID = displayID
@@ -267,12 +297,35 @@ public struct CoveragePage: Equatable, Sendable {
             affected.isEmpty || slot.restriction.isLocalOnly
         else { throw CoverageProblem.badSlot(index) }
         guard let apps = slot.apps else { return }
-        let ids = apps.bundleIDs
-        guard !ids.isEmpty, ids.count <= CoverageLimits.maxVisibleApps, apps.browserWindows >= 0,
-            zip(ids, ids.dropFirst()).allSatisfy({ $0 < $1 }),
-            ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= CoverageLimits.maxTextBytes })
-        else { throw CoverageProblem.badSlot(index) }
+        guard apps.isWellFormed else { throw CoverageProblem.badSlot(index) }
     }
+
+    public func fittingWitnesses() -> CoveragePage {
+        var fitted = self
+        var kept: Set<VisibleApps> = []
+        var bytes = 0
+        for index in fitted.slots.indices {
+            guard let apps = fitted.slots[index].apps, !kept.contains(apps) else { continue }
+            let cost = apps.witnessBytes
+            guard apps.isWellFormed, kept.count < CoverageLimits.maxAppSets,
+                cost <= CoverageLimits.maxWitnessBytes - bytes
+            else {
+                fitted.slots[index].apps = nil
+                continue
+            }
+            kept.insert(apps)
+            bytes += cost
+        }
+        return fitted
+    }
+
+    public func withoutWitnesses() -> CoveragePage {
+        var bare = self
+        for index in bare.slots.indices { bare.slots[index].apps = nil }
+        return bare
+    }
+
+    public var hasWitness: Bool { slots.contains { $0.apps != nil } }
 
     private func checkRepeat(_ slot: CoverageSlot, since: Date, at index: Int) throws {
         guard since <= slot.start else { throw CoverageProblem.badSlot(index) }
@@ -295,10 +348,12 @@ extension CoveragePage: Codable {
         var restriction: FrameRestriction
         var affectedWindows: [UInt32]
         var apps: Int?
+        var wideApps: Int?
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, path, displayID, session, start, end, movie, appSets, slots
+        case version, path, displayID, session, start, end, movie, appSets, wideAppSets, slots
+        case attribution
     }
 
     public init(from decoder: Decoder) throws {
@@ -310,11 +365,23 @@ extension CoveragePage: Codable {
         start = try values.decode(Date.self, forKey: .start)
         end = try values.decode(Date.self, forKey: .end)
         movie = try values.decodeIfPresent(CoverageMovie.self, forKey: .movie)
+        let mark = try values.decodeIfPresent(String.self, forKey: .attribution)
+        attribution =
+            mark == AppAttribution.captureFilter.rawValue ? .captureFilter : .windowListings
         let sets = try values.decode([VisibleApps].self, forKey: .appSets)
+        let wide = try values.decodeIfPresent([VisibleApps].self, forKey: .wideAppSets) ?? []
+        guard sets.count <= CoverageLimits.maxAppSets,
+            wide.count <= CoverageLimits.maxAppSets - sets.count
+        else { throw CoverageProblem.overLimit }
         let stored = try values.decode([StoredSlot].self, forKey: .slots)
+        guard stored.count <= CoverageLimits.maxSlots else { throw CoverageProblem.overLimit }
         slots = try stored.map { slot in
-            if let index = slot.apps, !sets.indices.contains(index) {
-                throw CoverageProblem.overLimit
+            let apps: VisibleApps?
+            switch (slot.apps, slot.wideApps) {
+            case (nil, nil): apps = nil
+            case (let index?, nil) where sets.indices.contains(index): apps = sets[index]
+            case (nil, let index?) where wide.indices.contains(index): apps = wide[index]
+            default: throw CoverageProblem.overLimit
             }
             return CoverageSlot(
                 start: slot.start,
@@ -323,19 +390,26 @@ extension CoveragePage: Codable {
                 state: slot.state,
                 restriction: slot.restriction,
                 affectedWindows: slot.affectedWindows,
-                apps: slot.apps.map { sets[$0] }
+                apps: apps
             )
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         var sets: [VisibleApps] = []
+        var wide: [VisibleApps] = []
         var places: [VisibleApps: Int] = [:]
         let stored = slots.map { slot in
             var place: Int?
+            var isWide = false
             if let apps = slot.apps {
+                isWide = apps.bundleIDs.count > CoverageLimits.earlierVisibleApps
                 if let known = places[apps] {
                     place = known
+                } else if isWide {
+                    places[apps] = wide.count
+                    place = wide.count
+                    wide.append(apps)
                 } else {
                     places[apps] = sets.count
                     place = sets.count
@@ -349,7 +423,8 @@ extension CoveragePage: Codable {
                 state: slot.state,
                 restriction: slot.restriction,
                 affectedWindows: slot.affectedWindows,
-                apps: place
+                apps: isWide ? nil : place,
+                wideApps: isWide ? place : nil
             )
         }
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -361,6 +436,10 @@ extension CoveragePage: Codable {
         try values.encode(end, forKey: .end)
         try values.encodeIfPresent(movie, forKey: .movie)
         try values.encode(sets, forKey: .appSets)
+        if !wide.isEmpty { try values.encode(wide, forKey: .wideAppSets) }
+        if attribution == .captureFilter {
+            try values.encode(attribution.rawValue, forKey: .attribution)
+        }
         try values.encode(stored, forKey: .slots)
     }
 }

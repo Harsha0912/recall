@@ -220,7 +220,10 @@ package struct CoverageReader: Sendable {
         guard let id = frame.id,
             let segment = try database.video.segment(id: frame.videoSegmentID),
             case .page(let page) = store.page(forWitness: segment.file),
-            let movie = page.movie,
+            let movie = page.movie
+        else { return .refused(.mismatch) }
+        guard page.attribution == .captureFilter else { return .refused(.unattributed) }
+        guard page.freshSlot(at: evidence.capturedAt)?.apps == apps,
             let url = try? store.main.folder.url(for: segment.file),
             let sealed = try? CoverageStore.digest(of: url),
             sealed.bytes == movie.bytes, CoverageStore.hex(sealed.sha256) == movie.sha256

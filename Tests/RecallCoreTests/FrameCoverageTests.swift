@@ -115,6 +115,165 @@ import Testing
         }
     }
 
+    private struct EarlierPage: Decodable {
+        struct Slot: Decodable {
+            var apps: Int?
+        }
+
+        var appSets: [VisibleApps]
+        var slots: [Slot]
+    }
+
+    private func ids(_ count: Int, length: Int = 24, salt: Int = 0) -> [String] {
+        (0..<count).map { index in
+            let name = String(format: "com.example.%03d.%05d.", index, salt)
+            return name + String(repeating: "x", count: max(0, length - name.utf8.count))
+        }
+    }
+
+    @Test func aWideAppListRoundTripsAndAnEarlierReaderSeesNoWitnessForIt() throws {
+        let small = VisibleApps(
+            bundleIDs: ids(CoverageLimits.earlierVisibleApps),
+            browserWindows: 1
+        )
+        let wide = VisibleApps(bundleIDs: ids(100), browserWindows: 2)
+        let full = VisibleApps(bundleIDs: ids(CoverageLimits.maxVisibleApps), browserWindows: 0)
+        let original = page([
+            fresh(1, apps: small), fresh(2, apps: wide), fresh(3, apps: full), fresh(4, apps: wide),
+            fresh(5),
+        ])
+        try original.check()
+        #expect(original.fittingWitnesses() == original)
+
+        let data = try JSONEncoder().encode(original)
+
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: data) == original)
+        let earlier = try JSONDecoder().decode(EarlierPage.self, from: data)
+        #expect(earlier.appSets == [small])
+        #expect(earlier.slots.map(\.apps) == [0, nil, nil, nil, nil])
+        let text = String(decoding: data, as: UTF8.self)
+        #expect(text.components(separatedBy: "com.example.099.").count == 3)
+    }
+
+    @Test func aPageWithOnlySmallListsIsStoredWithTheEarlierKeysOnly() throws {
+        let small = VisibleApps(
+            bundleIDs: ids(CoverageLimits.earlierVisibleApps),
+            browserWindows: 0
+        )
+        let data = try JSONEncoder().encode(page([fresh(1, apps: small), fresh(2)]))
+
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(
+            Set(object.keys) == [
+                "version", "path", "displayID", "session", "start", "end", "movie", "appSets",
+                "slots",
+            ]
+        )
+        let slots = try #require(object["slots"] as? [[String: Any]])
+        #expect(slots.allSatisfy { $0["wideApps"] == nil })
+        #expect(slots.map { $0["apps"] as? Int } == [0, nil])
+    }
+
+    @Test func onlyTheExactCaptureFilterMarkReadsAsFullAttribution() throws {
+        let apps = VisibleApps(bundleIDs: ["com.example.one"], browserWindows: 0)
+        var marked = page([fresh(1, apps: apps)])
+        #expect(marked.attribution == .windowListings)
+        #expect(SegmentEvidence(session: marked.session, slots: []).attribution == .windowListings)
+        marked.attribution = .captureFilter
+        let data = try JSONEncoder().encode(marked)
+
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: data) == marked)
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["attribution"] as? String == "captureFilter")
+        for other in ["windowListings", "CaptureFilter", "captureFilter ", "", "complete"] {
+            object["attribution"] = other
+            let changed = try JSONSerialization.data(withJSONObject: object)
+            let read = try JSONDecoder().decode(CoveragePage.self, from: changed)
+            #expect(read.attribution == .windowListings, "mark \(other)")
+        }
+        object["attribution"] = nil
+        let absent = try JSONSerialization.data(withJSONObject: object)
+        #expect(
+            try JSONDecoder().decode(CoveragePage.self, from: absent).attribution == .windowListings
+        )
+        object["attribution"] = true
+        let wrongType = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(CoveragePage.self, from: wrongType)
+        }
+    }
+
+    @Test func aSlotNamingBothTablesOrAMissingEntryIsRejected() throws {
+        let wide = VisibleApps(bundleIDs: ids(40), browserWindows: 0)
+        let data = try JSONEncoder().encode(page([fresh(1, apps: wide)]))
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var slots = try #require(object["slots"] as? [[String: Any]])
+
+        slots[0]["apps"] = 0
+        object["slots"] = slots
+        let both = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: CoverageProblem.overLimit) {
+            try JSONDecoder().decode(CoveragePage.self, from: both)
+        }
+        slots[0]["apps"] = nil
+        slots[0]["wideApps"] = 1
+        object["slots"] = slots
+        let missing = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: CoverageProblem.overLimit) {
+            try JSONDecoder().decode(CoveragePage.self, from: missing)
+        }
+        object["wideAppSets"] = Array(
+            repeating: ["bundleIDs": ["a"], "browserWindows": 0] as [String: Any],
+            count: CoverageLimits.maxAppSets + 1
+        )
+        let crowded = try JSONSerialization.data(withJSONObject: object)
+        #expect(throws: CoverageProblem.overLimit) {
+            try JSONDecoder().decode(CoveragePage.self, from: crowded)
+        }
+    }
+
+    @Test func fittingDropsOnlyTheWitnessesThatCannotBeStored() throws {
+        let over = VisibleApps(bundleIDs: ids(CoverageLimits.maxVisibleApps + 1), browserWindows: 0)
+        let unsorted = VisibleApps(bundleIDs: ["b", "a"], browserWindows: 0)
+        let good = VisibleApps(bundleIDs: ids(CoverageLimits.maxVisibleApps), browserWindows: 0)
+        let mixed = page([fresh(1, apps: over), fresh(2, apps: good), fresh(3, apps: unsorted)])
+        #expect(throws: CoverageProblem.badSlot(0)) { try mixed.check() }
+        let fitted = mixed.fittingWitnesses()
+        try fitted.check()
+        #expect(fitted.slots.map(\.apps) == [nil, good, nil])
+        #expect(fitted.withoutWitnesses().slots.allSatisfy { $0.apps == nil })
+        #expect(fitted.hasWitness && !fitted.withoutWitnesses().hasWitness)
+
+        let many = page(
+            (0..<300).map {
+                fresh(Double($0), apps: VisibleApps(bundleIDs: ids(2, salt: $0), browserWindows: 0))
+            }
+        )
+        let counted = many.fittingWitnesses()
+        try counted.check()
+        #expect(counted.slots.filter { $0.apps != nil }.count == CoverageLimits.maxAppSets)
+        #expect(counted.slots.prefix(CoverageLimits.maxAppSets).allSatisfy { $0.apps != nil })
+
+        let heavy = page(
+            (0..<40).map {
+                fresh(
+                    Double($0),
+                    apps: VisibleApps(
+                        bundleIDs: ids(CoverageLimits.maxVisibleApps, length: 255, salt: $0),
+                        browserWindows: 0
+                    )
+                )
+            }
+        )
+        let weighed = heavy.fittingWitnesses()
+        try weighed.check()
+        let each = CoverageLimits.maxVisibleApps * (CoverageLimits.maxTextBytes + 3)
+        #expect(
+            weighed.slots.filter { $0.apps != nil }.count == CoverageLimits.maxWitnessBytes / each
+        )
+        #expect(weighed.slots[0].apps != nil && weighed.slots[39].apps == nil)
+    }
+
     @Test func longGapPagesAreAllowedWithoutAMovie() throws {
         let day = CoverageSlot(start: at(0), end: at(80_000), state: .blocked(.away))
         try page([day], movie: false, end: 80_000).check()

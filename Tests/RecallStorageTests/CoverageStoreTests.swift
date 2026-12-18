@@ -55,7 +55,8 @@ private struct CoverageRig {
         frames seconds: [TimeInterval],
         slots: [CoverageSlot]? = nil,
         apps: VisibleApps? = nil,
-        attested: Bool = true
+        attested: Bool = true,
+        attribution: AppAttribution = .captureFilter
     ) throws -> VideoSegment {
         let path = try files.write(
             Data("movie \(start)".utf8),
@@ -80,7 +81,8 @@ private struct CoverageRig {
         if attested {
             let evidence = SegmentEvidence(
                 session: session,
-                slots: slots ?? seconds.map { fresh($0, from: start, apps: apps) }
+                slots: slots ?? seconds.map { fresh($0, from: start, apps: apps) },
+                attribution: attribution
             )
             try writer.attest(saved, evidence: evidence)
         }
@@ -146,7 +148,193 @@ private struct CoverageRig {
 
 private struct ForcedFailure: Error {}
 
+private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleApps {
+    VisibleApps(
+        bundleIDs: (0..<count).map { index in
+            let name = String(format: "com.example.%03d.%05d.", index, salt)
+            return name + String(repeating: "x", count: max(0, length - name.utf8.count))
+        },
+        browserWindows: 0
+    )
+}
+
 @Suite struct CoverageStoreTests {
+    @Test func aFullAppListProvesAFrameAndAnOverLimitListLeavesItUnproven() throws {
+        let rig = try CoverageRig()
+        try rig.database.moments.insert(
+            makeMoment("visible", bundleID: "com.allowed", at: rig.at(0).timeIntervalSince1970)
+        )
+        let full = appList(CoverageLimits.maxVisibleApps)
+        let over = appList(CoverageLimits.maxVisibleApps + 1)
+        _ = try rig.shareable(
+            from: 0,
+            frames: [1, 2],
+            slots: [rig.fresh(1, from: 0, apps: full), rig.fresh(2, from: 0, apps: over)]
+        )
+        let frames = try rig.frames()
+
+        guard case .allowed(let proof) = try rig.reader.shareVerdict(for: frames[0]) else {
+            Issue.record("a frame with a full app list must be allowed")
+            return
+        }
+        #expect(proof.apps == full)
+        #expect(try rig.reader.shareVerdict(for: frames[1]) == .refused(.unattributed))
+        guard case .kept(let unproven) = try rig.reader.origin(of: frames[1]) else {
+            Issue.record("the over-limit frame must still read as kept")
+            return
+        }
+        #expect(unproven.apps == nil)
+        let hidesLast = rig.reader(hiding: ShareFilter(bundleIDs: [full.bundleIDs[127]]))
+        #expect(try hidesLast.shareVerdict(for: frames[0]) == .refused(.hidden))
+        let hidesOther = rig.reader(hiding: ShareFilter(bundleIDs: ["com.other"]))
+        if case .refused = try hidesOther.shareVerdict(for: frames[0]) {
+            Issue.record("an unrelated hide rule must not refuse")
+        }
+    }
+
+    @Test func aPageWithoutTheCaptureFilterMarkIsNeverSharedButStaysUsable() throws {
+        let rig = try CoverageRig()
+        let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)
+        let listed = try rig.shareable(
+            from: 0,
+            frames: [1],
+            apps: apps,
+            attribution: .windowListings
+        )
+        _ = try rig.shareable(from: 1_000, frames: [1_001], apps: apps)
+        _ = try rig.localOnly(from: 2_000, frames: [2_001], apps: apps)
+        let frames = try rig.frames()
+
+        #expect(try rig.reader.shareVerdict(for: frames[0]) == .refused(.unattributed))
+        guard case .kept(let kept) = try rig.reader.origin(of: frames[0]) else {
+            Issue.record("the unmarked frame must still read as kept")
+            return
+        }
+        #expect(kept.apps == apps)
+        if case .refused = try rig.reader.shareVerdict(for: frames[1]) {
+            Issue.record("the marked frame must be allowed")
+        }
+        let store = try CoverageStore(main: rig.files)
+        guard case .page(let page) = store.page(forWitness: listed.file) else {
+            Issue.record("the unmarked page must be readable")
+            return
+        }
+        #expect(page.attribution == .windowListings)
+        let encoded = try JSONEncoder().encode(page)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("attribution"))
+
+        let local = try rig.reader.localOnlyFrames(from: rig.at(2_000), to: rig.at(2_300))
+        #expect(local.map(\.apps) == [apps])
+        _ = try rig.database.deleteRecords(from: rig.at(0), to: rig.at(3_000))
+        #expect(try rig.rows().isEmpty)
+        #expect(rig.coverageFiles().isEmpty)
+        #expect(try rig.reader.shareVerdict(for: frames[1]) == .refused(.deleted))
+    }
+
+    @Test func aLocalOnlySegmentOverTheAppLimitStaysPlayableAndDeletable() throws {
+        let rig = try CoverageRig()
+        let over = try rig.localOnly(
+            from: 0,
+            frames: [1],
+            apps: appList(CoverageLimits.maxVisibleApps + 1)
+        )
+        let full = appList(CoverageLimits.maxVisibleApps)
+        _ = try rig.localOnly(from: 1_000, frames: [1_001], apps: full)
+
+        let shown = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(2_000))
+        #expect(shown.map(\.apps) == [nil, full])
+        #expect(try rig.reader.movieStore().read(over.file) == Data("local pixels".utf8))
+        #expect(try rig.reader.isLive(try #require(shown.first)))
+        #expect(MediaLossLog(dataDirectory: rig.folder).entries().isEmpty)
+        let hidesOther = rig.reader(hiding: ShareFilter(bundleIDs: ["com.other"]))
+        let filtered = try hidesOther.localOnlyFrames(from: rig.at(0), to: rig.at(2_000))
+        #expect(filtered.map(\.capturedAt) == [rig.at(1_001)])
+
+        _ = try rig.database.deleteRecords(from: rig.at(0), to: rig.at(2_000))
+
+        #expect(try rig.rows().isEmpty)
+        #expect(rig.coverageFiles().isEmpty)
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(2_000)).isEmpty)
+        #expect(try !rig.reader.isLive(try #require(shown.first)))
+        #expect(throws: (any Error).self) { try rig.reader.movieStore().read(over.file) }
+    }
+
+    @Test func appListsThatDoNotFitAreLeftOutAndThePageStaysUnderItsLimit() throws {
+        let rig = try CoverageRig()
+        let store = try CoverageStore(main: rig.files)
+        func page(_ slots: [CoverageSlot]) throws -> (witness: String, page: CoveragePage) {
+            let witness = rig.files.folder.newRelativePath(
+                kind: .video,
+                date: rig.at(0),
+                fileExtension: "mp4"
+            )
+            let page = CoveragePage(
+                path: try #require(CoverageFiles.pagePath(forWitness: witness)),
+                displayID: 1,
+                session: rig.session,
+                start: rig.at(0),
+                end: rig.at(300),
+                movie: CoverageMovie(
+                    file: witness,
+                    bytes: 10,
+                    width: 64,
+                    height: 36,
+                    sha256: String(repeating: "a", count: 64)
+                ),
+                slots: slots
+            )
+            return (witness, page)
+        }
+        func stored(_ witness: String) throws -> CoveragePage {
+            guard case .page(let page) = store.page(forWitness: witness) else {
+                throw CoverageProblem.overLimit
+            }
+            return page
+        }
+        func size(_ witness: String) throws -> Int {
+            try EncryptedFileStore.size(of: rig.pageURL(of: witness))
+        }
+
+        let changing = try page(
+            (0..<300).map {
+                rig.fresh(
+                    Double($0),
+                    from: 0,
+                    apps: appList(CoverageLimits.maxVisibleApps, salt: $0)
+                )
+            }
+        )
+        try store.write(changing.page)
+        let partly = try stored(changing.witness)
+        let each = CoverageLimits.maxVisibleApps * (24 + 3)
+        let fits = CoverageLimits.maxWitnessBytes / each
+        #expect(fits < 300)
+        #expect(partly.slots.count == 300)
+        #expect(partly.slots.prefix(fits).allSatisfy { $0.apps != nil })
+        #expect(partly.slots.dropFirst(fits).allSatisfy { $0.apps == nil })
+        #expect(try size(changing.witness) <= CoverageLimits.maxPageBytes)
+
+        let long = (0..<15).map { appList(CoverageLimits.maxVisibleApps, length: 255, salt: $0) }
+        let crowded = try page(
+            (0..<3_600).map { index in
+                CoverageSlot(
+                    start: rig.at(Double(index) * 0.08),
+                    end: rig.at(Double(index) * 0.08 + 0.05),
+                    state: .fresh(offsetMilliseconds: index * 80, source: .stream),
+                    apps: long[index % 15]
+                )
+            }
+        )
+        #expect(crowded.page.fittingWitnesses() == crowded.page)
+        let plain = try JSONEncoder().encode(crowded.page)
+        #expect(plain.count > CoverageLimits.maxPageBytes)
+        try store.write(crowded.page)
+        let bare = try stored(crowded.witness)
+        #expect(bare.slots.map(\.state) == crowded.page.slots.map(\.state))
+        #expect(!bare.hasWitness)
+        #expect(try size(crowded.witness) <= CoverageLimits.maxPageBytes)
+    }
+
     @Test func aRolledBackDeleteKeepsRowsAndBytesThenARealDeleteRemovesThem() throws {
         let rig = try CoverageRig()
         let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)

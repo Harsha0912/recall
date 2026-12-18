@@ -83,7 +83,9 @@ private struct EvidenceRig {
         let rig = try EvidenceRig()
         let apps = VisibleApps(bundleIDs: ["com.example.editor"], browserWindows: 0)
 
-        let saved = try rig.saver.save(rig.segment, evidence: rig.evidence(.shareable, apps: apps))
+        var evidence = rig.evidence(.shareable, apps: apps)
+        evidence.attribution = .captureFilter
+        let saved = try rig.saver.save(rig.segment, evidence: evidence)
 
         guard case .shareable(let segment, attested: true) = saved else {
             Issue.record("expected an attested shareable segment, got \(saved)")

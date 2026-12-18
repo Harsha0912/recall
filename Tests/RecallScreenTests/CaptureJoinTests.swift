@@ -178,6 +178,7 @@ struct JoinRig {
         await unread.show(x: second * 90, at: Double(second))
     }
     await unread.survey(startedAt: 5)
+    #expect(rig.recent.keptCount == 0)
     await rig.recorder.stop()
 
     #expect(rig.ledger.snapshot.received == 3)
@@ -186,7 +187,6 @@ struct JoinRig {
     #expect(try rig.savedSegments().isEmpty)
     #expect(try rig.savedFrames().isEmpty)
     #expect(rig.mediaFiles().isEmpty)
-    #expect(rig.recent.keptCount == 0)
 
     let read = FlowFrameSource(plan: browserPlan(addressRead: true), windows: [browserWindow()])
     let control = try JoinRig(source: read)
