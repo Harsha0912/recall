@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 public struct FillTicket: Equatable, Sendable {
     public static let lifetime: Duration = .milliseconds(150)
