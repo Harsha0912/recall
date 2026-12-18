@@ -440,6 +440,53 @@ private final class Steps {
     #expect(model.marks.isMarked(103))
     #expect(model.marks.selection.count == 1)
     #expect(model.marks.rejected == 0)
+    #expect(model.marks.withdrawn == 1)
+    #expect(model.marks.withdrawnNotice == "1 moment is no longer available and was deselected")
+    let handed = model.marks.handoff(context: fixture.context) { _ in true }
+    #expect(handed?.items.map(\.rowKey) == [kept[5]])
+
+    model.marks.toggle(at: 110)
+    #expect(model.marks.withdrawn == 0)
+    #expect(model.marks.withdrawnNotice == nil)
+}
+
+@MainActor @Test func latestDeselectsAMarkedRowWhoseRecordChanged() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(-100, text: "ticket alpha")
+    for index in 0..<3 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    #expect(model.items.count == 4)
+    guard case .screen(let found) = model.items.last?.source else {
+        Issue.record("Expected the screen record last")
+        return
+    }
+    model.marks.toggle(at: 1)
+    model.marks.toggle(at: 3)
+    let steady = model.items[1].rowKey
+    var edited = found
+    edited.windowTitle = "Renamed"
+    edited.updatedAt = found.timestamp.addingTimeInterval(30)
+    try fixture.context.database.moments.update(edited)
+    try said(fixture, at: 100)
+    await model.renewLatest(using: fixture.search)
+    #expect(model.marks.selection.count == 2)
+
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+
+    #expect(model.items.count == 5)
+    guard case .screen(let shown) = model.items.last?.source else {
+        Issue.record("Expected the screen record last")
+        return
+    }
+    #expect(shown.windowTitle == "Renamed")
+    #expect(model.marks.rejected == 1)
+    #expect(model.marks.withdrawn == 0)
+    #expect(model.marks.isMarked(2))
+    #expect(model.marks.selection.count == 1)
+    let handed = model.marks.handoff(context: fixture.context) { _ in true }
+    #expect(handed?.items.map(\.rowKey) == [steady])
 }
 
 @MainActor @Test func latestNeverShowsABufferedRecordDeletedOrHiddenSinceItWasRead() async throws {
@@ -480,12 +527,16 @@ private final class Steps {
     #expect(model.items.map(\.time) == [20, 10, 0].map { fixture.start.addingTimeInterval($0) })
     #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
 
+    model.marks.toggle(at: 0)
     model.marks.toggle(at: 1)
     model.requestLatest()
     await model.showLatest(using: fixture.search)
     #expect(model.items.map(\.time) == [100, 10, 0].map { fixture.start.addingTimeInterval($0) })
+    #expect(!model.marks.isMarked(0))
     #expect(model.marks.isMarked(1))
     #expect(model.marks.selection.count == 1)
+    #expect(model.marks.rejected == 0)
+    #expect(model.marks.withdrawn == 1)
     #expect(model.latestOffer == nil)
 }
 

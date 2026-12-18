@@ -273,8 +273,8 @@ struct PanelSearch: Sendable {
             }
             let stored = (speech: speech, screens: screens)
             return LatestCheck(
-                shown: shown.compactMap { current($0, in: stored, for: request, renewed: false) },
-                rows: rows.compactMap { current($0, in: stored, for: request, renewed: true) }
+                shown: shown.compactMap { current($0, in: stored, for: request) },
+                rows: rows.compactMap { current($0, in: stored, for: request) }
             )
         }
     }
@@ -282,8 +282,7 @@ struct PanelSearch: Sendable {
     private func current(
         _ item: SearchItem,
         in stored: (speech: [Int64: TranscriptRecord], screens: [UUID: Moment]),
-        for request: SearchRequest,
-        renewed: Bool
+        for request: SearchRequest
     ) -> SearchItem? {
         var item = item
         switch item.source {
@@ -296,13 +295,13 @@ struct PanelSearch: Sendable {
             {
                 return nil
             }
-            if renewed, now != record {
+            if now != record {
                 item.source = .audio(now)
                 item.snippet = snippet(now.text)
             }
         case .screen(let moment):
             guard let now = stored.screens[moment.id] else { return nil }
-            if renewed, now != moment {
+            if now != moment {
                 item.source = .screen(now)
                 item.snippet = snippet(now.text)
             }

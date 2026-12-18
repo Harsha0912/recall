@@ -332,9 +332,9 @@ struct SearchPanelView: View {
                     }
                 }
             }
-            if SearchSelectionBar.isShown(marks, notice: nil) {
+            if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
-                SearchSelectionBar(marks: marks, actions: actions) {
+                SearchSelectionBar(marks: marks, actions: actions, notice: marks.withdrawnNotice) {
                     model.search.flatMap {
                         marks.handoff(context: $0.context, canAccess: canAccess)
                     }

@@ -424,6 +424,7 @@ final class SearchPanelModel: ObservableObject {
                     let joined = PanelSearch.merge(checked.rows, into: checked.shown)
                     furthest = 0
                     current(ready.mark)
+                    marks.sync(items: checked.shown, scope: request)
                     items = joined
                     selection = 0
                     marks.scrollToTop()

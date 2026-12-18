@@ -43,6 +43,8 @@ final class SearchSelectionModel: ObservableObject {
     }
     @Published private(set) var summary = SearchSelection.Summary()
     @Published private(set) var rejected = 0
+    @Published private(set) var withdrawn = 0
+    private(set) var withdrawnChanged = 0
     @Published private(set) var away = false
     private(set) var rows = SearchRows() {
         didSet { changes.send() }
@@ -83,12 +85,28 @@ final class SearchSelectionModel: ObservableObject {
         apply(next)
         let counted = selection.summary(in: rows)
         if counted != summary { summary = counted }
-        if dropped.changed > 0 { rejected += dropped.changed }
+        if dropped.missing > 0 {
+            withdrawnChanged += dropped.changed
+            withdrawn += dropped.missing
+        } else if dropped.changed > 0 {
+            rejected += dropped.changed
+        }
+    }
+
+    var withdrawnNotice: String? {
+        guard withdrawn > 0 else { return nil }
+        if withdrawnChanged > 0 {
+            let count = withdrawn + withdrawnChanged
+            return "\(count) moments changed or are no longer available and were deselected"
+        }
+        return withdrawn == 1
+            ? "1 moment is no longer available and was deselected"
+            : "\(withdrawn) moments are no longer available and were deselected"
     }
 
     func pointerDown(row: Int?, modifiers: Modifiers, cursor: Int? = nil) {
         cancelPointer(restoring: false)
-        barHeld = !selection.isEmpty || rejected > 0
+        barHeld = !selection.isEmpty || rejected > 0 || withdrawn > 0
         let restore = selection
         var next = selection
         if modifiers.contains(.command) {
@@ -212,6 +230,7 @@ final class SearchSelectionModel: ObservableObject {
     private func reset() {
         if phase != .idle { phase = .idle }
         rejected = 0
+        forgetWithdrawn()
         viewport = nil
         settled()
         apply(SearchSelection())
@@ -225,6 +244,12 @@ final class SearchSelectionModel: ObservableObject {
 
     private func touch() {
         if rejected != 0 { rejected = 0 }
+        forgetWithdrawn()
+    }
+
+    private func forgetWithdrawn() {
+        withdrawnChanged = 0
+        if withdrawn != 0 { withdrawn = 0 }
     }
 
     private func apply(_ next: SearchSelection) {
