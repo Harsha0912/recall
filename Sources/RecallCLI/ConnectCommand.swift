@@ -6,7 +6,7 @@ struct ConnectCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "connect",
         abstract: "Add Recall as an MCP server for Claude Code or Codex."
-            + " With --visual, set up screen images for Claude Code or T3 Code."
+            + " With --visual, set up screen images for Claude Code, T3 Code or Codex."
     )
 
     enum Client: String, ExpressibleByArgument {
@@ -26,13 +26,19 @@ struct ConnectCommand: ParsableCommand {
 
     @Flag(
         help: ArgumentHelp(
-            "Set up Recall's screen image relay for Claude Code or T3 Code instead. "
-                + "Each session must still be paired in Recall, and each image approved."
+            "Set up Recall's screen image relay for Claude Code, T3 Code or Codex instead. "
+                + "Each session must still be paired in Recall, and each image approved. "
+                + "Codex setup is user-wide and includes text history without image review."
         )
     )
     var visual = false
 
-    @Flag(help: "With --visual, remove the screen image setup and refuse its sessions.")
+    @Flag(
+        help: ArgumentHelp(
+            "With --visual, remove the screen image setup and refuse its sessions. "
+                + "For Codex, this removes the matching recall-visual entry and its tool settings."
+        )
+    )
     var revoke = false
 
     @OptionGroup var data: DataOptions
@@ -47,9 +53,6 @@ struct ConnectCommand: ParsableCommand {
         if client == .t3, !visual {
             throw ValidationError("--client t3 works only with --visual.")
         }
-        if visual, client == .codex {
-            throw ValidationError("--visual works only with --client claude or --client t3.")
-        }
         if revoke, !visual {
             throw ValidationError("--revoke works only with --visual.")
         }
@@ -60,7 +63,7 @@ struct ConnectCommand: ParsableCommand {
         switch client {
         case .claude: return .claudeCode
         case .t3: return .t3
-        case .codex: return nil
+        case .codex: return .codex
         }
     }
 
@@ -122,17 +125,24 @@ struct ConnectCommand: ParsableCommand {
     func runVisual(
         _ kind: VisualClientKind,
         recall: URL,
-        relay: Bool = Self.relayAvailable
+        relay: Bool = Self.relayAvailable,
+        path: String? = ProcessInfo.processInfo.environment["PATH"]
     ) throws {
         let store = VisualRegistrations(dataDirectory: data.directory)
-        let path = ProcessInfo.processInfo.environment["PATH"]
+        let codex = CodexSetup(recall: recall, dataDirectory: data.directory)
         if revoke {
             let removed = try store.revoke(kind)
             print(Self.revokeNote(kind, removed: removed != nil))
-            guard kind == .claudeCode else { return }
-            let claude = Self.findClaude(path: path)
-            if claude.flatMap({ try? VisualLaunch.disconnectClaude(using: $0) }) != 0 {
-                print(Self.claudeLeftover)
+            switch kind {
+            case .t3:
+                break
+            case .claudeCode:
+                let claude = Self.findClaude(path: path)
+                if claude.flatMap({ try? VisualLaunch.disconnectClaude(using: $0) }) != 0 {
+                    print(Self.claudeLeftover)
+                }
+            case .codex:
+                print(Self.codexCleanupNote(codex.disconnectVisual(removed, path: path)))
             }
             return
         }
@@ -144,16 +154,20 @@ struct ConnectCommand: ParsableCommand {
             print("Note: \(recall.path) is not the recall inside Recall.app. Recall refuses")
             print("screen image sessions from any other copy.")
         }
-        let launch = VisualLaunch(
-            recall: recall,
-            dataDirectory: data.directory,
-            registration: try store.register(kind, now: Date())
-        )
+        func registeredLaunch() throws -> VisualLaunch {
+            VisualLaunch(
+                recall: recall,
+                dataDirectory: data.directory,
+                registration: try store.register(kind, now: Date())
+            )
+        }
         switch kind {
         case .t3:
+            let entry = try registeredLaunch().t3Entry
             print("Add this MCP server in T3 Code, scoped to one project:")
-            print(launch.t3Entry)
+            print(entry)
         case .claudeCode:
+            let launch = try registeredLaunch()
             guard let claude = Self.findClaude(path: path) else {
                 print("Claude Code's `claude` command is not on your PATH. Run this yourself:")
                 print(launch.claudeCommand)
@@ -166,6 +180,8 @@ struct ConnectCommand: ParsableCommand {
                 print("`claude mcp add` failed. Its message above says why.")
                 throw ExitCode(status)
             }
+        case .codex:
+            try codex.connectVisual(path: path, now: Date())
         }
         print(Self.visualNote(kind))
     }
@@ -175,9 +191,17 @@ struct ConnectCommand: ParsableCommand {
         + "Your other AI app settings are unchanged."
 
     static func visualNote(_ kind: VisualClientKind) -> String {
-        "Screen images stay off until you turn them on in Recall. When a \(kind.displayName) "
+        let note =
+            "Screen images stay off until you turn them on in Recall. When a \(kind.displayName) "
             + "session asks for one, it shows a code in the chat. Type that code in Recall's "
             + "AI Apps window to pair that session only. You still approve every image."
+        switch kind {
+        case .claudeCode, .t3:
+            return note
+        case .codex:
+            return "Start a new Codex session to use it. " + note + " "
+                + VisualLaunch.codexTextAccess
+        }
     }
 
     static func revokeNote(_ kind: VisualClientKind, removed: Bool) -> String {
@@ -189,6 +213,21 @@ struct ConnectCommand: ParsableCommand {
         case .claudeCode:
             return "Removed. Recall now refuses Claude Code screen image sessions, paired ones "
                 + "included."
+        case .codex:
+            return "Removed. Recall now refuses Codex screen image sessions, paired ones included."
+        }
+    }
+
+    static func codexCleanupNote(_ cleanup: CodexSetup.VisualCleanup) -> String {
+        let name = VisualLaunch.serverName
+        switch cleanup {
+        case .removed:
+            return "Removed \(name) from Codex."
+        case .notListed:
+            return "Codex lists no \(name) server."
+        case .leftAlone:
+            return "Recall couldn’t confirm removal from Codex. Check `codex mcp get \(name)`. "
+                + "Only if it belongs to this setup, run `codex mcp remove \(name)`."
         }
     }
 

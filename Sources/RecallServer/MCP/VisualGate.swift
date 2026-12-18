@@ -269,10 +269,14 @@ package final class VisualGate: Sendable {
         }
     }
 
+    package func isRegistered(_ connection: VisualConnection) -> Bool {
+        let recipient = connection.recipient
+        return isOpen(connection)
+            && trust.owner(of: recipient.registration) == recipient.client.kind
+    }
+
     func pairing(on connection: VisualConnection) -> VisualPairing {
-        guard !locked(), isOpen(connection),
-            trust.owner(of: connection.recipient.registration) == connection.recipient.client.kind
-        else { return .refused }
+        guard !locked(), isRegistered(connection) else { return .refused }
         return trust.pair(connection.recipient)
     }
 

@@ -39,6 +39,60 @@ private func folder() throws -> URL {
     #expect(mode == 0o600)
 }
 
+@Test func codexRegistrationIsSeparateFromTheOtherClients() throws {
+    let root = try folder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let t3 = try store.register(.t3, now: date)
+    let claude = try store.register(.claudeCode, now: date)
+    let codex = try store.register(.codex, now: date)
+
+    #expect(Set([t3.id, claude.id, codex.id]).count == 3)
+    #expect(try store.register(.codex, now: date.addingTimeInterval(60)) == codex)
+    #expect(store.owner(of: codex.id) == .codex)
+    let file = root.appendingPathComponent("visual-codex.json")
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(store.recordConnection(registration: codex.id, at: date) == .codex)
+    #expect(store.lastConnection(for: .t3) == nil)
+
+    #expect(try store.revoke(.codex) == codex)
+    #expect(store.owner(of: codex.id) == nil)
+    #expect(store.lastConnection(for: .codex) == nil)
+    #expect(store.owner(of: t3.id) == .t3)
+    #expect(store.owner(of: claude.id) == .claudeCode)
+
+    #expect(try store.revoke(.t3) == t3)
+    let fresh = try store.register(.codex, now: date)
+    #expect(fresh.id != codex.id)
+    #expect(store.owner(of: claude.id) == .claudeCode)
+}
+
+@Test func codexConnectCommandQuotesBothPathsForTheShell() throws {
+    let recall = URL(fileURLWithPath: "/Apps/It's $HOME `id`; Recall.app/Contents/MacOS/recall")
+    let data = URL(fileURLWithPath: "/Volumes/a b/'$(x)'/Data/../Data")
+    let command = VisualLaunch.codexConnectCommand(recall: recall, dataDirectory: data)
+    let shell = Process()
+    let output = Pipe()
+    shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+    shell.arguments = ["-c", "set -- " + command + #"; printf '%s\n' "$@""#]
+    shell.standardOutput = output
+    try shell.run()
+    let printed = String(
+        decoding: output.fileHandleForReading.readDataToEndOfFile(),
+        as: UTF8.self
+    )
+    shell.waitUntilExit()
+
+    #expect(shell.terminationStatus == 0)
+    #expect(
+        printed.split(separator: "\n").map(String.init) == [
+            recall.path, "connect", "--client", "codex", "--visual", "--data-dir",
+            "/Volumes/a b/'$(x)'/Data",
+        ]
+    )
+}
+
 @Test func visualReceiptBelongsOnlyToTheCurrentRegistrationOwner() throws {
     let root = try folder()
     defer { try? FileManager.default.removeItem(at: root) }

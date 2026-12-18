@@ -41,10 +41,10 @@ struct VisualAccessSection: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
             if model.registered[kind] == nil {
-                Button("Set Up…") { model.register(kind) }
+                Button("Set Up…") { model.showSetup(kind) }
                     .accessibilityLabel("Set up screen images for \(kind.displayName)")
             } else {
-                Button("Show Setup") { model.register(kind) }
+                Button("Show Setup") { model.showSetup(kind) }
                     .accessibilityLabel("Show screen image setup for \(kind.displayName)")
                 Button("Remove") { model.remove(kind) }
                     .accessibilityLabel("Remove screen images for \(kind.displayName)")
@@ -54,12 +54,9 @@ struct VisualAccessSection: View {
 
     private func setupText(_ kind: VisualClientKind, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(
-                kind == .t3
-                    ? "Add this MCP server in T3 Code, scoped to one project:"
-                    : "Run this once in Terminal:"
-            )
-            .font(.callout)
+            Text(VisualAccessModel.setupHeading(kind))
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
             Text(text)
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)

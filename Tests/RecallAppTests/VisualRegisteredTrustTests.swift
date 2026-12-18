@@ -65,6 +65,40 @@ struct VisualRegisteredTrustTests {
         #expect(trust.isPaired(asking) == false)
     }
 
+    @Test func aCodexRecipientPairsOnlyWithTheCodexRegistration() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let registrations = VisualRegistrations(dataDirectory: directory)
+        let codex = try registrations.register(.codex, now: Date())
+        let t3 = try registrations.register(.t3, now: Date())
+        let pairings = VisualPairings(registrations: registrations)
+        let trust = VisualRegisteredTrust(
+            relay: nil,
+            registrations: registrations,
+            pairings: pairings,
+            isLocked: { false }
+        )
+        #expect(trust.owner(of: codex.id) == "codex")
+        #expect(trust.pair(recipient(kind: "codex", registration: t3.id)) == .refused)
+        #expect(trust.pair(recipient(kind: "t3", registration: codex.id)) == .refused)
+
+        let asking = recipient(kind: "codex", registration: codex.id)
+        guard case .pending(let code, _) = trust.pair(asking) else {
+            Issue.record("expected a pairing code")
+            return
+        }
+        guard case .paired(let session) = pairings.pair(code: code) else {
+            Issue.record("the shown code did not pair")
+            return
+        }
+        #expect(session.kind == .codex)
+        #expect(trust.isPaired(asking))
+
+        try registrations.revoke(.codex)
+        #expect(trust.owner(of: codex.id) == nil)
+        #expect(trust.isPaired(asking) == false)
+    }
+
     @Test func theSheetGetsTheCodeThatWasIssuedOnlyWhileThatSessionIsPaired() throws {
         let directory = try folder()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -171,7 +205,9 @@ struct VisualRegisteredTrustTests {
             pairings: VisualPairings(registrations: registrations),
             isLocked: { false }
         )
-        #expect(trust.pair(recipient(kind: "codex", registration: registered.id)) == .refused)
+        #expect(
+            trust.pair(recipient(kind: "unknown-client", registration: registered.id)) == .refused
+        )
         #expect(
             trust.pair(
                 recipient(kind: VisualClientKind.claudeCode.rawValue, registration: registered.id)

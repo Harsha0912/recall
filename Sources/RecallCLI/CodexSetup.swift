@@ -1,37 +1,25 @@
 import ArgumentParser
 import Foundation
+import RecallKit
 
 struct CodexSetup {
     let recall: URL
     let dataDirectory: URL
 
-    private struct Server: Decodable {
-        let name: String
-        let enabled: Bool
-        let transport: Transport
-
-        struct Transport: Decodable {
-            let type: String
-            let command: String?
-            let args: [String]?
-        }
+    enum VisualCleanup: Equatable {
+        case removed, notListed, leftAlone
     }
 
-    func connect(path: String?) throws {
-        guard
-            let codex = (path ?? "").split(separator: ":")
-                .map({ URL(fileURLWithPath: String($0)).appendingPathComponent("codex") })
-                .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
-        else {
-            throw ValidationError("Install the Codex CLI and put `codex` on your PATH, then retry.")
-        }
+    static let visualConflict =
+        "Codex already has a \(VisualLaunch.serverName) server that is different, disabled or "
+        + "not set up for this Recall and data folder, so nothing was changed. Review it with "
+        + "`codex mcp get \(VisualLaunch.serverName)`. Remove it with "
+        + "`codex mcp remove \(VisualLaunch.serverName)` only if you want to replace it, "
+        + "then run this again."
 
-        let list = try run(codex, ["mcp", "list", "--json"])
-        guard let servers = try? JSONDecoder().decode([Server].self, from: list) else {
-            throw ValidationError(
-                "Cannot read `codex mcp list --json`. Update the Codex CLI and retry."
-            )
-        }
+    func connect(path: String?) throws {
+        let codex = try executable(in: path)
+        let servers = try list(codex)
 
         let args = ["mcp", "--data-dir", dataDirectory.standardizedFileURL.path]
         let existing = servers.filter { $0.name == "recall" }
@@ -52,6 +40,61 @@ struct CodexSetup {
         }
 
         _ = try run(codex, ["mcp", "add", "recall", "--", recall.path] + args)
+    }
+
+    func connectVisual(path: String?, now: Date) throws {
+        let codex = try executable(in: path)
+        let existing = try list(codex).filter { $0.name == VisualLaunch.serverName }
+        let store = VisualRegistrations(dataDirectory: dataDirectory)
+        guard existing.isEmpty else {
+            guard existing.count == 1, let saved = try? store.registration(for: .codex),
+                existing[0].matchesVisual(launch(saved))
+            else { throw ValidationError(Self.visualConflict) }
+            return
+        }
+        let entry = launch(try store.register(.codex, now: now))
+        _ = try run(
+            codex,
+            ["mcp", "add", VisualLaunch.serverName, "--", entry.command] + entry.arguments
+        )
+    }
+
+    func disconnectVisual(_ revoked: VisualRegistration?, path: String?) -> VisualCleanup {
+        guard let codex = try? executable(in: path),
+            let existing = try? list(codex).filter({ $0.name == VisualLaunch.serverName })
+        else { return .leftAlone }
+        guard !existing.isEmpty else { return .notListed }
+        guard existing.count == 1, let revoked, existing[0].matchesVisual(launch(revoked)),
+            (try? run(codex, ["mcp", "remove", VisualLaunch.serverName])) != nil,
+            let remaining = try? list(codex),
+            !remaining.contains(where: { $0.name == VisualLaunch.serverName })
+        else { return .leftAlone }
+        return .removed
+    }
+
+    private func launch(_ registration: VisualRegistration) -> VisualLaunch {
+        VisualLaunch(recall: recall, dataDirectory: dataDirectory, registration: registration)
+    }
+
+    private func executable(in path: String?) throws -> URL {
+        guard
+            let codex = (path ?? "").split(separator: ":")
+                .map({ URL(fileURLWithPath: String($0)).appendingPathComponent("codex") })
+                .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+        else {
+            throw ValidationError("Install the Codex CLI and put `codex` on your PATH, then retry.")
+        }
+        return codex
+    }
+
+    private func list(_ codex: URL) throws -> [CodexMCPServer] {
+        let output = try run(codex, ["mcp", "list", "--json"])
+        guard let servers = try? JSONDecoder().decode([CodexMCPServer].self, from: output) else {
+            throw ValidationError(
+                "Cannot read `codex mcp list --json`. Update the Codex CLI and retry."
+            )
+        }
+        return servers
     }
 
     private func run(_ executable: URL, _ arguments: [String]) throws -> Data {
@@ -75,5 +118,15 @@ struct CodexSetup {
             )
         }
         return data
+    }
+}
+
+private extension CodexMCPServer {
+    func matchesVisual(_ launch: VisualLaunch) -> Bool {
+        guard enabled, transport.type == "stdio", transport.usesDefaults,
+            let command = transport.command, let args = transport.args
+        else { return false }
+        return command.utf8.elementsEqual(launch.command.utf8)
+            && args.elementsEqual(launch.arguments) { $0.utf8.elementsEqual($1.utf8) }
     }
 }

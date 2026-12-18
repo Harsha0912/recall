@@ -66,7 +66,8 @@ struct ShareRecipient: Hashable, Sendable {
         else { return nil }
         let identifier = scalars.dropLast(13)
         let parts = identifier.split(separator: ".", omittingEmptySubsequences: false)
-        guard identifier.count <= identifierLimit, parts.count >= 2,
+        guard identifier.count <= identifierLimit,
+            parts.count >= 2 || identifier.elementsEqual("codex".unicodeScalars),
             parts.allSatisfy({ part in
                 !part.isEmpty && part.first != "-" && part.last != "-"
                     && part.allSatisfy { letters.contains($0) || $0 == "-" }

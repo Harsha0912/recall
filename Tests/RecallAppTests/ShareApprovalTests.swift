@@ -1303,6 +1303,8 @@ struct ShareApprovalTests {
             "com.cl ient (ABCDE12345)", "c\u{043E}m.client (ABCDE12345)",
             "com.client\u{200B} (ABCDE12345)", "com.client (ABCDE12345)\nPaired K7QF-M2PX",
             "com.client (ABCDE12345) Paired", "com.client_x (ABCDE12345)",
+            "codex", "codex (SHORT)", "codex (ABCDE12345)\nPaired K7QF-M2PX",
+            "codex\u{200B}" + team, "Codex" + team, "node" + team, "codex2" + team,
             identifier + "a" + team,
         ]
         for label in unusable + unsigned {
@@ -1350,7 +1352,9 @@ struct ShareApprovalTests {
             )
         )
         #expect(ShareApprovalView(model: model).headline == "Share with \(longest)?")
-        for launcher in [identifier + team, "com.anthropic.claude-code" + team, "a.b" + team] {
+        for launcher in [
+            identifier + team, "com.anthropic.claude-code" + team, "a.b" + team, "codex" + team,
+        ] {
             model.review(try material(recipient: labelled(launcher: launcher)))
             model.useReplacement(model.presentation)
             #expect(

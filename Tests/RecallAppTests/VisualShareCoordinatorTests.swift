@@ -367,17 +367,20 @@ private func settle() async {
 @MainActor
 @Suite(.serialized)
 struct VisualShareCoordinatorTests {
-    @Test(.timeLimit(.minutes(1))) func approvesTheExactPreviewOnceAndReportsTheSend() async throws
-    {
+    @Test(.timeLimit(.minutes(1)), arguments: VisualClientKind.allCases)
+    func approvesTheExactPreviewOnceAndReportsTheSend(_ client: VisualClientKind) async throws {
         let bench = Bench()
         let still = try bench.still(11, seed: 1, offset: 0)
-        let pending = await bench.offer([still])
+        let pending = bench.pending([still], kind: client.rawValue)
+        bench.previews.results[still.frameID] = .success(still)
+        bench.gate.request(pending)
+        await settle()
         guard case .reviewing(let material) = bench.state,
             case .screen(let shown) = material.frames.first
         else { Issue.record("not reviewing: \(bench.state)"); return }
         #expect(shown.jpeg == still.image)
         #expect(material.recipient.code == "K7QF")
-        #expect(material.recipient.name == "T3 Code session")
+        #expect(material.recipient.name == "\(client.displayName) session")
         #expect(material.recipient.launcher == "com.example.client (TEAMID1234)")
         #expect(bench.presented == 1)
         #expect(await bench.press("Approve once"))
@@ -1170,7 +1173,7 @@ struct VisualShareCoordinatorTests {
         let bench = Bench()
         let still = try bench.still(91, seed: 12, offset: 0)
         bench.previews.results[91] = .success(still)
-        let stranger = bench.pending([still], kind: "codex")
+        let stranger = bench.pending([still], kind: "unknown-client")
         bench.gate.request(stranger)
         await settle()
         #expect(bench.gate.declines.isEmpty)

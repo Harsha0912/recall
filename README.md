@@ -561,6 +561,27 @@ It also offers one resource, `recall://context/current`, the same note `get_curr
 
 Start a new Codex session. This registers a local MCP server for your Codex user across projects. Codex can search the selected history, including screen text and transcripts, and send results to its model provider. Use `--data-dir "/path/to/history"` to select a specific folder. Running setup again leaves a matching entry alone and refuses to replace a different or disabled one. To disconnect, run `codex mcp remove recall` and restart Codex.
 
+#### Request a still or close-up from Codex
+
+The ordinary `recall` connection stays text-only. The optional `recall-visual` server works across projects for your Codex user. It also offers text tools. Screen text and transcripts can reach the model provider without per-image review. Only add it if you want that access across projects.
+
+1. In Recall, turn on **Settings → AI Apps → Screen Images for Paired Sessions**. To record a new test moment, enable **Save Screen Video** and **Steady Video Sampling** in Recording. Use a harmless example.
+2. Open **Manage Codex and Claude Desktop…** and find **Codex** under **Screen images**. Choose **Set Up…**, run the command shown in Terminal, then click **Done** to refresh the row. With the default installation and history folder you can also use the command below.
+3. Start a new interactive Codex session with an image-capable model. Ask for one image at the time of the example. Codex may ask permission to call `get_screen_image`. Enter the pairing code from that session in Recall and choose **Pair**.
+4. Check the session, launcher, time and exact preview. Choose **Cancel** to send no image. A fresh request needs its own **Approve once**. A close-up can reveal small text. The surrounding screen marked **Only on this Mac** stays local.
+
+```sh
+~/Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
+```
+
+Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. Pairing never grants continuous access to video.
+
+If the server fails to start, check that Recall is running with screen images enabled. Recall accepts four visual connections across all clients, and idle sessions can hold a connection. Close any you no longer need and start a fresh Codex session. Do the same after a screen lock closes the connection.
+
+To disconnect, run the same command with `--revoke`. Recall revokes the registration first. If the launch command matches, Codex removes the entire `recall-visual` entry, including any custom tool permissions. To keep those settings, remove Codex in Recall’s Screen images section instead. If an entry remains, inspect `codex mcp get recall-visual` privately before using `codex mcp remove recall-visual`. The original `recall` connection is independent.
+
+#### Manual setup
+
 Claude Code:
 
 ```sh
