@@ -46,6 +46,28 @@ public struct FrontWindowBlock: Equatable, Sendable {
     }
 }
 
+public enum FrontWindowVerdict: Equatable, Sendable {
+    case eligible
+    case localOnly(windowID: UInt32, app: String?)
+    case excluded(FrontWindowBlock)
+
+    public var visibility: CaptureVisibility? {
+        switch self {
+        case .eligible: .eligible
+        case .localOnly(let windowID, _): .localOnly(windowIDs: [windowID])
+        case .excluded: nil
+        }
+    }
+
+    public var failSafeBlock: FrontWindowBlock? {
+        switch self {
+        case .eligible: nil
+        case .localOnly(_, let app): FrontWindowBlock(reason: .browserURLUnavailable, app: app)
+        case .excluded(let block): block
+        }
+    }
+}
+
 public protocol FrontWindowCheck: Sendable {
     func block(for frame: ScreenFrame) -> FrontWindowBlock?
 }
@@ -79,7 +101,9 @@ struct FrontWindowStamp: Equatable, Sendable {
 
 struct FrontWindowRead: Equatable, Sendable {
     var title: String
-    var url: String?
+    var page: BrowserPage?
+
+    var url: String? { page?.address }
 }
 
 enum FrontWindowJudge {
@@ -100,18 +124,41 @@ enum FrontWindowJudge {
         read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowBlock? {
+        verdict(
+            windows: windows,
+            ownProcessID: ownProcessID,
+            filter: filter,
+            exclusions: exclusions,
+            unreadAddress: .leaveOut,
+            app: app,
+            read: read,
+            arrived: arrived
+        ).failSafeBlock
+    }
+
+    static func verdict(
+        windows: [OnScreenWindow],
+        ownProcessID: Int32,
+        filter: FilterInEffect?,
+        exclusions: ExclusionList,
+        unreadAddress: UnreadAddressPolicy,
+        app: (Int32) -> FrontApp?,
+        read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
+        arrived: FrontWindowStamp? = nil
+    ) -> FrontWindowVerdict {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID)
         if let arrived, arrived != FrontWindowStamp(front) {
             let name = front.flatMap { app($0.processID)?.name }
-            return FrontWindowBlock(reason: .frontWindowChanged, app: name)
+            return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: name))
         }
         guard let front,
             filter?.hides(windowID: front.windowID, processID: front.processID) != true
-        else { return nil }
+        else { return .eligible }
         guard let owner = app(front.processID) else {
-            return FrontWindowBlock(reason: .unidentifiedApp, app: nil)
+            return .excluded(FrontWindowBlock(reason: .unidentifiedApp, app: nil))
         }
-        let block = { (reason: ExclusionReason) in FrontWindowBlock(reason: reason, app: owner.name)
+        let block = { (reason: ExclusionReason) in
+            FrontWindowVerdict.excluded(FrontWindowBlock(reason: reason, app: owner.name))
         }
         if let reason = exclusions.exclusionReason(
             bundleID: owner.bundleID,
@@ -121,13 +168,21 @@ enum FrontWindowJudge {
             return block(reason)
         }
         let seen = read(owner, front)
-        return ScreenPrivacy.reason(
-            bundleID: owner.bundleID,
-            windowTitle: seen?.title ?? front.title,
-            url: seen?.url,
-            exclusions: exclusions,
-            isBrowser: owner.isBrowser
-        ).map(block)
+        guard
+            let reason = ScreenPrivacy.reason(
+                bundleID: owner.bundleID,
+                windowTitle: seen?.title ?? front.title,
+                url: seen?.url,
+                exclusions: exclusions,
+                isBrowser: owner.isBrowser
+            )
+        else { return .eligible }
+        guard reason == .browserURLUnavailable, unreadAddress == .keepLocalOnly, let seen,
+            seen.page == .unread,
+            BrowserWindowAddresses.titleMatches(accessibility: seen.title, windowList: front.title),
+            !ScreenPrivacy.isAlwaysPrivate(bundleID: owner.bundleID, exclusions: exclusions)
+        else { return block(reason) }
+        return .localOnly(windowID: front.windowID, app: owner.name)
     }
 }
 
@@ -184,7 +239,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         guard let match else { return nil }
         return FrontWindowRead(
             title: match.title ?? "",
-            url: app.isBrowser ? urlReader.url(in: match) : nil
+            page: app.isBrowser ? urlReader.page(in: match) : nil
         )
     }
 }

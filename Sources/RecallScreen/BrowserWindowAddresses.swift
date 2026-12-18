@@ -69,6 +69,7 @@ struct BrowserWindowAddresses: Sendable {
             if let titles = facts.accessibilityTitles {
                 reads.accessibilityTitles[window.windowID] = titles
             }
+            reads.unreadAddressTitles[window.windowID] = facts.unreadAddressTitle(of: read)
         }
         return reads
     }
@@ -195,6 +196,7 @@ struct BrowserWindowReads: Equatable, Sendable {
     var facts: [UInt32: WindowReadFacts] = [:]
     var videoReadFailures: [UInt32: String] = [:]
     var accessibilityTitles: [UInt32: [String]] = [:]
+    var unreadAddressTitles: [UInt32: String] = [:]
 
     func page(of windowID: UInt32) -> WindowRead? {
         if let address = addresses[windowID] { return .address(address) }
@@ -252,6 +254,13 @@ struct WindowReadFacts: Equatable, Sendable {
         if walk.sawFileURL { return "no verified web address, file URL detected" }
         if walk.page != .unread { return WindowMismatch.ambiguous.rawValue }
         return "no verified web address"
+    }
+
+    func unreadAddressTitle(of read: WindowRead?) -> String? {
+        guard read == .unreadable, walk?.page == .unread, let titles = accessibilityTitles,
+            titles.count == 1
+        else { return nil }
+        return titles[0]
     }
 }
 

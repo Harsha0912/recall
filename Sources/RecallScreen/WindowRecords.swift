@@ -116,6 +116,7 @@ public final class WindowRecords: @unchecked Sendable {
                     if page == nil {
                         reads.videoReadFailures[window.windowID] = facts.videoReadFailure
                     }
+                    reads.unreadAddressTitles[window.windowID] = facts.unreadAddressTitle(of: read)
                     keep(
                         window,
                         titles: facts.accessibilityTitles ?? [],

@@ -49,9 +49,9 @@ private func apps(_ processID: Int32) -> FrontApp? {
 
 private func reads(_ app: FrontApp, _ window: OnScreenWindow) -> FrontWindowRead? {
     switch window.windowID {
-    case privateChrome.windowID: FrontWindowRead(title: "New Incognito Tab", url: nil)
-    case editorWindow.windowID: FrontWindowRead(title: "notes.txt", url: nil)
-    default: FrontWindowRead(title: "", url: nil)
+    case privateChrome.windowID: FrontWindowRead(title: "New Incognito Tab", page: nil)
+    case editorWindow.windowID: FrontWindowRead(title: "notes.txt", page: nil)
+    default: FrontWindowRead(title: "", page: nil)
     }
 }
 
