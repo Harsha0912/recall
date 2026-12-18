@@ -139,6 +139,38 @@ import Testing
     #expect(try await offsets([spoken]) == [[]])
 }
 
+@Test func timelineSpeechSelectionShowsOnlyFramesSavedDuringItsSpeech() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let slides = try fixture.moment(10, app: "Slides")
+    _ = try fixture.moment(20, app: "Mail")
+    try fixture.frameRows([9, 12, 19, 21, 23.5, 26])
+    let spoken = try fixture.speech(21, length: 4)
+
+    func offsets(_ items: [SearchItem]) async throws -> [[TimeInterval]] {
+        try await TimelineEvidence.load(items: items, context: context).frames.map { frames in
+            frames.map { $0.record.capturedAt.timeIntervalSince(fixture.start) }
+        }
+    }
+    #expect(try await offsets([spoken]) == [[21, 23.5]])
+    #expect(try await offsets([spoken, slides]) == [[9], [21, 23.5]])
+
+    let evidence = try await TimelineEvidence.load(items: [spoken], context: context)
+    #expect(evidence.selection.length == 4)
+    #expect(evidence.lines.map(\.source) == [try timelineSource(spoken)])
+    func shown(_ offset: TimeInterval) -> TimeInterval? {
+        evidence.selection.place(at: offset).flatMap { evidence.frame(at: $0) }.map {
+            $0.record.capturedAt.timeIntervalSince(fixture.start)
+        }
+    }
+    #expect(shown(0) == 21)
+    #expect(shown(1.9) == 21)
+    #expect(shown(2.1) == nil)
+    #expect(shown(2.5) == 23.5)
+    #expect(shown(4) == 23.5)
+}
+
 @Test func timelineClipsHoldOnlyTheSelectedSpeech() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }

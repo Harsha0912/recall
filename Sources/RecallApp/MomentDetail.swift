@@ -47,6 +47,7 @@ struct MomentDetail: View {
                             screenPreview
                             textSection("Captured text", text: moment.text)
                         case .audio(let record):
+                            spokenScreen
                             audioPlayer(record: record)
                             textSection("Transcript", text: record.text)
                         }
@@ -179,6 +180,66 @@ struct MomentDetail: View {
                 }
             }
         }
+    }
+
+    private var spokenScreen: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(.black.opacity(0.08))
+                if let image = model.image, let label = model.screenAccessibilityLabel {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .accessibilityIdentifier("recall.search.frame")
+                        .accessibilityLabel(Text(label))
+                } else if model.waitingForFrames {
+                    Label(
+                        "Checking for a saved screen. Recent recordings can take a few minutes to appear.",
+                        systemImage: "clock"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding()
+                } else if model.frameLoading
+                    || (model.screen == nil && model.previewMessage == nil)
+                {
+                    ProgressView()
+                } else {
+                    Label(
+                        model.previewMessage
+                            ?? (model.screen?.frames.isEmpty == false
+                                ? "No saved frame at this point in the speech."
+                                : "No saved frame during this speech."),
+                        systemImage: "display"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding()
+                }
+            }
+            .frame(height: model.screen?.frames.isEmpty == false ? 232 : 76)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
+            if model.image != nil, let frame = model.screenFrame {
+                let saved = frame.record.capturedAt
+                let age = Int(model.screenAge ?? 0)
+                Group {
+                    if age >= 1 {
+                        Text(
+                            "Saved \(saved, format: .dateTime.hour().minute().second()) · \(age) s before this point"
+                        )
+                    } else {
+                        Text("Saved \(saved, format: .dateTime.hour().minute().second())")
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("recall.search.screen")
     }
 
     private func audioPlayer(record: TranscriptRecord) -> some View {

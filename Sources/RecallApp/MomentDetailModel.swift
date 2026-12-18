@@ -36,12 +36,17 @@ final class MomentDetailModel {
     private let gate: PreviewAudioGate
     var position: TimeInterval = 0
     var audioRange: ClosedRange<TimeInterval>?
+    private(set) var screen: TimelineScreen?
+    private(set) var screenFrame: TimelineFrame?
+    private var spokenAt: Date?
+    private var context: CaptureContext?
     private var player: AVAudioPlayer?
     private var loadID = UUID()
     private var imageID = UUID()
     private var reader = MomentMovieReader()
     private var offloaded: OffloadedMedia?
     private var playbackTask: Task<Void, Never>?
+    private var screenTask: Task<Void, Never>?
 
     init(gate: PreviewAudioGate = .shared) {
         self.gate = gate
@@ -62,6 +67,21 @@ final class MomentDetailModel {
         guard canShowDetails, image != nil, let frame else { return nil }
         let time = frame.capturedAt.formatted(date: .abbreviated, time: .standard)
         return "\(Self.frameCaption), \(time). The captured text may differ."
+    }
+
+    var screenAge: TimeInterval? {
+        guard image != nil, let screenFrame, let spokenAt else { return nil }
+        let shown = spokenAt.addingTimeInterval(position)
+        return max(0, shown.timeIntervalSince(screenFrame.record.capturedAt))
+    }
+
+    var screenAccessibilityLabel: String? {
+        guard canShowDetails, image != nil, let screenFrame else { return nil }
+        let time = screenFrame.record.capturedAt.formatted(date: .abbreviated, time: .standard)
+        let whole = Int(screenAge ?? 0)
+        guard whole >= 1 else { return "Screen frame saved at \(time)" }
+        let unit = whole == 1 ? "second" : "seconds"
+        return "Screen frame saved at \(time), \(whole) \(unit) before this point"
     }
 
     func load(
@@ -125,6 +145,8 @@ final class MomentDetailModel {
                 await loadFrame(context: context)
             case .audio(let record):
                 await loadAudio(record: record, context: context, token: token)
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                await loadScreen(record: record, context: context, now: now, wait: wait)
             }
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
@@ -203,6 +225,99 @@ final class MomentDetailModel {
         }
     }
 
+    private func loadScreen(
+        record: TranscriptRecord,
+        context: CaptureContext,
+        now: Date,
+        wait: @MainActor (Duration) async throws -> Void
+    ) async {
+        guard record.endedAt > record.startedAt else {
+            previewMessage = "No saved frame during this speech."
+            return
+        }
+        let token = loadID
+        let window = RecentReplayWindow(start: record.startedAt, end: record.endedAt)
+        spokenAt = record.startedAt
+        self.context = context
+        let age = now.timeIntervalSince(record.endedAt)
+        let segment = FrameRecorder.segmentDuration(
+            environment: ProcessInfo.processInfo.environment
+        )
+        var remaining = context.visualRecord.enabled && age >= 0 ? segment + 30 - age : 0
+        do {
+            while true {
+                let found = try await TimelineEvidence.screen(during: window, context: context)
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                if found != screen {
+                    screen = found
+                    showScreen()
+                }
+                guard remaining > 0 else { break }
+                waitingForFrames = found.frames.isEmpty
+                let delay = min(5, remaining)
+                try await wait(.seconds(delay))
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                remaining -= delay
+            }
+            waitingForFrames = false
+        } catch {
+            guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            screenTask?.cancel()
+            screenTask = nil
+            imageID = UUID()
+            screen = nil
+            screenFrame = nil
+            image = nil
+            frameLoading = false
+            waitingForFrames = false
+            previewMessage = "The screen for this speech is no longer available."
+        }
+    }
+
+    func settled() async {
+        await screenTask?.value
+    }
+
+    private func showScreen() {
+        guard let screen, let spokenAt, canAccess() else { return }
+        let next = screen.frame(at: spokenAt.addingTimeInterval(position))
+        guard next != screenFrame else { return }
+        screenFrame = next
+        screenTask?.cancel()
+        let token = UUID()
+        imageID = token
+        image = nil
+        previewMessage = nil
+        guard let next, let context else {
+            frameLoading = false
+            screenTask = nil
+            return
+        }
+        frameLoading = true
+        let settle = !playing
+        screenTask = Task { [weak self] in
+            do {
+                if settle { try await Task.sleep(for: .milliseconds(65)) }
+                guard let self, token == self.imageID, self.canAccess() else { return }
+                let decoded = try await self.reader.image(
+                    frame: next.record,
+                    momentID: next.momentID,
+                    context: context,
+                    offloaded: self.offloaded
+                )
+                guard !Task.isCancelled, token == self.imageID, self.canAccess() else { return }
+                self.image = NSImage(cgImage: decoded, size: .zero)
+                self.frameLoading = false
+            } catch {
+                guard let self, !Task.isCancelled, token == self.imageID, self.canAccess() else {
+                    return
+                }
+                self.frameLoading = false
+                self.previewMessage = "This frame is no longer available."
+            }
+        }
+    }
+
     func togglePlayback() {
         guard canAccess() else {
             stop()
@@ -248,8 +363,10 @@ final class MomentDetailModel {
                         self.position = range.upperBound
                         player.pause()
                         self.playback = nil
+                        self.showScreen()
                         return
                     }
+                    self.showScreen()
                 }
             }
         }
@@ -297,11 +414,18 @@ final class MomentDetailModel {
         guard let range = audioRange else { return }
         position = min(max(value, range.lowerBound), range.upperBound)
         player?.currentTime = position
+        showScreen()
     }
 
     func stop() {
         canAccess = { false }
         momentID = nil
+        screenTask?.cancel()
+        screenTask = nil
+        screen = nil
+        screenFrame = nil
+        spokenAt = nil
+        context = nil
         scrubRevision = nil
         waitingForFrames = false
         frameLoading = false
