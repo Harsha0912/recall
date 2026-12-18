@@ -33,6 +33,11 @@ struct MomentTimelineTracks: View {
     let seek: @MainActor (TimeInterval) -> Void
     let step: @MainActor (TimeInterval) -> Void
 
+    @State private var zoom = TimelineZoom.fit
+    @State private var width: CGFloat = 0
+    @State private var held = false
+    @State private var released = false
+
     private static let lane: CGFloat = 15
     private static let spacing: CGFloat = 4
     private static let ruler: CGFloat = 12
@@ -65,33 +70,64 @@ struct MomentTimelineTracks: View {
         return parts.joined(separator: ", ")
     }
 
+    private var viewport: TimelineViewport {
+        TimelineViewport(selection: evidence.selection, width: width, zoom: zoom)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: Self.spacing) {
-                ForEach(TimelineTrack.allCases, id: \.self) { track in
-                    Label(track.name, systemImage: track.symbol)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(height: Self.lane)
+            ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: Self.spacing) {
+                    ForEach(TimelineTrack.allCases, id: \.self) { track in
+                        Label(track.name, systemImage: track.symbol)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(height: Self.lane)
+                    }
                 }
+                .padding(.top, Self.ruler + Self.spacing)
+                .accessibilityHidden(true)
+                zoomControls
             }
-            .padding(.top, Self.ruler + Self.spacing)
             .frame(width: 96, alignment: .leading)
-            .accessibilityHidden(true)
             GeometryReader { proxy in
-                let layout = TimelineLayout(selection: evidence.selection, width: proxy.size.width)
+                let viewport = TimelineViewport(
+                    selection: evidence.selection,
+                    width: proxy.size.width,
+                    zoom: zoom
+                )
                 ZStack(alignment: .topLeading) {
-                    Canvas { context, _ in draw(in: &context, layout: layout) }
+                    Canvas { context, _ in draw(in: &context, viewport: viewport) }
+                        .clipped()
                     RoundedRectangle(cornerRadius: 1)
                         .fill(Color.primary)
                         .frame(width: 2, height: Self.height - Self.ruler)
-                        .offset(x: layout.x(offset: offset) - 1, y: Self.ruler)
+                        .offset(x: viewport.x(offset: offset) - 1, y: Self.ruler)
+                        .opacity(viewport.shows(offset) ? 1 : 0)
                         .allowsHitTesting(false)
                 }
-                .overlay(TimelineScrubSurface { seek(layout.offset(x: $0)) })
+                .overlay(
+                    TimelineZoomSurface(zoomed: viewport.zoomed) {
+                        apply($0, width: proxy.size.width)
+                    }
+                )
             }
             .frame(height: Self.height)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                width = $0
+            }
+            .onChange(of: offset) { old, new in
+                guard !held else { return }
+                if released {
+                    released = false
+                    if !viewport.shows(new) { zoom = viewport.revealing(new) }
+                } else if let followed = viewport.following(from: old, to: new) {
+                    zoom = followed
+                }
+            }
             .accessibilityElement()
             .accessibilityLabel("Playhead")
             .accessibilityValue(summary)
@@ -102,23 +138,136 @@ struct MomentTimelineTracks: View {
                 @unknown default: break
                 }
             }
+            .accessibilityAction(named: "Zoom in") { apply(.zoom(TimelineViewport.step, at: nil)) }
+            .accessibilityAction(named: "Zoom out") {
+                apply(.zoom(1 / TimelineViewport.step, at: nil))
+            }
+            .accessibilityAction(named: "Fit timeline") { apply(.fit) }
             .accessibilityIdentifier("recall.search.timeline.playhead")
         }
     }
 
-    private func draw(in context: inout GraphicsContext, layout: TimelineLayout) {
+    private var zoomControls: some View {
+        let shown = viewport
+        return HStack(spacing: 2) {
+            zoomButton("minus", "Zoom out", "out", enabled: shown.zoomed) {
+                apply(.zoom(1 / TimelineViewport.step, at: nil))
+            }
+            zoomButton("plus", "Zoom in", "in", enabled: shown.canZoomIn) {
+                apply(.zoom(TimelineViewport.step, at: nil))
+            }
+            if shown.zoomed {
+                Button {
+                    apply(.fit)
+                } label: {
+                    Text(Self.factor(shown.zoom.scale))
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .frame(height: Self.ruler)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Fit the whole selection")
+                .accessibilityLabel("Fit timeline")
+                .accessibilityValue(Self.factor(shown.zoom.scale))
+                .accessibilityIdentifier("recall.search.timeline.zoom.fit")
+            }
+        }
+        .frame(height: Self.ruler)
+    }
+
+    private func zoomButton(
+        _ symbol: String,
+        _ title: String,
+        _ name: String,
+        enabled: Bool,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 8, weight: .bold))
+                .frame(width: 14, height: Self.ruler)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .disabled(!enabled)
+        .help("\(title) (\(name == "in" ? "+" : "−"))")
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("recall.search.timeline.zoom.\(name)")
+    }
+
+    static func factor(_ scale: CGFloat) -> String {
+        scale < 10 ? String(format: "%.1f×", scale) : "\(Int(scale.rounded()))×"
+    }
+
+    private func apply(_ gesture: TimelineZoomGesture, width: CGFloat? = nil) {
+        let viewport = TimelineViewport(
+            selection: evidence.selection,
+            width: width ?? self.width,
+            zoom: zoom
+        )
+        switch gesture {
+        case .hold(let down):
+            held = down
+            released = !down
+        case .scrub(let x):
+            seek(viewport.offset(x: x))
+        case .edge(_, let x):
+            let moved = viewport.applying(gesture, playhead: offset)
+            guard moved != viewport.zoom else { return }
+            zoom = moved
+            seek(
+                TimelineViewport(selection: evidence.selection, width: viewport.width, zoom: moved)
+                    .offset(x: x)
+            )
+        default:
+            zoom = viewport.applying(gesture, playhead: offset)
+        }
+    }
+
+    private func draw(in context: inout GraphicsContext, viewport: TimelineViewport) {
+        let layout = viewport.content
+        let shift = viewport.shift
+        let visible = -8...viewport.width + 8
+        for tick in viewport.ticks() {
+            context.fill(
+                Path(CGRect(x: tick.x, y: Self.ruler - 3, width: 1, height: 3)),
+                with: .color(.primary.opacity(0.35))
+            )
+            let label = context.resolve(
+                Text(
+                    tick.time,
+                    format: tick.seconds
+                        ? .dateTime.hour().minute().second() : .dateTime.hour().minute()
+                )
+                .font(.system(size: 9).monospacedDigit())
+                .foregroundStyle(.secondary)
+            )
+            let size = label.measure(in: CGSize(width: 200, height: Self.ruler))
+            guard tick.x + 3 + size.width <= tick.end else { continue }
+            context.draw(label, at: CGPoint(x: tick.x + 3, y: Self.ruler / 2 - 1), anchor: .leading)
+        }
         for (index, stretch) in evidence.selection.stretches.enumerated() {
-            let origin = layout.origin(of: index)
+            let origin = layout.origin(of: index) - shift
             let width = CGFloat(stretch.length) * layout.scale
-            if let skipped = evidence.selection.skipped(before: index) {
+            if let skipped = evidence.selection.skipped(before: index),
+                origin >= visible.lowerBound, origin - layout.gap <= visible.upperBound
+            {
                 gap(skipped, endingAt: origin, width: layout.gap, in: &context)
             }
+            guard origin + width >= visible.lowerBound, origin <= visible.upperBound else {
+                continue
+            }
             let frames = evidence.frames[index]
+            let left = max(origin, visible.lowerBound)
+            let lane = min(origin + width, visible.upperBound) - left
             for track in TimelineTrack.allCases {
-                let rect = CGRect(x: origin, y: Self.top(track), width: width, height: Self.lane)
+                let rect = CGRect(x: left, y: Self.top(track), width: lane, height: Self.lane)
                 let path = Path(roundedRect: rect, cornerRadius: 3)
                 if track == .screen, frames.isEmpty {
-                    hatch(rect, color: .primary.opacity(0.28), in: &context)
+                    hatch(rect, from: origin, color: .primary.opacity(0.28), in: &context)
                     context.stroke(
                         path,
                         with: .color(.primary.opacity(0.3)),
@@ -135,26 +284,27 @@ struct MomentTimelineTracks: View {
                     to: frame.record.capturedAt,
                     in: index
                 )
-                let tick = CGRect(
-                    x: min(span.lowerBound, origin + width - 1),
-                    y: Self.top(.screen) + Self.lane - 4,
-                    width: 1,
-                    height: 4
-                )
+                let x = min(span.lowerBound - shift, origin + width - 1)
+                guard visible.contains(x) else { continue }
+                let tick = CGRect(x: x, y: Self.top(.screen) + Self.lane - 4, width: 1, height: 4)
                 context.fill(Path(tick), with: .color(TimelineTrack.screen.color.opacity(0.7)))
             }
             for period in stretch.periods {
                 let track = period.source.track
                 let span = layout.span(from: period.start, to: period.end, in: index)
+                let lower = span.lowerBound - shift
+                let upper = max(lower + 3, span.upperBound - shift)
+                guard upper >= visible.lowerBound, lower <= visible.upperBound else { continue }
+                let from = max(lower, visible.lowerBound)
                 let rect = CGRect(
-                    x: span.lowerBound,
+                    x: from,
                     y: Self.top(track),
-                    width: max(3, span.upperBound - span.lowerBound),
+                    width: min(upper, visible.upperBound) - from,
                     height: Self.lane
                 )
                 let path = Path(roundedRect: rect, cornerRadius: 3)
                 if silent.contains(period.source) {
-                    hatch(rect, color: track.color.opacity(0.6), in: &context)
+                    hatch(rect, from: lower, color: track.color.opacity(0.6), in: &context)
                     context.stroke(
                         path,
                         with: .color(track.color),
@@ -190,11 +340,17 @@ struct MomentTimelineTracks: View {
         )
     }
 
-    private func hatch(_ rect: CGRect, color: Color, in context: inout GraphicsContext) {
+    private func hatch(
+        _ rect: CGRect,
+        from anchor: CGFloat? = nil,
+        color: Color,
+        in context: inout GraphicsContext
+    ) {
         var clipped = context
         clipped.clip(to: Path(roundedRect: rect, cornerRadius: 3))
         var lines = Path()
-        var x = rect.minX - rect.height
+        let start = anchor ?? rect.minX
+        var x = start + ((rect.minX - start) / 5).rounded(.down) * 5 - rect.height
         while x < rect.maxX {
             lines.move(to: CGPoint(x: x, y: rect.maxY))
             lines.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
