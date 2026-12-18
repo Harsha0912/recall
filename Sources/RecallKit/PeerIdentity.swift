@@ -43,7 +43,7 @@ package struct PeerPolicy: Sendable {
     }
 
     package static func recall() throws -> PeerPolicy {
-        guard let own = PeerSignature.own(), let team = own.signature.team, own.signature.runtime
+        guard let own = PeerSignature.own(), own.signature.hardened, let team = own.signature.team
         else { throw PeerFailure.unsigned }
         return PeerPolicy(
             requirement: own.requirement,
@@ -62,7 +62,7 @@ package struct PeerPolicy: Sendable {
             let signature = PeerSignature(token: token, requirement: requirement)
         else { return nil }
         if hardened {
-            guard let team = signature.team, signature.runtime else { return nil }
+            guard signature.hardened, let team = signature.team else { return nil }
             return PeerIdentity(team: team, identifier: signature.identifier)
         }
         return PeerIdentity(team: signature.team ?? "", identifier: signature.identifier)
@@ -70,9 +70,15 @@ package struct PeerPolicy: Sendable {
 }
 
 struct PeerSignature {
+    static let weakening = [
+        "com.apple.security.get-task-allow",
+        "com.apple.security.cs.allow-dyld-environment-variables",
+        "com.apple.security.cs.disable-library-validation",
+    ]
+
     let identifier: String
     let team: String?
-    let runtime: Bool
+    let hardened: Bool
 
     init?(fields: [String: Any]) {
         guard let identifier = fields[kSecCodeInfoIdentifier as String] as? String,
@@ -80,9 +86,12 @@ struct PeerSignature {
         else { return nil }
         let team = fields[kSecCodeInfoTeamIdentifier as String] as? String
         let flags = (fields[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        let entitlements = fields[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:]
         self.identifier = identifier
         self.team = team?.isEmpty == false ? team : nil
-        runtime = flags & SecCodeSignatureFlags.runtime.rawValue != 0
+        hardened =
+            self.team != nil && flags & SecCodeSignatureFlags.runtime.rawValue != 0
+            && !Self.weakening.contains { entitlements[$0] as? Bool == true }
     }
 
     init?(token: audit_token_t, requirement: String?) {
@@ -130,7 +139,7 @@ struct PeerSignature {
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
             SecCodeCopySigningInformation(
                 staticCode,
-                SecCSFlags(rawValue: kSecCSSigningInformation),
+                SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSRequirementInformation),
                 &info
             ) == errSecSuccess
         else { return nil }
@@ -138,16 +147,29 @@ struct PeerSignature {
     }
 }
 
+struct PeerLineage: Sendable {
+    var start: @Sendable (Int32) -> PeerStart?
+    var token: @Sendable (Int32) -> audit_token_t?
+    var signature: @Sendable (audit_token_t) -> PeerSignature?
+
+    static let live = PeerLineage(
+        start: { PeerStart(pid: $0) },
+        token: { PeerLauncher.auditToken(pid: $0) },
+        signature: { PeerSignature(token: $0, requirement: nil) }
+    )
+}
+
 extension PeerLauncher {
-    static func parent(of relay: PeerProcess) -> PeerLauncher {
-        guard let child = PeerStart(pid: relay.pid), child.parent > 1,
-            let first = PeerStart(pid: child.parent), first.started <= child.started,
-            let token = auditToken(pid: child.parent),
+    static func parent(of relay: PeerProcess, reading lineage: PeerLineage = .live) -> PeerLauncher
+    {
+        guard let child = lineage.start(relay.pid), child.parent > 1,
+            let first = lineage.start(child.parent), first.started <= child.started,
+            let token = lineage.token(child.parent),
             Int32(bitPattern: token.val.5) == child.parent,
-            let signature = PeerSignature(token: token, requirement: nil),
+            let signature = lineage.signature(token), signature.hardened,
             let team = signature.team,
-            PeerStart(pid: child.parent)?.started == first.started,
-            PeerStart(pid: relay.pid) == child
+            lineage.start(child.parent)?.started == first.started,
+            lineage.start(relay.pid) == child
         else { return .unidentified }
         return .signed(
             PeerIdentity(team: team, identifier: signature.identifier),
@@ -155,7 +177,7 @@ extension PeerLauncher {
         )
     }
 
-    private static func auditToken(pid: Int32) -> audit_token_t? {
+    static func auditToken(pid: Int32) -> audit_token_t? {
         var port = mach_port_name_t()
         guard task_name_for_pid(mach_task_self_, pid, &port) == KERN_SUCCESS else { return nil }
         defer { mach_port_deallocate(mach_task_self_, port) }
@@ -175,6 +197,11 @@ extension PeerLauncher {
 struct PeerStart: Equatable {
     let parent: Int32
     let started: UInt64
+
+    init(parent: Int32, started: UInt64) {
+        self.parent = parent
+        self.started = started
+    }
 
     init?(pid: Int32) {
         var info = proc_bsdinfo()

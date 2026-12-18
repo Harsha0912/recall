@@ -1,13 +1,23 @@
 import Darwin
 import Foundation
+import Security
 import Testing
 import os
 
 @testable import RecallKit
 
 private final class EchoSession: PeerSession {
-    let ends = OSAllocatedUnfairLock(initialState: 0)
+    let id: UUID
+    let listed: @Sendable (UUID) -> Bool
+    let ends = OSAllocatedUnfairLock(initialState: [Bool]())
     let cancelled = OSAllocatedUnfairLock(initialState: [Int]())
+
+    init(id: UUID, listed: @escaping @Sendable (UUID) -> Bool) {
+        self.id = id
+        self.listed = listed
+    }
+
+    var endCount: Int { ends.withLock { $0.count } }
 
     func handle(_ message: Data) async -> Data? {
         guard let object = try? JSONSerialization.jsonObject(with: message) as? [String: Any],
@@ -24,7 +34,8 @@ private final class EchoSession: PeerSession {
     }
 
     func ended() {
-        ends.withLock { $0 += 1 }
+        let stillListed = listed(id)
+        ends.withLock { $0.append(stillListed) }
     }
 }
 
@@ -33,17 +44,30 @@ private final class App: Sendable {
     let listener: PeerListener
     let admissions = OSAllocatedUnfairLock(initialState: [PeerAdmission]())
     let sessions = OSAllocatedUnfairLock(initialState: [UUID: EchoSession]())
+    let arrived = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
 
-    init(data: URL, policy: PeerPolicy) throws {
+    init(data: URL, policy: PeerPolicy, hold: Bool = false) throws {
         self.data = data
         let admissions = admissions
         let sessions = sessions
+        let arrived = arrived
+        let release = release
+        let current = OSAllocatedUnfairLock<PeerListener?>(initialState: nil)
         listener = try PeerListener(dataDirectory: data, policy: policy) { admission in
-            let session = EchoSession()
+            let session = EchoSession(id: admission.session) { id in
+                current.withLock { $0?.sessions.contains(id) ?? false }
+            }
             admissions.withLock { $0.append(admission) }
             sessions.withLock { $0[admission.session] = session }
+            if hold {
+                arrived.signal()
+                release.wait()
+            }
             return session
         }
+        let listener = listener
+        current.withLock { $0 = listener }
     }
 
     func session(_ admission: PeerAdmission) -> EchoSession? {
@@ -52,10 +76,18 @@ private final class App: Sendable {
 
     func waitForEnd(_ admission: PeerAdmission) -> Int {
         for _ in 0..<200 {
-            if let ends = session(admission)?.ends.withLock({ $0 }), ends > 0 { return ends }
+            if let ends = session(admission)?.endCount, ends > 0 { return ends }
             usleep(10_000)
         }
         return 0
+    }
+
+    func waitForSessions(_ expected: Set<UUID>) -> Bool {
+        for _ in 0..<200 {
+            if listener.sessions == expected { return true }
+            usleep(10_000)
+        }
+        return false
     }
 }
 
@@ -138,6 +170,90 @@ private let stranger = PeerPolicy(
     identity: nil
 )
 
+private func token(pid: Int32, version: Int32) -> audit_token_t {
+    var token = audit_token_t()
+    token.val.5 = UInt32(bitPattern: pid)
+    token.val.7 = UInt32(bitPattern: version)
+    return token
+}
+
+private func fakeSignature(
+    team: String? = "TEAM123456",
+    runtime: Bool = true,
+    entitlements: [String: Bool] = [:]
+) -> PeerSignature? {
+    var fields: [String: Any] = [
+        kSecCodeInfoIdentifier as String: "com.example.agent",
+        kSecCodeInfoFlags as String: NSNumber(
+            value: runtime ? SecCodeSignatureFlags.runtime.rawValue : 0
+        ),
+        kSecCodeInfoEntitlementsDict as String: entitlements,
+    ]
+    if let team { fields[kSecCodeInfoTeamIdentifier as String] = team }
+    return PeerSignature(fields: fields)
+}
+
+enum LineageFault: String, CaseIterable, Sendable {
+    case teamless, noRuntime, debuggable, dyldEnvironment, libraryValidation, unsigned
+    case launchd, startedLater, restarted, reparented, otherToken
+}
+
+private struct Lineage {
+    static let relay = PeerProcess(token(pid: 42, version: 3))
+
+    var child = PeerStart(parent: 500, started: 2_000)
+    var parent = PeerStart(parent: 1, started: 1_000)
+    var parentLater: PeerStart?
+    var childLater: PeerStart?
+    var tokenPid: Int32 = 500
+    var signature = fakeSignature()
+
+    init(_ fault: LineageFault? = nil) {
+        switch fault {
+        case .teamless: signature = fakeSignature(team: nil)
+        case .noRuntime: signature = fakeSignature(runtime: false)
+        case .debuggable:
+            signature = fakeSignature(entitlements: [
+                "com.apple.security.get-task-allow": true
+            ])
+        case .dyldEnvironment:
+            signature = fakeSignature(entitlements: [
+                "com.apple.security.cs.allow-dyld-environment-variables": true
+            ])
+        case .libraryValidation:
+            signature = fakeSignature(entitlements: [
+                "com.apple.security.cs.disable-library-validation": true
+            ])
+        case .unsigned: signature = nil
+        case .launchd: child = PeerStart(parent: 1, started: 2_000)
+        case .startedLater: parent = PeerStart(parent: 1, started: 3_000)
+        case .restarted: parentLater = PeerStart(parent: 1, started: 1_500)
+        case .reparented: childLater = PeerStart(parent: 1, started: 2_000)
+        case .otherToken: tokenPid = 501
+        case nil: break
+        }
+    }
+
+    func reading() -> PeerLineage {
+        let calls = OSAllocatedUnfairLock(initialState: [Int32: Int]())
+        let (child, parent, tokenPid, signature) = (child, parent, tokenPid, signature)
+        let (parentLater, childLater) = (parentLater ?? parent, childLater ?? child)
+        return PeerLineage(
+            start: { pid in
+                let first = calls.withLock { calls -> Bool in
+                    calls[pid, default: 0] += 1
+                    return calls[pid] == 1
+                }
+                if pid == Self.relay.pid { return first ? child : childLater }
+                if pid == child.parent { return first ? parent : parentLater }
+                return nil
+            },
+            token: { pid in pid == child.parent ? token(pid: tokenPid, version: 7) : nil },
+            signature: { _ in signature }
+        )
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 struct PeerTransportTests {
     @Test func aRelayReachesTheAppAndCarriesRequestsBothWays() throws {
@@ -152,10 +268,12 @@ struct PeerTransportTests {
         #expect(admission.relayProcess.pid == getpid())
         #expect(admission.registration == registration)
         #expect(admission.nonce.count == 32)
+        #expect(app.listener.recheck(session: admission.session))
         relay.closeInput()
         #expect(relay.end() == .clientClosed)
         #expect(app.waitForEnd(admission) == 1)
-        #expect(app.listener.sessions.isEmpty)
+        #expect(app.waitForSessions([]))
+        #expect(!app.listener.recheck(session: admission.session))
     }
 
     @Test func eachConnectionGetsItsOwnSessionAndNonce() throws {
@@ -183,6 +301,24 @@ struct PeerTransportTests {
         let relay = Relay(data: app.data, policy: try own())
         #expect(relay.end() == .refused(.refused))
         #expect(app.admissions.withLock { $0.isEmpty })
+    }
+
+    @Test func theProductionPolicyRefusesAPeerWithoutTeamAndHardenedRuntime() throws {
+        try #require(PeerSignature.own()?.signature.hardened == false)
+        #expect(throws: PeerFailure.unsigned) { _ = try PeerPolicy.recall() }
+        let hardened = PeerPolicy(
+            requirement: try PeerPolicy.ownRequirement(),
+            hardened: true,
+            identity: nil
+        )
+        let app = try App(data: try folder(), policy: hardened)
+        defer { app.listener.stop() }
+        #expect(Relay(data: app.data, policy: try own()).end() == .refused(.refused))
+        #expect(app.admissions.withLock { $0.isEmpty })
+        let reverse = try App(data: try folder(), policy: try own())
+        defer { reverse.listener.stop() }
+        #expect(Relay(data: reverse.data, policy: hardened).end() == .refused(.refused))
+        #expect(reverse.admissions.withLock { $0.isEmpty })
     }
 
     @Test func aRelayRefusesAnAppThatFailsItsRequirementBeforeSendingAnything() throws {
@@ -221,7 +357,7 @@ struct PeerTransportTests {
         let kept = try #require(admissions.last)
         #expect(app.listener.recheck(session: closed.session))
         app.listener.close(session: closed.session)
-        #expect(app.session(closed)?.ends.withLock { $0 } == 1)
+        #expect(app.session(closed)?.ends.withLock { $0 } == [false])
         #expect(!app.listener.recheck(session: closed.session))
         #expect(app.listener.recheck(session: kept.session))
         #expect(!app.listener.recheck(session: UUID()))
@@ -231,10 +367,43 @@ struct PeerTransportTests {
         }
         #expect(ended.count == 1)
         #expect(ended.first?.end() == .recallClosed)
-        #expect(app.listener.sessions == [kept.session])
-        #expect(app.session(kept)?.ends.withLock { $0 } == 0)
+        #expect(app.waitForSessions([kept.session]))
+        #expect(app.session(kept)?.endCount == 0)
         first.closeInput()
         second.closeInput()
+    }
+
+    @Test func endedRunsOnceAfterTheSessionLeavesTheList() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":1,"method":"ping"}"#)
+        _ = relay.reply()
+        let admission = try #require(app.admissions.withLock { $0.first })
+        relay.closeInput()
+        #expect(relay.end() == .clientClosed)
+        #expect(app.waitForEnd(admission) == 1)
+        usleep(100_000)
+        #expect(app.session(admission)?.ends.withLock { $0 } == [false])
+    }
+
+    @Test(arguments: [false, true])
+    func aSessionRevokedWhileItIsAdmittedNeverOpens(all: Bool) throws {
+        let app = try App(data: try folder(), policy: try own(), hold: true)
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        #expect(app.arrived.wait(timeout: .now() + 5) == .success)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        if all {
+            app.listener.closeAll()
+        } else {
+            app.listener.close(session: admission.session)
+        }
+        app.release.signal()
+        #expect(relay.end() == .refused(.refused))
+        #expect(app.waitForEnd(admission) == 1)
+        #expect(app.listener.sessions.isEmpty)
+        #expect(!app.listener.recheck(session: admission.session))
     }
 
     @Test func aCancelledRequestEndsItsTaskAndSendsNoReply() throws {
@@ -249,8 +418,51 @@ struct PeerTransportTests {
         let session = try #require(app.session(admission))
         for _ in 0..<200 where session.cancelled.withLock({ $0.isEmpty }) { usleep(10_000) }
         #expect(session.cancelled.withLock { $0 } == [7])
+        usleep(100_000)
+        relay.send(#"{"id":9,"method":"ping"}"#)
+        #expect(relay.reply()?["id"] as? Int == 9)
         relay.closeInput()
         #expect(relay.end() == .clientClosed)
+    }
+
+    @Test func tooManyRequestsInFlightCloseTheConnection() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        for id in 1...PeerConnection.flightLimit + 1 {
+            relay.send(#"{"id":\#(id),"method":"wait"}"#)
+        }
+        #expect(relay.end() == .recallClosed)
+        let admission = try #require(app.admissions.withLock { $0.first })
+        #expect(app.waitForEnd(admission) == 1)
+        relay.closeInput()
+    }
+
+    @Test func aDuplicateRequestIdInFlightClosesTheConnection() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":1,"method":"wait"}"#)
+        relay.send(#"{"id":1,"method":"wait"}"#)
+        #expect(relay.end() == .recallClosed)
+        relay.closeInput()
+    }
+
+    @Test func aFifthSessionIsRefused() throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let policy = try own()
+        let open = (0..<PeerListener.sessionLimit).map { _ in
+            Relay(data: app.data, policy: policy)
+        }
+        for relay in open {
+            relay.send(#"{"id":1,"method":"ping"}"#)
+            #expect(relay.reply() != nil)
+        }
+        #expect(Relay(data: app.data, policy: try own()).end() == .refused(.refused))
+        #expect(app.admissions.withLock { $0.count } == PeerListener.sessionLimit)
+        open.forEach { $0.closeInput() }
+        open.forEach { _ = $0.end() }
     }
 
     @Test func anOversizeLineClosesTheConnection() throws {
@@ -264,6 +476,20 @@ struct PeerTransportTests {
         _ = PeerSocket.send(fd, Data(repeating: 0x20, count: PeerSocket.lineLimit + 2))
         #expect(app.waitForEnd(admission) == 1)
         #expect(lines.next() == nil)
+    }
+
+    @Test func stopEndsLiveSessionsAndRemovesTheSocket() throws {
+        let app = try App(data: try folder(), policy: try own())
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":1,"method":"ping"}"#)
+        _ = relay.reply()
+        let admission = try #require(app.admissions.withLock { $0.first })
+        app.listener.stop()
+        #expect(app.session(admission)?.endCount == 1)
+        #expect(relay.end() == .recallClosed)
+        #expect(PeerSocket.entry(at: PeerSocket.path(in: app.data).path) == nil)
+        #expect(Relay(data: app.data, policy: try own()).end() == .refused(.unavailable))
+        relay.closeInput()
     }
 
     @Test func aSecondListenerIsBusyAndAStaleSocketIsReplaced() throws {
@@ -318,43 +544,47 @@ struct PeerTransportTests {
         #expect(Relay(data: try folder(), policy: try own()).end() == .refused(.unavailable))
     }
 
-    @Test func theLauncherLabelNamesOnlyALiveSignedParent() throws {
-        let own = PeerSignature.own()
-        let expected: PeerLauncher? = own?.signature.team == nil ? .unidentified : nil
+    @Test func aLiveHardenedTeamSignedParentIsLabelled() {
+        let label = PeerLauncher.parent(of: Lineage.relay, reading: Lineage().reading())
+        #expect(
+            label
+                == .signed(
+                    PeerIdentity(team: "TEAM123456", identifier: "com.example.agent"),
+                    PeerProcess(token(pid: 500, version: 7))
+                )
+        )
+    }
+
+    @Test(arguments: LineageFault.allCases)
+    func anyDoubtAboutTheParentLeavesItUnidentified(fault: LineageFault) {
+        let label = PeerLauncher.parent(of: Lineage.relay, reading: Lineage(fault).reading())
+        #expect(label == .unidentified)
+    }
+
+    @Test func theKernelLineageOfARealChildIsReadAndForgottenOnExit() throws {
         var child: pid_t = 0
-        let arguments = ["/bin/sleep", "5"].map { strdup($0) } + [nil]
+        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
         defer { arguments.forEach { free($0) } }
         #expect(posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
-        let process = try #require(PeerProcessProbe.process(pid: child))
-        let label = PeerLauncher.parent(of: process)
-        if let expected {
-            #expect(label == expected)
-        } else if case .signed(_, let parent) = label {
-            #expect(parent.pid == getpid())
-        } else {
-            Issue.record("a signed parent was not labelled")
-        }
+        let live = try #require(PeerLauncher.auditToken(pid: child))
+        let process = PeerProcess(live)
+        #expect(process.pid == child)
+        #expect(PeerStart(pid: child)?.parent == getpid())
+        let parent = try #require(PeerLauncher.auditToken(pid: getpid()))
+        #expect(PeerProcess(parent).pid == getpid())
+        let expected = Self.ownIdentity().map { PeerLauncher.signed($0, PeerProcess(parent)) }
+        #expect(PeerLauncher.parent(of: process) == expected ?? .unidentified)
         kill(child, SIGKILL)
         var status: Int32 = 0
         waitpid(child, &status, 0)
+        #expect(PeerStart(pid: child) == nil)
         #expect(PeerLauncher.parent(of: process) == .unidentified)
     }
-}
 
-private enum PeerProcessProbe {
-    static func process(pid: pid_t) -> PeerProcess? {
-        var port = mach_port_name_t()
-        guard task_name_for_pid(mach_task_self_, pid, &port) == KERN_SUCCESS else { return nil }
-        defer { mach_port_deallocate(mach_task_self_, port) }
-        var token = audit_token_t()
-        var count = mach_msg_type_number_t(
-            MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size
-        )
-        let status = withUnsafeMutablePointer(to: &token) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(port, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
-            }
+    private static func ownIdentity() -> PeerIdentity? {
+        guard let own = PeerSignature.own()?.signature, own.hardened, let team = own.team else {
+            return nil
         }
-        return status == KERN_SUCCESS ? PeerProcess(token) : nil
+        return PeerIdentity(team: team, identifier: own.identifier)
     }
 }

@@ -24,7 +24,8 @@ package final class PeerListener: Sendable {
 
     private struct State {
         var open: [UUID: PeerConnection] = [:]
-        var reserved = 0
+        var admitting: Set<UUID> = []
+        var revoked: Set<UUID> = []
         var pending = 0
         var stopped = false
     }
@@ -58,13 +59,17 @@ package final class PeerListener: Sendable {
         }
         let fd = try PeerSocket.stream()
         var pipe: [Int32] = [-1, -1]
+        var bound = false
         do {
             try PeerSocket.bind(fd, to: path)
+            bound = true
             guard chmod(path, 0o600) == 0, listen(fd, Int32(Self.pendingLimit)) == 0,
-                Darwin.pipe(&pipe) == 0, let bound = PeerSocket.entry(at: path)
+                Darwin.pipe(&pipe) == 0, fcntl(pipe[1], F_SETNOSIGPIPE, 1) == 0,
+                let entry = PeerSocket.entry(at: path)
             else { throw PeerFailure.system(errno) }
-            file = (bound.st_dev, bound.st_ino)
+            file = (entry.st_dev, entry.st_ino)
         } catch {
+            if bound { unlink(path) }
             Darwin.close(fd)
             if pipe[0] >= 0 { Darwin.close(pipe[0]) }
             if pipe[1] >= 0 { Darwin.close(pipe[1]) }
@@ -78,6 +83,10 @@ package final class PeerListener: Sendable {
         Thread.detachNewThread { [self] in acceptLoop() }
     }
 
+    deinit {
+        if !state.withLock({ $0.stopped }) { Darwin.close(wake.write) }
+    }
+
     package var sessions: Set<UUID> {
         state.withLock { Set($0.open.keys) }
     }
@@ -87,13 +96,20 @@ package final class PeerListener: Sendable {
     }
 
     package func close(session: UUID) {
-        state.withLock { $0.open[session] }?.end()
+        let connection = state.withLock { state -> PeerConnection? in
+            if state.admitting.contains(session) { state.revoked.insert(session) }
+            return state.open.removeValue(forKey: session)
+        }
+        connection?.end()
     }
 
     package func closeAll() {
-        for connection in state.withLock({ Array($0.open.values) }) {
-            connection.end()
+        let connections = state.withLock { state -> [PeerConnection] in
+            state.revoked.formUnion(state.admitting)
+            defer { state.open.removeAll() }
+            return Array(state.open.values)
         }
+        connections.forEach { $0.end() }
     }
 
     package func stop() {
@@ -110,6 +126,7 @@ package final class PeerListener: Sendable {
         }
         var byte: UInt8 = 1
         _ = Darwin.write(wake.write, &byte, 1)
+        Darwin.close(wake.write)
     }
 
     private func acceptLoop() {
@@ -126,7 +143,10 @@ package final class PeerListener: Sendable {
             guard watched[0].revents & Int16(POLLERR | POLLHUP | POLLNVAL) == 0 else { break }
             guard watched[0].revents & Int16(POLLIN) != 0 else { continue }
             let client = accept(fd, nil, nil)
-            guard client >= 0 else { continue }
+            guard client >= 0 else {
+                if errno == EMFILE || errno == ENFILE { usleep(100_000) }
+                continue
+            }
             let taken = state.withLock { state -> Bool in
                 guard !state.stopped, state.pending < Self.pendingLimit else { return false }
                 state.pending += 1
@@ -143,7 +163,6 @@ package final class PeerListener: Sendable {
         }
         Darwin.close(fd)
         Darwin.close(wake.read)
-        Darwin.close(wake.write)
     }
 
     private func serve(_ client: Int32) {
@@ -158,16 +177,17 @@ package final class PeerListener: Sendable {
             launcher: admission.launcher
         )
         let live = state.withLock { state -> Bool in
-            state.reserved -= 1
-            guard !state.stopped else { return false }
+            state.admitting.remove(admission.session)
+            let revoked = state.revoked.remove(admission.session) != nil
+            guard !state.stopped, !revoked else { return false }
             state.open[admission.session] = connection
             return true
         }
         if live && PeerSocket.send(client, PeerSocket.welcome) {
             connection.run(lines)
         }
-        connection.end()
         state.withLock { _ = $0.open.removeValue(forKey: admission.session) }
+        connection.end()
         connection.release()
     }
 
@@ -182,20 +202,21 @@ package final class PeerListener: Sendable {
         let launcher = PeerLauncher.parent(of: process)
         let lines = PeerLines(fd: client)
         guard let relay = policy.admit(token), let line = lines.next(),
-            let hello = PeerHello(line)
+            let hello = PeerHello(line), let again = PeerSocket.token(client),
+            PeerProcess(again) == process
         else { return nil }
         PeerSocket.timeout(client, SO_RCVTIMEO, seconds: 0)
+        let session = UUID()
         let reserved = state.withLock { state -> Bool in
-            guard !state.stopped, state.open.count + state.reserved < Self.sessionLimit else {
-                return false
-            }
-            state.reserved += 1
+            guard !state.stopped, state.open.count + state.admitting.count < Self.sessionLimit
+            else { return false }
+            state.admitting.insert(session)
             return true
         }
         guard reserved else { return nil }
         var generator = SystemRandomNumberGenerator()
         let admission = PeerAdmission(
-            session: UUID(),
+            session: session,
             nonce: Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }),
             observedAt: observedAt,
             userID: token.val.1,
@@ -204,11 +225,14 @@ package final class PeerListener: Sendable {
             launcher: launcher,
             registration: hello.registration
         )
-        guard let session = admit(admission) else {
-            state.withLock { $0.reserved -= 1 }
+        guard let peer = admit(admission) else {
+            state.withLock { state in
+                state.admitting.remove(session)
+                state.revoked.remove(session)
+            }
             return nil
         }
-        return (admission, session, lines, token)
+        return (admission, peer, lines, token)
     }
 }
 
@@ -238,8 +262,10 @@ final class PeerConnection: Sendable {
     }
 
     func isLive(_ policy: PeerPolicy) -> Bool {
-        PeerLauncher.parent(of: PeerProcess(token)) == launcher && policy.admit(token) != nil
-            && !flight.withLock { $0.ended }
+        let current = closed.withLock { closed in closed ? nil : PeerSocket.token(fd) }
+        return current.map(PeerProcess.init) == PeerProcess(token)
+            && PeerLauncher.parent(of: PeerProcess(token)) == launcher
+            && policy.admit(token) != nil && !flight.withLock { $0.ended }
     }
 
     func run(_ lines: PeerLines) {
