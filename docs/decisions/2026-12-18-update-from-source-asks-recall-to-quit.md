@@ -18,7 +18,7 @@ If Recall is still running 60 seconds after the request, nothing changes and no 
 
 When both the installed and the new build carry the same schema stamp, the update leaves assistant connections alone. They keep running, and each may keep using the previous version until its app reconnects. The installer says so after it installs.
 
-When the schema differs or either stamp is missing, the installer keeps the earlier protection. It waits up to 15 seconds for every process with this copy's files open. If one remains, nothing is replaced, the old copy is opened again if it was running, and the message gives the pid and asks the user to quit that assistant app or turn off its Recall connection. No older program may hold the database while a new one could change its layout. An `lsof` result with warnings counts as still running.
+When the schema differs or either stamp is missing, the installer keeps the earlier protection. It checks for helpers using this copy before it asks a running app to quit, then checks again before replacement. Each wait lasts up to 15 seconds. A busy helper found on the first check leaves the recorder running. If one remains, nothing is replaced, the old copy is opened again if it was running, and the message gives the pid and asks the user to close just the Recall connections. No older program may hold the database while a new one could change its layout. An `lsof` result with warnings counts as still running.
 
 If no matching app is running but `RecallApp` from this copy is still open, nothing changes. This covers an app the path match missed.
 

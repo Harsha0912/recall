@@ -24,8 +24,9 @@ Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--update 
   --update       Update an existing install after git pull. Builds and checks
                  the new app first, then asks this copy of Recall to save and
                  quit, replaces it and opens it again only if it was running.
-                 Assistant connections stay open unless the data schema
-                 changes. Never force-quits anything.
+                 Assistant connections stay open for matching schema stamps.
+                 If either is missing or they differ, close those connections
+                 first. Never force-quits anything.
 
   --attended-upgrade
                  Replace a stopped signed install with a higher schema.
@@ -349,7 +350,7 @@ own_app_pids() {
 }
 
 copy_in_use() {
-    ! require_absent lsof -nP -a -u "$UID" -Fp -- "${binaries[@]}"
+    ! require_absent lsof -nP -a -u "$UID" -Fp -- "$@"
 }
 
 app_in_use() {
@@ -394,18 +395,18 @@ STILL
 
 wait_until_unused() {
     local waited=0 pids
-    while copy_in_use; do
+    while copy_in_use "$@"; do
         if [[ $waited -ge 15 ]]; then
-            pids="$(lsof -nP -a -u "$UID" -Fp -- "${binaries[@]}" 2>/dev/null | sed -n 's/^p//p' | tr '\n' ' ')" || true
+            pids="$(lsof -nP -a -u "$UID" -Fp -- "$@" 2>/dev/null | sed -n 's/^p//p' | tr '\n' ' ')" || true
             if [[ -n "${pids// /}" ]]; then
                 echo "error: a program from $dest is still running (pid ${pids% }), so nothing was replaced." >&2
             else
                 echo "error: could not confirm that nothing from $dest is still running, so nothing was replaced." >&2
-                echo "Check with: lsof -- ${binaries[*]}" >&2
+                echo "Check with: lsof -- $*" >&2
             fi
             cat >&2 <<BUSY
 This is usually an assistant app's Recall connection. The installer never stops it for you.
-Quit that assistant app, or turn off its Recall connection, then run the same command again.
+Use Quit and Close AI Connections in Recall, or turn off the assistant app's Recall connection. Then try again.
 BUSY
             return 1
         fi
@@ -431,17 +432,20 @@ if [[ "$update" == true && -z "$running" ]] && app_in_use; then
     echo "Check with: lsof -- ${binaries[0]}" >&2
     exit 1
 fi
+if [[ "$update" == true && -n "$running" ]] && ! same_schema; then
+    wait_until_unused "${binaries[1]}" || exit 1
+fi
 if [[ -n "$running" ]]; then
     ask_to_quit "$running" || exit 1
 fi
 keeps_connections=false
 if [[ "$update" == true ]]; then
     if same_schema; then
-        if copy_in_use; then
+        if copy_in_use "${binaries[@]}"; then
             keeps_connections=true
         fi
     else
-        wait_until_unused || exit 1
+        wait_until_unused "${binaries[@]}" || exit 1
     fi
 fi
 

@@ -505,7 +505,6 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     let calls = Array(sandbox.calls().dropFirst(first.count))
     #expect(!calls.contains { $0.hasPrefix("kill") || $0.hasPrefix("recall quit") })
     let opened = "open replacement \(sandbox.installedApp.path)"
-    let reopened = "open original \(sandbox.installedApp.path)"
     let succeeds: [String: [String]] = [
         "running": [askedToQuit, opened, "recall permissions"],
         "stopped": ["recall permissions"],
@@ -533,7 +532,7 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         "notRecall": ([askedToQuit], "could not confirm that pid 999999901 is Recall"),
         "otherUser": ([], "another user"),
         "unmatchedApp": ([], "could not confirm that Recall"),
-        "busyHelper": ([askedToQuit, reopened], "pid 999999902"),
+        "busyHelper": ([], "pid 999999902"),
         "helperStuck": ([], "assistant app"),
         "uncertain": ([], "could not confirm"),
         "missing": ([], "first install"),
