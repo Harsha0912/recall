@@ -1037,9 +1037,31 @@ struct ShareApprovalTests {
         let replacedStatus = try #require(ShareApprovalView(model: model).status)
         #expect(replacedStatus.hasPrefix("The earlier approval was already sent at "))
         #expect(replacedStatus.hasSuffix("Check both before approving."))
+        for answer in [ShareEnding.withdrawn, .blocked] {
+            sink.answer = answer
+            #expect(try await harness.press("Use this preview"))
+            #expect(try await harness.press("Approve once"))
+            let live = try #require(sink.recorded.last?.material)
+            try #require(model.state == approved(live))
+            model.review(live == base ? other : base)
+            #expect(model.earlierSent == nil)
+            #expect(
+                ShareApprovalView(model: model).status
+                    == "The preview or recipient changed. Check both before approving."
+            )
+        }
+        #expect(try await harness.press("Use this preview"))
+        #expect(try await harness.press("Approve once"))
+        sink.answer = .sent(sentAt)
+        let hidden = try material(frames: [
+            .withheld(capturedAt: moment, reason: .notSaved),
+            .withheld(capturedAt: later, reason: .privacyRule),
+        ])
+        model.review(hidden)
+        let hiddenStatus = try #require(ShareApprovalView(model: model).status)
+        #expect(hiddenStatus.hasPrefix("The earlier approval was already sent at "))
+        #expect(hiddenStatus.hasSuffix("Nothing to share, 2 withheld"))
         sink.answer = .withdrawn
-        model.review(base)
-        #expect(model.earlierSent == nil)
 
         sink.holding = true
         for answer in [ShareEnding.blocked, .expired, .disconnected, .replaced] {
@@ -1074,19 +1096,36 @@ struct ShareApprovalTests {
         let clock = Clock()
         defer { clock.drain() }
         let model = makeModel(sink, clock: clock)
+        let dots = "\u{00B7}\u{0387}\u{2022}\u{2219}\u{22C5}\u{30FB}\u{FF65}\u{2E31}"
+        let breaks = "\n\r\u{2028}\u{2029}\u{202E}\u{200B}\u{200D}"
         let forged = ShareRecipient(
             name: "Claude\u{202E}Desktop\n",
             registration: registration,
-            launcher: "T3 · Paired ZZZ-ZZZ",
+            launcher: "T3 \(dots) Paired\u{2028}ZZZ-ZZZ",
+            pairing: "ABC\u{2029}\u{0387}DEF",
             code: "K7QD\u{200B}" + String(repeating: "A", count: 80)
         )
         model.review(try material(recipient: forged))
         let view = ShareApprovalView(model: model)
         #expect(view.headline == "Share with ClaudeDesktop?")
         let detail = try #require(view.detail)
-        #expect(detail.hasPrefix("Started by T3  Paired ZZZ-ZZZ · Request K7QDAAAA"))
-        #expect(detail.components(separatedBy: " · ").count == 4)
-        #expect(!detail.contains("\n") && !detail.unicodeScalars.contains("\u{202E}"))
+        let parts = detail.components(separatedBy: " · ")
+        #expect(parts.count == 5)
+        #expect(parts.first == "Started by T3  PairedZZZ-ZZZ")
+        #expect(parts.dropFirst().first == "Paired ABCDEF")
+        #expect(
+            parts.dropFirst(2).first == "Request K7QD" + String(repeating: "A", count: 35) + "…"
+        )
+        for part in parts {
+            #expect(!part.unicodeScalars.contains { (dots + breaks).unicodeScalars.contains($0) })
+        }
+        let plain = try material(recipient: labelled(launcher: "T3"))
+        let marked = try material(recipient: labelled(launcher: "T3\u{200B}"))
+        #expect(plain.fingerprint != marked.fingerprint)
+        model.review(plain)
+        let plainDetail = ShareApprovalView(model: model).detail
+        model.review(marked)
+        #expect(ShareApprovalView(model: model).detail == plainDetail)
     }
 
     @MainActor

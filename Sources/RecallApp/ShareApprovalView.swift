@@ -108,14 +108,13 @@ struct ShareApprovalView: View {
         }
     }
 
+    private static let shownLabel = CharacterSet.alphanumerics.union(
+        CharacterSet(charactersIn: " -_.,'()&+")
+    )
+
     private static func plain(_ text: String) -> String {
-        let kept = text.unicodeScalars.filter { scalar in
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator: false
-            default: scalar != "·"
-            }
-        }
-        return String(String(String.UnicodeScalarView(kept)).prefix(40))
+        let kept = String(String.UnicodeScalarView(text.unicodeScalars.filter(shownLabel.contains)))
+        return kept.count > 40 ? String(kept.prefix(39)) + "…" : kept
     }
 
     var warning: String? {
@@ -125,12 +124,15 @@ struct ShareApprovalView: View {
 
     var status: String? {
         guard let shown else { return nil }
-        return switch shown.phase {
-        case .open where model.replaced && shown.material.screenCount > 0:
-            (model.earlierSent.map {
+        let earlier =
+            model.earlierSent.map {
                 "The earlier approval was already sent at "
                     + "\($0.formatted(.dateTime.hour().minute().second())). "
-            } ?? "") + "The preview or recipient changed. Check both before approving."
+            } ?? ""
+        return switch shown.phase {
+        case .open where model.replaced && shown.material.screenCount > 0:
+            earlier + "The preview or recipient changed. Check both before approving."
+        case .open where model.replaced: earlier + shown.material.summary
         case .open, .approved: shown.material.summary
         case .waiting: "Waiting for confirmation…"
         case .refused(let reason): reason.message
