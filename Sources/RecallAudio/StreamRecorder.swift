@@ -36,6 +36,8 @@ actor StreamRecorder {
     private var session = 0
     private var runningSince: ContinuousClock.Instant?
     private var discardedUntil: ContinuousClock.Instant?
+    private var offSince: ContinuousClock.Instant?
+    private var offDuringStart: [Range<ContinuousClock.Instant>] = []
     private var failuresInARow = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
@@ -67,15 +69,21 @@ actor StreamRecorder {
 
     func turnOn(sendingTo queue: ChunkQueue) async {
         self.queue = queue
-        if !wanted, busy, !running, discardOnStop {
-            discardedUntil = now()
+        if !wanted, busy, !running {
+            if discardOnStop {
+                discardedUntil = now()
+            } else if let offSince {
+                offDuringStart.append(offSince..<max(offSince, now()))
+            }
         }
+        offSince = nil
         wanted = true
         guard !running, !busy, retryTask == nil else { return }
         await tryStart()
     }
 
     func turnOff(keepingOpenChunk keep: Bool) async {
+        if wanted, busy, !running { offSince = now() }
         wanted = false
         if !keep {
             discardOnStop = true
@@ -144,6 +152,8 @@ actor StreamRecorder {
         session += 1
         stopDuringStart = nil
         discardOnStop = false
+        offSince = nil
+        offDuringStart = []
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
@@ -269,7 +279,7 @@ actor StreamRecorder {
             for index in 0..<batch.partCount {
                 guard drained == session else { return }
                 let piece = batch.part(index)
-                guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
+                guard keeps(piece) else { continue }
                 guard !discardOnStop else {
                     chunker.discard()
                     continue
@@ -281,9 +291,7 @@ actor StreamRecorder {
                     interrupted = false
                     if let chunk = chunker.finish() {
                         await save(chunk)
-                        guard drained == session, !discardOnStop,
-                            discardedUntil.map({ piece.heardAt >= $0 }) ?? true
-                        else { continue }
+                        guard drained == session, !discardOnStop, keeps(piece) else { continue }
                     }
                     startsNewStretch = true
                 }
@@ -296,6 +304,13 @@ actor StreamRecorder {
                     await save(chunk)
                 }
             }
+        }
+    }
+
+    private func keeps(_ piece: AudioSamples.Part) -> Bool {
+        if let discardedUntil, piece.heardAt < discardedUntil { return false }
+        return !offDuringStart.contains {
+            piece.heardAt < $0.upperBound && piece.heardUntil > $0.lowerBound
         }
     }
 
