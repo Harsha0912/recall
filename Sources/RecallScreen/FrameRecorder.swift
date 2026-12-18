@@ -179,7 +179,7 @@ public actor FrameRecorder: CaptureSource {
         self.state = state
         let reason = stopReason
         await followState()
-        liveCoverage?.stopped(reason, at: changedAt)
+        liveCoverage?.stopped(started ? reason : nil, at: changedAt)
     }
 
     private var stopReason: BlockReason? {

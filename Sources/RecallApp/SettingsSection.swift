@@ -19,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     static let trialNotes =
         "With either trial on, Recall can keep the time and reason a picture was skipped, "
-        + "such as a private window. These notes stay encrypted on this Mac and leave out "
+        + "such as a blocked app. These notes stay encrypted on this Mac and leave out "
         + "names and addresses."
 
     var id: Self { self }
