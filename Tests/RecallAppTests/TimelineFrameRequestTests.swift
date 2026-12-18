@@ -48,20 +48,20 @@ private func at(_ offset: TimeInterval) -> Date { start.addingTimeInterval(offse
 
 private func screen() -> SearchItem {
     SearchItem(
-    source: .screen(
-        Moment(
-            timestamp: at(0),
-            appName: "Notes",
-            bundleID: "test.Notes",
-            windowTitle: "Synthetic",
-            text: "Synthetic planning notes",
-            source: .accessibility
-        )
-    ),
-    snippet: "",
-    score: 1,
-    foundBy: [.keyword]
-)
+        source: .screen(
+            Moment(
+                timestamp: at(0),
+                appName: "Notes",
+                bundleID: "test.Notes",
+                windowTitle: "Synthetic",
+                text: "Synthetic planning notes",
+                source: .accessibility
+            )
+        ),
+        snippet: "",
+        score: 1,
+        foundBy: [.keyword]
+    )
 }
 
 private func waitFor(_ count: Int, in saves: HeldSaves) async throws {
