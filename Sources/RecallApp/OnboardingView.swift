@@ -15,41 +15,48 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Welcome to Recall").font(.title2).bold()
-            Text(
-                "Recall needs up to three macOS permissions. Each one turns on one part of it. "
-                    + "If System Settings opens, switch Recall on in the list."
-            )
-            .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    privacySummary
+                    Text(
+                        "Recall needs up to three macOS permissions. Each one turns on one part of it. "
+                            + "If System Settings opens, switch Recall on in the list."
+                    )
+                    .foregroundStyle(.secondary)
 
-            ForEach(model.steps) { step in
-                OnboardingStepRow(step: step) {
-                    Task { await model.allow(step.permission) }
+                    ForEach(model.steps) { step in
+                        OnboardingStepRow(step: step) {
+                            Task { await model.allow(step.permission) }
+                        }
+                    }
+
+                    if model.menuBarIconHidden {
+                        Text(MenuBarHint.welcomeLine)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                .yellow.opacity(0.18),
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
+                    }
+
+                    if let claudeCommand { connectClaude(claudeCommand) }
+
+                    Toggle("Start Recall when I log in", isOn: startAtLogin)
+                    if let message = model.loginItemMessage {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            if model.menuBarIconHidden {
-                Text(MenuBarHint.welcomeLine)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            if let claudeCommand { connectClaude(claudeCommand) }
-
-            Toggle("Start Recall when I log in", isOn: startAtLogin)
-            if let message = model.loginItemMessage {
-                Text(message).font(.footnote).foregroundStyle(.secondary)
-            }
-
-            privacySummary
+            Divider()
 
             HStack {
                 Text(
-                    "On the first launch, Skip for now leaves Recall paused until you choose "
-                        + "Resume Recording in the menu. "
-                        + "A missing permission only turns off that part."
+                    model.startError
+                        ?? "On first launch, Skip for now leaves Recall paused. Choose Resume Recording in the menu to start."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -61,8 +68,11 @@ struct OnboardingView: View {
             }
         }
         .padding(24)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 560, height: Self.height(visible: NSScreen.main?.visibleFrame.height ?? 720))
+    }
+
+    static func height(visible: CGFloat) -> CGFloat {
+        min(680, max(320, visible - 60))
     }
 
     private var startAtLogin: Binding<Bool> {
@@ -122,14 +132,13 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Your privacy").font(.headline)
             Text(
-                "Everything stays on this Mac, encrypted with a key in your Keychain. "
-                    + "Nothing is sent anywhere unless you connect Claude."
+                "History is encrypted locally. Connected AI apps, Drive and exports can share data. "
+                    + "Video can contain visible secrets. Close private windows before starting."
             )
-            Text("Choose Pause Recording in the Recall menu to pause at any time.")
-            Text("Choose Delete Recent in the Recall menu to remove recent history.")
+            Text("Use Pause Recording or Delete Recent in the Recall menu.")
             Text(
-                "To delete everything, choose Settings → Storage → Open Data Folder, "
-                    + "quit Recall, then move that folder to the Trash."
+                "See Uninstall in the README to remove local history and keys. "
+                    + "Backups and exports may remain."
             )
         }
         .font(.callout)
@@ -141,6 +150,7 @@ struct OnboardingView: View {
 }
 
 struct OnboardingDoneView: View {
+    let canReadText: Bool
     let shortcut: String?
     let latestSeen: @MainActor () async -> String?
     let onSearch: () -> Void
@@ -149,17 +159,19 @@ struct OnboardingDoneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Recall is recording", systemImage: "record.circle")
+            Label("Recording requested", systemImage: "record.circle")
                 .font(.title2).bold()
             Text(
-                "Work as usual. In a minute, search for something you just saw or said, "
-                    + "and Recall finds the moment."
+                "Check the Recall menu to see which sources are recording. "
+                    + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
             Label(
-                seen.map { "Recall just saw \($0)" }
-                    ?? "Switch to another app for a moment, then come back here.",
-                systemImage: "eye"
+                seen.map { "Recent screen text from \($0)" }
+                    ?? (canReadText
+                        ? "Switch to another app for a moment, then come back here."
+                        : "Allow Accessibility for searchable screen text."),
+                systemImage: canReadText ? "eye" : "eye.slash"
             )
             .foregroundStyle(.tint)
             .lineLimit(1)
@@ -179,6 +191,7 @@ struct OnboardingDoneView: View {
         .padding(24)
         .frame(width: 560)
         .task {
+            guard canReadText else { return }
             while !Task.isCancelled {
                 if let latest = await latestSeen() {
                     seen = latest

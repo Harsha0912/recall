@@ -161,3 +161,50 @@ private func report(
     let record = OnboardingRecord(skipped: [])
     #expect(!OnboardingRecord.shouldShow(record: record, report: current, permissions: permissions))
 }
+
+@MainActor
+@Test func onboardingRequiresPermissionAndRetriesAfterGrant() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var current = report(.denied, .denied, .notAsked)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current }
+    )
+    let control = RecordingControl(dataDirectory: directory)
+    _ = try control.update { $0.paused = true }
+    #expect(!model.requestRecording(in: directory))
+    #expect(model.startError != nil)
+    #expect(try control.read().paused)
+    #expect(OnboardingRecord.load(from: directory) == nil)
+    current = report(.granted, .denied, .notAsked)
+    #expect(model.requestRecording(in: directory))
+    #expect(model.startError == nil)
+    #expect(try !control.read().paused)
+    #expect(OnboardingRecord.load(from: directory)?.skipped == [.screenRecording, .microphone])
+}
+
+@MainActor
+@Test func onboardingDoesNotReportSuccessWhenControlIsUnreadable() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.denied, .denied, .granted) }
+    )
+    let control = RecordingControl(dataDirectory: directory)
+    try FileManager.default.createDirectory(at: control.fileURL, withIntermediateDirectories: true)
+    #expect(!model.requestRecording(in: directory))
+    #expect(model.startError != nil)
+    try FileManager.default.removeItem(at: control.fileURL)
+    #expect(model.requestRecording(in: directory))
+    #expect(model.startError == nil)
+    #expect(try !control.read().paused)
+}
+
+@MainActor
+@Test func onboardingLeavesSpaceForTheTitleBarOnShortScreens() {
+    #expect(OnboardingView.height(visible: 600) == 540)
+    #expect(OnboardingView.height(visible: 720) == 660)
+    #expect(OnboardingView.height(visible: 1080) == 680)
+}

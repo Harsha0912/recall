@@ -83,16 +83,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
+        if startRecording {
+            guard model.requestRecording(in: dataDirectory) else { return }
+        } else {
+            try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
+        }
         model.stopPolling()
-        try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
         self.model = nil
         guard startRecording else {
             self.window = nil
             window.close()
             return
         }
-        _ = try? RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
         let done = OnboardingDoneView(
+            canReadText: !model.missing.contains(.accessibility),
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
             onSearch: { [weak self, weak window] in
