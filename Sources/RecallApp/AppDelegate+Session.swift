@@ -5,6 +5,9 @@ import RecallStorage
 
 extension AppDelegate {
     func attachLifecycle() {
+        lifecycleCoordinator.beforeStartingSources = { [weak self] in
+            await self?.checkDiskSpaceIfDue()?.value
+        }
         lifecycleCoordinator.onChange = { [weak self] status in self?.lifecycleChanged(status) }
         lifecycleCoordinator.attach(sessionWatcher)
     }
@@ -62,6 +65,7 @@ extension AppDelegate {
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()
+        checkDiskSpaceIfDue()
         noteTimeAway()
         checkForUpdate()
         checkLocalUpdate()
@@ -86,6 +90,24 @@ extension AppDelegate {
             } catch {
                 logger.error("time away: \(String(describing: error), privacy: .public)")
             }
+        }
+    }
+
+    @discardableResult
+    private func checkDiskSpaceIfDue() -> Task<Void, Never>? {
+        guard context != nil else { return nil }
+        return diskCheck.runIfDue { [weak self] in await self?.checkDiskSpace() }
+    }
+
+    private func checkDiskSpace() async {
+        let directory = dataDirectory
+        let free = await Task.detached(priority: .utility) {
+            DatabaseUpgrade.availableBytes(in: directory)
+        }.value
+        let space = awayGate.diskSpace.next(freeBytes: free)
+        lifecycleCoordinator.setDiskSpace(space)
+        if controller.state.diskSpace != space {
+            controller.update { $0.diskSpace = space }
         }
     }
 
@@ -162,5 +184,26 @@ extension AppDelegate {
                 "recall.db was deleted or replaced while Recall was running, "
                 + "so nothing more is saved. Choose Retry to start a new database."
         }
+    }
+}
+
+@MainActor
+final class DiskSpaceCheck {
+    private var checkedAt: ContinuousClock.Instant?
+    private var pending: Task<Void, Never>?
+
+    func runIfDue(
+        now: ContinuousClock.Instant = .now,
+        _ check: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never>? {
+        if let pending { return pending }
+        if let checkedAt, now - checkedAt < .seconds(60) { return nil }
+        checkedAt = now
+        let task = Task {
+            await check()
+            pending = nil
+        }
+        pending = task
+        return task
     }
 }

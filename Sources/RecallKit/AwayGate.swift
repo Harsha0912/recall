@@ -15,6 +15,7 @@ public enum AwayReason: String, CaseIterable, Sendable {
 public final class AwayGate: @unchecked Sendable {
     private let lock = NSLock()
     private var reasons: Set<AwayReason> = []
+    private var disk = DiskSpace.enough
 
     public init() {}
 
@@ -31,6 +32,21 @@ public final class AwayGate: @unchecked Sendable {
         return before != (Self.screenStops(reasons), Self.audioStops(reasons))
     }
 
+    @discardableResult
+    public func setDiskSpace(_ space: DiskSpace) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let changed = disk != space
+        disk = space
+        return changed
+    }
+
+    public var diskSpace: DiskSpace {
+        lock.lock()
+        defer { lock.unlock() }
+        return disk
+    }
+
     public var stopsAudio: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -38,7 +54,15 @@ public final class AwayGate: @unchecked Sendable {
     }
 
     public var audioCheck: @Sendable () -> Bool {
-        { [self] in stopsAudio }
+        { [self] in
+            lock.withLock { disk == .nearlyFull || Self.audioStops(reasons) }
+        }
+    }
+
+    public var videoCheck: @Sendable () -> Bool {
+        { [self] in
+            lock.withLock { disk != .enough || Self.screenStops(reasons) }
+        }
     }
 
     public var isAway: Bool {
@@ -63,8 +87,10 @@ public final class AwayGate: @unchecked Sendable {
         var result = state
         lock.lock()
         defer { lock.unlock() }
-        result.isAway = Self.audioStops(reasons)
-        result.screenAway = Self.screenStops(reasons)
+        let full = disk == .nearlyFull
+        result.isAway = Self.audioStops(reasons) || full
+        result.screenAway = Self.screenStops(reasons) || full
+        if disk != .enough { result.visualRecordEnabled = false }
         return result
     }
 

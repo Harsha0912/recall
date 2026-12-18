@@ -333,6 +333,26 @@ private final class Store {
     #expect(actions == [.openRecentReplay])
 }
 
+@Test func recentCaptureFollowsDiskHoldsWithoutChangingRecordingPreferences() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.diskSpace = .low
+    #expect(RecentCapture(state, visualAllowed: true) == .screenOff)
+    state.diskSpace = .nearlyFull
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.diskSpace = state.diskSpace.next(freeBytes: 2_000_000_000)
+    #expect(RecentCapture(state, visualAllowed: true) == .screenOff)
+    state.diskSpace = state.diskSpace.next(freeBytes: 6_000_000_000)
+    #expect(RecentCapture(state, visualAllowed: true) == .recording)
+
+    state.control.visualRecordEnabled = false
+    state.diskSpace = .nearlyFull
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.diskSpace = .enough
+    #expect(RecentCapture(state, visualAllowed: true) == .screenOff)
+}
+
 @Test func recentCaptureFollowsTheAppState() {
     var state = MenuState()
     state.lastTick = .recording

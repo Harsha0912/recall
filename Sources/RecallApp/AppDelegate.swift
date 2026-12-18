@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
+    let diskCheck = DiskSpaceCheck()
     var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
@@ -147,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let pending = (try? context.database.hasPendingBackupRemoval()) != false
                 controller.update {
                     $0.isDatabaseOpen = true
+                    $0.visualRecordAllowed = lifecycleCoordinator.visualRecordAllowed
                     $0.backupRemovalPending = pending
                 }
                 lifecycleCoordinator.startSources()

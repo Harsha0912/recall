@@ -73,12 +73,14 @@ extension RecentCapture {
     init?(_ state: MenuState?, visualAllowed: Bool) {
         guard let state else { return nil }
         switch state.phase {
-        case .paused, .asleep, .away:
+        case .paused, .diskPaused, .asleep, .away:
             self = .paused
         case .recording:
             if state.control.isStopped {
                 self = .paused
-            } else if state.control.recordsScreenPixels && visualAllowed {
+            } else if state.diskSpace == .enough && state.control.recordsScreenPixels
+                && visualAllowed
+            {
                 self = .recording
             } else {
                 self = .screenOff

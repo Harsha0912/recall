@@ -49,7 +49,7 @@ public actor AwayStoppingSource: CaptureSource {
     }
 
     public func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool {
-        guard running, !gate.stopsAudio else { return false }
+        guard running, !gate.audioCheck() else { return false }
         return await wrapped.saveSpeechAtNextPause(heardBy: cutoff)
     }
 

@@ -590,6 +590,40 @@ func sameTitleWindowsAtDifferentPositionsDoNotShareOCR(switchDuringRead: Bool) {
     #expect(await source.statusDetails() == ["OCR: off while the visual record is off or paused"])
 }
 
+@Test func diskHoldReachesScreenTextBeforeTheRecorderUpdate() async throws {
+    let rig = Rig()
+    rig.pixels.show(shade(0.5), at: 50)
+    let gate = AwayGate()
+    let (pipeline, store) = try pipeline(
+        [snapshot("OK"), snapshot("OK"), snapshot("OK")],
+        rig: rig
+    )
+    let source = ScreenTextSource(
+        pipeline: pipeline,
+        interval: 60,
+        isTrusted: { true },
+        diskSpace: { gate.diskSpace }
+    )
+
+    gate.setDiskSpace(.nearlyFull)
+    guard case .paused = await source.tick() else {
+        Issue.record("Screen text should stop as soon as the disk is nearly full")
+        return
+    }
+    #expect(try allMoments(store).isEmpty)
+    gate.setDiskSpace(.low)
+    await source.tick()
+    #expect(rig.pixels.requests.isEmpty)
+    #expect(try allMoments(store).map(\.source) == [.accessibility])
+    gate.setDiskSpace(.enough)
+    await source.tick()
+    #expect(rig.recognizer.calls == 0)
+    rig.clock.set(101)
+    rig.pixels.show(shade(0.2), at: 100.5)
+    await source.tick()
+    #expect(rig.recognizer.calls == 1)
+}
+
 @Test func pausedOrAwayNeverReads() async throws {
     let rig = Rig()
     rig.pixels.show(shade(0.5), at: 50)

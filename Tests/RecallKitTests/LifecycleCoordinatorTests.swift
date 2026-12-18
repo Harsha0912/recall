@@ -263,3 +263,113 @@ import Testing
     #expect(rig.coordinator.status.subsystems.capture == "stopped")
     await rig.finish()
 }
+
+@MainActor
+@Test func diskSpaceChangesReachRunningSourcesAndRecover() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+
+    rig.coordinator.setDiskSpace(.low)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == false)
+    #expect(rig.coordinator.status.subsystems.capture == "recording")
+    #expect(rig.coordinator.status.subsystems.video == "paused (low disk)")
+
+    rig.coordinator.setDiskSpace(.nearlyFull)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == true)
+    #expect(rig.coordinator.status.note == DiskSpace.nearlyFull.note)
+    #expect(rig.coordinator.status.subsystems.capture == "paused (disk almost full)")
+    #expect(rig.coordinator.status.subsystems.video == "paused (disk almost full)")
+    #expect(rig.coordinator.status.subsystems.audio == "paused (disk almost full)")
+
+    rig.coordinator.setDiskSpace(.enough)
+    await rig.coordinator.idle()
+    #expect(await rig.source.lastApplied?.isStopped == false)
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == true)
+    #expect(rig.coordinator.status.subsystems.video == "recording")
+    await rig.finish()
+}
+
+@MainActor
+@Test func sourcesStartingWhileTheDiskIsLowStartWithoutVideo() async throws {
+    let rig = try LifecycleRig()
+    rig.coordinator.setDiskSpace(.low)
+    await rig.started()
+
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == false)
+    #expect(await rig.source.lastApplied?.recordsScreen == true)
+    await rig.finish()
+}
+
+@MainActor
+@Test func freshDiskStateAppliesBeforeTheFirstSourceAtLaunchAndWake() async throws {
+    let rig = try LifecycleRig()
+    let coordinator = rig.coordinator
+    func nextReading(_ level: DiskSpace) {
+        coordinator.beforeStartingSources = { [weak coordinator] in
+            await Task.yield()
+            coordinator?.setDiskSpace(level)
+        }
+    }
+
+    nextReading(.nearlyFull)
+    await rig.started()
+    #expect(await rig.source.count("recording") == 0)
+    #expect(await rig.other.count("recording") == 0)
+    #expect(coordinator.status.subsystems.capture == "paused (disk almost full)")
+
+    await rig.send(.sleep)
+    nextReading(.enough)
+    await rig.send(.wake)
+    #expect(await rig.source.lastApplied?.recordsScreenPixels == true)
+    let before = await rig.source.count("recording")
+    await rig.send(.sleep)
+    nextReading(.nearlyFull)
+    await rig.send(.wake)
+    #expect(await rig.source.count("recording") == before)
+    #expect(await rig.source.lastApplied?.isStopped == true)
+    #expect(coordinator.status.subsystems.indexer == "running")
+    await rig.finish()
+}
+
+@MainActor
+@Test func stoppingDuringTheInitialDiskCheckCancelsTheStart() async throws {
+    let rig = try LifecycleRig()
+    let coordinator = rig.coordinator
+    coordinator.beforeStartingSources = { [weak coordinator] in
+        coordinator?.stopSources()
+    }
+    await rig.started()
+    #expect(await rig.source.count("start") == 0)
+    #expect(coordinator.status.subsystems.capture == "stopped")
+    await rig.finish()
+}
+
+@MainActor
+@Test func wakingDuringTheDiskCheckOnlyStartsSourcesOnce() async throws {
+    let rig = try LifecycleRig()
+    let coordinator = rig.coordinator
+    coordinator.beforeStartingSources = { [weak coordinator] in
+        coordinator?.beforeStartingSources = nil
+        coordinator?.handle(.sleep)
+        coordinator?.handle(.wake)
+    }
+    await rig.started()
+    #expect(await rig.source.count("start") == 1)
+    #expect(coordinator.status.subsystems.capture == "recording")
+    await rig.finish()
+}
+
+@MainActor
+@Test func diskRecoveryDuringAManualPauseDoesNotAnnounceRecording() async throws {
+    let rig = try LifecycleRig { try $0.update { $0.paused = true } }
+    rig.coordinator.setDiskSpace(.nearlyFull)
+    await rig.started()
+    rig.coordinator.setDiskSpace(.enough)
+    await rig.coordinator.idle()
+    #expect(rig.coordinator.status.note == "disk has room again")
+    #expect(rig.coordinator.status.subsystems.capture == "paused")
+    #expect(await rig.source.lastApplied?.isStopped == true)
+    await rig.finish()
+}

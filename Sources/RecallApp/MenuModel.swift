@@ -13,6 +13,10 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        let videoEnabled = state.visualRecordAllowed && state.control.visualRecordEnabled
+        if let line = state.diskSpace.menuLine(videoEnabled: videoEnabled) {
+            entries.append(.button(MenuButton(title: line, action: .settings(.storage))))
+        }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,

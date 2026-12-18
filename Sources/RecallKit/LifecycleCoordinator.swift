@@ -26,6 +26,7 @@ public final class LifecycleCoordinator {
         didSet { publish() }
     }
     public var onChange: (LifecycleStatus) -> Void = { _ in }
+    public var beforeStartingSources: (@MainActor () async -> Void)?
     public private(set) var asleep = false
     public private(set) var running = false
     public private(set) var status: LifecycleStatus
@@ -36,6 +37,7 @@ public final class LifecycleCoordinator {
     private var systemSource: (any SystemStateSource)?
     private var tail: Task<Void, Never>?
     private var resumeOnWake = false
+    private var latestStart = 0
     private var unlockedProbes = 0
     private var handledSimulation: Date?
     private var sourcesRunning = false
@@ -140,9 +142,24 @@ public final class LifecycleCoordinator {
             return
         }
         lockWins()
-        running = true
-        enqueue({ [control] in await $0.start(control: control) }, transition: true)
+        queueStart()
         publish()
+    }
+
+    private func queueStart() {
+        running = true
+        latestStart += 1
+        enqueue(
+            { [weak self, latestStart] in await self?.startIfCurrent($0, request: latestStart) },
+            transition: true
+        )
+    }
+
+    private func startIfCurrent(_ starting: LiveSources, request: Int) async {
+        await beforeStartingSources?()
+        guard request == latestStart, starting === sources, running, !asleep else { return }
+        lockWins()
+        await starting.start(control: control)
     }
 
     public func stopSources() {
@@ -301,10 +318,7 @@ public final class LifecycleCoordinator {
         let seen = probe()
         setAway(.darkWake, !seen.showsDisplayAwake)
         lockWins(seen)
-        if resumeOnWake, sources != nil {
-            running = true
-            enqueue({ [control] in await $0.start(control: control) }, transition: true)
-        }
+        if resumeOnWake, sources != nil { queueStart() }
         resumeOnWake = false
         return "handled"
     }
@@ -372,6 +386,14 @@ public final class LifecycleCoordinator {
         )
     }
 
+    public func setDiskSpace(_ space: DiskSpace) {
+        guard gate.setDiskSpace(space) else { return }
+        status.note = space.note
+        publish()
+        guard running, !asleep else { return }
+        enqueue { [control] in await $0.follow(control) }
+    }
+
     private func setAway(_ reason: AwayReason, _ active: Bool) {
         if reason == .screenLocked, !active {
             lockNoticed = false
@@ -407,7 +429,8 @@ public final class LifecycleCoordinator {
             asleep: asleep,
             away: gate.activeReasons,
             control: control.currentOrPaused(),
-            visualRecordAllowed: visualRecordAllowed
+            visualRecordAllowed: visualRecordAllowed,
+            disk: gate.diskSpace
         )
         onChange(status)
     }

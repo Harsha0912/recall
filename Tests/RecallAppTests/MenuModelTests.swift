@@ -710,3 +710,105 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
         }
     )
 }
+
+@Test func recoveringDiskSpaceDoesNotClearAPendingDeletionWarning() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.backupRemovalPending = true
+    state.diskSpace = .nearlyFull
+    #expect(state.menuStatus == "Paused: Disk Almost Full")
+    for space in [DiskSpace.nearlyFull, .low, .enough] {
+        state.diskSpace = space
+        let entries = buttons(MenuModel.entries(for: state))
+        let warning = entries.first { $0.title == "Deletion Incomplete…" }
+        #expect(warning?.action == .settings(.diagnostics))
+    }
+    #expect(state.phase == .recording)
+    state.backupRemovalPending = false
+    #expect(state.menuWarning == nil)
+}
+
+@Test func lowDiskShowsALineThatOpensStorage() {
+    var state = MenuState()
+    #expect(!buttons(MenuModel.entries(for: state)).contains { $0.action == .settings(.storage) })
+
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.lastScreenText = Date()
+    state.diskSpace = .nearlyFull
+    let entries = MenuModel.entries(for: state)
+    let line = buttons(entries).first { $0.action == .settings(.storage) }
+    #expect(line?.title == "Free Up Disk Space…")
+    #expect(infoLines(entries) == ["Paused: Disk Almost Full"])
+}
+
+@Test(arguments: [false, true])
+func diskPauseReachesTheMenuIconAndAppStatusUntilRecovery(wasRecording: Bool) {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    if wasRecording { state.lastTick = .recording }
+    state.diskSpace = .nearlyFull
+    #expect(state.phase == .diskPaused)
+    #expect(state.menuStatus == "Paused: Disk Almost Full")
+    #expect(state.appStatus.state == .paused)
+    #expect(state.appStatus.message == "disk almost full")
+    let icon = StatusIconModel(state: state)
+    #expect(icon.glyph == .paused)
+    #expect(icon.tooltip.contains("disk is almost full"))
+    #expect(!state.control.paused)
+
+    state.diskSpace = .low
+    #expect(state.appStatus.state == (wasRecording ? .recording : .starting))
+    #expect(StatusIconModel(state: state).glyph == (wasRecording ? .recording : .starting))
+    let disk = buttons(MenuModel.entries(for: state)).first { $0.action == .settings(.storage) }
+    #expect(disk?.title == "Low Disk: Video Paused")
+}
+
+@Test func diskPauseRespectsOtherPauseReasonsAndErrors() {
+    var state = MenuState()
+    state.diskSpace = .nearlyFull
+    #expect(state.phase == .starting)
+    state.upgrade = UpgradeProgress(toVersion: 6, done: 420, total: 1_000)
+    #expect(state.menuStatus == "Upgrading Database (42%)")
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    #expect(state.menuStatus == "Paused")
+    state.isAsleep = true
+    #expect(state.menuStatus == "Paused While Asleep")
+    state.isAsleep = false
+    state.control.paused = false
+    state.isAway = true
+    #expect(state.menuStatus == "Paused While Locked")
+    state.isAway = false
+    state.lastTick = .failed("capture failed")
+    #expect(state.phase == .error("capture failed"))
+    state.openFailure = "database unavailable"
+    #expect(state.menuStatus == "Database Unavailable")
+}
+
+@Test func lowDiskDoesNotAnnounceAPauseWhenVideoIsOff() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.lastTick = .recording
+    state.sourceLines = ["Audio: mic waiting to retry (test), system off"]
+    state.diskSpace = .low
+    state.control.visualRecordEnabled = false
+    func notices(_ state: MenuState) -> [String] {
+        let entries = buttons(MenuModel.entries(for: state))
+        return entries.filter { $0.action == .settings(.storage) }.map(\.title)
+    }
+    #expect(notices(state) == ["Low Disk Space…"])
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    state.control.visualRecordEnabled = true
+    #expect(notices(state) == ["Low Disk: Video Paused"])
+    state.visualRecordAllowed = false
+    #expect(notices(state) == ["Low Disk Space…"])
+    state.control.visualRecordEnabled = false
+    state.diskSpace = .nearlyFull
+    #expect(notices(state) == ["Free Up Disk Space…"])
+    state.diskSpace = .enough
+    #expect(notices(state).isEmpty)
+    #expect(!state.control.visualRecordEnabled)
+}

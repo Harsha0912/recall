@@ -20,7 +20,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
         asleep: Bool,
         away: [AwayReason],
         control: RecordingState,
-        visualRecordAllowed: Bool
+        visualRecordAllowed: Bool,
+        disk: DiskSpace = .enough
     ) -> SubsystemStates {
         let awayLine = "away (\(away.map(\.rawValue).joined(separator: ", ")))"
         if asleep {
@@ -44,12 +45,17 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
             )
         }
         let sessionAway = away.contains { $0.stopsAudio }
-        let screenBlock: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
-        let audioBlock: String? = control.paused ? "paused" : (sessionAway ? awayLine : nil)
+        let diskFull: String? = disk == .nearlyFull ? "paused (disk almost full)" : nil
+        let screenBlock: String? =
+            control.paused ? "paused" : (away.isEmpty ? diskFull : awayLine)
+        let audioBlock: String? =
+            control.paused ? "paused" : (sessionAway ? awayLine : diskFull)
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
+        let pixels =
+            !pixelsOn ? "off" : (disk == .enough ? "recording" : "paused (low disk)")
         return SubsystemStates(
             capture: screenBlock ?? "recording",
-            video: screenBlock ?? (pixelsOn ? "recording" : "off"),
+            video: screenBlock ?? pixels,
             audio: audioBlock ?? "mic on, system audio \(control.callMode ? "on" : "off")",
             indexer: sessionAway ? awayLine : "running"
         )

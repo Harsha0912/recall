@@ -170,6 +170,25 @@ private func started(_ sources: [ListeningSource]) async throws -> (LiveSources,
     await live.stop()
 }
 
+@Test func aDiskHoldBlocksReplaySpeechRequestsBeforeTheNextRecorderUpdate() async throws {
+    let gate = AwayGate()
+    let inner = ListeningSource()
+    let aware = AwayAwareSource(wrapping: inner, gate: gate)
+    let stopping = AwayStoppingSource(wrapping: inner, gate: gate)
+    try await stopping.start()
+
+    gate.setDiskSpace(.nearlyFull)
+    #expect(await aware.saveSpeechAtNextPause(heardBy: opened) == false)
+    #expect(await stopping.saveSpeechAtNextPause(heardBy: opened) == false)
+    #expect(await inner.calls.isEmpty)
+
+    gate.setDiskSpace(.low)
+    #expect(await aware.saveSpeechAtNextPause(heardBy: opened))
+    #expect(await stopping.saveSpeechAtNextPause(heardBy: opened))
+    #expect(await inner.calls == ["speech", "speech"])
+    await stopping.stop()
+}
+
 @Test func theAwayWrappersPassASpeechRequestOnOnlyWhileAudioRuns() async throws {
     let gate = AwayGate()
     let inner = ListeningSource()
