@@ -177,8 +177,16 @@ func timelinePicksUpALateFrameForTheRecentScreenWhileSoundPlays() async throws {
     let tape = try fixture.recording(20, seconds: 4)
     let line = try fixture.speech(20.5, length: 2, segment: tape)
     let sounds = SilentSounds()
-    let script = TickScript(step: 0)
-    let model = watcher(fixture, at: 30, sounds: sounds, tick: script)
+    let model = TimelinePlayerModel(
+        makeSound: sounds.make,
+        tick: {
+            try await Task.sleep(for: .milliseconds(5))
+            return 0
+        },
+        refreshDelay: .milliseconds(20),
+        watchWindow: (.milliseconds(100), .seconds(30)),
+        now: { fixture.start.addingTimeInterval(30) }
+    )
     defer { model.stop() }
 
     await model.load(items: [line, recent, older], context: fixture.context)
@@ -205,9 +213,9 @@ func timelinePicksUpALateFrameForTheRecentScreenWhileSoundPlays() async throws {
     #expect(model.playing)
     #expect(sounds.events.count == 1 && sounds.sounding == [0])
     #expect(model.evidence?.lines.count == 3)
+    #expect(model.evidence?.saving == [1])
     model.pause()
-    await model.watched()
-    #expect(model.evidence?.saving.isEmpty == true)
+    #expect(sounds.sounding.isEmpty)
     #expect(model.frameStage == .shown)
 }
 
