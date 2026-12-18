@@ -478,3 +478,53 @@ func recentReplayLabelsAHeldLiveFrameWithItsRealAge() async throws {
     model.seek(to: 10)
     #expect(model.frameAge(at: clock.date) == nil)
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayPlaysTheCurrentVersionOfSpeechRelabelledBeforePlay() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(8, seconds: 8)
+    let spoken = try fixture.speech(10, length: 4, segment: tape)
+    _ = try fixture.moment(0, updated: 29, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let sounds = SilentSounds()
+    weak var player: TimelinePlayerModel?
+    var count = 0
+    var refreshed = 0
+    let model = TimelinePlayerModel(
+        makeSound: sounds.make,
+        tick: {
+            await Task.yield()
+            count += 1
+            if count == 1 {
+                await player?.refreshRecent()
+                refreshed = sounds.clips.count
+            }
+            if count == 3 { player?.pause() }
+            return 0.25
+        },
+        now: { clock.date }
+    )
+    player = model
+    model.configureRecent(seconds: 30)
+    defer { model.stop() }
+
+    await model.load(items: [], context: fixture.context)
+    model.seek(to: 10)
+    guard case .audio(var record) = spoken.source else {
+        Issue.record("expected speech")
+        return
+    }
+    record.speaker = "Speaker 2"
+    #expect(try fixture.context.database.transcripts.updateSpeakers(of: [record]) == 1)
+
+    model.consentToSound()
+    await model.finished()
+
+    #expect(refreshed == 0)
+    #expect(sounds.clips.count == 1)
+    #expect(sounds.events.first == .play(0, 0.25))
+    #expect(model.evidence?.lines.contains { $0.title.hasPrefix("Speaker 2") } == true)
+    #expect(model.silent.isEmpty)
+    #expect(sounds.sounding.isEmpty)
+}

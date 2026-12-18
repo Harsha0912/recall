@@ -71,6 +71,7 @@ final class TimelinePlayerModel {
     private var asked: ClosedRange<Date>?
     private var refreshes = 0
     private var applied = 0
+    private var soundStale = false
 
     init(
         makeSound: @escaping MakeSound = { try RecordedSound(clip: $0) },
@@ -357,6 +358,7 @@ final class TimelinePlayerModel {
         asked = nil
         window = nil
         staleSince = nil
+        soundStale = false
         applied = refreshes
         if let seconds = recent?.seconds { recent = RecentReplay(seconds: seconds) }
         sound = .muted
@@ -548,6 +550,8 @@ final class TimelinePlayerModel {
             if recent != nil {
                 quiet()
                 sounds = (stretch, [:])
+                guard !soundStale else { return true }
+                soundStale = true
                 Task { [weak self] in await self?.refreshRecent() }
                 return true
             }
@@ -725,6 +729,11 @@ extension TimelinePlayerModel {
             else { return }
             applied = mine
             staleSince = nil
+            if soundStale {
+                soundStale = false
+                quiet()
+                sounds = nil
+            }
             loaded.unavailable = []
             let kept = clock
             drop(changedFrom: evidence?.speech ?? [:], to: loaded.speech)
