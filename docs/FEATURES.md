@@ -78,7 +78,7 @@ Expected: the data folder, the moment count and what the app is doing. A missing
 | --- | --- | --- |
 | Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio still waiting for transcription. Already transcribed history stays |
 | Timed pause | **Pause For** 15 minutes or 1 hour | Resumes on its own, even after a restart |
-| Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or `recall delete --last 15m --yes` | Deletes text, transcripts, audio, video and vectors in that range, after you confirm |
+| Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or preview with `recall delete --last 15m` | The menu asks before deleting text, transcripts, audio, video and vectors in that range. The command shown here only previews the deletion. |
 | Quit | **Quit Recall** or `recall quit` | Saves the open audio chunk and video file, then exits. `recall quit` waits up to 20 seconds |
 
 Preview the scope before deleting anything. Deleting an interval affects all activity in that range. It can also remove an entire recording that only partly overlaps it, as well as older database upgrade backups from outside the interval.
@@ -142,7 +142,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - Control-Option-Command-K copies a short context note for any chat, with no MCP needed.
 - **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
-- Screen images for Codex are **opt-in** and need a pairing code and an **Approve once** per image. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
+- Screen images for Codex are **opt-in** and need a pairing code. One request can include up to three frames. Review every frame shown before choosing **Approve once**. A new request needs fresh approval. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
 
 Task: check that the assistant reached Recall.
 
