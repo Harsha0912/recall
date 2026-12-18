@@ -1,0 +1,338 @@
+import Foundation
+import RecallCore
+import RecallEmbeddings
+import RecallKit
+import RecallServer
+import RecallStorage
+import RecallTestSupport
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+private func arrivalsPanel(
+    _ fixture: PanelSearchFixture,
+    using search: PanelSearch? = nil
+) async -> SearchPanelModel {
+    let search = search ?? fixture.search
+    let model = SearchPanelModel()
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    model.update(state, search: search)
+    await model.refresh(model.request, using: search)
+    return model
+}
+
+@discardableResult
+private func said(
+    _ fixture: PanelSearchFixture,
+    at offset: TimeInterval,
+    text: String? = nil
+) throws -> TranscriptRecord {
+    try fixture.context.database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: fixture.start.addingTimeInterval(offset),
+            endedAt: fixture.start.addingTimeInterval(offset + 4),
+            text: text ?? "Fresh words \(Int(offset))"
+        )
+    )
+}
+
+private func screenNow(
+    _ fixture: PanelSearchFixture,
+    app: String = "Browser",
+    text: String = "Quarterly budget spreadsheet with vendor totals"
+) throws {
+    try fixture.screen(Date().timeIntervalSince(fixture.start) - 2, app: app, text: text)
+}
+
+private func isScreen(_ item: SearchItem) -> Bool {
+    if case .screen = item.source { true } else { false }
+}
+
+@MainActor
+private func loadPage(_ model: SearchPanelModel, _ fixture: PanelSearchFixture) async {
+    model.reachedRow(model.items.count - 1)
+    await model.loadMore(using: fixture.search)
+}
+
+@MainActor
+private func scrollDown(_ model: SearchPanelModel, to offset: CGFloat = 240) {
+    model.marks.viewport = offset
+    model.marks.settled()
+}
+
+@MainActor @Test func latestOffersArrivalsWhileScrolledAndShowsThemOnRequest() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<3 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    #expect(model.latestOffer == nil)
+    scrollDown(model)
+    #expect(model.latestOffer == .top)
+    model.move(1)
+    let before = model.items.map(\.rowKey)
+    try said(fixture, at: 100)
+    let newest = try said(fixture, at: 110)
+    try screenNow(fixture)
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == before)
+    #expect(model.selection == 1)
+    #expect(model.marks.viewport == 240)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 3)))
+
+    model.requestLatest()
+    #expect(model.latestDemand != nil)
+    await model.showLatest(using: fixture.search)
+    #expect(model.latestDemand == nil)
+    #expect(model.items.count == 6)
+    #expect(model.items.first.map(isScreen) == true)
+    #expect(model.items.dropFirst().first?.rowKey == .audio(newest.id))
+    #expect(model.selection == 0)
+    #expect(model.marks.viewport == 0)
+    #expect(model.latestOffer == nil)
+}
+
+@MainActor @Test func latestReturnsToLiveFromSeveralPagesDown() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<130 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    await loadPage(model, fixture)
+    await loadPage(model, fixture)
+    #expect(model.items.count == 120)
+    model.move(100)
+    scrollDown(model, to: 6_000)
+    #expect(model.latestOffer == .top)
+    let paged = model.items.map(\.rowKey)
+    let fresh = try said(fixture, at: 5_000)
+
+    await model.renewLatest(using: fixture.search)
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == paged)
+    #expect(model.selection == 100)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
+
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+    #expect(model.items.count == 40)
+    #expect(model.items.first?.rowKey == .audio(fresh.id))
+    #expect(model.hasMore)
+    #expect(model.selection == 0)
+    #expect(model.latestOffer == nil)
+
+    let later = try said(fixture, at: 6_000)
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.first?.rowKey == .audio(later.id))
+}
+
+@MainActor @Test func latestKeepsMarksAndLoadedPagesWhenArrivalsAreShown() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<130 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    await loadPage(model, fixture)
+    #expect(model.items.count == 80)
+    model.marks.toggle(at: 2)
+    model.marks.toggle(at: 70)
+    let paged = model.items.map(\.rowKey)
+    let fresh = try said(fixture, at: 5_000)
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == paged)
+    #expect(model.marks.selection.count == 2)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
+
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == [PanelRowKey.audio(fresh.id)] + paged)
+    #expect(model.marks.selection.count == 2)
+    #expect(model.marks.isMarked(3))
+    #expect(model.marks.isMarked(71))
+    #expect(model.marks.rejected == 0)
+    #expect(model.latestOffer == nil)
+    #expect(model.hasMore)
+
+    await loadPage(model, fixture)
+    #expect(model.items.count == 121)
+    #expect(Set(model.items.map(\.rowKey)).count == 121)
+}
+
+@MainActor @Test func latestJoinsManyArrivalsOntoMarkedRowsWithoutAGap() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<60 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    #expect(model.items.count == 40)
+    model.marks.toggle(at: 5)
+    let kept = model.items.map(\.rowKey)
+    for index in 0..<90 { try said(fixture, at: 1_000 + Double(index) * 10) }
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == kept)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 40, more: true)))
+
+    model.requestLatest()
+    await model.showLatest(using: fixture.search)
+    #expect(model.items.count == 130)
+    #expect(Array(model.items.map(\.rowKey).suffix(40)) == kept)
+    #expect(model.items.map(\.time) == model.items.map(\.time).sorted(by: >))
+    #expect(model.marks.isMarked(95))
+    #expect(model.marks.selection.count == 1)
+
+    await loadPage(model, fixture)
+    #expect(model.items.count == 150)
+    #expect(Set(model.items.map(\.rowKey)).count == 150)
+}
+
+@MainActor @Test func latestOffersNothingForDuplicateHiddenOrDeletedRecords() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let folder = fixture.context.dataDirectory
+    let shared = fixture.context.database.hiding(ShareFilter(bundleIDs: ["test.Vault"]))
+    let search = PanelSearch(
+        context: CaptureContext(
+            config: RecallConfig(dataDirectory: folder),
+            hardware: .heavy,
+            database: shared,
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(dataDirectory: folder, key: DatabaseKey.random())
+            }
+        ),
+        search: ServiceSearch(database: shared, engine: nil)
+    )
+    try said(fixture, at: 0, text: "We should ship the planning notes today")
+    try said(fixture, at: 10)
+    let model = await arrivalsPanel(fixture, using: search)
+    scrollDown(model)
+    let before = model.items.map(\.rowKey)
+
+    try said(fixture, at: 20, text: "We should ship the planning notes today")
+    await model.renewLatest(using: search)
+    #expect(model.latestOffer == .top)
+
+    try screenNow(fixture, app: "Vault")
+    await model.renewLatest(using: search)
+    #expect(model.latestOffer == .top)
+    let open = try await fixture.search.latestMark(model.request)
+    let guarded = try await search.latestMark(model.request)
+    #expect(open.screen != nil)
+    #expect(guarded.screen == nil)
+
+    try said(fixture, at: 30)
+    await model.renewLatest(using: search)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
+    _ = try fixture.context.database.transcripts.delete(
+        from: fixture.start.addingTimeInterval(29),
+        to: fixture.start.addingTimeInterval(35)
+    )
+    await model.renewLatest(using: search)
+    #expect(model.latestOffer == .top)
+    #expect(model.items.map(\.rowKey) == before)
+}
+
+@Test func latestMarkChangesOnlyForRecordsTheListWouldShow() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    let search = fixture.search
+    let all = RecallKit.SearchRequest(query: "", limit: 40)
+    var speechOnly = all
+    speechOnly.kind = .audio
+    var editor = all
+    editor.app = "Editor"
+
+    let first = try await search.latestMark(all)
+    let repeated = try await search.latestMark(all, after: first)
+    let quiet = try await search.latestMark(speechOnly)
+    let other = try await search.latestMark(editor)
+    #expect(first.screen == nil)
+    #expect(first.speech != nil)
+    #expect(repeated == first)
+    #expect(other == LatestMark())
+
+    try screenNow(fixture)
+    let second = try await search.latestMark(all, after: first)
+    let settled = try await search.latestMark(all, after: second)
+    let stillQuiet = try await search.latestMark(speechOnly, after: quiet)
+    let stillOther = try await search.latestMark(editor, after: other)
+    #expect(second.screen != nil)
+    #expect(second.speech == first.speech)
+    #expect(settled == second)
+    #expect(stillQuiet == quiet)
+    #expect(stillOther == other)
+}
+
+@MainActor @Test func latestShowsANewScreenRecordAtTheTop() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    let model = await arrivalsPanel(fixture)
+    let before = model.items.map(\.rowKey)
+    try screenNow(fixture)
+
+    await model.renewLatest(using: fixture.search)
+
+    #expect(model.items.count == 2)
+    #expect(model.items.first.map(isScreen) == true)
+    #expect(model.items.last?.rowKey == before.first)
+    #expect(model.latestOffer == nil)
+}
+
+@MainActor @Test func latestLeavesAnOpenDragAlone() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<3 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    model.marks.pointerDown(row: 0, modifiers: [])
+    model.marks.pointerMoved(row: 1, exceeded: true)
+    #expect(model.marks.isDragging)
+    let before = model.items.map(\.rowKey)
+    let dragged = model.marks.selection
+    try said(fixture, at: 100)
+
+    await model.renewLatest(using: fixture.search)
+    model.requestLatest()
+    #expect(model.items.map(\.rowKey) == before)
+    #expect(model.marks.selection == dragged)
+    #expect(model.latestOffer == nil)
+    #expect(model.latestDemand == nil)
+
+    _ = model.marks.pointerUp(row: 1)
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items.map(\.rowKey) == before)
+    #expect(model.marks.selection.count == 2)
+    #expect(model.latestOffer == .arrivals(LatestArrivals(count: 1)))
+}
+
+@MainActor @Test func latestJumpScrollsTheListBackToTheTop() async throws {
+    let stage = try await PagedStage(hosted: false, screens: 60)
+    defer { stage.close() }
+    try await stage.settle()
+    #expect(!stage.marks.away)
+    stage.scroll(to: 400)
+    try await stage.settle()
+    #expect(stage.offset == 400)
+    #expect(stage.marks.away)
+    #expect(stage.model.latestOffer == .top)
+
+    stage.model.requestLatest()
+    await stage.model.showLatest(using: stage.search)
+    try await stage.settle()
+    #expect(stage.offset == 0)
+    #expect(!stage.marks.away)
+    #expect(stage.model.latestOffer == nil)
+}
+
+@MainActor @Test func latestPillNamesWhatItWillShow() {
+    #expect(SearchLatestPill.title(.top) == "Latest")
+    #expect(SearchLatestPill.title(.arrivals(LatestArrivals(count: 3))) == "3 new")
+    #expect(SearchLatestPill.title(.arrivals(LatestArrivals(count: 40, more: true))) == "40+ new")
+    #expect(SearchLatestPill.detail(.arrivals(LatestArrivals(count: 1))) == "Show 1 new moment")
+    #expect(
+        SearchLatestPill.detail(.arrivals(LatestArrivals(count: 40, more: true)))
+            == "Show 40 or more new moments"
+    )
+}

@@ -43,12 +43,14 @@ final class SearchSelectionModel: ObservableObject {
     }
     @Published private(set) var summary = SearchSelection.Summary()
     @Published private(set) var rejected = 0
+    @Published private(set) var away = false
     private(set) var rows = SearchRows() {
         didSet { changes.send() }
     }
     let changes = PassthroughSubject<Void, Never>()
     var viewport: CGFloat?
     var viewportHeight: CGFloat?
+    private(set) var topRequests = 0
     private(set) var barHeld = false
     private var scope: SearchRequest?
 
@@ -139,6 +141,18 @@ final class SearchSelectionModel: ObservableObject {
         if phase != .idle { phase = .idle }
     }
 
+    func settled() {
+        let next = (viewport ?? 0) >= 1
+        if next != away { away = next }
+    }
+
+    func scrollToTop() {
+        viewport = 0
+        topRequests += 1
+        changes.send()
+        settled()
+    }
+
     func cursorMoved() {
         guard phase == .idle else { return }
         releaseAnchor()
@@ -199,6 +213,7 @@ final class SearchSelectionModel: ObservableObject {
         if phase != .idle { phase = .idle }
         rejected = 0
         viewport = nil
+        settled()
         apply(SearchSelection())
     }
 

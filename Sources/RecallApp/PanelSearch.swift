@@ -26,6 +26,27 @@ struct PanelPage: Sendable {
     var next: PanelCursor?
 }
 
+struct LatestMark: Equatable, Sendable {
+    var speech: TranscriptStore.Mark?
+    var screen: RecentPosition?
+}
+
+struct LatestArrivals: Equatable, Sendable {
+    var count = 0
+    var more = false
+}
+
+struct LatestPage: Sendable {
+    var page: PanelPage
+    var arrivals: LatestArrivals
+}
+
+struct LatestJoin: Sendable {
+    var items: [SearchItem]
+    var next: PanelCursor?
+    var keepsOlder: Bool
+}
+
 struct PanelCursor: Sendable {
     fileprivate struct Feed: Sendable {
         var after: RecentPosition?
@@ -171,6 +192,81 @@ struct PanelSearch: Sendable {
         }
     }
 
+    func latestMark(
+        _ request: SearchRequest,
+        after known: LatestMark? = nil
+    ) async throws -> LatestMark {
+        try await detached(priority: .utility) {
+            let feeds = Self.feeds(request)
+            var mark = LatestMark()
+            if feeds.audio { mark.speech = try context.database.transcripts.newestMark() }
+            if feeds.screens {
+                let end = request.until ?? Date()
+                let newest = known?.screen.map { Date(timeIntervalSince1970: $0.time) } ?? end
+                mark.screen = try context.database.moments.recentMoments(
+                    from: max(request.since ?? .distantPast, newest.addingTimeInterval(-60)),
+                    to: end,
+                    app: request.app,
+                    before: nil,
+                    limit: 1
+                ).first?.position
+            }
+            return mark
+        }
+    }
+
+    func latest(_ request: SearchRequest, over shown: [SearchItem]) async throws -> LatestPage {
+        let page = try await page(request)
+        return try await detached(priority: .utility) {
+            LatestPage(page: page, arrivals: Self.arrivals(in: page, over: shown))
+        }
+    }
+
+    func join(
+        _ request: SearchRequest,
+        onto shown: [SearchItem],
+        pages: Int = 8
+    ) async throws -> LatestJoin? {
+        var page = try await page(request)
+        var rows = page.items
+        var read = 1
+        while let next = page.next, let last = rows.last, let first = shown.first,
+            first.time < last.time
+        {
+            guard read < pages else { return nil }
+            read += 1
+            page = try await self.page(after: next)
+            for (key, added) in page.similar {
+                if let index = rows.firstIndex(where: { $0.rowKey == key }) {
+                    rows[index].similar += added
+                }
+            }
+            rows += page.items
+        }
+        let held = Dictionary(shown.map { ($0.rowKey, $0) }) { first, _ in first }
+        var items = rows.map { held[$0.rowKey] ?? $0 }
+        guard page.next != nil, let last = rows.last, let oldest = shown.last,
+            oldest.time < last.time
+        else { return LatestJoin(items: items, next: page.next, keepsOlder: false) }
+        let keys = Set(rows.map(\.rowKey))
+        items += shown.filter { $0.time <= last.time && !keys.contains($0.rowKey) }
+        return LatestJoin(items: items, next: nil, keepsOlder: true)
+    }
+
+    static func arrivals(in page: PanelPage, over shown: [SearchItem]) -> LatestArrivals {
+        let keys = Set(shown.map(\.rowKey))
+        let reach = page.items.lastIndex { keys.contains($0.rowKey) }
+        var folds = Folds(window: .max)
+        for item in shown.prefix(max(page.items.count, 1) * 3) {
+            _ = folds.representative(for: item)
+        }
+        var arrivals = LatestArrivals(more: reach == nil && page.next != nil)
+        for item in page.items[..<(reach ?? page.items.count)] where !keys.contains(item.rowKey) {
+            if folds.representative(for: item) == nil { arrivals.count += 1 }
+        }
+        return arrivals
+    }
+
     func filters() async throws -> (apps: [String], speakers: [String]) {
         try Task.checkCancellation()
         let task = Task.detached(priority: .utility) {
@@ -195,11 +291,12 @@ struct PanelSearch: Sendable {
         }
     }
 
-    private func detached(
-        _ work: @escaping @Sendable () async throws -> PanelPage
-    ) async throws -> PanelPage {
+    private func detached<Answer: Sendable>(
+        priority: TaskPriority = .userInitiated,
+        _ work: @escaping @Sendable () async throws -> Answer
+    ) async throws -> Answer {
         try Task.checkCancellation()
-        let task = Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: priority) {
             try Task.checkCancellation()
             do {
                 return try await work()
@@ -222,22 +319,26 @@ struct PanelSearch: Sendable {
         }
     }
 
+    private static func feeds(_ request: SearchRequest) -> (screens: Bool, audio: Bool) {
+        (
+            screens: request.kind == .screen
+                || (request.kind == .all && (request.speaker == nil || request.app != nil)),
+            audio: request.kind == .audio
+                || (request.kind == .all && (request.app == nil || request.speaker != nil))
+        )
+    }
+
     private static func recentCursor(_ request: SearchRequest) -> PanelCursor {
         let end = request.until ?? Date()
         let start = request.since ?? .distantPast
-        let screens =
-            request.kind == .screen
-            || (request.kind == .all && (request.speaker == nil || request.app != nil))
-        let audio =
-            request.kind == .audio
-            || (request.kind == .all && (request.app == nil || request.speaker != nil))
+        let feeds = feeds(request)
         return PanelCursor(
             request: request,
             order: .recent(
                 start: start,
                 end: end,
-                screens: PanelCursor.Feed(after: nil, done: !screens || start >= end),
-                audio: PanelCursor.Feed(after: nil, done: !audio || start >= end)
+                screens: PanelCursor.Feed(after: nil, done: !feeds.screens || start >= end),
+                audio: PanelCursor.Feed(after: nil, done: !feeds.audio || start >= end)
             ),
             folds: Folds(window: request.limit * 3)
         )
@@ -345,7 +446,7 @@ private struct Folds: Sendable {
         }
     }
 
-    private mutating func representative(for item: SearchItem) -> PanelRowKey? {
+    fileprivate mutating func representative(for item: SearchItem) -> PanelRowKey? {
         switch item.source {
         case .screen(let moment):
             screenCount += 1

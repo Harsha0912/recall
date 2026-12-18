@@ -88,6 +88,10 @@ struct SearchPanelView: View {
             guard model.pageDemand != nil, let search = model.search else { return }
             await model.loadMore(using: search) { canAccess(search.context) }
         }
+        .task(id: model.latestDemand) {
+            guard model.latestDemand != nil, let search = model.search else { return }
+            await model.showLatest(using: search) { canAccess(search.context) }
+        }
         .task(id: model.search != nil) {
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
@@ -317,6 +321,16 @@ struct SearchPanelView: View {
                     trailer: model.hasMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
+                .overlay(alignment: .top) {
+                    if let offer = model.latestOffer {
+                        SearchLatestPill(
+                            offer: offer,
+                            busy: model.latestDemand != nil,
+                            action: model.requestLatest
+                        )
+                        .padding(.top, 6)
+                    }
+                }
             }
             if SearchSelectionBar.isShown(marks, notice: nil) {
                 Divider()

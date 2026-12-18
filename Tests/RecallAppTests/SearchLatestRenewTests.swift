@@ -67,7 +67,7 @@ private final class WatchGate {
     #expect(model.error == nil)
 }
 
-@MainActor @Test func latestIgnoresScreenOnlyChangesAndRepeatedChecks() async throws {
+@MainActor @Test func latestIgnoresBackdatedScreenRowsAndRepeatedChecks() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
     try fixture.audio(0)
