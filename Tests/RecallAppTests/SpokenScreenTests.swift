@@ -525,8 +525,8 @@ func spokenDetailLabelsAFrameSavedJustBeforeTheSpeechAndDropsItWhenItsSegmentEnd
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
     _ = try fixture.moment(20, updated: 30, app: "Later")
-    try fixture.frameRows([35, 40])
     _ = try fixture.moment(37.2, app: "Popup")
+    try fixture.frameRows([35, 40])
     let spoken = try heard(fixture, 35.25, length: 2.5)
 
     #expect(try await everywhere(fixture, spoken, at: [36.9, 37.3]) == [35, nil])
