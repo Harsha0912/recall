@@ -7,7 +7,7 @@ import Testing
 
 @testable import RecallServer
 
-private let dayStart = Date(timeIntervalSince1970: 1_930_381_200)
+private let dayStart = Date(timeIntervalSince1970: 1_741_078_800)
 
 private func at(_ hour: Int, _ minute: Int, _ second: Int = 0) -> Date {
     dayStart.addingTimeInterval(Double((hour - 9) * 3_600 + minute * 60 + second))
@@ -171,12 +171,12 @@ private func heads(_ text: String) -> [Substring] {
     defer { try? FileManager.default.removeItem(at: day.folder) }
     let window: [String: JSONValue] = [
         "q": "jumped back", "app": "Browser",
-        "since": "2031-03-04T10:00:00Z", "until": "2031-03-04T10:30:00Z",
+        "since": "2025-03-04T10:00:00Z", "until": "2025-03-04T10:30:00Z",
     ]
     let text = try await day.evidence(window)
     let expected = """
         1 screen Browser | Atlas sprint board (board.example.test), 2 hits
-         2031-03-04T10:12:40Z..2031-03-04T10:14:01Z, seen to 10:14:40Z
+         2025-03-04T10:12:40Z..2025-03-04T10:14:01Z, seen to 10:14:40Z
         """
     #expect(text.contains(expected))
     #expect(text.contains(": 2 hits in 1 moment. Ranked"))
@@ -185,23 +185,23 @@ private func heads(_ text: String) -> [Substring] {
 
     let again = try await day.evidence([
         "q": "jumped back", "app": "Browser",
-        "since": "2031-03-04T10:12:40Z", "until": "2031-03-04T10:14:01Z",
+        "since": "2025-03-04T10:12:40Z", "until": "2025-03-04T10:14:01Z",
     ])
     #expect(again.contains(expected))
 
     let speech = try await day.evidence([
         "q": "jumped back", "kind": "audio",
-        "since": "2031-03-04T10:00:00Z", "until": "2031-03-04T10:30:00Z",
+        "since": "2025-03-04T10:00:00Z", "until": "2025-03-04T10:30:00Z",
     ])
     #expect(
         speech.contains(
-            "1 speech mic Me, 2 hits\n 2031-03-04T10:13:20Z..2031-03-04T10:13:51Z, heard to 10:13:56Z"
+            "1 speech mic Me, 2 hits\n 2025-03-04T10:13:20Z..2025-03-04T10:13:51Z, heard to 10:13:56Z"
         )
     )
     #expect(speech.components(separatedBy: "When I let go").count == 2)
 
     let call = try await day.evidence([
-        "q": "jumped back", "kind": "audio", "since": "2031-03-04T14:00:00Z",
+        "q": "jumped back", "kind": "audio", "since": "2025-03-04T14:00:00Z",
     ])
     #expect(call.contains("1 speech system audio, 1 hit"))
 }
@@ -210,20 +210,20 @@ private func heads(_ text: String) -> [Substring] {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
     let unmatched = try await day.evidence([
-        "q": "zebra", "since": "2031-03-04T09:00:00Z", "until": "2031-03-04T10:00:00Z",
+        "q": "zebra", "since": "2025-03-04T09:00:00Z", "until": "2025-03-04T10:00:00Z",
     ])
     #expect(
         unmatched.hasPrefix(
-            "No match. Recall has permitted records from 2031-03-04T09:00:00Z to 2031-03-04T10:00:00Z,"
+            "No match. Recall has permitted records starting from 2025-03-04T09:00:00Z to 2025-03-04T10:00:00Z,"
         )
     )
     let gap = try await day.evidence([
-        "q": "zebra", "since": "2031-03-04T12:05:00Z", "until": "2031-03-04T12:55:00Z",
+        "q": "zebra", "since": "2025-03-04T12:05:00Z", "until": "2025-03-04T12:55:00Z",
     ])
     #expect(
         gap
-            == "No match. No screen text or speech is available from 2031-03-04T12:05:00Z to "
-            + "2031-03-04T12:55:00Z. It may have been paused, hidden, deleted or not captured."
+            == "No match. No screen text or speech is available from 2025-03-04T12:05:00Z to "
+            + "2025-03-04T12:55:00Z. It may have been paused, hidden, deleted or not captured."
     )
     let anywhere = try await day.evidence(["q": "zebra"])
     #expect(anywhere.hasPrefix("No match in permitted history."))
@@ -234,10 +234,10 @@ private func heads(_ text: String) -> [Substring] {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
     let morning: [String: JSONValue] = [
-        "since": "2031-03-04T09:00:00Z", "until": "2031-03-04T10:00:00Z",
+        "since": "2025-03-04T09:00:00Z", "until": "2025-03-04T10:00:00Z",
     ]
     let lunch: [String: JSONValue] = [
-        "since": "2031-03-04T12:05:00Z", "until": "2031-03-04T12:55:00Z",
+        "since": "2025-03-04T12:05:00Z", "until": "2025-03-04T12:55:00Z",
     ]
     let scopes: [[String: JSONValue]] = [
         ["app": "Browser"], ["kind": "audio"], ["kind": "screen"], ["speaker": "Me"],
@@ -254,8 +254,8 @@ private func heads(_ text: String) -> [Substring] {
         }
     }
     for range: [String: JSONValue] in [
-        ["until": "2031-03-04T10:00:00Z"],
-        ["since": "2031-02-01T00:00:00Z", "until": "2031-03-04T10:00:00Z"],
+        ["until": "2025-03-04T10:00:00Z"],
+        ["since": "2025-02-01T00:00:00Z", "until": "2025-03-04T10:00:00Z"],
     ] {
         let reply = try await day.evidence(range.merging(["q": "zebra"]) { $1 })
         #expect(reply.hasPrefix("No match for these words and filters "))
@@ -266,6 +266,10 @@ private func heads(_ text: String) -> [Substring] {
             == "No match. The range from 2099-01-01T00:00:00Z to now starts after this call, "
             + "so nothing is recorded there yet."
     )
+    let later = try await day.evidence([
+        "q": "zebra", "since": "2099-01-01T00:00:00Z", "until": "2099-01-02T00:00:00Z",
+    ])
+    #expect(later.hasSuffix("starts after this call, so nothing is recorded there yet."))
     let all = try await day.evidence(morning.merging(["q": "zebra", "kind": "all"]) { $1 })
     #expect(all.hasPrefix("No match. Recall has permitted records"))
 }
@@ -274,7 +278,7 @@ private func heads(_ text: String) -> [Substring] {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
     let window: [String: JSONValue] = [
-        "q": "jumped back", "since": "2031-03-04T10:00:00Z", "until": "2031-03-04T10:30:00Z",
+        "q": "jumped back", "since": "2025-03-04T10:00:00Z", "until": "2025-03-04T10:30:00Z",
     ]
     #expect(try await day.evidence(window).contains("Atlas sprint board"))
     try day.share(#"{"claudeHiddenHosts":["board.example.test"]}"#)
@@ -290,7 +294,7 @@ private func heads(_ text: String) -> [Substring] {
         "Quarterly roadmap draft"
     )
     let lunch: [String: JSONValue] = [
-        "since": "2031-03-04T12:05:00Z", "until": "2031-03-04T12:55:00Z",
+        "since": "2025-03-04T12:05:00Z", "until": "2025-03-04T12:55:00Z",
     ]
     let shown = try await day.evidence(lunch.merging(["q": "zebra"]) { $1 })
     #expect(shown.hasPrefix("No match. Recall has permitted records"))
@@ -313,8 +317,8 @@ private func heads(_ text: String) -> [Substring] {
     let hits = (0..<40).map { index in
         SearchResult(
             kind: index.isMultiple(of: 2) ? .screen : .audio,
-            startedAt: Date(timeIntervalSince1970: 1_930_381_200 + Double(index) * 90_000),
-            endedAt: Date(timeIntervalSince1970: 1_930_381_200 + Double(index) * 90_000 + 86_000),
+            startedAt: Date(timeIntervalSince1970: 1_741_078_800 + Double(index) * 90_000),
+            endedAt: Date(timeIntervalSince1970: 1_741_078_800 + Double(index) * 90_000 + 86_000),
             snippet: "\"" + digits + "\" \(index)",
             app: "App \(digits)",
             windowTitle: "Title \(index) \(digits)",
@@ -360,7 +364,7 @@ private func heads(_ text: String) -> [Substring] {
         "Z" + String(repeating: "\u{301}\u{316}\u{35C}", count: 400),
         String(repeating: "👨‍👩‍👧‍👦", count: 60),
     ]
-    let start = Date(timeIntervalSince1970: 1_930_381_200)
+    let start = Date(timeIntervalSince1970: 1_741_078_800)
     let hits = samples.enumerated().map { index, text in
         SearchResult(
             kind: .screen,
@@ -387,7 +391,7 @@ private func heads(_ text: String) -> [Substring] {
 }
 
 @Test func evidenceKeepsSourcesApartWhenTheirShownLabelsCoincide() {
-    let start = Date(timeIntervalSince1970: 1_930_381_200)
+    let start = Date(timeIntervalSince1970: 1_741_078_800)
     let shared = String(repeating: "Quarterly planning board ", count: 4)
     let hits = [
         SearchResult(
@@ -445,7 +449,7 @@ private func heads(_ text: String) -> [Substring] {
     #expect(merged.first?.excerpts.first == "step 0")
     #expect(merged.first?.excerpts.count == 2)
     let reply = MCPSearchEvidence.text(SearchReply(mode: .keyword, results: [chain[0]]), now: start)
-    #expect(reply.contains("2031-03-04T09:00:00Z..2031-03-04T09:00:01Z\n"))
+    #expect(reply.contains("2025-03-04T09:00:00Z..2025-03-04T09:00:01Z\n"))
     #expect(!reply.contains("seen to"))
 }
 

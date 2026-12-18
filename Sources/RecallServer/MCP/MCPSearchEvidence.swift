@@ -44,14 +44,18 @@ enum MCPSearchEvidence {
             || (try parameters.string("kind")).map { $0 != "all" } ?? false
         let end = until ?? parameters.now
         var probe = Probe.unchecked
-        if let since, since >= end {
+        if let since, since >= min(end, parameters.now) {
             probe = .ahead
         } else if let since, !scoped, end.timeIntervalSince(since) <= probeSpan {
-            let range = QueryParameters(
-                ["since": precise(since), "until": precise(end), "limit": "1"],
-                now: parameters.now
+            let database = queries.database
+            let screen = try database.moments.recentMoments(from: since, to: end, limit: 1)
+            let speech = try database.transcripts.segments(
+                startedFrom: since,
+                to: end,
+                limit: 1,
+                withTextOnly: true
             )
-            probe = try queries.timeline(range).entries.isEmpty ? .missing : .found
+            probe = screen.isEmpty && speech.isEmpty ? .missing : .found
         }
         return empty((since, until, probe), note: reply.note)
     }
@@ -125,7 +129,7 @@ enum MCPSearchEvidence {
             let message =
                 switch range.probe {
                 case .found:
-                    "No match. Recall has permitted records \(span), but none starting in it "
+                    "No match. Recall has permitted records starting \(span), but none "
                         + "matched these words. Try other words, an earlier since, "
                         + "mode=meaning or a wider range."
                 case .missing:
@@ -292,11 +296,5 @@ enum MCPSearchEvidence {
 
     private static func stamp(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: whole(date))
-    }
-
-    private static func precise(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
     }
 }
