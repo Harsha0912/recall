@@ -1,0 +1,654 @@
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import distribute as ship
+
+
+REVISION = "a" * 40
+FEED_KEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+TEAM = "ABCDE12345"
+LEAF = b"synthetic leaf certificate"
+IDENTITY = hashlib.sha1(LEAF).hexdigest().upper()
+MARK = b"\nSYNTHETIC-SIGNATURE\n"
+MIC = {ship.MICROPHONE: True}
+
+
+def encode(version):
+    major, minor = version
+    return (major << 16) | (minor << 8)
+
+
+def thin(cpu=0x0100000C, minos=(14, 0), platform=1):
+    command = struct.pack("<IIIIII", ship.LC_BUILD_VERSION, 24, platform, encode(minos), encode((26, 0)), 0)
+    return struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, 1, len(command), 0, 0) + command
+
+
+def fat(*slices):
+    header = struct.pack(">II", 0xCAFEBABE, len(slices))
+    offset = 4096
+    entries, body = b"", b""
+    for cpu, data in slices:
+        entries += struct.pack(">iiIII", cpu, 0, offset + len(body), len(data), 12)
+        body += data + b"\0" * (4096 - len(data) % 4096)
+    return (header + entries).ljust(offset, b"\0") + body
+
+
+def requirement(identifier):
+    return f'identifier "{identifier}" and anchor apple generic and certificate leaf[subject.OU] = {TEAM}'
+
+
+def state(identifier, entitlements=None, authority="developer", team=TEAM, flags=0x10000, timestamp=False):
+    return {"identifier": identifier, "team": team, "authority": authority, "flags": flags,
+            "timestamp": timestamp, "requirement": requirement(identifier), "entitlements": entitlements or {}}
+
+
+def write_signed_file(path, body, sig):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body + MARK + json.dumps(sig, sort_keys=True).encode())
+    path.chmod(0o755)
+
+
+def plist(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as stream:
+        plistlib.dump(data, stream)
+
+
+def framework(root, name, version, sig, extra=None):
+    fw = root / f"{name}.framework"
+    versions = fw / "Versions" / version
+    (versions / name).parent.mkdir(parents=True, exist_ok=True)
+    (versions / name).write_bytes(thin())
+    plist(versions / "Resources" / "Info.plist", {"CFBundleExecutable": name, "CFBundleIdentifier": f"org.example.{name}"})
+    os.symlink(version, fw / "Versions" / "Current")
+    os.symlink(f"Versions/Current/{name}", fw / name)
+    os.symlink("Versions/Current/Resources", fw / "Resources")
+    for item in extra or ():
+        item(versions)
+    (fw / ".signature.json").write_text(json.dumps(sig, sort_keys=True))
+    return fw
+
+
+def make_app(root, info=None, cli=None, sqlcipher=None, sparkle=True, app_state=None, cli_body=None, autoupdate_body=None):
+    app = root / "Recall.app"
+    contents = app / "Contents"
+    data = {
+        "CFBundleIdentifier": ship.BUNDLE_ID, "CFBundleExecutable": ship.EXECUTABLE, "CFBundleName": "Recall",
+        "CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "0.2.0", "LSMinimumSystemVersion": "14.0",
+        "RecallRevision": REVISION, "RecallSchemaVersion": 7,
+    }
+    if sparkle:
+        data.update(SUFeedURL="https://updates.example.invalid/appcast.xml", SUPublicEDKey=FEED_KEY,
+                    SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True, SUSignedFeedFailureExpirationInterval=0,
+                    SUEnableAutomaticChecks=False, SUAutomaticallyUpdate=False, SUAllowsAutomaticUpdates=True)
+    data.update(info or {})
+    for key in [k for k, v in data.items() if v is None]:
+        del data[key]
+    plist(contents / "Info.plist", data)
+    (contents / "MacOS").mkdir(parents=True)
+    (contents / "MacOS" / ship.EXECUTABLE).write_bytes(thin())
+    (contents / "MacOS" / ship.EXECUTABLE).chmod(0o755)
+    write_signed_file(contents / "MacOS" / ship.CLI, cli_body or thin(), cli or state(ship.BUNDLE_ID, MIC))
+    frameworks = contents / "Frameworks"
+    frameworks.mkdir()
+    framework(frameworks, "SQLCipher", "A", sqlcipher or state("net.zetetic.SQLCipher"))
+    if sparkle:
+        def autoupdate(versions):
+            write_signed_file(versions / "Autoupdate", autoupdate_body or thin(), state("org.sparkle-project.Sparkle.Autoupdate"))
+
+        def updater(versions):
+            helper = versions / "Updater.app"
+            plist(helper / "Contents" / "Info.plist", {"CFBundleExecutable": "Updater"})
+            (helper / "Contents" / "MacOS").mkdir(parents=True)
+            (helper / "Contents" / "MacOS" / "Updater").write_bytes(thin())
+            (helper / ".signature.json").write_text(json.dumps(state("org.sparkle-project.Sparkle.Updater"), sort_keys=True))
+
+        framework(frameworks, "Sparkle", "B", state("org.sparkle-project.Sparkle"), [autoupdate, updater])
+    resources = contents / "Resources" / "Recall_RecallServer.bundle"
+    plist(resources / "Contents" / "Info.plist", {"CFBundleIdentifier": "Recall.RecallServer.resources"})
+    (resources / "Contents" / "Resources").mkdir(parents=True)
+    (resources / "Contents" / "Resources" / "index.html").write_text("<!doctype html>")
+    (app / ".signature.json").write_text(json.dumps(app_state or state(ship.BUNDLE_ID, MIC), sort_keys=True))
+    return app
+
+
+def done(code=0, out="", err=""):
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+class FakeTools(ship.Tools):
+    def __init__(self, home, store):
+        super().__init__(home)
+        self.store = store
+        self.calls = []
+        self.notary = {"app": "Accepted", "dmg": "Accepted"}
+        self.accepted = set()
+        self.change_requirement = False
+        self.count = 0
+
+    def run(self, argv):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        tool = Path(argv[0]).name
+        return getattr(self, tool)(argv[1:])
+
+    def sig_path(self, path):
+        path = Path(path)
+        return path / ".signature.json" if path.is_dir() else path
+
+    def read_sig(self, path):
+        path = Path(path)
+        if path.suffix == ".dmg":
+            return json.loads(path.read_text()).get("sig")
+        target = self.sig_path(path)
+        if path.is_dir():
+            return json.loads(target.read_text()) if target.is_file() else None
+        raw = target.read_bytes()
+        at = raw.rfind(MARK)
+        return json.loads(raw[at + len(MARK):]) if at >= 0 else None
+
+    def write_sig(self, path, sig):
+        path = Path(path)
+        if path.suffix == ".dmg":
+            data = json.loads(path.read_text())
+            data["sig"] = sig
+            path.write_text(json.dumps(data, sort_keys=True))
+        elif path.is_dir():
+            (path / ".signature.json").write_text(json.dumps(sig, sort_keys=True))
+        else:
+            raw = path.read_bytes()
+            at = raw.rfind(MARK)
+            write_signed_file(path, raw[:at] if at >= 0 else raw, sig)
+
+    def ticket(self, path):
+        path = Path(path)
+        if path.suffix == ".dmg":
+            return json.loads(path.read_text()).get("ticket", False)
+        return (path / ".ticket").is_file()
+
+    def codesign(self, args):
+        path = args[-1]
+        if args[0] == "-dvvv":
+            sig = self.read_sig(path)
+            if sig is None:
+                return done(1, err=f"{path}: code object is not signed at all\n")
+            names = {"developer": ["Developer ID Application: Example Maker (%s)" % TEAM, *ship.CHAIN],
+                     "development": ["Apple Development: Example Maker (%s)" % TEAM, "Apple Worldwide Developer Relations Certification Authority", "Apple Root CA"],
+                     "adhoc": []}[sig["authority"]]
+            flag_names = "runtime" if sig["flags"] & 0x10000 else "none"
+            lines = [f"Executable={path}", f"Identifier={sig['identifier']}",
+                     f"CodeDirectory v=20500 size=100 flags=0x{sig['flags']:x}({flag_names}) hashes=1+0 location=embedded",
+                     "CDHash=" + hashlib.sha1(json.dumps(sig, sort_keys=True).encode()).hexdigest()]
+            lines += [f"Authority={n}" for n in names]
+            if sig["authority"] == "adhoc":
+                lines.append("Signature=adhoc")
+            lines.append("Timestamp=18 Dec 2026 at 22:00:00" if sig["timestamp"] else "Signed Time=18 Dec 2026 at 22:00:00")
+            lines.append("TeamIdentifier=" + (sig["team"] if sig["authority"] != "adhoc" else "not set"))
+            return done(0, out=f"designated => {sig['requirement']}\n", err="\n".join(lines) + "\n")
+        if args[:3] == ["-d", "--entitlements", "-"]:
+            sig = self.read_sig(path)
+            return done(0, out=plistlib.dumps(sig["entitlements"]).decode() if sig and sig["entitlements"] else "")
+        if args[0] == "-d" and args[1].startswith("--extract-certificates="):
+            prefix = args[1].split("=", 1)[1]
+            for n, blob in enumerate((LEAF, b"ca", b"root")):
+                Path(f"{prefix}{n}").write_bytes(blob)
+            return done()
+        if args[0] == "--verify":
+            sig = self.read_sig(path)
+            if sig is None:
+                return done(1, err="not signed")
+            if "--check-notarization" in args and not self.ticket(path):
+                return done(3, err="not notarized")
+            return done()
+        if args[0] == "--force":
+            identity = args[args.index("--sign") + 1]
+            old = self.read_sig(path) or {}
+            preserve = ship.PRESERVE in args
+            sig = {"identifier": old.get("identifier") if preserve else Path(path).stem,
+                   "team": TEAM, "authority": "developer" if identity == IDENTITY else "development",
+                   "flags": (old.get("flags", 0) if preserve else 0) | (0x10000 if "runtime" in args else 0),
+                   "timestamp": "--timestamp" in args,
+                   "requirement": old.get("requirement") if preserve else requirement(Path(path).stem),
+                   "entitlements": old.get("entitlements", {}) if preserve else {}}
+            if self.change_requirement and Path(path).name == "recall":
+                sig["requirement"] += " and true"
+            self.write_sig(path, sig)
+            return done()
+        raise AssertionError(args)
+
+    def snapshot(self, source):
+        self.count += 1
+        target = self.store / str(self.count)
+        shutil.copytree(source, target, symlinks=True)
+        return target
+
+    def ditto(self, args):
+        if args[:2] == ["-c", "-k"]:
+            source, archive = Path(args[-2]), Path(args[-1])
+            holder = self.store / f"zip-{self.count + 1}"
+            holder.mkdir()
+            shutil.copytree(source, holder / source.name, symlinks=True)
+            self.count += 1
+            archive.write_text(json.dumps({"snapshot": str(holder), "digest": ship.tree_digest(holder)}))
+            return done()
+        if args[:2] == ["-x", "-k"]:
+            data = json.loads(Path(args[2]).read_text())
+            for item in Path(data["snapshot"]).iterdir():
+                shutil.copytree(item, Path(args[3]) / item.name, symlinks=True)
+            return done()
+        if args[:4] == list(ship.COPY):
+            shutil.copytree(args[4], args[5], symlinks=True)
+            return done()
+        raise AssertionError(args)
+
+    def xcrun(self, args):
+        if args[:2] == ["notarytool", "submit"]:
+            label = "dmg" if args[2].endswith(".dmg") else "app"
+            status = self.notary[label]
+            if status == "Accepted":
+                self.accepted.add(label)
+            return done(0, out=json.dumps({"id": "2f8d2a44-1c1b-4d7b-9a3c-%012d" % len(self.calls), "status": status, "message": "done"}))
+        if args[:2] == ["notarytool", "log"]:
+            Path(args[-1]).write_text(json.dumps({"issues": None, "status": "Accepted"}))
+            return done()
+        if args[:2] == ["stapler", "staple"]:
+            path = Path(args[-1])
+            label = "dmg" if path.suffix == ".dmg" else "app"
+            if label not in self.accepted:
+                return done(65, err="Could not find a ticket")
+            if path.suffix == ".dmg":
+                data = json.loads(path.read_text())
+                data["ticket"] = True
+                path.write_text(json.dumps(data, sort_keys=True))
+            else:
+                (path / ".ticket").write_text("ticket")
+            return done()
+        if args[:2] == ["stapler", "validate"]:
+            return done() if self.ticket(args[-1]) else done(65, err="does not have a ticket stapled to it")
+        raise AssertionError(args)
+
+    def hdiutil(self, args):
+        if args[0] == "create":
+            source = self.snapshot(args[args.index("-srcfolder") + 1])
+            Path(args[-1]).write_text(json.dumps({"snapshot": str(source), "sig": None, "ticket": False}, sort_keys=True))
+            return done()
+        if args[0] == "verify":
+            return done()
+        if args[0] == "attach":
+            mount = Path(args[args.index("-mountpoint") + 1])
+            data = json.loads(Path(args[-1]).read_text())
+            for item in Path(data["snapshot"]).iterdir():
+                if item.is_symlink():
+                    os.symlink(os.readlink(item), mount / item.name)
+                else:
+                    shutil.copytree(item, mount / item.name, symlinks=True)
+            return done()
+        if args[0] == "detach":
+            for item in Path(args[-1]).iterdir():
+                if item.is_symlink() or item.is_file():
+                    item.unlink()
+                else:
+                    shutil.rmtree(item)
+            return done()
+        raise AssertionError(args)
+
+    def spctl(self, args):
+        path = args[-1]
+        sig = self.read_sig(path)
+        if sig and sig["authority"] == "developer" and sig["timestamp"] and self.ticket(path):
+            return done(0, err=f"{path}: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: Example Maker ({TEAM})\n")
+        return done(3, err=f"{path}: rejected\n")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(os.path.realpath(temp.name))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        (self.root / "store").mkdir()
+        (self.root / "tmp").mkdir()
+        previous = tempfile.tempdir
+        tempfile.tempdir = str(self.root / "tmp")
+        self.addCleanup(setattr, tempfile, "tempdir", previous)
+        (self.root / "build").mkdir()
+        self.tools = FakeTools(self.home, self.root / "store")
+
+    def app(self, **kwargs):
+        return make_app(self.root / "build", **kwargs)
+
+    def main(self, *argv):
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = ship.main(list(argv), self.tools)
+        return code, out.getvalue(), err.getvalue()
+
+    def refused(self, guard, *argv):
+        code, _, err = self.main(*argv)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"error: {guard}:", err)
+        return err
+
+    def release(self, app, out, *extra):
+        return self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
+                         "--out", str(out), "--resign", *extra)
+
+
+class MachO(Base):
+    def write(self, name, data):
+        path = self.root / name
+        path.write_bytes(data)
+        return path
+
+    def test_reads_thin_and_universal_slices(self):
+        self.assertEqual(ship.macho_slices(self.write("a", thin())), [{"arch": "arm64", "platform": 1, "minos": (14, 0, 0, 0)}])
+        both = ship.macho_slices(self.write("b", fat((0x01000007, thin(0x01000007, (13, 0))), (0x0100000C, thin(minos=(15, 2))))))
+        self.assertEqual([(s["arch"], s["minos"]) for s in both], [("x86_64", (13, 0, 0, 0)), ("arm64", (15, 2, 0, 0))])
+
+    def test_ignores_other_files_and_refuses_malformed_headers(self):
+        self.assertIsNone(ship.macho_slices(self.write("text", b"#!/bin/sh\necho hi\n")))
+        self.assertIsNone(ship.macho_slices(self.write("class", struct.pack(">II", 0xCAFEBABE, 52))))
+        broken = thin()[:32] + struct.pack("<II", ship.LC_BUILD_VERSION, 4)
+        with self.assertRaises(ship.Refusal):
+            ship.macho_slices(self.write("broken", broken))
+
+    def test_inventory_signs_nested_code_before_its_container(self):
+        app = self.app()
+        _, items = ship.inventory(app)
+        rel = [str(p.relative_to(os.path.realpath(app))) for p in items]
+        self.assertEqual(rel, [
+            "Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate",
+            "Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app",
+            "Contents/Frameworks/SQLCipher.framework",
+            "Contents/Frameworks/Sparkle.framework",
+            "Contents/MacOS/recall",
+            ".",
+        ])
+
+
+class Preflight(Base):
+    def check(self, app, *extra):
+        return self.main("preflight", "--app", str(app), "--revision", REVISION, *extra)
+
+    def test_accepts_a_developer_id_build(self):
+        code, out, err = self.check(self.app())
+        self.assertEqual(code, 0, err)
+        self.assertIn("6 signed items", out)
+        self.assertIn("arm64", out)
+
+    def test_refuses_untrusted_signatures(self):
+        for case, kwargs in {
+            "adhoc": dict(sqlcipher=state("net.zetetic.SQLCipher", authority="adhoc")),
+            "development": dict(app_state=state(ship.BUNDLE_ID, MIC, authority="development")),
+            "team": dict(cli=state(ship.BUNDLE_ID, MIC, team="ZZZZZ99999")),
+            "runtime": dict(cli=state(ship.BUNDLE_ID, MIC, flags=0)),
+            "debuggable": dict(cli=state(ship.BUNDLE_ID, {**MIC, "com.apple.security.get-task-allow": True})),
+            "microphone": dict(app_state=state(ship.BUNDLE_ID)),
+        }.items():
+            with self.subTest(case):
+                shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                code, _, err = self.check(self.app(**kwargs))
+                self.assertEqual(code, 1)
+                self.assertTrue(err.startswith("error: "), err)
+
+    def test_refuses_builds_that_are_not_public(self):
+        for guard, info in (
+            ("verification-build", {"RecallVerificationOnly": True}),
+            ("update-channel", {"RecallUpdateChannel": "personal"}),
+            ("revision", {"RecallRevision": "b" * 40}),
+            ("revision", {"RecallRevision": None}),
+            ("schema", {"RecallSchemaVersion": None}),
+            ("minimum-os", {"LSMinimumSystemVersion": "13.5"}),
+            ("drive-client", {"RecallGoogleClientID": "id", "RecallGoogleClientSecret": "secret"}),
+            ("updates", {"SUEnableAutomaticChecks": True}),
+            ("updates", {"SUAutomaticallyUpdate": True}),
+            ("updates", {"SURequireSignedFeed": None}),
+            ("updates", {"SUFeedURL": "http://updates.example.invalid/appcast.xml"}),
+            ("updates", {"SUFeedURL": "https://reader:secret@updates.example.invalid/appcast.xml"}),
+            ("updates", {"SUFeedURL": "https:///appcast.xml"}),
+            ("updates", {"SUFeedURL": "https://[updates.example.invalid/appcast.xml"}),
+            ("updates", {"SUPublicEDKey": "A" * 43 + "="}),
+            ("updates", {"SUPublicEDKey": FEED_KEY[:-4] + "="}),
+            ("updates", {"SUPublicEDKey": FEED_KEY.rstrip("=")}),
+            ("updates", {"SUPublicEDKey": FEED_KEY[:-2] + "B="}),
+            ("updates", {"SUPublicEDKey": "not a key"}),
+            ("updates", {"SUSignedFeedFailureExpirationInterval": None}),
+            ("updates", {"SUSignedFeedFailureExpirationInterval": 1728000}),
+            ("updates", {"SUSignedFeedFailureExpirationInterval": -1}),
+            ("updates", {"SUSignedFeedFailureExpirationInterval": False}),
+            ("updates", {"SUSignedFeedFailureExpirationInterval": "0"}),
+            ("updates", {"SUEnableAutomaticChecks": None}),
+            ("updates", {"SUEnableJavaScript": True}),
+        ):
+            with self.subTest(guard=guard, info=info):
+                shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                self.refused(guard, "preflight", "--app", str(self.app(info=info)), "--revision", REVISION)
+
+    def test_accepts_a_real_zero_expiry(self):
+        code, _, err = self.check(self.app(info={"SUSignedFeedFailureExpirationInterval": 0.0}))
+        self.assertEqual(code, 0, err)
+
+    def test_refuses_a_build_without_the_update_feed(self):
+        err = self.refused("updates", "preflight", "--app", str(self.app(sparkle=False)), "--revision", REVISION)
+        self.assertIn("RECALL_SHIPPING=1", err)
+
+    def test_drive_client_needs_an_explicit_choice(self):
+        app = self.app(info={"RecallGoogleClientID": "id", "RecallGoogleClientSecret": "secret"})
+        code, _, err = self.check(app, "--publish-drive-client")
+        self.assertEqual(code, 0, err)
+
+    def test_refuses_code_that_cannot_run_on_every_supported_mac(self):
+        for guard, body in (("architecture", thin(0x01000007)), ("minimum-os", thin(minos=(15, 0))),
+                            ("platform", thin(platform=6))):
+            with self.subTest(guard):
+                shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                self.refused(guard, "preflight", "--app", str(self.app(autoupdate_body=body)), "--revision", REVISION)
+        shutil.rmtree(self.root / "build" / "Recall.app")
+        universal = fat((0x01000007, thin(0x01000007)), (0x0100000C, thin()))
+        code, _, err = self.check(self.app(cli_body=universal))
+        self.assertEqual(code, 0, err)
+
+    def test_refuses_the_builders_home_folder_in_any_file(self):
+        app = self.app()
+        (app / "Contents" / "Resources" / "Recall_RecallServer.bundle" / "Contents" / "Resources" / "index.html").write_text(
+            f"<!doctype html>{self.home}/dev/recall/Sources/x.swift")
+        err = self.refused("builder-path", "preflight", "--app", str(app), "--revision", REVISION)
+        self.assertNotIn(str(self.home), err)
+
+    def test_refuses_an_installed_copy_and_a_short_revision(self):
+        installed = self.home / "Applications"
+        installed.mkdir()
+        app = make_app(installed)
+        self.refused("input", "preflight", "--app", str(app), "--revision", REVISION)
+        self.refused("usage", "preflight", "--app", str(self.app()), "--revision", "abc123")
+
+
+class Release(Base):
+    def test_releases_a_verified_notarized_download(self):
+        app = self.app()
+        before = ship.tree_digest(app)
+        out = self.root / "public" / "0.2.0"
+        out.parent.mkdir()
+        code, text, err = self.release(app, out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(ship.tree_digest(app), before)
+        self.assertEqual(sorted(p.relative_to(out).as_posix() for p in out.rglob("*")),
+                         ["Recall-0.2.0.dmg", "SHA256SUMS", "release.json", "updates", "updates/Recall-0.2.0.zip"])
+        manifest = json.loads((out / "release.json").read_text())
+        self.assertEqual((manifest["version"], manifest["build"], manifest["revision"], manifest["schema"]), ("0.2.0", "0.2.0", REVISION, 7))
+        self.assertEqual((manifest["teamIdentifier"], manifest["architectures"], manifest["minimumSystemVersion"]), (TEAM, ["arm64"], "14.0"))
+        self.assertEqual(manifest["designatedRequirement"], requirement(ship.BUNDLE_ID))
+        self.assertTrue(manifest["sparkle"])
+        self.assertFalse(manifest["driveSignIn"])
+        sums = (out / "SHA256SUMS").read_text().splitlines()
+        for line, item in zip(sums, manifest["files"]):
+            self.assertEqual(line, f"{ship.sha256(out / item['name'])}  {item['name']}")
+        written = (out / "release.json").read_bytes() + (out / "SHA256SUMS").read_bytes()
+        self.assertNotIn(str(self.root).encode(), written)
+        self.assertNotIn(b"/", (out / "SHA256SUMS").read_bytes().replace(b"updates/", b""))
+        self.assertEqual(list(out.parent.iterdir()), [out])
+        self.assertEqual(self.main("verify", str(out))[0], 0)
+
+        signs = [c for c in self.tools.calls if Path(c[0]).name == "codesign" and c[1] == "--force"]
+        self.assertTrue(signs)
+        for argv in signs:
+            self.assertIn("--timestamp", argv)
+            self.assertEqual(argv[argv.index("--sign") + 1], IDENTITY)
+            self.assertNotIn("--deep", argv)
+        app_signs = [c for c in signs if not c[-1].endswith(".dmg")]
+        self.assertTrue(all("runtime" in c and ship.PRESERVE in c for c in app_signs))
+        order = [Path(c[-1]).name for c in app_signs]
+        self.assertEqual(order, ["Autoupdate", "Updater.app", "SQLCipher.framework", "Sparkle.framework", "recall", "Recall.app"])
+        self.assertTrue(all(not c[-1].startswith(str(app)) for c in signs))
+        notary = [c for c in self.tools.calls if c[1:3] == ["notarytool", "submit"]]
+        self.assertEqual([Path(c[3]).suffix for c in notary], [".zip", ".dmg"])
+        for argv in [c for c in self.tools.calls if Path(c[0]).name == "xcrun" and c[1] == "notarytool"]:
+            self.assertIn("recall-notary", argv)
+            self.assertFalse({"--password", "--apple-id", "--key", "--issuer", "-p"} & set(argv) - {"--keychain-profile"})
+
+    def shipping_app(self):
+        stamped = dict(timestamp=True)
+        app = self.app(cli=state(ship.BUNDLE_ID, MIC, **stamped), sqlcipher=state("net.zetetic.SQLCipher", **stamped),
+                       app_state=state(ship.BUNDLE_ID, MIC, **stamped))
+        for path in (app / "Contents" / "Frameworks" / "Sparkle.framework",
+                     app / "Contents" / "Frameworks" / "Sparkle.framework" / "Versions" / "B" / "Autoupdate",
+                     app / "Contents" / "Frameworks" / "Sparkle.framework" / "Versions" / "B" / "Updater.app"):
+            sig = self.tools.read_sig(path)
+            sig["timestamp"] = True
+            self.tools.write_sig(path, sig)
+        return app
+
+    def test_ships_the_exact_signatures_of_a_timestamped_build(self):
+        app = self.shipping_app()
+        cdhash = ship.signature(self.tools, app)["cdhash"]
+        out = self.root / "out"
+        code, _, err = self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
+                                 "--out", str(out), "--cdhash", cdhash.upper())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads((out / "release.json").read_text())["cdhash"], cdhash)
+        signs = [c for c in self.tools.calls if Path(c[0]).name == "codesign" and c[1] == "--force"]
+        self.assertEqual([Path(c[-1]).suffix for c in signs], [".dmg"])
+
+    def test_refuses_a_different_build_or_one_without_timestamps(self):
+        app = self.shipping_app()
+        self.refused("cdhash", "release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
+                     "--out", str(self.root / "out"), "--cdhash", "0" * 40)
+        shutil.rmtree(app)
+        self.refused("timestamp", "release", "--app", str(self.app()), "--revision", REVISION, "--notary-profile", "recall-notary",
+                     "--out", str(self.root / "out"))
+        self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"] or c[1:2] == ["--force"]])
+
+    def test_refuses_a_release_without_the_update_feed_before_any_upload(self):
+        out = self.root / "out"
+        self.refused("updates", "release", "--app", str(self.app(sparkle=False)), "--revision", REVISION,
+                     "--notary-profile", "recall-notary", "--out", str(out), "--resign")
+        self.assertFalse(out.exists())
+        self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"] or c[1:2] == ["--force"]])
+
+    def test_refuses_and_publishes_nothing_when_notarization_fails(self):
+        for label in ("app", "dmg"):
+            with self.subTest(label):
+                self.tools.notary = {"app": "Accepted", "dmg": "Accepted", label: "Invalid"}
+                out = self.root / f"out-{label}"
+                code, _, err = self.release(self.app() if label == "app" else self.root / "build" / "Recall.app", out)
+                self.assertEqual(code, 1)
+                self.assertIn("error: notarization:", err)
+                self.assertFalse(out.exists())
+                self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".out")], [])
+
+    def test_refuses_when_re_signing_changes_the_designated_requirement(self):
+        self.tools.change_requirement = True
+        out = self.root / "out"
+        code, _, err = self.release(self.app(), out)
+        self.assertEqual(code, 1)
+        self.assertIn("error: identity: re-signing changed the requirement", err)
+        self.assertFalse(out.exists())
+        self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"]])
+
+    def test_refuses_an_existing_output_folder_before_any_work(self):
+        out = self.root / "out"
+        out.mkdir()
+        self.refused("output", "release", "--app", str(self.app()), "--revision", REVISION,
+                     "--notary-profile", "recall-notary", "--out", str(out))
+        self.assertEqual(self.tools.calls, [])
+
+    def test_continuity_with_the_previous_release(self):
+        first = self.root / "first"
+        self.assertEqual(self.release(self.app(), first)[0], 0)
+        shutil.rmtree(self.root / "build" / "Recall.app")
+        same = self.app(info={"RecallRevision": "c" * 40})
+        code, _, err = self.main("release", "--app", str(same), "--revision", "c" * 40, "--notary-profile", "recall-notary",
+                                 "--out", str(self.root / "second"), "--resign", "--previous", str(first / "release.json"))
+        self.assertIn("error: continuity: build 0.2.0 must be higher", err)
+        shutil.rmtree(self.root / "build" / "Recall.app")
+        newer = self.app(info={"RecallRevision": "c" * 40, "CFBundleShortVersionString": "0.3.0", "CFBundleVersion": "0.3.0"})
+        code, _, err = self.main("release", "--app", str(newer), "--revision", "c" * 40, "--notary-profile", "recall-notary",
+                                 "--out", str(self.root / "second"), "--resign", "--previous", str(first / "release.json"))
+        self.assertEqual(code, 0, err)
+        moved = json.loads((first / "release.json").read_text())
+        moved["designatedRequirement"] += " and true"
+        (self.root / "other.json").write_text(json.dumps(moved))
+        self.refused("continuity", "release", "--app", str(newer), "--revision", "c" * 40, "--notary-profile", "recall-notary",
+                     "--out", str(self.root / "third"), "--resign", "--previous", str(self.root / "other.json"))
+
+
+class Verify(Base):
+    def setUp(self):
+        super().setUp()
+        self.out = self.root / "out"
+        code, _, err = self.release(self.app(), self.out)
+        self.assertEqual(code, 0, err)
+
+    def test_refuses_changed_or_unexpected_files(self):
+        dmg = self.out / "Recall-0.2.0.dmg"
+        original = dmg.read_bytes()
+        dmg.write_bytes(original + b" ")
+        self.refused("checksums", "verify", str(self.out))
+        dmg.write_bytes(original)
+        (self.out / ".DS_Store").write_text("x")
+        self.refused("contents", "verify", str(self.out))
+        (self.out / ".DS_Store").unlink()
+        manifest = json.loads((self.out / "release.json").read_text())
+        manifest["files"][1]["name"] = "../Recall-0.2.0.zip"
+        (self.out / "release.json").write_text(json.dumps(manifest))
+        self.refused("manifest", "verify", str(self.out))
+
+    def test_refuses_a_manifest_without_the_update_feed(self):
+        manifest = json.loads((self.out / "release.json").read_text())
+        manifest["sparkle"] = False
+        (self.out / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        self.refused("manifest", "verify", str(self.out))
+
+    def test_refuses_a_disk_image_and_update_zip_that_differ(self):
+        data = json.loads((self.out / "updates" / "Recall-0.2.0.zip").read_text())
+        page = Path(data["snapshot"]) / "Recall.app" / "Contents" / "Resources" / "Recall_RecallServer.bundle" / "Contents" / "Resources" / "index.html"
+        page.write_text("<!doctype html><p>changed</p>")
+        self.refused("disk-image", "verify", str(self.out))
+
+    def test_refuses_a_disk_image_without_a_stapled_ticket(self):
+        dmg = self.out / "Recall-0.2.0.dmg"
+        data = json.loads(dmg.read_text())
+        data["ticket"] = False
+        dmg.write_text(json.dumps(data, sort_keys=True))
+        manifest = json.loads((self.out / "release.json").read_text())
+        manifest["files"][0].update(bytes=dmg.stat().st_size, sha256=ship.sha256(dmg))
+        (self.out / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (self.out / "SHA256SUMS").write_text("".join(f"{f['sha256']}  {f['name']}\n" for f in manifest["files"]))
+        self.refused("staple", "verify", str(self.out))
+
+
+if __name__ == "__main__":
+    unittest.main()
