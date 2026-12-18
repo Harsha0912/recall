@@ -45,7 +45,7 @@ import Testing
             ["hotKeys.paused"],
             allowed: [
                 "hotKeys.pause", "hotKeys.callMode", "hotKeys.search", "hotKeys.context",
-                "hotKeys.pin",
+                "hotKeys.pin", "hotKeys.replay",
             ]
         )
     ) {
@@ -105,9 +105,9 @@ import Testing
         try UserSettings.decode(from: off).applied(to: RecallConfig()).hotKeys.replayCombo == nil
     )
 
-    let clash = Data(#"{"hotKeys": {"pin": "ctrl+opt+cmd+F", "replay": "ctrl+opt+cmd+F"}}"#.utf8)
+    let clash = Data(#"{"hotKeys": {"pin": "ctrl+opt+cmd+J", "replay": "ctrl+opt+cmd+J"}}"#.utf8)
     #expect(
-        throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+F")
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: "ctrl+opt+cmd+J")
     ) {
         try UserSettings.decode(from: clash).applied(to: RecallConfig())
     }
@@ -159,4 +159,17 @@ import Testing
         try bad.check()
     }
     #expect(HotKeySettings(pin: "ctrl+opt+cmd+T", replay: "").replayCombo == nil)
+}
+
+@Test func anExplicitReplayOnAnyDefaultShortcutNamesReplay() {
+    let defaults = [
+        HotKeySettings.defaultPause, HotKeySettings.defaultCallMode, HotKeySettings.defaultSearch,
+        HotKeySettings.defaultContext, HotKeySettings.defaultPin,
+    ]
+    for combo in defaults {
+        let config = Data(#"{"hotKeys": {"replay": "\#(combo)"}}"#.utf8)
+        #expect(throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: combo)) {
+            try UserSettings.decode(from: config).applied(to: RecallConfig())
+        }
+    }
 }
