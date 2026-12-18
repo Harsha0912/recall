@@ -386,3 +386,27 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
     #expect(focused.lines.isEmpty)
     #expect(focused.unavailable.map(\.reason) == [.changed, .changed, .deleted])
 }
+
+@Test func replayFetchPagesThroughLongRecordsThatBeganBeforeTheWindow() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(-1, seconds: 2)
+    let count = RecentReplayWindow.pageSize + 3
+    for index in 0..<count {
+        let began = -TimeInterval(index / 3) * 3_600 - 1
+        _ = try fixture.moment(began, updated: 5, app: "Long\(index % 4)")
+        _ = try fixture.speech(began, length: 5 - began, segment: tape, text: "Long \(index)")
+        _ = try fixture.moment(began - 10, updated: began - 5, app: "Ended")
+    }
+
+    let items = try await RecentReplayWindow.items(
+        in: replayWindow(fixture, 0, 60),
+        context: fixture.context
+    )
+
+    let screens = items.filter { if case .screen = $0.source { true } else { false } }
+    #expect(screens.count == count)
+    #expect(items.count == count * 2)
+    #expect(Set(items.map { try? timelineSource($0) }).count == count * 2)
+    #expect(items.map(\.time) == items.map(\.time).sorted())
+}

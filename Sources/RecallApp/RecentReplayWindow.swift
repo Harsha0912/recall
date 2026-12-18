@@ -24,29 +24,36 @@ struct RecentReplayWindow: Equatable, Sendable {
         guard window.duration > 0 else { return [] }
         let database = context.database
         var found: [SearchItem] = []
-        var cursor: ReplayCursor?
-        repeat {
-            try Task.checkCancellation()
-            let page = try database.moments.replayPage(
-                from: window.start,
-                to: window.end,
-                after: cursor,
-                limit: pageSize
-            )
-            found += page.rows.map { item(.screen($0)) }
-            cursor = page.next
-        } while cursor != nil
-        repeat {
-            try Task.checkCancellation()
-            let page = try database.transcripts.replayPage(
-                from: window.start,
-                to: window.end,
-                after: cursor,
-                limit: pageSize
-            )
-            found += page.rows.map { item(.audio($0)) }
-            cursor = page.next
-        } while cursor != nil
+        for part in ReplayPart.allCases {
+            var cursor: ReplayCursor?
+            repeat {
+                try Task.checkCancellation()
+                let page = try database.moments.replayPage(
+                    part,
+                    from: window.start,
+                    to: window.end,
+                    after: cursor,
+                    limit: pageSize
+                )
+                found += page.rows.map { item(.screen($0)) }
+                cursor = page.next
+            } while cursor != nil
+        }
+        for part in ReplayPart.allCases {
+            var cursor: ReplayCursor?
+            repeat {
+                try Task.checkCancellation()
+                let page = try database.transcripts.replayPage(
+                    part,
+                    from: window.start,
+                    to: window.end,
+                    after: cursor,
+                    limit: pageSize
+                )
+                found += page.rows.map { item(.audio($0)) }
+                cursor = page.next
+            } while cursor != nil
+        }
         return found.enumerated()
             .compactMap { entry in
                 TimelinePeriod(entry.element)?.clipped(to: window).map { (entry.offset, $0) }

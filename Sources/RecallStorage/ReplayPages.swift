@@ -1,6 +1,11 @@
 import Foundation
 import RecallCore
 
+package enum ReplayPart: CaseIterable, Sendable {
+    case carried
+    case inside
+}
+
 package struct ReplayCursor: Equatable, Sendable {
     let time: Double
     let rowID: Int64
@@ -13,6 +18,7 @@ package struct ReplayPage<Row: Sendable>: Sendable {
 
 extension MomentStore {
     package func replayPage(
+        _ part: ReplayPart,
         from start: Date,
         to end: Date,
         after cursor: ReplayCursor?,
@@ -20,11 +26,17 @@ extension MomentStore {
     ) throws -> ReplayPage<Moment> {
         try database.locked {
             let shown = try shownSQL("m.")
+            let source =
+                switch part {
+                case .carried: "moments AS m NOT INDEXED WHERE m.timestamp < ?1"
+                case .inside: "moments AS m WHERE m.timestamp >= ?1 AND m.timestamp < ?2"
+                }
+            let after =
+                cursor == nil ? "" : "AND m.timestamp >= ?3 AND (m.timestamp > ?3 OR m.rowid > ?4)"
             let statement = try database.prepare(
                 """
-                SELECT \(Self.columns), m.rowid
-                FROM moments AS m WHERE \(Self.overlapsSQL) AND \(shown)
-                  AND (?3 IS NULL OR (m.timestamp, m.rowid) > (?3, ?4))
+                SELECT \(Self.columns), m.rowid FROM \(source)
+                  AND coalesce(m.updated_at, m.timestamp) >= ?1 \(after) AND \(shown)
                 ORDER BY m.timestamp, m.rowid LIMIT ?5
                 """
             )
@@ -45,18 +57,25 @@ extension MomentStore {
 
 extension TranscriptStore {
     package func replayPage(
+        _ part: ReplayPart,
         from start: Date,
         to end: Date,
         after cursor: ReplayCursor?,
         limit: Int
     ) throws -> ReplayPage<TranscriptRecord> {
         try database.locked {
+            let range =
+                switch part {
+                case .carried: "started_at < ?1"
+                case .inside: "started_at >= ?1 AND started_at < ?2"
+                }
+            let after =
+                cursor == nil ? "" : "AND started_at >= ?3 AND (started_at > ?3 OR id > ?4)"
             let statement = try database.prepare(
                 """
                 SELECT \(Self.columns) FROM transcript_segments
-                WHERE \(TimeRange.overlapsSQL)
+                WHERE \(range) AND ended_at > ?1 \(after)
                   AND audio_segment_id IS NOT NULL AND text != ''
-                  AND (?3 IS NULL OR (started_at, id) > (?3, ?4))
                 ORDER BY started_at, id LIMIT ?5
                 """
             )
