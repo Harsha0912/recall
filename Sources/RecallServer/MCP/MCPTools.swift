@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 struct MCPTools: Sendable {
     let queries: RecallQueries?
@@ -167,9 +168,28 @@ struct MCPTools: Sendable {
         return isURL ? redactor.redactURL(shown) : redactor.redact(shown)
     }
 
+    static let withheldSnippet = "[REDACTED:snippet]"
+
+    static func outgoingSnippet(_ text: String) -> String {
+        let shown = visible(text)
+        let marked = redactor.redact(shown)
+        let plain = unhighlighted(shown)
+        guard plain != shown else { return marked }
+        let unmarked = redactor.redact(plain)
+        if marked == shown { return unmarked == plain ? marked : unmarked }
+        return unhighlighted(marked) == unmarked ? marked : withheldSnippet
+    }
+
+    private static let highlights = Set([MomentStore.highlightStart, MomentStore.highlightEnd])
+
+    private static func unhighlighted(_ text: String) -> String {
+        highlights.reduce(text) { $0.replacingOccurrences(of: $1, with: "", options: .literal) }
+    }
+
     static func masked(_ value: JSONValue, key: String? = nil) -> JSONValue {
         switch value {
-        case .string(let text): .string(outgoing(text, isURL: key == "url"))
+        case .string(let text):
+            .string(key == "snippet" ? outgoingSnippet(text) : outgoing(text, isURL: key == "url"))
         case .array(let items): .array(items.map { masked($0, key: key) })
         case .object(let fields):
             .object(Dictionary(uniqueKeysWithValues: fields.map { ($0, masked($1, key: $0)) }))
