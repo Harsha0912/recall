@@ -42,6 +42,13 @@ jobs:
       - name: Test the offline release report
         run: /usr/bin/python3 -IB scripts/test_release_readiness.py
 
+      - name: Check the build identity, updater and signed feed with fixtures
+        run: |
+          bash scripts/test-build-identity.sh
+          bash scripts/test-build-signing.sh
+          node --test scripts/appcast.test.mjs
+
+
       - name: Test search page filters and selection
         run: node --test scripts/search-page-*.test.mjs
 

@@ -22,6 +22,7 @@ let package = Package(
         .package(url: "https://github.com/jkrukowski/swift-embeddings.git", exact: "0.1.1"),
         .package(url: "https://github.com/jkrukowski/swift-safetensors.git", from: "0.1.1"),
         .package(url: "https://github.com/huggingface/swift-transformers.git", from: "1.4.0"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
         .target(name: "RecallCore"),
@@ -92,6 +93,7 @@ let package = Package(
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallServer", "RecallEmbeddings",
                 "RecallAudio", "RecallDrive",
+                .product(name: "Sparkle", package: "Sparkle"),
             ]
         ),
 
