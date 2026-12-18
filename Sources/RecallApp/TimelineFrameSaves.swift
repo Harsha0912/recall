@@ -68,8 +68,11 @@ extension AppDelegate {
                 self.timelineFrames.timelineOpened(
                     selected.items,
                     ranges: { await TimelineFrameRanges.load($0, database: database) },
-                    isShowing: { [weak model] in
-                        model?.timeline?.items == selected.items && selected.canAccess()
+                    isShowing: { [weak self, weak model] in
+                        guard let self, !self.controller.state.control.paused else {
+                            return false
+                        }
+                        return model?.timeline?.items == selected.items && selected.canAccess()
                     },
                     save: { ranges, isWanted in
                         await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)

@@ -183,7 +183,11 @@ public actor LiveSources {
     }
 
     private func beginSaves(_ ranges: [ClosedRange<Date>]) async -> [Task<Void, Never>] {
-        guard started else { return [] }
+        guard started, let control = startedControl else { return [] }
+        let state = currentState(control)
+        guard !state.paused, state.discardBuffersRequestedAt == handledDiscardRequest else {
+            return []
+        }
         var saves: [Task<Void, Never>] = []
         for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
             if let save = await source.saveBuffered(capturedIn: ranges) { saves.append(save) }

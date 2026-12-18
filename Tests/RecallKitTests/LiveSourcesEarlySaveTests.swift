@@ -121,3 +121,23 @@ private func started(_ source: SavingSource) async throws -> (LiveSources, URL) 
     await live.saveBuffered(capturedIn: ranges)
     #expect(await source.calls.isEmpty)
 }
+
+@Test func aPauseOrDiscardWrittenJustBeforeTheRequestWinsBeforeItIsApplied() async throws {
+    let paused = SavingSource()
+    let (pausedLive, pausedFolder) = try await started(paused)
+    defer { try? FileManager.default.removeItem(at: pausedFolder) }
+    try RecordingControl(dataDirectory: pausedFolder).write(RecordingState(paused: true))
+    await pausedLive.saveBuffered(capturedIn: ranges)
+    #expect(await !paused.calls.contains("save"))
+    await pausedLive.stop()
+
+    let discarding = SavingSource()
+    let (discardingLive, discardingFolder) = try await started(discarding)
+    defer { try? FileManager.default.removeItem(at: discardingFolder) }
+    try RecordingControl(dataDirectory: discardingFolder).write(
+        RecordingState(discardBuffersRequestedAt: Date(timeIntervalSince1970: 1_800_000_700))
+    )
+    await discardingLive.saveBuffered(capturedIn: ranges)
+    #expect(await !discarding.calls.contains("save"))
+    await discardingLive.stop()
+}
