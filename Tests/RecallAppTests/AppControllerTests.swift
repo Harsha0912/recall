@@ -138,7 +138,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     let controller = makeController()
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
 
-    controller.pauseIfFirstLaunch(record: nil)
+    try controller.pauseIfFirstLaunch(record: nil)
 
     #expect(try controller.control.read().paused)
     #expect(controller.state.control.paused)
@@ -152,12 +152,27 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 @MainActor
+@Test func firstLaunchRefusesToContinueWhenThePauseCannotBeSaved() throws {
+    let controller = makeController()
+    let directory = controller.control.dataDirectory
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data().write(to: directory)
+    #expect(throws: (any Error).self) {
+        try controller.pauseIfFirstLaunch(record: nil)
+    }
+    try FileManager.default.removeItem(at: directory)
+    try controller.pauseIfFirstLaunch(record: nil)
+    #expect(try controller.control.read().paused)
+    #expect(controller.state.control.paused)
+}
+
+@MainActor
 @Test func theFirstLaunchPauseDropsAnOldTimedResume() throws {
     let controller = makeController()
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
     try controller.perform(.pauseFor(minutes: 15), now: start)
 
-    controller.pauseIfFirstLaunch(record: nil)
+    try controller.pauseIfFirstLaunch(record: nil)
     try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(3600))
 
     #expect(try controller.control.read().paused)
@@ -168,7 +183,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     let controller = makeController()
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
 
-    controller.pauseIfFirstLaunch(record: OnboardingRecord(skipped: []))
+    try controller.pauseIfFirstLaunch(record: OnboardingRecord(skipped: []))
 
     #expect(try !controller.control.read().paused)
     #expect(!controller.state.control.paused)
