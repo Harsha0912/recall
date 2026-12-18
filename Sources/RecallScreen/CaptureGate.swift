@@ -85,7 +85,9 @@ final class CaptureGate: @unchecked Sendable {
     static let framesInFlight = 5
 
     func verdict(onDisplayAt displayFrame: CGRect) -> Verdict {
-        switch judge(listWindows(), onDisplayAt: displayFrame) {
+        let snapshot = lock.withLock { isUpdating ? nil : plan.map { ($0, exclusions) } }
+        guard let (plan, exclusions) = snapshot else { return .filterChanging }
+        switch judge(listWindows(), plan: plan, exclusions: exclusions, onDisplayAt: displayFrame) {
         case .allowed(let admitted):
             admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
         case .filterChanging: .filterChanging
@@ -94,19 +96,25 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func admission(onDisplay displayID: UInt32, at displayFrame: CGRect) -> Admission {
-        let windows = listWindows()
-        let tracked = lock.withLock {
-            if listedLocalOnly[displayID] == nil { listedLocalOnly[displayID] = [] }
-            return Set((plan?.localOnlyBrowserWindows ?? [:]).keys)
+        let snapshot = lock.withLock {
+            if listedLocalOnly[displayID] == nil {
+                listedLocalOnly[displayID] = []
+                for window in (plan?.localOnlyBrowserWindows ?? [:]).keys {
+                    departed[displayID, default: [:]][window] = Self.framesInFlight
+                }
+            }
+            return isUpdating ? nil : plan.map { ($0, exclusions) }
         }
-        let judged = judge(windows, onDisplayAt: displayFrame)
+        guard let (plan, exclusions) = snapshot else { return .filterChanging }
+        let windows = listWindows()
+        let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
         guard case .allowed(var admitted) = judged else { return judged }
         let listed: Set<UInt32> =
             switch admitted.visibility {
             case .eligible: []
             case .localOnly(let windows): windows
             }
-        let watched = tracked.union(listed)
+        let watched = Set(plan.localOnlyBrowserWindows.keys).union(listed)
         var places: [UInt32: CGRect] = [:]
         for window in windows where watched.contains(window.windowID) {
             places[window.windowID] = places[window.windowID] ?? window.frame
@@ -117,11 +125,12 @@ final class CaptureGate: @unchecked Sendable {
         return .allowed(admitted)
     }
 
-    private func judge(_ windows: [OnScreenWindow], onDisplayAt displayFrame: CGRect) -> Admission {
-        let (plan, isUpdating, exclusions) = lock.withLock {
-            (self.plan, self.isUpdating, self.exclusions)
-        }
-        guard let plan, !isUpdating else { return .filterChanging }
+    private func judge(
+        _ windows: [OnScreenWindow],
+        plan: CaptureFilterPlan,
+        exclusions: ExclusionList,
+        onDisplayAt displayFrame: CGRect
+    ) -> Admission {
         if !plan.localOnlyBrowserWindows.isEmpty {
             let listed = Set(windows.map(\.windowID))
             guard plan.localOnlyBrowserWindows.keys.allSatisfy(listed.contains) else {
@@ -169,9 +178,7 @@ final class CaptureGate: @unchecked Sendable {
     {
         lock.withLock {
             let left = (listedLocalOnly[display] ?? []).subtracting(listed)
-            let moved = places.keys.filter { window in
-                localOnlyPlaces[window].map { $0 != places[window] } ?? false
-            }
+            let moved = places.keys.filter { localOnlyPlaces[$0] != places[$0] }
             let gone = localOnlyPlaces.keys.filter { places[$0] == nil }
             listedLocalOnly[display] = listed
             localOnlyPlaces = places

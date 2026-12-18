@@ -59,6 +59,10 @@ private func makeGate(_ listing: Listing, plan: CaptureFilterPlan = trialPlan())
     return gate
 }
 
+private func drain(_ gate: CaptureGate, _ display: UInt32, _ rect: CGRect) {
+    for _ in 0..<CaptureGate.framesInFlight { _ = gate.admission(onDisplay: display, at: rect) }
+}
+
 private func visibility(_ admission: CaptureGate.Admission) -> CaptureVisibility? {
     guard case .allowed(let admitted) = admission else { return nil }
     return admitted.visibility
@@ -98,6 +102,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let listing = Listing()
     let gate = makeGate(listing)
     listing.set([docs, shown(201, "Board", at: rightPlace)])
+    drain(gate, 1, left)
 
     #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
     #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
@@ -120,6 +125,8 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let listing = Listing()
     let gate = makeGate(listing)
     listing.set([docs, board])
+    drain(gate, 2, right)
+    drain(gate, 1, left)
     #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
     #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
 
@@ -188,16 +195,40 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let listing = Listing()
     let gate = makeGate(listing)
     let elsewhere = CGRect(x: 2_000, y: 0, width: 1_000, height: 800)
-    listing.set([
-        docs, boardRight,
-        shown(202, "Unknown", at: CGRect(x: 2_100, y: 100, width: 300, height: 300)),
-    ])
+    let stranger = shown(202, "Unknown", at: CGRect(x: 2_100, y: 100, width: 300, height: 300))
+    listing.set([docs, boardRight])
+    drain(gate, 7, elsewhere)
+    drain(gate, 1, left)
+    listing.set([docs, boardRight, stranger])
     #expect(gate.admission(onDisplay: 7, at: elsewhere) == .unjudgedWindow)
     #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
 
-    listing.set([docs, shown(201, "Board", at: CGRect(x: 1_300, y: 200, width: 600, height: 500))])
+    let dragged = shown(201, "Board", at: CGRect(x: 1_300, y: 200, width: 600, height: 500))
+    listing.set([docs, dragged])
     #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
     #expect(visibility(gate.admission(onDisplay: 7, at: elsewhere)) == .localOnly(windowIDs: [201]))
+}
+
+@Test func aDisplaysFirstFramesAreLocalOnlyWhileThePlanHasLocalOnlyWindows() {
+    let listing = Listing()
+    let gate = makeGate(listing)
+    listing.set([docs, board])
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    for _ in 0..<CaptureGate.framesInFlight {
+        #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
+    }
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
+
+    var plain = trialPlan()
+    plain.localOnlyBrowserWindows = [:]
+    let later = makeGate(listing, plan: plain)
+    listing.set([docs])
+    drain(later, 1, left)
+    drain(later, 2, right)
+    later.filterApplied(trialPlan(), exclusions: .defaults)
+    listing.set([docs, board])
+    #expect(visibility(later.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(later.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
 }
 
 @Test func aDroppedFrameDoesNotUseUpTheMarkAndAQueryNeverDoes() {
@@ -237,9 +268,13 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let gate = makeGate(listing)
     listing.set([board])
     _ = gate.admission(onDisplay: 1, at: left)
-    gate.reset()
-    gate.filterApplied(trialPlan(), exclusions: .defaults)
     listing.set([docs, boardRight])
+    _ = gate.admission(onDisplay: 1, at: left)
+    gate.reset()
+    var plain = trialPlan()
+    plain.localOnlyBrowserWindows = [:]
+    gate.filterApplied(plain, exclusions: .defaults)
+    listing.set([docs])
     #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
 }
 
@@ -276,6 +311,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let stranger = shown(500, "Other", pid: 77)
     let elsewhere = shown(202, "Docs", at: rightPlace)
     listing.set([docs, hidden, notes, stranger, elsewhere, boardRight])
+    drain(gate, 1, left)
 
     guard case .allowed(let admitted) = gate.admission(onDisplay: 1, at: left) else {
         Issue.record("frame was not admitted")
