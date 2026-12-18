@@ -60,7 +60,7 @@ actor FrameFlow {
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
-        switch gate.admission(onDisplayAt: displayFrame) {
+        switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
             var stamped = frame
             stamped.filter = admitted.filter

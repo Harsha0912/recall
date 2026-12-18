@@ -98,13 +98,13 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let gate = makeGate(listing)
     listing.set([docs, shown(201, "Board", at: rightPlace)])
 
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .eligible)
-    #expect(visibility(gate.admission(onDisplayAt: right)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
 
     let spanning = CGRect(x: 700, y: 100, width: 600, height: 500)
     listing.set([docs, shown(201, "Board", at: spanning)])
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [201]))
-    #expect(visibility(gate.admission(onDisplayAt: right)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
 }
 
 @Test func aReadableFrontWindowDoesNotClearALocalOnlyWindowBehindIt() {
@@ -112,26 +112,67 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let gate = makeGate(listing)
     listing.set([docs, shown(201, "Board", at: CGRect(x: 120, y: 120, width: 300, height: 200))])
 
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
 }
 
-@Test func aLocalOnlyWindowThatJustLeftStillMarksTheNextFrameOfItsDisplay() {
+@Test func aLocalOnlyWindowThatLeftMarksTheFramesStillInFlightOnEveryDisplay() {
+    let listing = Listing()
+    let gate = makeGate(listing)
+    listing.set([docs])
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
+    listing.set([board])
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+
+    listing.set([docs])
+    for _ in 0..<CaptureGate.framesInFlight {
+        #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+        #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .localOnly(windowIDs: [201]))
+    }
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
+    #expect(visibility(gate.admission(onDisplay: 2, at: right)) == .eligible)
+}
+
+@Test func aDroppedFrameDoesNotUseUpTheMarkAndAQueryNeverDoes() {
     let listing = Listing()
     let gate = makeGate(listing)
     listing.set([board])
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [201]))
+    _ = gate.admission(onDisplay: 1, at: left)
+    listing.set([docs])
+    _ = gate.admission(onDisplay: 1, at: left)
+    listing.set([shown(202, "Unknown")])
+    for _ in 0..<10 {
+        #expect(gate.admission(onDisplay: 1, at: left) == .unjudgedWindow)
+        #expect(gate.verdict(onDisplayAt: left) == .unjudgedWindow)
+    }
+    listing.set([docs])
+    for _ in 1..<CaptureGate.framesInFlight {
+        #expect(gate.verdict(onDisplayAt: left) == .allowed(FilterInEffect(trialPlan())))
+        #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    }
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
+}
+
+@Test func mirroredDisplaysWithTheSameFrameKeepSeparateMarks() {
+    let listing = Listing()
+    let gate = makeGate(listing)
+    listing.set([board])
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 3, at: left)) == .localOnly(windowIDs: [201]))
 
     listing.set([docs])
-    #expect(visibility(gate.admission(onDisplayAt: right)) == .eligible)
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [201]))
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .eligible)
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [201]))
+    #expect(visibility(gate.admission(onDisplay: 3, at: left)) == .localOnly(windowIDs: [201]))
+}
 
+@Test func aResetForgetsEveryMark() {
+    let listing = Listing()
+    let gate = makeGate(listing)
     listing.set([board])
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [201]))
+    _ = gate.admission(onDisplay: 1, at: left)
     gate.reset()
     gate.filterApplied(trialPlan(), exclusions: .defaults)
     listing.set([docs])
-    #expect(visibility(gate.admission(onDisplayAt: left)) == .eligible)
+    #expect(visibility(gate.admission(onDisplay: 1, at: left)) == .eligible)
 }
 
 @Test func aRenamedLocalOnlyWindowHoldsFramesBackUntilTheNextSurvey() {
@@ -139,7 +180,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let gate = makeGate(listing)
     listing.set([shown(201, "Bank - Sign in")])
 
-    #expect(gate.admission(onDisplayAt: left) == .unjudgedWindow)
+    #expect(gate.admission(onDisplay: 1, at: left) == .unjudgedWindow)
 }
 
 @Test func theLegacyVerdictNeverAllowsALocalOnlyFrame() {
@@ -152,11 +193,10 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     #expect(!gate.allowsFrame(onDisplayAt: left))
 
     listing.set([docs])
-    #expect(gate.verdict(onDisplayAt: left) == .unjudgedWindow)
     #expect(gate.verdict(onDisplayAt: left) == .allowed(FilterInEffect(plan)))
 
     gate.filterChanging()
-    #expect(gate.admission(onDisplayAt: left) == .filterChanging)
+    #expect(gate.admission(onDisplay: 1, at: left) == .filterChanging)
     #expect(gate.verdict(onDisplayAt: left) == .filterChanging)
 }
 
@@ -169,7 +209,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let elsewhere = shown(202, "Docs", at: rightPlace)
     listing.set([docs, hidden, notes, stranger, elsewhere])
 
-    guard case .allowed(let admitted) = gate.admission(onDisplayAt: left) else {
+    guard case .allowed(let admitted) = gate.admission(onDisplay: 1, at: left) else {
         Issue.record("frame was not admitted")
         return
     }
@@ -178,7 +218,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     #expect(admitted.visibility == .eligible)
 
     listing.set([])
-    guard case .allowed(let empty) = gate.admission(onDisplayAt: left) else {
+    guard case .allowed(let empty) = gate.admission(onDisplay: 1, at: left) else {
         Issue.record("an empty listing was not admitted")
         return
     }
@@ -196,15 +236,14 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     _ = flow.arrived(try frame(at: 0.25), onDisplayAt: left)
     listing.set([docs])
     _ = flow.arrived(try frame(at: 0.5), onDisplayAt: left)
-    _ = flow.arrived(try frame(at: 0.6), onDisplayAt: left)
     _ = flow.arrived(try frame(at: 0.75, visibility: .localOnly(windowIDs: [9])), onDisplayAt: left)
     listing.move(to: at(1))
     let result = await flow.surveyed(startedAt: at(1), plan: plan, displays: [1]) { _ in true }
 
     #expect(
         result.released.map(\.visibility) == [
-            .localOnly(windowIDs: [201]), .localOnly(windowIDs: [201]), .eligible,
-            .localOnly(windowIDs: [9]),
+            .localOnly(windowIDs: [201]), .localOnly(windowIDs: [201]),
+            .localOnly(windowIDs: [9, 201]),
         ]
     )
 }
@@ -232,7 +271,7 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     #expect(result.released.isEmpty)
     #expect(result.filterChanged)
     #expect(applied.all == [1])
-    #expect(visibility(flow.gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [200]))
+    #expect(visibility(flow.gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [200]))
 
     let control = makeFlow(listing)
     await control.started(plan: before, displays: [1])
@@ -250,12 +289,12 @@ private func makeFlow(_ listing: Listing) -> FrameFlow {
     let after = trialPlan()
     await flow.started(plan: before, displays: [1])
     listing.set([docs, board])
-    #expect(visibility(flow.gate.admission(onDisplayAt: left)) == .eligible)
+    #expect(visibility(flow.gate.admission(onDisplay: 1, at: left)) == .eligible)
 
     let seen = Log<CaptureGate.Admission>()
     let gate = flow.gate
     let result = await flow.surveyed(startedAt: at(1), plan: after, displays: [1]) { _ in
-        seen.add(gate.admission(onDisplayAt: left))
+        seen.add(gate.admission(onDisplay: 1, at: left))
         return true
     }
 
@@ -349,7 +388,7 @@ private struct Shell: WindowAddressSource {
     let result = await flow.surveyed(startedAt: at(1), plan: after, displays: [1]) { _ in true }
 
     #expect(result.released.isEmpty)
-    #expect(visibility(flow.gate.admission(onDisplayAt: left)) == .localOnly(windowIDs: [20]))
+    #expect(visibility(flow.gate.admission(onDisplay: 1, at: left)) == .localOnly(windowIDs: [20]))
 }
 
 private struct FixedFront: FrontWindowCheck {

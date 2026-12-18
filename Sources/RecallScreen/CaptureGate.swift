@@ -8,7 +8,8 @@ final class CaptureGate: @unchecked Sendable {
     private var isUpdating = false
     private var resets = 0
     private var exclusions: ExclusionList
-    private var lastLocalOnly: [(display: CGRect, windows: Set<UInt32>)] = []
+    private var listedLocalOnly: [UInt32: Set<UInt32>] = [:]
+    private var departed: [UInt32: [UInt32: Int]] = [:]
     private let listWindows: @Sendable () -> [OnScreenWindow]
 
     init(
@@ -50,7 +51,8 @@ final class CaptureGate: @unchecked Sendable {
             resets += 1
             plan = nil
             isUpdating = false
-            lastLocalOnly = []
+            listedLocalOnly = [:]
+            departed = [:]
         }
     }
 
@@ -78,8 +80,10 @@ final class CaptureGate: @unchecked Sendable {
         return false
     }
 
+    static let framesInFlight = 5
+
     func verdict(onDisplayAt displayFrame: CGRect) -> Verdict {
-        switch admission(onDisplayAt: displayFrame) {
+        switch judge(onDisplayAt: displayFrame) {
         case .allowed(let admitted):
             admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
         case .filterChanging: .filterChanging
@@ -87,7 +91,21 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func admission(onDisplayAt displayFrame: CGRect) -> Admission {
+    func admission(onDisplay displayID: UInt32, at displayFrame: CGRect) -> Admission {
+        let judged = judge(onDisplayAt: displayFrame)
+        guard case .allowed(var admitted) = judged else { return judged }
+        let listed: Set<UInt32> =
+            switch admitted.visibility {
+            case .eligible: []
+            case .localOnly(let windows): windows
+            }
+        admitted.visibility = admitted.visibility.merged(
+            with: carried(listed: listed, on: displayID)
+        )
+        return .allowed(admitted)
+    }
+
+    private func judge(onDisplayAt displayFrame: CGRect) -> Admission {
         let (plan, isUpdating, exclusions) = lock.withLock {
             (self.plan, self.isUpdating, self.exclusions)
         }
@@ -118,25 +136,28 @@ final class CaptureGate: @unchecked Sendable {
             }
         }
         let processes = Set(judged.map(\.processID))
-        let marked = localOnly.union(carriedLocalOnly(replacingWith: localOnly, on: displayFrame))
         return .allowed(
             Admitted(
                 filter: FilterInEffect(plan),
-                visibility: marked.isEmpty ? .eligible : .localOnly(windowIDs: marked),
+                visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) }
             )
         )
     }
 
-    private func carriedLocalOnly(replacingWith windows: Set<UInt32>, on display: CGRect)
-        -> Set<UInt32>
-    {
+    private func carried(listed: Set<UInt32>, on display: UInt32) -> CaptureVisibility {
         lock.withLock {
-            let carried = lastLocalOnly.first { $0.display == display }?.windows ?? []
-            lastLocalOnly.removeAll { $0.display == display }
-            if !windows.isEmpty { lastLocalOnly.append((display, windows)) }
-            return carried
+            let left = (listedLocalOnly[display] ?? []).subtracting(listed)
+            listedLocalOnly[display] = listed
+            for known in listedLocalOnly.keys where !left.isEmpty {
+                for window in left {
+                    departed[known, default: [:]][window] = Self.framesInFlight
+                }
+            }
+            let marked = Set((departed[display] ?? [:]).keys)
+            departed[display] = departed[display]?.compactMapValues { $0 > 1 ? $0 - 1 : nil }
+            return marked.isEmpty ? .eligible : .localOnly(windowIDs: marked)
         }
     }
 }
