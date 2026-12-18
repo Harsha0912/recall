@@ -53,6 +53,10 @@ public struct MediaSweep: Sendable {
         for path in Self.files(under: playbackFolder) {
             remove(playbackFolder.appendingPathComponent(path), olderThan: cutoff, &report)
         }
+        let coverage = CoverageFiles(dataDirectory: mediaFolder.dataDirectory)
+            .reap(keeping: known, olderThan: cutoff)
+        report.removed += coverage.removed
+        report.errors += coverage.errors
         return report
     }
 
