@@ -61,6 +61,25 @@ enum RecentFrameRanges {
     }
 }
 
+extension RecentCapture {
+    init?(_ state: MenuState, visualAllowed: Bool) {
+        switch state.phase {
+        case .paused, .asleep, .away:
+            self = .paused
+        case .recording:
+            if state.control.isStopped {
+                self = .paused
+            } else if state.control.recordsScreenPixels && visualAllowed {
+                self = .recording
+            } else {
+                self = .screenOff
+            }
+        case .starting, .needsPermission, .upgrading, .error:
+            return nil
+        }
+    }
+}
+
 extension AppDelegate {
     func openRecentReplay() {
         guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
@@ -70,8 +89,15 @@ extension AppDelegate {
         }
     }
 
-    func saveFramesWhileRecentShows() {
+    func wireRecentReplay() {
         searchPanel.recentOpened = { [weak self] model, session in
+            session.player.capture = { [weak self] in
+                guard let self else { return .screenOff }
+                return RecentCapture(
+                    self.controller.state,
+                    visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
+                ) ?? .screenOff
+            }
             guard let self, let sources = self.sources, let context = model.search?.context else {
                 return
             }

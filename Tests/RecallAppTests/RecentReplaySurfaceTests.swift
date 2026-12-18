@@ -310,3 +310,45 @@ private final class Store {
     _ = target.perform(selector, with: item)
     #expect(actions == [.openRecentReplay])
 }
+
+@Test func recentCaptureFollowsTheAppState() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    #expect(RecentCapture(state, visualAllowed: true) == .recording)
+    #expect(RecentCapture(state, visualAllowed: false) == .screenOff)
+
+    state.control.visualRecordEnabled = false
+    #expect(RecentCapture(state, visualAllowed: true) == .screenOff)
+    state.control.visualRecordEnabled = true
+
+    state.control.screenAway = true
+    #expect(RecentCapture(state, visualAllowed: true) == .screenOff)
+    state.control.screenAway = false
+
+    state.control.paused = true
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.control.paused = false
+
+    state.isAway = true
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.isAway = false
+    state.isAsleep = true
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.isAsleep = false
+
+    state.control.isAway = true
+    #expect(RecentCapture(state, visualAllowed: true) == .paused)
+    state.control.isAway = false
+
+    var unknown = state
+    unknown.lastTick = nil
+    #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+    unknown.lastTick = .needsPermission
+    #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+    unknown.lastTick = .failed("Synthetic failure")
+    #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+    unknown = state
+    unknown.openFailure = "Synthetic failure"
+    #expect(RecentCapture(unknown, visualAllowed: true) == nil)
+}
