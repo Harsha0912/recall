@@ -5,7 +5,11 @@ import Testing
 
 @testable import RecallServer
 
-private func attest(_ fixture: VisualFixture, apps: VisibleApps?) throws {
+private func attest(
+    _ fixture: VisualFixture,
+    apps: VisibleApps?,
+    attribution: AppAttribution
+) throws {
     let writer = CoverageWriter(
         database: fixture.database,
         files: VisualFixture.media(fixture.folder, fixture.mediaKey)
@@ -25,7 +29,11 @@ private func attest(_ fixture: VisualFixture, apps: VisibleApps?) throws {
         }
         try writer.attest(
             segment,
-            evidence: SegmentEvidence(session: CaptureSessionID(), slots: slots)
+            evidence: SegmentEvidence(
+                session: CaptureSessionID(),
+                slots: slots,
+                attribution: attribution
+            )
         )
     }
 }
@@ -118,13 +126,13 @@ struct MCPVisualCoverageTests {
         try sharing.approveNext(frame)
         #expect(try await screenImage(sharing.server, ["at": fixture.at(2)]).isUnavailable)
 
-        try attest(fixture, apps: nil)
+        try attest(fixture, apps: nil, attribution: .captureFilter)
         let unattributed = await fixture.queries().visualPreview(frameID: id, origin: origin)
         #expect(unattributed == .failure(.unprovenOrigin))
 
         let attested = try await VisualFixture.make()
         defer { attested.remove() }
-        try attest(attested, apps: Self.sketch)
+        try attest(attested, apps: Self.sketch, attribution: .captureFilter)
         let shared = try CoveredSharing(attested)
         let shown = try await attested.queries()
             .visualPreview(frameID: try #require(attested.frames[1].id), origin: origin).get()
@@ -138,10 +146,39 @@ struct MCPVisualCoverageTests {
         #expect(await shared.user.eventually { $0.open.isEmpty })
     }
 
+    @Test func onlyAPageMarkedAsTheCaptureFilterProvesAStill() async throws {
+        for attribution in [AppAttribution.windowListings, .captureFilter] {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(fixture, apps: Self.sketch, attribution: attribution)
+            let sharing = try CoveredSharing(fixture)
+            let frame = fixture.frames[1]
+            let id = try #require(frame.id)
+            let preview = await fixture.queries()
+                .visualPreview(frameID: id, origin: VisualCoverageOrigin())
+            try sharing.approveNext(frame)
+
+            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+
+            let offered = sharing.user.requests.value.map(\.candidates)
+            if attribution == .captureFilter {
+                let shown = try preview.get()
+                #expect(offered == [[id]], "\(attribution)")
+                #expect(reply.images == [shown.image], "\(attribution)")
+            } else {
+                #expect(preview == .failure(.unprovenOrigin), "\(attribution)")
+                #expect(offered == [[]], "\(attribution)")
+                #expect(reply.isUnavailable, "\(attribution)")
+            }
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(attribution)")
+            #expect(!fixture.hasPlaintextMedia, "\(attribution)")
+        }
+    }
+
     @Test func theCaptureReaderUsesTheHideRulesInEffectAtEachCheck() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        try attest(fixture, apps: Self.wide)
+        try attest(fixture, apps: Self.wide, attribution: .captureFilter)
         let frame = fixture.frames[1]
         let id = try #require(frame.id)
         let origin = VisualCoverageOrigin()
@@ -172,7 +209,7 @@ struct MCPVisualCoverageTests {
         for rule in cases {
             let fixture = try await VisualFixture.make()
             defer { fixture.remove() }
-            try attest(fixture, apps: Self.wide)
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
             var limits = VisualFixture.limits
             limits.wait = .milliseconds(200)
             let sharing = try CoveredSharing(fixture, limits: limits)
@@ -219,7 +256,7 @@ struct MCPVisualCoverageTests {
         for rule in cases {
             let fixture = try await VisualFixture.make()
             defer { fixture.remove() }
-            try attest(fixture, apps: Self.wide)
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
             let folder = fixture.folder
             let origin = ChangeAfterApproval(beforeReading: false) {
                 try? VisualFixture.configure(rule ?? "{}", in: folder)
@@ -261,7 +298,7 @@ struct MCPVisualCoverageTests {
         for beforeReading in [true, false] {
             let fixture = try await VisualFixture.make()
             defer { fixture.remove() }
-            try attest(fixture, apps: Self.sketch)
+            try attest(fixture, apps: Self.sketch, attribution: .captureFilter)
             let coverage = fixture.folder.appendingPathComponent("coverage")
             let origin = ChangeAfterApproval(beforeReading: beforeReading) {
                 try? FileManager.default.removeItem(at: coverage)

@@ -127,7 +127,9 @@ final class OpenSegment: @unchecked Sendable {
                 )
             }
         }
-        return .kept(session: session, frames: kept)
+        var evidence = SegmentEvidence.kept(session: session, frames: kept)
+        if !localOnly { evidence.attribution = .captureFilter }
+        return evidence
     }
 
     private static func affectedWindows(_ visibility: CaptureVisibility) -> [UInt32] {

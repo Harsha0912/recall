@@ -171,12 +171,12 @@ private func released(
     #expect(blind.count == 3)
     #expect(blind.allSatisfy { $0.apps == nil })
 
-    let crowd = (0..<17).map {
+    let crowd = (0...CoverageLimits.maxVisibleApps).map {
         App(
             processID: 100 + Int32($0),
             bundleID: "org.example.app\($0)",
             windowID: 200 + UInt32($0),
-            frame: CGRect(x: 10 * $0, y: 10, width: 100, height: 100)
+            frame: CGRect(x: 5 * ($0 % 100), y: 10, width: 100, height: 100)
         )
     }
     let many = flow(crowd, clock: clock)

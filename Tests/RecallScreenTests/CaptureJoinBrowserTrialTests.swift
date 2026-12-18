@@ -136,6 +136,7 @@ func turningTheBrowserTrialOffDropsLocalOnlyFramesFromAStalePlan(steady: Bool) a
     await source.show(x: 270, at: 4)
     await source.survey(startedAt: 5)
     try await waitUntil { await rig.recorder.frameCounts().seen == 4 }
+    #expect(rig.recent.keptCount == 0)
     await rig.recorder.stop()
 
     let counts = await rig.recorder.frameCounts()
@@ -145,5 +146,4 @@ func turningTheBrowserTrialOffDropsLocalOnlyFramesFromAStalePlan(steady: Bool) a
     #expect(counts.localOnlySegmentsSaved == 1)
     #expect(try rig.localOnlyTimes() == [moment(0), moment(1)])
     #expect(try rig.savedFrames().isEmpty)
-    #expect(rig.recent.keptCount == 0)
 }

@@ -417,3 +417,97 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     )
     #expect(try rows.map { try unrelated.shareVerdict(for: $0) }.allSatisfy(allowed))
 }
+
+@Test func onlyAShareableSegmentIsMarkedAsNamingTheWholeCaptureFilter() async throws {
+    let exact = VisibleApps(bundleIDs: ["org.example.browser"], browserWindows: 1)
+    let shared = VisibleApps(
+        bundleIDs: ["org.example.browser", "org.example.mail"],
+        browserWindows: 1
+    )
+    var named = squareFrame(x: 0, at: 0)
+    named.apps = exact
+    named.shareApps = shared
+    var unproven = squareFrame(x: 90, at: 1)
+    unproven.apps = exact
+
+    var evidence: [Bool: SegmentEvidence] = [:]
+    for localOnly in [false, true] {
+        let segment = try OpenSegment(
+            startingWith: named,
+            localOnly: localOnly,
+            session: CaptureSessionID()
+        )
+        #expect(try await segment.append(named))
+        #expect(try await segment.append(unproven))
+        evidence[localOnly] = segment.evidence()
+        segment.cancel()
+    }
+    #expect(evidence[false]?.attribution == .captureFilter)
+    #expect(evidence[false]?.slots.map(\.apps) == [shared, nil])
+    #expect(evidence[true]?.attribution == .windowListings)
+    #expect(evidence[true]?.slots.map(\.apps) == [exact, exact])
+
+    let withoutTrial = try OpenSegment(startingWith: named)
+    #expect(try await withoutTrial.append(named))
+    #expect(withoutTrial.evidence() == nil)
+    withoutTrial.cancel()
+}
+
+@Test func aListingOnlyPageFromAnEarlierBuildIsNeverSharedButStaysReadable() async throws {
+    let rig = try JoinRig(source: FakeFrameSource())
+    var trial = RecordingState()
+    trial.visualTrial = VisualTrial(steadySampling: true)
+    await rig.recorder.apply(trial)
+    try await rig.recorder.start()
+    let apps = VisibleApps(bundleIDs: ["org.example.browser"], browserWindows: 1)
+    for second in 0..<2 {
+        var frame = squareFrame(x: second * 70, at: Double(second))
+        frame.filter = FilterInEffect(includedProcessIDs: [42], exceptedWindowIDs: [])
+        frame.front = FrameFront(windowID: 9, place: browserPlace, display: joinDisplay)
+        frame.apps = apps
+        frame.shareApps = apps
+        await rig.recorder.handle(CheckedFrame(frame: frame))
+    }
+    await rig.recorder.stop()
+
+    let kept = [50.0, 51].map {
+        KeptFrame(capturedAt: moment($0), offsetMilliseconds: Int(($0 - 50) * 1_000))
+    }
+    let earlier = SegmentEvidence.kept(
+        session: CaptureSessionID(),
+        frames: kept.map { SegmentEvidence.Kept(frame: $0, apps: apps) }
+    )
+    #expect(earlier.attribution == .windowListings)
+    let context = rig.test.context
+    let saved = try SegmentSaver(database: context.database, mediaFiles: context.mediaFiles)
+        .save(
+            ClosedSegment(
+                displayID: 1,
+                startedAt: moment(50),
+                endedAt: moment(60),
+                width: 64,
+                height: 36,
+                movie: Data(repeating: 7, count: 64),
+                frames: kept
+            ),
+            evidence: earlier
+        )
+    guard case .shareable(_, attested: true) = saved else {
+        Issue.record("expected an attested shareable segment, got \(saved)")
+        return
+    }
+
+    let reader = CoverageReader(database: context.database, files: context.mediaFiles)
+    let frames = try rig.savedFrames()
+    #expect(frames.map(\.capturedAt) == [0.0, 1, 50, 51].map(moment))
+    let verdicts = try frames.map { try reader.shareVerdict(for: $0) }
+    #expect(verdicts.prefix(2).allSatisfy(allowed))
+    #expect(Array(verdicts.dropFirst(2)) == [.refused(.unattributed), .refused(.unattributed)])
+    for frame in frames.dropFirst(2) {
+        guard case .kept(let evidence) = try reader.origin(of: frame) else {
+            Issue.record("the listing-only frame at \(frame.capturedAt) must still read as kept")
+            continue
+        }
+        #expect(evidence.apps == apps)
+    }
+}

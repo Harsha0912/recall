@@ -142,10 +142,15 @@ package struct CoverageStore: Sendable {
     }
 
     func write(_ page: CoveragePage) throws {
+        var page = page.fittingWitnesses()
         try page.check()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let data = try encoder.encode(page)
+        var data = try encoder.encode(page)
+        if data.count > CoverageLimits.maxPageBytes, page.hasWitness {
+            page = page.withoutWitnesses()
+            data = try encoder.encode(page)
+        }
         guard data.count <= CoverageLimits.maxPageBytes else { throw CoverageProblem.overLimit }
         try makeRoot()
         try sealed.write(data, at: page.path)
@@ -171,7 +176,7 @@ package struct CoverageStore: Sendable {
         else { return .none }
         let overhead = EncryptedFileFormat.headerSize + 4096
         guard size <= CoverageLimits.maxPageBytes + overhead,
-            let data = try? sealed.read(path),
+            let data = try? sealed.read(path), data.count <= CoverageLimits.maxPageBytes,
             let page = try? JSONDecoder().decode(CoveragePage.self, from: data),
             page.path == path, (try? page.check()) != nil
         else { return .unreadable }
