@@ -245,22 +245,31 @@ func timelineStopsLookingWhenNothingArrivesAndSkipsChangedOrClosedSelections() a
     #expect(await model.refreshFrames() == false)
     #expect(model.evidence == nil && model.image == nil)
 
-    let shown = try fixture.moment(60, updated: 63)
-    try await fixture.movie(60.5, first: red, second: blue)
-    let edited = watcher(fixture, at: 70)
+    let steady = try fixture.moment(60, updated: 62, app: "Notes")
+    try await fixture.movie(58.5, first: blue, second: blue)
+    let shown = try fixture.moment(62, updated: 65, app: "Slides")
+    try await fixture.movie(62.5, first: red, second: red)
+    let edited = watcher(fixture, at: 70, settle: .seconds(30))
     defer { edited.stop() }
-    await edited.load(items: [shown], context: fixture.context)
+    await edited.load(items: [shown, steady], context: fixture.context)
     await edited.settled()
+    #expect(edited.evidence?.selection.stretches.count == 1)
     #expect(edited.frameStage == .shown && edited.evidence?.saving == [0])
-    guard case .screen(var grown) = shown.source else {
-        Issue.record("Expected a screen moment")
+    #expect(try TimelineFixture.color(of: edited.image).blueComponent > 0.8)
+    guard case .screen(var grown) = shown.source, case .screen(let kept) = steady.source else {
+        Issue.record("Expected screen moments")
         return
     }
     grown.text += "\nAnother line"
     try database.moments.update(grown)
     #expect(await edited.refreshFrames() == false)
-    #expect(edited.evidence?.frames == [[]] && edited.evidence?.saving.isEmpty == true)
-    #expect(edited.image == nil && edited.frame == nil && edited.frameStage == .missing)
+    #expect(edited.evidence?.saving.isEmpty == true)
+    #expect(edited.evidence?.frames.joined().allSatisfy { $0.momentID == kept.id } == true)
+    #expect(edited.frameStage == .shown)
+    #expect(try TimelineFixture.color(of: edited.image).blueComponent > 0.8)
+    edited.seek(to: 4)
+    await edited.settled()
+    #expect(edited.frame == nil && edited.image == nil)
 
     let old = watcher(fixture, at: 3_600)
     defer { old.stop() }

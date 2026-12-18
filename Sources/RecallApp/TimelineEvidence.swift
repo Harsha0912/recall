@@ -139,24 +139,25 @@ struct TimelineEvidence: Sendable {
     static let recentLimit: TimeInterval = 6 * 60
 
     static func recent(_ selection: TimelineSelection, now: Date) -> Set<Int> {
-        let screens = selection.stretches.indices.filter { index in
-            selection.stretches[index].periods.contains {
-                if case .screen = $0.source { true } else { false }
-            }
-        }
-        guard let last = screens.last,
-            now.timeIntervalSince(selection.stretches[last].end) < recentLimit
+        guard
+            let last = selection.stretches.indices.last(where: {
+                newest(in: selection.stretches[$0]) != nil
+            }),
+            let screen = newest(in: selection.stretches[last]),
+            now.timeIntervalSince(screen.end) < recentLimit
         else { return [] }
         return [last]
     }
 
+    static func newest(in stretch: TimelineStretch) -> TimelinePeriod? {
+        stretch.periods
+            .filter { if case .screen = $0.source { true } else { false } }
+            .max { $0.start < $1.start }
+    }
+
     @concurrent
     static func probe(_ stretch: TimelineStretch, context: CaptureContext) async throws -> Int {
-        let screens = stretch.periods.filter {
-            if case .screen = $0.source { true } else { false }
-        }
-        guard let newest = screens.max(by: { $0.start < $1.start }),
-            case .screen(let moment) = newest.item.source
+        guard let newest = newest(in: stretch), case .screen(let moment) = newest.item.source
         else { return 0 }
         let database = context.database
         guard try Self.stored(newest.item.source, database: database) == newest.item.source,

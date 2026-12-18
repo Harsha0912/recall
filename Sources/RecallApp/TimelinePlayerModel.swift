@@ -208,7 +208,11 @@ final class TimelinePlayerModel {
             guard let frames = result else {
                 shown.saving.remove(index)
                 probes[index] = nil
-                if !shown.frames[index].isEmpty { shown.frames[index] = [] }
+                if let newest = TimelineEvidence.newest(in: shown.selection.stretches[index]),
+                    case .screen(let id) = newest.source
+                {
+                    shown.frames[index].removeAll { $0.momentID == id }
+                }
                 altered = true
                 continue
             }

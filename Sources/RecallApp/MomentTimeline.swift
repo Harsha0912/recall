@@ -144,7 +144,7 @@ struct MomentTimeline: View {
                     ContentUnavailableView {
                         Label("Looking for saved frames", systemImage: "hourglass")
                     } description: {
-                        Text("This part was recorded recently, so its frames may still be saving.")
+                        Text("Recall is checking whether frames for this part have been saved.")
                     }
                     .accessibilityIdentifier("recall.search.timeline.frame.saving")
                 case .missing:
