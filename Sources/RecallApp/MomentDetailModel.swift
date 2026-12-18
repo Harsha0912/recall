@@ -69,10 +69,19 @@ final class MomentDetailModel {
         return "\(Self.frameCaption), \(time). The captured text may differ."
     }
 
+    var screenAge: TimeInterval? {
+        guard image != nil, let screenFrame, let spokenAt else { return nil }
+        let shown = spokenAt.addingTimeInterval(position)
+        return max(0, shown.timeIntervalSince(screenFrame.record.capturedAt))
+    }
+
     var screenAccessibilityLabel: String? {
         guard canShowDetails, image != nil, let screenFrame else { return nil }
         let time = screenFrame.record.capturedAt.formatted(date: .abbreviated, time: .standard)
-        return "Screen frame saved at \(time)"
+        let whole = Int(screenAge ?? 0)
+        guard whole >= 1 else { return "Screen frame saved at \(time)" }
+        let unit = whole == 1 ? "second" : "seconds"
+        return "Screen frame saved at \(time), \(whole) \(unit) before this point"
     }
 
     func load(

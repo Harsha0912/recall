@@ -20,6 +20,7 @@ enum TimelineMissing: Equatable, Sendable {
 struct TimelineFrame: Equatable, Sendable {
     let record: FrameRecord
     let momentID: UUID
+    var until: Date?
 }
 
 struct TimelineSpeech: Equatable, Sendable {
@@ -230,7 +231,12 @@ struct TimelineEvidence: Sendable {
         )
         return TimelineScreen(
             stretch: stretch,
-            frames: try frames(in: stretch, database: context.database, verify: false)
+            frames: try frames(
+                in: stretch,
+                database: context.database,
+                verify: false,
+                strict: true
+            )
         )
     }
 
@@ -290,7 +296,8 @@ struct TimelineEvidence: Sendable {
     private static func frames(
         in stretch: TimelineStretch,
         database: RecallDatabase,
-        verify: Bool
+        verify: Bool,
+        strict: Bool = false
     ) throws -> [TimelineFrame] {
         var found: [FrameRecord] = []
         for period in stretch.periods {
@@ -314,10 +321,15 @@ struct TimelineEvidence: Sendable {
             found += (spansStart ? linked.filter { $0.capturedAt < stretch.start } : []) + inside
         }
         if stretch.bounded {
-            found += Self.uncovered(
-                try database.video.frames(from: stretch.start, to: stretch.end),
-                in: stretch
-            )
+            let saved = try database.video.frames(from: stretch.start, to: stretch.end)
+            let carried = Dictionary(
+                grouping: found.filter { $0.capturedAt < stretch.start },
+                by: \.momentRowID
+            ).values.compactMap { group in group.max { $0.capturedAt < $1.capturedAt } }
+            let open = strict ? carried + saved : Self.uncovered(saved, in: stretch)
+            let ids = Set(open.compactMap(\.id))
+            let kept = strict ? [] : found.filter { $0.id.map { !ids.contains($0) } ?? false }
+            found = kept + (try Self.vetted(open, among: carried + saved, database: database))
         }
         return try Self.shown(
             found,
@@ -337,9 +349,13 @@ struct TimelineEvidence: Sendable {
         let moments = try database.moments.moments(
             rowIDs: Array(Set(unique.compactMap(\.momentRowID)))
         )
+        var ends: [Int64: Date] = [:]
+        for id in Set(unique.map(\.videoSegmentID)) {
+            ends[id] = try database.video.segment(id: id)?.endedAt
+        }
         let linked = unique.compactMap { frame in
             frame.momentRowID.flatMap { moments[$0] }.map {
-                TimelineFrame(record: frame, momentID: $0.id)
+                TimelineFrame(record: frame, momentID: $0.id, until: ends[frame.videoSegmentID])
             }
         }
         let groups =
@@ -422,6 +438,46 @@ struct TimelineEvidence: Sendable {
         return own.last { $0.record.capturedAt <= place.time } ?? own.first
     }
 
+    private static func vetted(
+        _ frames: [FrameRecord],
+        among saved: [FrameRecord],
+        database: RecallDatabase
+    ) throws -> [FrameRecord] {
+        var owned: [Int64: [FrameRecord]] = [:]
+        for frame in frames {
+            if let rowID = frame.momentRowID { owned[rowID, default: []].append(frame) }
+        }
+        let times = frames.map(\.capturedAt)
+        guard !owned.isEmpty, let first = times.min(), let last = times.max() else { return [] }
+        var displays: [Int64: Set<UInt32>] = [:]
+        for frame in saved {
+            guard let rowID = frame.momentRowID else { continue }
+            displays[rowID, default: []].insert(frame.displayID)
+        }
+        let owners = try database.moments.moments(rowIDs: Array(owned.keys))
+        let away = try database.moments.awayStretches(
+            from: first.addingTimeInterval(-MomentStore.onScreenLimit),
+            to: last.addingTimeInterval(1)
+        )
+        let allowance = PendingMediaRows.momentLinkAllowance
+        var kept: [FrameRecord] = []
+        for (rowID, group) in owned {
+            try Task.checkCancellation()
+            guard let owner = owners[rowID], displays[rowID]?.count == 1,
+                let newest = group.map(\.capturedAt).max(),
+                try database.moments.rowID(atOrBefore: newest.addingTimeInterval(allowance))
+                    == rowID
+            else { continue }
+            let seen = max(owner.updatedAt ?? owner.timestamp, owner.timestamp)
+            kept += group.filter { frame in
+                !away.contains {
+                    $0.start <= frame.capturedAt && $0.end >= min(seen, frame.capturedAt)
+                }
+            }
+        }
+        return kept
+    }
+
     private static func uncovered(_ frames: [FrameRecord], in stretch: TimelineStretch)
         -> [FrameRecord]
     {
@@ -460,7 +516,8 @@ struct TimelineEvidence: Sendable {
         holdingText: Bool
     ) -> TimelineFrame? {
         func fresh(_ frame: TimelineFrame) -> Bool {
-            time.timeIntervalSince(frame.record.capturedAt) < TimelineStretch.instantDwell
+            guard let until = frame.until, time < until else { return false }
+            return time.timeIntervalSince(frame.record.capturedAt) < TimelineStretch.instantDwell
         }
         guard let current = Self.showing(in: stretch, at: time) else {
             guard let last = candidates.last(where: { $0.record.capturedAt <= time }),

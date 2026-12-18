@@ -58,6 +58,12 @@ func spokenDetailShowsTheSavedScreenAtTheSpokenSecondAndFollowsSeeking() async t
     await model.settled()
     #expect(seconds(model.screenFrame, fixture) == 10.75)
     #expect(try TimelineFixture.color(of: model.image).blueComponent > 0.8)
+    #expect(abs((model.screenAge ?? -1) - 0.25) < 0.001)
+
+    model.seek(to: 2.6)
+    await model.settled()
+    #expect(model.screenFrame == nil)
+    #expect(model.image == nil)
 
     model.seek(to: 3.9)
     await model.settled()
@@ -134,7 +140,7 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
     defer { fixture.clean() }
     let context = fixture.context
     _ = try fixture.moment(20, updated: 30, app: "Later")
-    try fixture.frameRows([23, 26, 35])
+    try fixture.frameRows([23, 26, 35, 50])
     let spoken = try fixture.speech(34, length: 4)
     let window = span(fixture, 0, 60)
     let replay = try await TimelineEvidence.load(
@@ -224,4 +230,41 @@ func spokenDetailRechecksTheFrameWhenItIsShown() async throws {
     #expect(focused.selection.length == 4)
     #expect(focused.frames.map { $0.map { seconds($0, fixture) } } == [[0.5]])
     #expect(focused.showsScreen(in: 0) == false)
+}
+
+@Test func spokenScreenRejectsUnclearDisplaysAndLinksAcrossAGap() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let database = context.database
+    func saved(_ lower: TimeInterval, _ upper: TimeInterval) async throws -> [TimeInterval?] {
+        try await TimelineEvidence.screen(during: span(fixture, lower, upper), context: context)
+            .frames.map { seconds($0, fixture) }
+    }
+
+    _ = try fixture.moment(0, app: "Notes")
+    try fixture.frameRows([1, 3])
+    try fixture.frameRows([2], display: 2)
+    #expect(try await saved(0, 4) == [])
+
+    _ = try fixture.moment(10, updated: 12, app: "Mail")
+    try fixture.frameRows([17, 18])
+    #expect(try await saved(16, 20) == [17, 18])
+    try database.moments.recordAway(
+        from: fixture.start.addingTimeInterval(14),
+        to: fixture.start.addingTimeInterval(16)
+    )
+    #expect(try await saved(16, 20) == [])
+
+    _ = try fixture.moment(30, app: "First")
+    try fixture.frameRows([33, 34])
+    #expect(try await saved(32, 36) == [33, 34])
+    _ = try fixture.moment(32, app: "Late")
+    #expect(try await saved(32, 36) == [])
+
+    _ = try fixture.moment(39, app: "Edge")
+    try fixture.frameRows([40])
+    let edge = try await TimelineEvidence.screen(during: span(fixture, 39, 45), context: context)
+    #expect(seconds(edge.frame(at: fixture.start.addingTimeInterval(40.5)), fixture) == 40)
+    #expect(edge.frame(at: fixture.start.addingTimeInterval(41.2)) == nil)
 }

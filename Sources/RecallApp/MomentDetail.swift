@@ -222,10 +222,20 @@ struct MomentDetail: View {
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
             if model.image != nil, let frame = model.screenFrame {
-                Text(frame.record.capturedAt, format: .dateTime.hour().minute().second())
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                let saved = frame.record.capturedAt
+                let age = Int(model.screenAge ?? 0)
+                Group {
+                    if age >= 1 {
+                        Text(
+                            "Saved \(saved, format: .dateTime.hour().minute().second()) · \(age) s before this point"
+                        )
+                    } else {
+                        Text("Saved \(saved, format: .dateTime.hour().minute().second())")
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .contain)
