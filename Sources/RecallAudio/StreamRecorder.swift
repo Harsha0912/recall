@@ -144,6 +144,7 @@ actor StreamRecorder {
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
         let isAway = self.isAway
+        let stream = self.stream
         do {
             try await input.start(
                 onSamples: { batch in
@@ -152,7 +153,7 @@ actor StreamRecorder {
                         return
                     }
                     if batch.startsAfterGap { continuation.yield(nil) }
-                    guard let excluded = previews.excludedParts(of: batch) else {
+                    guard let excluded = previews.excludedParts(of: batch, in: stream) else {
                         continuation.yield(batch)
                         return
                     }

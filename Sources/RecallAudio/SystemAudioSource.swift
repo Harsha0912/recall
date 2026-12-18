@@ -12,10 +12,13 @@ protocol SystemAudioSource: AnyObject, Sendable {
     ) async throws
     func update(session: Int, filter: SystemAudioFilter) async throws
     func stop(session: Int) async
+    func leavesOut(_ app: ListedApp, session: Int) -> Bool
 }
 
 extension SystemAudioSource {
     var delivery: AudioDelivery? { nil }
+
+    func leavesOut(_ app: ListedApp, session: Int) -> Bool { false }
 }
 
 struct ListedApp: Equatable, Sendable {

@@ -31,6 +31,7 @@ extension SearchPanelModel {
     ) {
         guard !items.isEmpty else { return }
         timeline?.player.stop()
+        player.audio = { [weak self] in self?.audioCapture ?? .unknown }
         timeline = TimelineSession(items: items, canAccess: canAccess, player: player)
     }
 
@@ -39,6 +40,7 @@ extension SearchPanelModel {
         guard search != nil else { return nil }
         if let timeline, timeline.isRecent { return timeline }
         timeline?.player.stop()
+        player.audio = { [weak self] in self?.audioCapture ?? .unknown }
         player.configureRecent(seconds: TimelineSession.recentSeconds)
         let session = TimelineSession(items: [], canAccess: { true }, player: player)
         timeline = session

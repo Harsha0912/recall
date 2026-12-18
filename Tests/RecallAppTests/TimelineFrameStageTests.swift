@@ -7,6 +7,7 @@ import SwiftUI
 import Testing
 
 @testable import RecallApp
+@testable import RecallAudio
 
 private let red: UInt32 = 0xFFFF_0000
 private let blue: UInt32 = 0xFF00_00FF
@@ -130,6 +131,7 @@ private func watcher(
 ) -> TimelinePlayerModel {
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
+        gate: PreviewAudioGate(),
         tick: tick.tick,
         refreshDelay: .milliseconds(20),
         watchWindow: (.milliseconds(100), settle),
@@ -179,6 +181,7 @@ func timelinePicksUpALateFrameForTheRecentScreenWhileSoundPlays() async throws {
     let sounds = SilentSounds()
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
+        gate: PreviewAudioGate(),
         tick: {
             try await Task.sleep(for: .milliseconds(5))
             return 0

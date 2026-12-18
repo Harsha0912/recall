@@ -10,6 +10,7 @@ struct MomentDetail: View {
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
     var offloaded: OffloadedMedia?
+    var audio: @MainActor () -> AudioCapture = { .unknown }
 
     @State private var model = MomentDetailModel()
 
@@ -62,7 +63,8 @@ struct MomentDetail: View {
                 item: item,
                 context: context,
                 offloaded: offloaded,
-                canAccess: canAccess
+                canAccess: canAccess,
+                audio: audio
             )
         }
         .task(id: model.scrubRevision) { [revision = model.scrubRevision] in
@@ -221,10 +223,12 @@ struct MomentDetail: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-                if model.playing {
-                    Text("Microphone and system audio recording pause during playback.")
+                if model.sound == .asking { soundWarning }
+                if model.playing, let status = model.soundPlan?.status, !status.isEmpty {
+                    Text(status.joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("recall.search.sound.status")
                 }
             } else {
                 Label(model.audioMessage ?? "Opening audio…", systemImage: "speaker.slash")
@@ -234,6 +238,30 @@ struct MomentDetail: View {
         }
         .padding(18)
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var soundWarning: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(model.soundPlan?.warning ?? [], id: \.self) { Text($0) }
+            }
+            .font(.callout)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("recall.search.sound.warning")
+            Spacer(minLength: 6)
+            Button("Cancel", action: model.cancelSound)
+                .accessibilityIdentifier("recall.search.sound.cancel")
+            Button("Play Sound", action: model.allowSound)
+                .accessibilityIdentifier("recall.search.sound.allow")
+        }
+        .controlSize(.small)
+        .padding(8)
+        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("recall.search.sound.ask")
     }
 
     private func textSection(_ heading: String, text: String) -> some View {

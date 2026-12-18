@@ -188,15 +188,30 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
             startCount += 1
             self.filter = filter
             appliedFilters.append(filter)
+            leftOut = Self.leftOut(by: filter, among: apps)
             self.onSamples = onSamples
             self.onStop = onStop
         }
+    }
+
+    private var leftOut: [ListedApp] = []
+
+    private static func leftOut(by filter: SystemAudioFilter, among apps: [ListedApp])
+        -> [ListedApp]
+    {
+        guard case .leavingOut(let excluded) = filter else { return [] }
+        return apps.filter { excluded.contains($0.processID) }
+    }
+
+    func leavesOut(_ app: ListedApp, session: Int) -> Bool {
+        lock.withLock { filter != nil && leftOut.contains(app) }
     }
 
     func update(session: Int, filter: SystemAudioFilter) async throws {
         lock.withLock {
             self.filter = filter
             appliedFilters.append(filter)
+            leftOut = Self.leftOut(by: filter, among: apps)
         }
     }
 

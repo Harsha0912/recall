@@ -30,6 +30,10 @@ final class MomentDetailModel {
     var audioMessage: String?
     private var playback: PreviewAudioGate.Playback?
     var playing: Bool { playback != nil }
+    private(set) var sound = TimelinePlayerModel.Sound.muted
+    private(set) var soundPlan: SoundPlan?
+    private var audio: @MainActor () -> AudioCapture = { .unknown }
+    private let gate: PreviewAudioGate
     var position: TimeInterval = 0
     var audioRange: ClosedRange<TimeInterval>?
     private var player: AVAudioPlayer?
@@ -38,6 +42,10 @@ final class MomentDetailModel {
     private var reader = MomentMovieReader()
     private var offloaded: OffloadedMedia?
     private var playbackTask: Task<Void, Never>?
+
+    init(gate: PreviewAudioGate = .shared) {
+        self.gate = gate
+    }
 
     var canShowDetails: Bool {
         snapshot != nil && message == nil && canAccess()
@@ -61,12 +69,14 @@ final class MomentDetailModel {
         context: CaptureContext,
         offloaded: OffloadedMedia? = nil,
         canAccess: @escaping @MainActor () -> Bool = { true },
+        audio: @escaping @MainActor () -> AudioCapture = { .unknown },
         now: Date = Date(),
         wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async {
         guard !Task.isCancelled, canAccess() else { return }
         stop()
         self.canAccess = canAccess
+        self.audio = audio
         self.offloaded = offloaded
         let token = UUID()
         loadID = token
@@ -204,9 +214,19 @@ final class MomentDetailModel {
             playback = nil
             playbackTask?.cancel()
         } else {
+            guard sound == .on, let soundPlan else {
+                askForSound()
+                return
+            }
+            guard soundStillAllowed() else { return }
             if position >= range.upperBound { seek(to: range.lowerBound) }
-            playback = PreviewAudioGate.shared.start { player.play() }
-            guard playing else {
+            switch soundPlan.start(on: gate, { player.play() }) {
+            case .playing(let lease):
+                playback = lease
+            case .changed:
+                askAgain()
+                return
+            case .failed:
                 audioRange = nil
                 audioMessage = "This audio could not be played."
                 return
@@ -222,6 +242,7 @@ final class MomentDetailModel {
                         self.stop()
                         return
                     }
+                    guard self.soundStillAllowed() else { return }
                     self.position = min(player.currentTime, range.upperBound)
                     if player.currentTime >= range.upperBound || !player.isPlaying {
                         self.position = range.upperBound
@@ -232,6 +253,44 @@ final class MomentDetailModel {
                 }
             }
         }
+    }
+
+    func askForSound() {
+        guard sound == .muted, audioRange != nil, canAccess() else { return }
+        soundPlan = SoundPlan(audio(), gate: gate)
+        sound = .asking
+    }
+
+    func cancelSound() {
+        guard sound == .asking else { return }
+        sound = .muted
+        soundPlan = nil
+    }
+
+    func allowSound() {
+        guard sound == .asking, canAccess(), let shown = soundPlan else { return }
+        let current = SoundPlan(audio(), gate: gate)
+        guard current == shown else {
+            soundPlan = current
+            return
+        }
+        sound = .on
+        togglePlayback()
+    }
+
+    private func soundStillAllowed() -> Bool {
+        guard let soundPlan, SoundPlan(audio(), gate: gate) != soundPlan else { return true }
+        askAgain()
+        return false
+    }
+
+    private func askAgain() {
+        player?.pause()
+        playbackTask?.cancel()
+        playbackTask = nil
+        playback = nil
+        sound = .asking
+        soundPlan = SoundPlan(audio(), gate: gate)
     }
 
     func seek(to value: TimeInterval) {
@@ -256,6 +315,8 @@ final class MomentDetailModel {
         player = nil
         audioRange = nil
         playback = nil
+        sound = .muted
+        soundPlan = nil
         image = nil
         snapshot = nil
     }

@@ -5,6 +5,7 @@ import RecallStorage
 import Testing
 
 @testable import RecallApp
+@testable import RecallAudio
 
 @MainActor
 private final class WallClock {
@@ -22,7 +23,12 @@ private func recentPlayer(
     _ clock: WallClock,
     seconds: TimeInterval = 30
 ) -> TimelinePlayerModel {
-    let model = TimelinePlayerModel(makeSound: sounds.make, tick: script.tick, now: { clock.date })
+    let model = TimelinePlayerModel(
+        makeSound: sounds.make,
+        gate: PreviewAudioGate(),
+        tick: script.tick,
+        now: { clock.date }
+    )
     script.model = model
     model.configureRecent(seconds: seconds)
     return model
@@ -412,6 +418,7 @@ func recentReplayDropsDecodedSoundForARowDeletedWhilePlaying() async throws {
     let probe = ReplayProbe()
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
+        gate: PreviewAudioGate(),
         tick: {
             await Task.yield()
             probe.count += 1
@@ -501,6 +508,7 @@ func recentReplayPlaysTheCurrentVersionOfSpeechRelabelledBeforePlay() async thro
     let probe = ReplayProbe()
     let model = TimelinePlayerModel(
         makeSound: sounds.make,
+        gate: PreviewAudioGate(),
         tick: {
             await Task.yield()
             probe.count += 1
