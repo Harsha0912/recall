@@ -239,13 +239,16 @@ struct TimelineEvidence: Sendable {
                 $0.capturedAt >= stretch.start && $0.capturedAt < stretch.end
             }
             let spansStart = moment.timestamp < stretch.start && period.start == stretch.start
-            let carried = spansStart ? linked.last { $0.capturedAt < stretch.start } : nil
-            found += (carried.map { [$0] } ?? []) + inside
+            found += (spansStart ? linked.filter { $0.capturedAt < stretch.start } : []) + inside
         }
-        return try Self.shown(found, database: database, perMoment: stretch.bounded)
+        return try Self.shown(
+            found,
+            database: database,
+            from: stretch.bounded ? stretch.start : nil
+        )
     }
 
-    private static func shown(_ found: [FrameRecord], database: RecallDatabase, perMoment: Bool)
+    private static func shown(_ found: [FrameRecord], database: RecallDatabase, from start: Date?)
         throws -> [TimelineFrame]
     {
         var seen = Set<Int64>()
@@ -262,22 +265,31 @@ struct TimelineEvidence: Sendable {
             }
         }
         let groups =
-            perMoment ? Array(Dictionary(grouping: linked, by: \.momentID).values) : [linked]
-        return groups.flatMap(Self.onBusiestDisplay).sorted {
+            start == nil ? [linked] : Array(Dictionary(grouping: linked, by: \.momentID).values)
+        return groups.flatMap { Self.onBusiestDisplay($0, from: start) }.sorted {
             $0.record.capturedAt != $1.record.capturedAt
                 ? $0.record.capturedAt < $1.record.capturedAt
                 : ($0.record.id ?? 0) < ($1.record.id ?? 0)
         }
     }
 
-    private static func onBusiestDisplay(_ frames: [TimelineFrame]) -> [TimelineFrame] {
-        let counts = Dictionary(grouping: frames, by: \.record.displayID).mapValues(\.count)
+    private static func onBusiestDisplay(_ frames: [TimelineFrame], from start: Date?)
+        -> [TimelineFrame]
+    {
+        let inside =
+            start.map { start in frames.filter { $0.record.capturedAt >= start } } ?? frames
+        let counts = Dictionary(grouping: inside.isEmpty ? frames : inside, by: \.record.displayID)
+            .mapValues(\.count)
         guard
             let display = counts.max(by: { a, b in
                 a.value != b.value ? a.value < b.value : a.key > b.key
             })?.key
         else { return [] }
-        return frames.filter { $0.record.displayID == display }
+        let kept = frames.filter { $0.record.displayID == display }
+        guard let start else { return kept }
+        let carried = kept.filter { $0.record.capturedAt < start }
+            .max { $0.record.capturedAt < $1.record.capturedAt }
+        return (carried.map { [$0] } ?? []) + kept.filter { $0.record.capturedAt >= start }
     }
 
     private static func line(_ period: TimelinePeriod) -> TimelineLine {
@@ -337,7 +349,8 @@ struct TimelineEvidence: Sendable {
                 let shownUntil =
                     period.isInstant
                     ? period.start.addingTimeInterval(TimelineStretch.instantDwell) : period.end
-                return period.start <= time && time < shownUntil
+                let atEnd = time == stretch.end && period.end == stretch.end && !period.isInstant
+                return period.start <= time && (time < shownUntil || atEnd)
             }),
             case .screen(let id) = showing.source
         else { return nil }

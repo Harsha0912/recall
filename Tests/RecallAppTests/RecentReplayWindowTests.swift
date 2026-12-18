@@ -299,3 +299,34 @@ private func replayWindow(_ fixture: TimelineFixture, _ lower: TimeInterval, _ u
             == [[22, 25]]
     )
 }
+
+@Test func replayKeepsTheCarriedFrameOnTheMomentsDisplayAndTheLastImageAtTheEnd() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let context = fixture.context
+    let spanning = try fixture.moment(-20, updated: 70, app: "Spanning")
+    try fixture.frameRows([-10, 4, 6, 8])
+    try fixture.frameRows([-12, -2], display: 2)
+    let window = replayWindow(fixture, 0, 60)
+
+    let evidence = try await TimelineEvidence.load(
+        items: [spanning],
+        context: context,
+        window: window
+    )
+
+    #expect(
+        evidence.frames.map { $0.map { $0.record.capturedAt.timeIntervalSince(fixture.start) } }
+            == [[-10, 4, 6, 8]]
+    )
+    func shown(_ offset: TimeInterval) -> TimeInterval? {
+        evidence.selection.place(at: offset).flatMap { evidence.frame(at: $0) }.map {
+            $0.record.capturedAt.timeIntervalSince(fixture.start)
+        }
+    }
+    #expect(shown(0) == -10)
+    #expect(shown(5) == 4)
+    #expect(shown(59.5) == 8)
+    #expect(shown(60) == 8)
+    #expect(evidence.selection.length == 60)
+}
