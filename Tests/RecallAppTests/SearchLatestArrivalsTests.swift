@@ -6,6 +6,7 @@ import RecallKit
 import RecallServer
 import RecallStorage
 import RecallTestSupport
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -815,26 +816,48 @@ private final class Steps {
     #expect(model.latestOffer == .top)
 }
 
-@MainActor @Test func latestPillTakesTheClickAboveTheList() async throws {
+@MainActor @Test func latestPillSitsInTheListHeaderWithoutChangingItsHeight() {
+    func height(_ offer: SearchPanelModel.LatestOffer?) -> CGFloat {
+        let header = SearchListHeader(title: "Latest moments · Past week", offer: offer)
+        return NSHostingView(rootView: header.frame(width: 674)).fittingSize.height
+    }
+    let plain = height(nil)
+    #expect(plain > 0)
+    #expect((SearchLatestPill.height - plain) / 2 <= 5)
+    let offers: [SearchPanelModel.LatestOffer] = [
+        .top, .arrivals(LatestArrivals(count: 12, more: true)), .loading(120), .failed,
+    ]
+    for offer in offers { #expect(height(offer) == plain) }
+    let dragging = SearchListHeader(title: "Latest moments · Past week", summary: "3 selected")
+    #expect(NSHostingView(rootView: dragging.frame(width: 674)).fittingSize.height == plain)
+}
+
+@MainActor @Test func latestPillLeavesTheListAndItsRowsWhereTheyWere() async throws {
     let stage = try await PagedStage(hosted: true, screens: 60)
     defer { stage.close() }
     try await stage.settle()
     let content = try #require(stage.window.contentView)
+    let scroll = try #require(stage.rows.enclosingScrollView)
+    func hit(_ point: NSPoint) -> NSView? {
+        content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+    }
+    let before = scroll.convert(scroll.bounds, to: nil)
+    #expect(stage.model.latestOffer == nil)
+
     stage.scroll(to: 400)
     try await stage.settle()
     #expect(stage.model.latestOffer == .top)
-    let frame = stage.clip.convert(stage.clip.bounds, to: nil)
-    let pill = NSPoint(x: frame.midX, y: frame.maxY - 18)
-    let row = NSPoint(x: frame.midX, y: frame.midY)
-    var hit: NSView? = stage.rows
-    for _ in 0..<80 where hit === stage.rows {
+    for _ in 0..<12 {
         content.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(25))
-        hit = content.hitTest(content.superview?.convert(pill, from: nil) ?? pill)
     }
-    #expect(hit != nil)
-    #expect(hit !== stage.rows)
-    #expect(content.hitTest(content.superview?.convert(row, from: nil) ?? row) === stage.rows)
+
+    let after = scroll.convert(scroll.bounds, to: nil)
+    #expect(after == before)
+    #expect(stage.offset == 400)
+    #expect(hit(NSPoint(x: after.midX, y: after.maxY - 18)) === stage.rows)
+    #expect(hit(NSPoint(x: after.midX, y: after.midY)) === stage.rows)
+    #expect(hit(NSPoint(x: after.maxX - 53, y: after.maxY + 13)) !== stage.rows)
 }
 
 @MainActor @Test func latestPillNamesWhatItWillShow() {

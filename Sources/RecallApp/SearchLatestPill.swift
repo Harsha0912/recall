@@ -1,7 +1,35 @@
 import SwiftUI
 
 @MainActor
+struct SearchListHeader: View {
+    let title: String
+    var summary: String?
+    var offer: SearchPanelModel.LatestOffer?
+    var busy = false
+    var action: @MainActor () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer(minLength: 0)
+            if let summary {
+                Text(summary).monospacedDigit().accessibilityHidden(true)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .overlay(alignment: .trailing) {
+            if let offer {
+                SearchLatestPill(offer: offer, busy: busy, action: action)
+            }
+        }
+    }
+}
+
+@MainActor
 struct SearchLatestPill: View {
+    static let height: CGFloat = 24
+
     let offer: SearchPanelModel.LatestOffer
     var busy = false
     let action: @MainActor () -> Void
@@ -48,9 +76,8 @@ struct SearchLatestPill: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 11)
-            .frame(height: 24)
+            .frame(height: Self.height)
             .background(Color.accentColor, in: Capsule())
-            .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

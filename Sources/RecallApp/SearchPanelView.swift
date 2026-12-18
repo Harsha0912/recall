@@ -294,15 +294,13 @@ struct SearchPanelView: View {
     private var results: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(model.listTitle)
-                    Spacer(minLength: 0)
-                    if marks.isDragging {
-                        Text(SearchSelectionBar.title(marks.summary)).monospacedDigit()
-                            .accessibilityHidden(true)
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                SearchListHeader(
+                    title: model.listTitle,
+                    summary: marks.isDragging ? SearchSelectionBar.title(marks.summary) : nil,
+                    offer: model.latestOffer,
+                    busy: model.latestDemand != nil,
+                    action: model.requestLatest
+                )
                 .padding(.horizontal, 23).padding(.top, 13)
                 SearchResultsList(
                     marks: marks,
@@ -321,16 +319,6 @@ struct SearchPanelView: View {
                     trailer: model.hasMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
-                .overlay(alignment: .top) {
-                    if let offer = model.latestOffer {
-                        SearchLatestPill(
-                            offer: offer,
-                            busy: model.latestDemand != nil,
-                            action: model.requestLatest
-                        )
-                        .padding(.top, 6)
-                    }
-                }
             }
             if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
