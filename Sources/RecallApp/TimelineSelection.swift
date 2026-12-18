@@ -62,8 +62,23 @@ struct TimelinePeriod: Equatable, Sendable, Identifiable {
         self.item = item
     }
 
+    private init(source: TimelineSource, item: SearchItem, start: Date, end: Date) {
+        self.source = source
+        self.item = item
+        self.start = start
+        self.end = end
+    }
+
     func contains(_ time: Date) -> Bool {
         isInstant ? time == start : start <= time && time < end
+    }
+
+    func clipped(to window: RecentReplayWindow) -> TimelinePeriod? {
+        if isInstant { return start >= window.start && start < window.end ? self : nil }
+        let lower = max(start, window.start)
+        let upper = min(end, window.end)
+        guard lower < upper else { return nil }
+        return TimelinePeriod(source: source, item: item, start: lower, end: upper)
     }
 }
 
@@ -73,6 +88,7 @@ struct TimelineStretch: Equatable, Sendable {
     let start: Date
     let end: Date
     let periods: [TimelinePeriod]
+    var bounded = false
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
     var length: TimeInterval { duration > 0 ? duration : Self.instantDwell }
@@ -106,8 +122,8 @@ struct TimelineSelection: Equatable, Sendable {
         return (kept, rejected)
     }
 
-    init(periods: [TimelinePeriod]) {
-        let ordered = periods.enumerated().sorted { a, b in
+    static func ordered(_ periods: [TimelinePeriod]) -> [TimelinePeriod] {
+        periods.enumerated().sorted { a, b in
             if a.element.start != b.element.start { return a.element.start < b.element.start }
             if a.element.isInstant != b.element.isInstant { return b.element.isInstant }
             if a.element.source.track != b.element.source.track {
@@ -115,6 +131,32 @@ struct TimelineSelection: Equatable, Sendable {
             }
             return a.offset < b.offset
         }.map(\.element)
+    }
+
+    init(window: RecentReplayWindow, periods: [TimelinePeriod]) {
+        var seen = Set<TimelineSource>()
+        let kept = Self.ordered(
+            periods.filter { seen.insert($0.source).inserted }.compactMap { $0.clipped(to: window) }
+        )
+        guard !kept.isEmpty else {
+            self.stretches = []
+            self.starts = []
+            self.length = 0
+            return
+        }
+        let stretch = TimelineStretch(
+            start: window.start,
+            end: window.end,
+            periods: kept,
+            bounded: true
+        )
+        self.stretches = [stretch]
+        self.starts = [0]
+        self.length = stretch.length
+    }
+
+    init(periods: [TimelinePeriod]) {
+        let ordered = Self.ordered(periods)
         var stretches: [TimelineStretch] = []
         var run: [TimelinePeriod] = []
         var end = Date.distantPast
@@ -142,6 +184,11 @@ struct TimelineSelection: Equatable, Sendable {
     }
 
     var periods: [TimelinePeriod] { stretches.flatMap(\.periods) }
+
+    var window: RecentReplayWindow? {
+        guard stretches.count == 1, let only = stretches.first, only.bounded else { return nil }
+        return RecentReplayWindow(start: only.start, end: only.end)
+    }
 
     func place(at offset: TimeInterval) -> TimelinePlace? {
         guard !stretches.isEmpty else { return nil }
