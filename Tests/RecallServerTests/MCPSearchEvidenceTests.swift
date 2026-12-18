@@ -279,14 +279,45 @@ private func heads(_ text: String) -> [Substring] {
     let ahead = try await day.evidence(["q": "zebra", "since": "2099-01-01T00:00:00Z"])
     #expect(
         ahead
-            == "No match. The range from 2099-01-01T00:00:00Z to now starts after this call's clock."
+            == "No match. The range from 2099-01-01T00:00:00Z to now starts after "
+            + "this call's clock."
     )
     let later = try await day.evidence([
         "q": "zebra", "since": "2099-01-01T00:00:00Z", "until": "2099-01-02T00:00:00Z",
     ])
     #expect(later.hasSuffix("starts after this call's clock."))
+    let scopedLater = try await day.evidence([
+        "q": "zebra", "app": "Browser", "since": "2099-01-01T00:00:00Z",
+        "until": "2099-01-02T00:00:00Z",
+    ])
+    #expect(scopedLater == later)
     let all = try await day.evidence(morning.merging(["q": "zebra", "kind": "all"]) { $1 })
     #expect(all.hasPrefix("No match. Recall has permitted records"))
+}
+
+@Test func evidenceReadsAndPrintsTheExactFractionalRange() async throws {
+    let day = try Workday()
+    defer { try? FileManager.default.removeItem(at: day.folder) }
+    let window = ("Editor", "example.editor", "lunch notes", Optional<String>.none)
+    try day.insertScreen(at: at(12, 5).addingTimeInterval(0.2), window, "Before the bound")
+    let range: [String: JSONValue] = [
+        "q": "zebra", "since": "2025-03-04T12:05:00.500Z", "until": "2025-03-04T12:55:00Z",
+    ]
+    let before = try await day.evidence(range)
+    #expect(
+        before.hasPrefix(
+            "No match. No permitted screen text or speech starts from "
+                + "2025-03-04T12:05:00.500Z to 2025-03-04T12:55:00Z."
+        )
+    )
+    try day.insertScreen(at: at(12, 5).addingTimeInterval(0.7), window, "After the bound")
+    let after = try await day.evidence(range)
+    #expect(
+        after.hasPrefix(
+            "No match. Recall has permitted records starting from "
+                + "2025-03-04T12:05:00.500Z to 2025-03-04T12:55:00Z, but none matched"
+        )
+    )
 }
 
 @Test func evidenceFollowsSharingReloadsAndDeletion() async throws {

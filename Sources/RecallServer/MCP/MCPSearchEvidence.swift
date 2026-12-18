@@ -44,14 +44,13 @@ enum MCPSearchEvidence {
             || (try parameters.string("kind")).map { $0 != "all" } ?? false
         let end = until ?? parameters.now
         var probe = Probe.unchecked
-        if let since, since >= min(end, parameters.now) {
+        if let since, since > min(end, parameters.now) {
             probe = .ahead
         } else if let since, !scoped, end.timeIntervalSince(since) <= probeSpan {
             let database = queries.database
-            let start = whole(since)
-            let screen = try database.moments.recentMoments(from: start, to: end, limit: 1)
+            let screen = try database.moments.recentMoments(from: since, to: end, limit: 1)
             let speech = try database.transcripts.segments(
-                startedFrom: start,
+                startedFrom: since,
                 to: end,
                 limit: 1,
                 withTextOnly: true
@@ -122,9 +121,9 @@ enum MCPSearchEvidence {
         if let range {
             let span =
                 switch (range.since, range.until) {
-                case (let since?, let until?): "from \(stamp(since)) to \(stamp(until))"
-                case (let since?, nil): "from \(stamp(since)) to now"
-                case (nil, let until?): "before \(stamp(until))"
+                case (let since?, let until?): "from \(exact(since)) to \(exact(until))"
+                case (let since?, nil): "from \(exact(since)) to now"
+                case (nil, let until?): "before \(exact(until))"
                 case (nil, nil): "in this range"
                 }
             let message =
@@ -293,6 +292,13 @@ enum MCPSearchEvidence {
 
     private static func whole(_ date: Date) -> Date {
         Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private static func exact(_ date: Date) -> String {
+        guard date != whole(date) else { return stamp(date) }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
     }
 
     private static func stamp(_ date: Date) -> String {
