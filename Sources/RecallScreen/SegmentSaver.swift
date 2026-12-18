@@ -118,15 +118,46 @@ extension SegmentEvidence {
         }
     }
 
-    package static func kept(session: CaptureSessionID, frames: [Kept]) -> SegmentEvidence {
+    package struct Blocked: Equatable, Sendable {
+        package var at: Date
+        package var reason: BlockReason
+
+        package init(at: Date, reason: BlockReason) {
+            self.at = at
+            self.reason = reason
+        }
+    }
+
+    package static func kept(
+        session: CaptureSessionID,
+        frames: [Kept],
+        blocked: [Blocked] = [],
+        endingAt last: Date? = nil
+    ) -> SegmentEvidence {
+        let keptAt = Set(frames.map(\.frame.capturedAt))
+        let first = frames.first?.frame.capturedAt
+        let marks = blocked.filter { mark in
+            guard let first, mark.at > first, !keptAt.contains(mark.at) else { return false }
+            return last.map { mark.at < $0 } ?? true
+        }
+        var points: [(at: Date, kept: Kept?, reason: BlockReason?)] = frames.map {
+            ($0.frame.capturedAt, $0, nil)
+        }
+        points += marks.map { ($0.at, nil, $0.reason) }
+        points.sort { $0.at < $1.at }
         var slots: [CoverageSlot] = []
-        for (index, kept) in frames.enumerated() {
-            let start = kept.frame.capturedAt
-            var end = start.addingTimeInterval(0.001)
-            if index + 1 < frames.count { end = min(end, frames[index + 1].frame.capturedAt) }
+        for (index, point) in points.enumerated() {
+            var end = point.at.addingTimeInterval(0.001)
+            if index + 1 < points.count { end = min(end, points[index + 1].at) }
+            if let last { end = min(end, last) }
+            guard let kept = point.kept else {
+                guard let reason = point.reason, end > point.at else { continue }
+                slots.append(CoverageSlot(start: point.at, end: end, state: .blocked(reason)))
+                continue
+            }
             slots.append(
                 CoverageSlot(
-                    start: start,
+                    start: point.at,
                     end: end,
                     state: .fresh(
                         offsetMilliseconds: kept.frame.offsetMilliseconds,

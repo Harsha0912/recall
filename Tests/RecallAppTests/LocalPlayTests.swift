@@ -403,3 +403,143 @@ private struct PendingSpans: LiveCoverage {
         try await rig.lookup().image(of: shown)
     }
 }
+
+private func lastAttempt(_ view: LocalPlayView) -> (reason: BlockReason, age: TimeInterval)? {
+    guard case .withheld(.lastAttempt(let reason, let age)) = view else { return nil }
+    return (reason, age)
+}
+
+@Test func aRefusedAttemptIsShownAsTheLastAttemptWithItsAgeNeverAsTheInstant() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    let refused = CoverageSlot(start: rig.at(11), end: rig.at(11.001), state: .blocked(.blockedApp))
+    try await rig.save(at: 10, runs: [refused])
+    let lookup = rig.lookup()
+
+    #expect(try lookup.view(at: rig.at(11.0005), displayID: 1) == .withheld(.blocked(.blockedApp)))
+    let near = try #require(lastAttempt(try lookup.view(at: rig.at(11.2), displayID: 1)))
+    #expect(near.reason == .blockedApp)
+    #expect(abs(near.age - 0.2) < 0.001)
+    let later = try #require(lastAttempt(try lookup.view(at: rig.at(12.5), displayID: 1)))
+    #expect(abs(later.age - 1.5) < 0.001)
+    #expect(try lookup.view(at: rig.at(13.2), displayID: 1) == .withheld(.unknown(.noRecord)))
+    #expect(
+        try picture(try lookup.view(at: rig.at(10.9), displayID: 1)).capturedAt == rig.at(10.75)
+    )
+
+    #expect(
+        LocalPlayStatus.lastAttempt(.blockedApp, age: 0.2).message
+            == "There is no capture record for this time. On one display, the latest recorded "
+            + "attempt, less than a second earlier, was not kept because a blocked app was on "
+            + "screen."
+    )
+    #expect(
+        LocalPlayStatus.lastAttempt(.addressUnavailable, age: 1.5).message
+            == "There is no capture record for this time. On one display, the latest recorded "
+            + "attempt, 1 s earlier, was not kept because a page address could not be read."
+    )
+}
+
+@Test func aPauseKeptInMemoryExplainsOnlyItsOwnSpan() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    try await rig.save(at: 10)
+    let coverage = CaptureCoverage()
+    coverage.stopped(.paused, at: rig.at(20))
+    coverage.stopped(nil, at: rig.at(25))
+    let lookup = LocalPlayLookup(context: rig.context, hidden: ShareFilter(), live: coverage)
+
+    #expect(try lookup.view(at: rig.at(22), displayID: 1) == .withheld(.blocked(.paused)))
+    #expect(try lookup.view(at: rig.at(19), displayID: 1) == .withheld(.unknown(.noRecord)))
+    #expect(try lookup.view(at: rig.at(26), displayID: 1) == .withheld(.unknown(.noRecord)))
+    #expect(try picture(try lookup.view(at: rig.at(10.4), displayID: 1)).capturedAt == rig.at(10))
+    coverage.forgetStops()
+    #expect(try lookup.view(at: rig.at(22), displayID: 1) == .withheld(.unknown(.noRecord)))
+}
+
+@Test func aLastAttemptOnOneDisplayNeverExplainsAnotherAndAPictureStillWins() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    let refused = CoverageSlot(
+        start: rig.at(11),
+        end: rig.at(11.001),
+        state: .blocked(.privateWindow)
+    )
+    try await rig.save(at: 10, display: 1, runs: [refused])
+    try await rig.save(at: 10, display: 2)
+    let lookup = rig.lookup()
+
+    let views = try lookup.views(at: rig.at(11.3), among: [1, 2])
+    #expect(lastAttempt(try #require(views[1]))?.reason == .privateWindow)
+    #expect(try picture(try #require(views[2])).displayID == 2)
+    #expect(
+        try picture(try lookup.view(at: rig.at(11.3), among: [1, 2], preferring: nil)).displayID
+            == 2
+    )
+    #expect(
+        try picture(try lookup.view(at: rig.at(11.3), among: [1, 2], preferring: 1)).displayID == 2
+    )
+    #expect(
+        lastAttempt(try lookup.view(at: rig.at(12.6), among: [1, 2], preferring: nil))?.reason
+            == .privateWindow
+    )
+
+    #expect(try lookup.view(at: rig.at(13.6), displayID: 2) == .withheld(.unknown(.noRecord)))
+    #expect(
+        try lookup.view(at: rig.at(13.6), among: [1, 2], preferring: nil)
+            == .withheld(.unknown(.noRecord))
+    )
+}
+
+@Test func twoDisplaysRefusedForTheSameReasonShowTheYoungestAttempt() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    let first = CoverageSlot(
+        start: rig.at(11),
+        end: rig.at(11.001),
+        state: .blocked(.privateWindow)
+    )
+    let second = CoverageSlot(
+        start: rig.at(11.1),
+        end: rig.at(11.101),
+        state: .blocked(.privateWindow)
+    )
+    try await rig.save(at: 10, display: 1, runs: [first])
+    try await rig.save(at: 10, display: 2, runs: [second])
+    let lookup = rig.lookup()
+
+    let chosen = try #require(
+        lastAttempt(try lookup.view(at: rig.at(12), among: [1, 2], preferring: nil))
+    )
+    #expect(chosen.reason == .privateWindow)
+    #expect(abs(chosen.age - 0.9) < 0.001)
+}
+
+@Test func aKeptFrameWithoutAPageAfterTheAttemptEndsIt() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    let refused = CoverageSlot(
+        start: rig.at(11),
+        end: rig.at(11.001),
+        state: .blocked(.blockedSite)
+    )
+    try await rig.save(at: 10, runs: [refused])
+    try await rig.save(at: 11.6, restriction: .shareable, evidence: false)
+    let lookup = rig.lookup()
+
+    #expect(lastAttempt(try lookup.view(at: rig.at(11.55), displayID: 1))?.reason == .blockedSite)
+    #expect(try lookup.view(at: rig.at(11.8), displayID: 1) == .withheld(.unknown(.noRecord)))
+}
+
+@Test func aSkipNoteOnlyFillsWhatWouldOtherwiseReadAsNoRecord() {
+    let nothing = LocalPlayView.withheld(.unknown(.noRecord))
+    let refused = LocalPlayView.withheld(.lastAttempt(.privateWindow, age: 0.4))
+    let older = LocalPlayView.withheld(.lastAttempt(.blockedApp, age: 1.2))
+    let deleted = LocalPlayView.withheld(.unknown(.deleted))
+
+    #expect(LocalPlayLookup.choose([1: refused, 2: nothing], preferring: 2) == refused)
+    #expect(LocalPlayLookup.choose([1: refused, 2: deleted], preferring: nil) == deleted)
+    #expect(LocalPlayLookup.choose([1: refused, 2: deleted], preferring: 1) == deleted)
+    #expect(LocalPlayLookup.choose([1: older, 2: refused], preferring: 1) == refused)
+    #expect(LocalPlayLookup.choose([1: nothing, 2: nothing], preferring: nil) == nothing)
+}

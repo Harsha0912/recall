@@ -18,6 +18,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
+    static let trialNotes =
+        "With either trial on, Recall can keep the time and reason a picture was skipped, "
+        + "such as a blocked app. These notes stay encrypted on this Mac and leave out "
+        + "names and addresses."
+
     var id: Self { self }
 
     var symbol: String {
@@ -75,6 +80,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
                 )
             )
+            entries.append(.info(Self.trialNotes))
             if let records = state.recordsPrivateWindows {
                 entries.append(
                     .info(records ? "Private windows included" : "Private windows excluded")

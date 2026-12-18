@@ -12,6 +12,7 @@ enum LocalPlayStatus: Equatable, Sendable {
     case unknown(UnknownReason)
     case ambiguous
     case displaysDiffer
+    case lastAttempt(BlockReason, age: TimeInterval)
 
     var message: String {
         switch self {
@@ -25,6 +26,26 @@ enum LocalPlayStatus: Equatable, Sendable {
         case .unknown(.mismatch): "The capture record does not match the saved screen."
         case .ambiguous: "More than one saved screen matches this time, so none is shown."
         case .displaysDiffer: "Displays recorded different things at this time."
+        case .lastAttempt(let reason, let age):
+            "There is no capture record for this time. On one display, the latest recorded "
+                + "attempt, \(Self.ago(age)), was not kept because \(Self.attempt(reason))."
+        }
+    }
+
+    private static func ago(_ age: TimeInterval) -> String {
+        age < 1 ? "less than a second earlier" : "\(Int(age)) s earlier"
+    }
+
+    private static func attempt(_ reason: BlockReason) -> String {
+        switch reason {
+        case .privateWindow: "a private window was on screen"
+        case .blockedApp: "a blocked app was on screen"
+        case .blockedSite: "a blocked site was on screen"
+        case .addressUnavailable: "a page address could not be read"
+        case .frontChanged: "the front window changed during capture"
+        case .unidentifiedApp: "the front app could not be identified"
+        case .away: "the Mac was locked or asleep"
+        case .paused: "recording was paused"
         }
     }
 
@@ -77,6 +98,13 @@ enum LocalPlayView: Equatable, Sendable {
     case withheld(LocalPlayStatus)
 }
 
+extension LocalPlayView {
+    var attempt: (reason: BlockReason, age: TimeInterval)? {
+        guard case .withheld(.lastAttempt(let reason, let age)) = self else { return nil }
+        return (reason, age)
+    }
+}
+
 struct LocalPlayChanged: Error, Equatable {}
 
 final class LocalPlayLive: Sendable {
@@ -99,6 +127,7 @@ struct LocalPlayLookup: Sendable {
     private let database: RecallDatabase
     private let coverage: CoverageReader
     private let movies: LocalPlayMovies
+    private let live: (any LiveCoverage)?
 
     init(
         context: CaptureContext,
@@ -108,6 +137,7 @@ struct LocalPlayLookup: Sendable {
     ) {
         database = context.database
         self.movies = movies
+        self.live = live
         coverage = CoverageReader(
             database: context.database.hiding(hidden),
             files: context.mediaFiles,
@@ -151,6 +181,19 @@ struct LocalPlayLookup: Sendable {
         -> LocalPlayView
     {
         let nothing = LocalPlayView.withheld(.unknown(.noRecord))
+        let recorded = views.mapValues { $0.attempt == nil ? $0 : nothing }
+        let chosen = chooseRecorded(recorded, preferring: display)
+        guard chosen == nothing else { return chosen }
+        let attempts = views.sorted { $0.key < $1.key }.compactMap(\.value.attempt)
+        guard let youngest = attempts.min(by: { $0.age < $1.age }) else { return nothing }
+        return .withheld(.lastAttempt(youngest.reason, age: youngest.age))
+    }
+
+    private static func chooseRecorded(
+        _ views: [UInt32: LocalPlayView],
+        preferring display: UInt32?
+    ) -> LocalPlayView {
+        let nothing = LocalPlayView.withheld(.unknown(.noRecord))
         if let display, let chosen = views[display], chosen != nothing { return chosen }
         let shown = views.values.filter { if case .withheld = $0 { false } else { true } }
         if shown.count > 1 { return .withheld(.ambiguous) }
@@ -164,6 +207,34 @@ struct LocalPlayLookup: Sendable {
     }
 
     func view(at time: Date, displayID: UInt32) throws -> LocalPlayView {
+        let recorded = try recorded(at: time, displayID: displayID)
+        guard recorded == .withheld(.unknown(.noRecord)) else { return recorded }
+        if let reason = (live as? CaptureCoverage)?.explanation(at: time) {
+            return .withheld(.blocked(reason))
+        }
+        let near = try coverage.coverage(
+            from: time.addingTimeInterval(-Self.hold),
+            to: time.addingTimeInterval(Self.tick),
+            displayID: displayID
+        )
+        guard
+            let attempt = CaptureExplanation.lastAttempt(
+                at: time,
+                displayID: displayID,
+                in: near,
+                hold: Self.hold
+            ),
+            try database.video.frames(
+                from: attempt.at,
+                to: time.addingTimeInterval(Self.tick),
+                displayID: displayID,
+                limit: 1
+            ).isEmpty
+        else { return recorded }
+        return .withheld(.lastAttempt(attempt.reason, age: time.timeIntervalSince(attempt.at)))
+    }
+
+    private func recorded(at time: Date, displayID: UInt32) throws -> LocalPlayView {
         let here = try coverage.coverage(
             from: time,
             to: time.addingTimeInterval(Self.tick),
