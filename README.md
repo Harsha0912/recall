@@ -39,8 +39,8 @@ You need an Apple Silicon Mac. Recall runs on macOS 14 or newer, and meaning sea
 Building needs Xcode 26 or newer, because the package needs Swift 6.2 (`swift-tools-version: 6.2` in `Package.swift`). Xcode 26 itself needs macOS 15.6 or newer, so you build on a newer macOS than the oldest one Recall runs on.
 
 ```sh
-git clone https://github.com/Harsha0912/recall.git recall-source
-cd recall-source
+git clone https://github.com/Harsha0912/recall.git recall-source &&
+cd recall-source &&
 scripts/install.sh
 ```
 
@@ -56,7 +56,7 @@ Then run `open ~/Applications/Recall.app`. An icon appears in the menu bar, and 
 
 ### Upgrade
 
-Pull and run `scripts/install.sh` again. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
+For a Git checkout, switch back to your update branch if you pinned a revision, then pull and run `scripts/install.sh` again. For a ZIP, extract the new version to a separate folder and run the installer from there. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
 
 Quit Recall, and any `recall` command that is still running, before you start a new build. Some upgrades change the database layout. The first new Recall program to open the database does that change, and it will not start while an older program still has the file open: it stops with "another process still has it open" and changes nothing. The menu shows **Database Unavailable** and offers **Retry**.
 

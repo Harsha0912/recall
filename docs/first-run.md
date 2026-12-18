@@ -4,20 +4,21 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 ## 1. Install
 
-For a release, start with the source archive linked from its [release page](https://github.com/Harsha0912/recall/releases) and run the last two commands from the extracted folder. The clone below follows the development branch.
+With a [source ZIP](https://github.com/Harsha0912/recall/releases), extract the archive to a new folder. Open Terminal there and run `scripts/install.sh`. Skip the clone below.
+
+For the latest development version, use the following commands from a folder that does not already contain `recall-source`. If any step fails, stop and read the error.
 
 Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
 
 ```sh
-git clone https://github.com/Harsha0912/recall.git
-cd recall
+git clone https://github.com/Harsha0912/recall.git recall-source &&
+cd recall-source &&
 scripts/install.sh
-open ~/Applications/Recall.app
 ```
 
 If Terminal cannot find `recall`, use `~/.local/bin/recall` or follow the PATH instructions printed by the installer.
 
-Look for a ring icon in the menu bar and a welcome window. If the installer warns about an ad hoc signature, read "Why the signing step matters" in the [README](../README.md) before you continue.
+If the installer warns about an ad hoc signature, read [Why the signing step matters](../README.md#why-the-signing-step-matters) before continuing. Once installation succeeds, run `open ~/Applications/Recall.app`. Look for a ring icon in the menu bar and a welcome window.
 
 ## 2. Grant permissions
 
