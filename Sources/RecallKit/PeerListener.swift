@@ -335,11 +335,9 @@ final class PeerConnection: Sendable {
         guard live else { return session.released(request, .none) }
         let line = reply + Data([0x0A])
         writes.async { [self] in
-            let open = !closed.withLock { $0 }
-            let written = open ? PeerSocket.release(fd, line) : 0
-            if open && written < line.count { shutdown(fd, SHUT_RDWR) }
-            let release: PeerRelease =
-                written == line.count ? .whole : written > 0 ? .partial : .none
+            let open = !closed.withLock { $0 } && !flight.withLock { $0.ended }
+            let release = open ? PeerSocket.release(fd, line) : .none
+            if open && release != .whole { shutdown(fd, SHUT_RDWR) }
             session.released(request, release)
         }
     }

@@ -112,7 +112,11 @@ enum PeerSocket {
         }
     }
 
-    static func release(_ fd: Int32, _ data: Data, within limit: Duration = .seconds(10)) -> Int {
+    static func release(
+        _ fd: Int32,
+        _ data: Data,
+        within limit: Duration = .seconds(10)
+    ) -> PeerRelease {
         let deadline = ContinuousClock.now + limit
         var lowest: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
@@ -120,8 +124,9 @@ enum PeerSocket {
             getsockopt(fd, SOL_SOCKET, SO_SNDLOWAT, &lowest, &size) == 0 && lowest > 0
             ? Int(lowest) : 2_048
         return data.withUnsafeBytes { buffer in
-            guard let base = buffer.baseAddress else { return 0 }
+            guard let base = buffer.baseAddress else { return .whole }
             var offset = 0
+            var unsure = false
             while offset < buffer.count {
                 let left = deadline - ContinuousClock.now
                 guard left > .zero else { break }
@@ -138,10 +143,12 @@ enum PeerSocket {
                 if sent > 0 {
                     offset += sent
                 } else if !(sent < 0 && (errno == EINTR || errno == EAGAIN)) {
+                    unsure = true
                     break
                 }
             }
-            return offset
+            if offset == buffer.count { return .whole }
+            return offset > 0 || unsure ? .partial : .none
         }
     }
 

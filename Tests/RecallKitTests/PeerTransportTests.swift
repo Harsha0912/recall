@@ -523,12 +523,32 @@ struct PeerTransportTests {
         defer { pair.forEach { Darwin.close($0) } }
         let reply = Data(repeating: 0x78, count: 4 << 20)
         let started = ContinuousClock.now
-        let written = PeerSocket.release(pair[0], reply, within: .milliseconds(200))
+        let release = PeerSocket.release(pair[0], reply, within: .milliseconds(200))
         let elapsed = ContinuousClock.now - started
-        #expect(written > 0)
-        #expect(written < reply.count)
+        #expect(release == .partial)
         #expect(elapsed >= .milliseconds(200))
         #expect(elapsed < .seconds(2))
+    }
+
+    @Test func aSendThatFailsWithoutProofOfNothingCountsAsPossiblyReleased() {
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { Darwin.close(pair[0]) }
+        var on: Int32 = 1
+        _ = setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        Darwin.close(pair[1])
+        #expect(PeerSocket.release(pair[0], Data(repeating: 0x78, count: 16)) == .partial)
+    }
+
+    @Test func aReleaseWithNoTimeLeftSendsNothingAndSaysSo() {
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        defer { pair.forEach { Darwin.close($0) } }
+        #expect(
+            PeerSocket.release(pair[0], Data(repeating: 0x78, count: 16), within: .zero) == .none
+        )
+        var watched = pollfd(fd: pair[1], events: Int16(POLLIN), revents: 0)
+        #expect(poll(&watched, 1, 100) == 0)
     }
 
     @Test func revokingAStalledWriteReportsPartialOnce() throws {
