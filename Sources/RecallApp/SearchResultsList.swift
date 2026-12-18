@@ -164,9 +164,11 @@ final class SearchRowsView: NSView {
     private var revealing = true
     private var settling: Task<Void, Never>?
     private var watching: AnyCancellable?
+    private var topRequests: Int
 
     init(marks: SearchSelectionModel) {
         self.marks = marks
+        topRequests = marks.topRequests
         super.init(frame: .zero)
         watching = marks.changes.sink { [weak self] in self?.modelChanged() }
         modelChanged()
@@ -350,9 +352,15 @@ final class SearchRowsView: NSView {
         }
         if marks.phase == .idle { endGesture() } else if !marks.isDragging { stopAutoscroll() }
         arrange()
+        if topRequests != marks.topRequests {
+            topRequests = marks.topRequests
+            revealing = false
+            scroll(to: 0)
+        }
     }
 
     private func settle() {
+        marks.settled()
         if marks.isDragging, travelled { dragMoved(exceeded: true) }
         guard let last = visibleRows.last, last != reachedVisible else { return }
         reachedVisible = last

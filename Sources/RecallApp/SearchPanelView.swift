@@ -87,6 +87,10 @@ struct SearchPanelView: View {
             guard model.pageDemand != nil, let search = model.search else { return }
             await model.loadMore(using: search) { canAccess(search.context) }
         }
+        .task(id: model.latestDemand) {
+            guard model.latestDemand != nil, let search = model.search else { return }
+            await model.showLatest(using: search) { canAccess(search.context) }
+        }
         .task(id: model.search != nil) {
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
@@ -298,15 +302,13 @@ struct SearchPanelView: View {
     private var results: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(model.listTitle)
-                    Spacer(minLength: 0)
-                    if marks.isDragging {
-                        Text(SearchSelectionBar.title(marks.summary)).monospacedDigit()
-                            .accessibilityHidden(true)
-                    }
-                }
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                SearchListHeader(
+                    title: model.listTitle,
+                    summary: marks.isDragging ? SearchSelectionBar.title(marks.summary) : nil,
+                    offer: model.latestOffer,
+                    busy: model.latestDemand != nil,
+                    action: model.requestLatest
+                )
                 .padding(.horizontal, 23).padding(.top, 13)
                 SearchResultsList(
                     marks: marks,
@@ -326,9 +328,9 @@ struct SearchPanelView: View {
                     trailerHeight: 44
                 )
             }
-            if SearchSelectionBar.isShown(marks, notice: nil) {
+            if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
-                SearchSelectionBar(marks: marks, actions: actions) {
+                SearchSelectionBar(marks: marks, actions: actions, notice: marks.withdrawnNotice) {
                     model.search.flatMap {
                         marks.handoff(context: $0.context, canAccess: canAccess)
                     }
