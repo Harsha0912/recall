@@ -11,6 +11,8 @@ extension AppDelegate {
         let verification =
             VerificationLaunch.marked ? VerificationLaunch.current?.browserVerification() : nil
         let frames = context.visualRecord.enabled ? RecentFrames(verification: verification) : nil
+        let coverage = context.visualRecord.enabled ? CaptureCoverage() : nil
+        LocalPlayLive.shared.use(coverage)
         let pipeline = try CapturePipeline.live(
             config: context.config,
             store: context.database.moments,
@@ -33,7 +35,8 @@ extension AppDelegate {
             screenText: screenText,
             isAway: isAway,
             audioAway: gate.audioCheck,
-            frames: frames
+            frames: frames,
+            liveCoverage: coverage
         ).map { source -> any StatusSource in
             if let audio = source as? AudioRecorder { statusItem.audio = audio }
             guard let recorder = source as? any CaptureSource else { return source }

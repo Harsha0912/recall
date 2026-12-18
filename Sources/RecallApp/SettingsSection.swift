@@ -58,6 +58,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 checked: state.control.visualRecordEnabled
             )
             entries.append(.info("Turning off video still allows screen text capture."))
+            entries += Self.steadyTrialEntries(for: state)
             if let records = state.recordsPrivateWindows {
                 entries.append(
                     .info(records ? "Private windows included" : "Private windows excluded")
