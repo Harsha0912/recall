@@ -366,7 +366,7 @@ final class SearchPanelModel: ObservableObject {
         let count = items.count
         var mark: LatestMark?
         var page: PanelPage?
-        var joined: LatestJoin?
+        var joined: [SearchItem]?
         do {
             mark = try await search.latestMark(input, after: counted ?? latestMark)
             if keeping {
@@ -392,11 +392,7 @@ final class SearchPanelModel: ObservableObject {
             stopPage()
             furthest = 0
             current(mark)
-            items = joined.items
-            if !joined.keepsOlder {
-                cursor = joined.next
-                hasMore = joined.next != nil
-            }
+            items = joined
             selection = 0
         } else {
             return

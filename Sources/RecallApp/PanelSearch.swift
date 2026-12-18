@@ -41,12 +41,6 @@ struct LatestPage: Sendable {
     var arrivals: LatestArrivals
 }
 
-struct LatestJoin: Sendable {
-    var items: [SearchItem]
-    var next: PanelCursor?
-    var keepsOlder: Bool
-}
-
 struct PanelCursor: Sendable {
     fileprivate struct Feed: Sendable {
         var after: RecentPosition?
@@ -226,13 +220,12 @@ struct PanelSearch: Sendable {
         _ request: SearchRequest,
         onto shown: [SearchItem],
         pages: Int = 8
-    ) async throws -> LatestJoin? {
+    ) async throws -> [SearchItem]? {
+        guard let newest = shown.first, let oldest = shown.last else { return nil }
         var page = try await page(request)
         var rows = page.items
         var read = 1
-        while let next = page.next, let last = rows.last, let first = shown.first,
-            first.time < last.time
-        {
+        while let next = page.next, let last = rows.last, newest.time < last.time {
             guard read < pages else { return nil }
             read += 1
             page = try await self.page(after: next)
@@ -243,14 +236,17 @@ struct PanelSearch: Sendable {
             }
             rows += page.items
         }
-        let held = Dictionary(shown.map { ($0.rowKey, $0) }) { first, _ in first }
-        var items = rows.map { held[$0.rowKey] ?? $0 }
-        guard page.next != nil, let last = rows.last, let oldest = shown.last,
-            oldest.time < last.time
-        else { return LatestJoin(items: items, next: page.next, keepsOlder: false) }
-        let keys = Set(rows.map(\.rowKey))
-        items += shown.filter { $0.time <= last.time && !keys.contains($0.rowKey) }
-        return LatestJoin(items: items, next: nil, keepsOlder: true)
+        let keys = Set(shown.map(\.rowKey))
+        var added = rows.filter { $0.time > oldest.time && !keys.contains($0.rowKey) }[...]
+        var items: [SearchItem] = []
+        for item in shown {
+            while let next = added.first, next.time >= item.time {
+                items.append(next)
+                added.removeFirst()
+            }
+            items.append(item)
+        }
+        return items
     }
 
     static func arrivals(in page: PanelPage, over shown: [SearchItem]) -> LatestArrivals {
