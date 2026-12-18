@@ -1,11 +1,11 @@
 import Foundation
 
-public struct FrameStamp: Equatable, Sendable {
+package struct FrameStamp: Equatable, Sendable {
     let values: [Int64]
 }
 
 extension RecallDatabase {
-    public func frameStamp(from start: Date, to end: Date) throws -> FrameStamp {
+    package func frameStamp(from start: Date, to end: Date) throws -> FrameStamp {
         let shown = try video.shownSQL()
         let reach = start.addingTimeInterval(-MomentStore.onScreenLimit)
         let link = end.addingTimeInterval(PendingMediaRows.momentLinkAllowance)

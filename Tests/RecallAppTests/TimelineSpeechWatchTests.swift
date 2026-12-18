@@ -162,7 +162,7 @@ func aSelectedSpeechStillFindsAFrameSavedAfterTheQuickWatch() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
-func aSelectedSpeechNoticesAFrameReplacedAtTheSameCount() async throws {
+func aSelectedSpeechNoticesAFrameReplacedUnderTheSameRowID() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
     _ = try fixture.moment(15, app: "Notes")
@@ -178,6 +178,8 @@ func aSelectedSpeechNoticesAFrameReplacedAtTheSameCount() async throws {
 
     await model.load(items: [line], context: fixture.context)
     #expect(saved() == [20.5])
+    let replaced = model.evidence?.frames.first?.first?.record.id
+    try await Task.sleep(for: .milliseconds(150))
     try fixture.context.database.video.deleteFrames(
         from: fixture.start.addingTimeInterval(20.4),
         to: fixture.start.addingTimeInterval(20.6)
@@ -185,6 +187,30 @@ func aSelectedSpeechNoticesAFrameReplacedAtTheSameCount() async throws {
     try fixture.frameRows([21])
 
     try await waitUntil { saved() == [21] }
+    #expect(model.evidence?.frames.first?.first?.record.id == replaced)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSelectedSpeechDropsAFrameOnceAnAwayStretchCrossesItsLink() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(15, app: "Notes")
+    try fixture.frameRows([20.5])
+    let line = try fixture.speech(20, length: 4)
+    let model = speechPlayer(fixture, at: 30)
+    defer { model.stop() }
+
+    await model.load(items: [line], context: fixture.context)
+    model.seek(to: 0.6)
+    #expect(model.frame?.record.capturedAt == fixture.start.addingTimeInterval(20.5))
+    try fixture.context.database.moments.recordAway(
+        from: fixture.start.addingTimeInterval(17),
+        to: fixture.start.addingTimeInterval(19)
+    )
+
+    try await waitUntil { model.evidence?.frames.first?.isEmpty == true }
+    #expect(model.frame == nil)
+    #expect(model.frameStage == .speechOnly)
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
