@@ -118,7 +118,7 @@ private struct Harness {
     let clock: TestClock
     let frames: FrameRecorder
 
-    init() throws {
+    init(longest: TimeInterval = 8) throws {
         let test = try VisualTestFolder()
         let source = CycleSource()
         let steps = RestartSteps()
@@ -136,7 +136,7 @@ private struct Harness {
             makeEncoder: { SteadyEncoder(width: $0, height: $1) },
             restartTiming: RestartTiming(
                 first: 1,
-                longest: 8,
+                longest: longest,
                 wait: steps.wait,
                 healthyRun: 10,
                 clock: { clock.instant() }
@@ -179,6 +179,17 @@ private struct Harness {
     #expect(await run.source.mostRunning == 1)
     await run.frames.stop()
     #expect(await run.source.running == 0)
+}
+
+@Test func shortProductiveRunsUseAShorterCapThanRepeatedImmediateFailures() async throws {
+    let run = try Harness(longest: 60)
+    try await run.frames.start()
+    for seconds in [1.0, 1, 1, 1, 1, 1, 1, 3, 5, 9.99, 2.99, 10] {
+        try await run.stopAndRestart(after: seconds)
+    }
+    #expect(run.steps.requested == [1, 2, 4, 8, 16, 32, 60, 15, 15, 15, 60, 1])
+    #expect(await run.source.mostRunning == 1)
+    await run.frames.stop()
 }
 
 @Test func aStreamThatRanForAWhileRestartsQuicklyAgain() async throws {

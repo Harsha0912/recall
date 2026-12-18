@@ -131,17 +131,19 @@ extension FrameRecorder {
     private func stopAndScheduleRestart(_ reason: String, capture: Int) async {
         guard capture == captureCount, capturing else { return }
         problem = "stopped (\(reason))"
+        let sustained = capturingSince.map { restartTiming.clock() - $0 >= .seconds(3) } ?? false
         await stopCapture(keepOpenSegments: true)
-        scheduleRestart(because: reason)
+        scheduleRestart(because: reason, sustained: sustained)
     }
 
-    private func scheduleRestart(because reason: String) {
+    private func scheduleRestart(because reason: String, sustained: Bool = false) {
         let delay: TimeInterval
         if reason == ScreenCaptureFrameSource.displaysChanged {
             delay = restartTiming.first
         } else {
             failuresInARow += 1
-            delay = restartTiming.delay(afterFailures: failuresInARow)
+            let backoff = restartTiming.delay(afterFailures: failuresInARow)
+            delay = sustained ? min(backoff, 15) : backoff
         }
         problem = "stopped (\(reason)), trying again in \(Int(delay.rounded(.up))) s"
         restartTask?.cancel()
