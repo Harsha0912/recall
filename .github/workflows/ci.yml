@@ -66,6 +66,10 @@ jobs:
             pauseDropsTheChunksWaitingForTranscription
             discardingAlsoDropsChunksWaitingForTheHandler
             anUnsureSpeechCheckKeepsTheAudio
+            aChunkIsSavedEncryptedWithARowAndHandedOver
+            audioAfterAPauseAndResumeDuringAStartIsKept
+            theWatchFiresWhenTheParentExits
+            theWatchFiresAtOnceForAParentThatIsAlreadyGone
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"
