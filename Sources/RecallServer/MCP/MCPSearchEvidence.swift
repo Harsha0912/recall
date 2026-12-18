@@ -48,9 +48,10 @@ enum MCPSearchEvidence {
             probe = .ahead
         } else if let since, !scoped, end.timeIntervalSince(since) <= probeSpan {
             let database = queries.database
-            let screen = try database.moments.recentMoments(from: since, to: end, limit: 1)
+            let start = whole(since)
+            let screen = try database.moments.recentMoments(from: start, to: end, limit: 1)
             let speech = try database.transcripts.segments(
-                startedFrom: since,
+                startedFrom: start,
                 to: end,
                 limit: 1,
                 withTextOnly: true
@@ -133,15 +134,14 @@ enum MCPSearchEvidence {
                         + "matched these words. Try other words, an earlier since, "
                         + "mode=meaning or a wider range."
                 case .missing:
-                    "No match. No screen text or speech starts \(span). Earlier text may have "
-                        + "stayed on screen, so try an earlier since. Otherwise it may have been "
-                        + "paused, hidden, deleted or not captured."
+                    "No match. No permitted screen text or speech starts \(span). Earlier "
+                        + "text or speech may run into it, so try an earlier since. Otherwise it "
+                        + "may have been paused, hidden, deleted or not captured."
                 case .unchecked:
                     "No match for these words and filters \(span). Absence is not proof. "
                         + "It may be worded differently, paused, hidden, deleted or not captured."
                 case .ahead:
-                    "No match. The range \(span) starts after this call, so nothing is "
-                        + "recorded there yet."
+                    "No match. The range \(span) starts after this call's clock."
                 }
             lines = [message]
         } else {
