@@ -212,6 +212,7 @@ actor StreamRecorder {
         guard wanted else {
             await input.stop()
             continuation.finish()
+            if wanted { scheduleRetry(after: timing.afterInterruption) }
             return
         }
         running = true
