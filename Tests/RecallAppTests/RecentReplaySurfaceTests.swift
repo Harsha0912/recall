@@ -379,3 +379,82 @@ private final class Store {
     #expect(RecentCapture(unknown, visualAllowed: true) == nil)
     #expect(RecentCapture(nil, visualAllowed: true) == nil)
 }
+
+private final class Witness: Sendable {}
+
+private final class SaveCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var saved: [[ClosedRange<Date>]] = []
+
+    var entries: [[ClosedRange<Date>]] { lock.withLock { saved } }
+
+    func add(_ ranges: [ClosedRange<Date>]) { lock.withLock { saved.append(ranges) } }
+
+    func wait(for count: Int) async throws {
+        for _ in 0..<500 where entries.count < count {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(entries.count >= count)
+    }
+}
+
+@MainActor @Test func aClosedTimelinesSaveClosuresGoAwayWithItsRequest() async throws {
+    let frames = TimelineFrameSaves()
+    let count = SaveCount()
+    weak var held: Witness?
+    var request: TimelineFrameSaves.Request?
+    do {
+        let witness = Witness()
+        held = witness
+        request = frames.timelineOpened(
+            [],
+            ranges: { _ in [at(0)...at(30)] },
+            isShowing: { withExtendedLifetime(witness) { true } },
+            save: { ranges, _ in
+                withExtendedLifetime(witness) { count.add(ranges) }
+            }
+        )
+    }
+    try await count.wait(for: 1)
+    request?(at(30)...at(31))
+    try await count.wait(for: 2)
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(held != nil)
+
+    request = nil
+    for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(held == nil)
+
+    let later = frames.timelineOpened(
+        [],
+        ranges: { _ in [at(100)...at(130)] },
+        isShowing: { true },
+        save: { ranges, _ in count.add(ranges) }
+    )
+    try await count.wait(for: 3)
+    later(at(130)...at(131))
+    try await count.wait(for: 4)
+    #expect(count.entries.suffix(2) == [[at(100)...at(130)], [at(130)...at(131)]])
+}
+
+@MainActor @Test func aReplacedTimelinesRequestNeverReachesTheNewOne() async throws {
+    let frames = TimelineFrameSaves()
+    let count = SaveCount()
+    let earlier = frames.timelineOpened(
+        [],
+        ranges: { _ in [] },
+        isShowing: { true },
+        save: { ranges, _ in count.add(ranges) }
+    )
+    let later = frames.timelineOpened(
+        [],
+        ranges: { _ in [] },
+        isShowing: { true },
+        save: { ranges, _ in count.add(ranges) }
+    )
+    earlier(at(0)...at(5))
+    later(at(10)...at(15))
+    try await count.wait(for: 1)
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(count.entries == [[at(10)...at(15)]])
+}

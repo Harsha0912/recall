@@ -37,10 +37,13 @@ final class TimelineFrameSaves {
 
     private struct Session {
         let id: Int
-        let isShowing: @MainActor () -> Bool
-        let save: Save
         var waiting: [ClosedRange<Date>] = []
         var sending = false
+    }
+
+    private struct Handlers: Sendable {
+        let isShowing: @MainActor () -> Bool
+        let save: Save
     }
 
     private var opens = 0
@@ -55,9 +58,10 @@ final class TimelineFrameSaves {
     ) -> Request {
         opens += 1
         let mine = opens
-        session = Session(id: mine, isShowing: isShowing, save: save)
-        Task { self.want(await ranges(items), in: mine) }
-        return { [weak self] range in self?.want([range], in: mine) }
+        session = Session(id: mine)
+        let handlers = Handlers(isShowing: isShowing, save: save)
+        Task { self.want(await ranges(items), in: mine, handlers) }
+        return { [weak self] range in self?.want([range], in: mine, handlers) }
     }
 
     nonisolated static func merged(_ ranges: [ClosedRange<Date>]) -> [ClosedRange<Date>] {
@@ -70,17 +74,17 @@ final class TimelineFrameSaves {
         }
     }
 
-    private func want(_ ranges: [ClosedRange<Date>], in id: Int) {
-        guard !ranges.isEmpty, var current = session, current.id == id, current.isShowing()
+    private func want(_ ranges: [ClosedRange<Date>], in id: Int, _ handlers: Handlers) {
+        guard !ranges.isEmpty, var current = session, current.id == id, handlers.isShowing()
         else { return }
         current.waiting = Self.merged(current.waiting + ranges)
         session = current
-        if !current.sending { send(id) }
+        if !current.sending { send(id, handlers) }
     }
 
-    private func send(_ id: Int) {
+    private func send(_ id: Int, _ handlers: Handlers) {
         guard var current = session, current.id == id else { return }
-        guard !current.waiting.isEmpty, current.isShowing() else {
+        guard !current.waiting.isEmpty, handlers.isShowing() else {
             current.waiting = []
             current.sending = false
             session = current
@@ -90,14 +94,12 @@ final class TimelineFrameSaves {
         current.waiting = []
         current.sending = true
         session = current
-        let isShowing = current.isShowing
-        let save = current.save
         Task {
-            await save(wanted) { [weak self] in
+            await handlers.save(wanted) { [weak self] in
                 guard let self else { return false }
-                return await MainActor.run { self.session?.id == id && isShowing() }
+                return await MainActor.run { self.session?.id == id && handlers.isShowing() }
             }
-            self.send(id)
+            self.send(id, handlers)
         }
     }
 }
