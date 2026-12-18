@@ -163,6 +163,7 @@ final class TimelinePlayerModel {
 
     func seek(to value: TimeInterval) {
         guard allowed(), let evidence else { return }
+        guard recent == nil || !evidence.selection.stretches.isEmpty else { return }
         if recent?.live == true { leaveLive() }
         offset = min(max(value, 0), evidence.selection.length)
         quiet()

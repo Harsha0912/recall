@@ -296,8 +296,10 @@ func recentReplayWithNothingSavedStaysLiveAndUsable() async throws {
     #expect(model.notice == nil)
     #expect(model.frameStage == .saving)
     model.togglePlayback()
+    model.step(by: -1)
     #expect(!model.playing)
     #expect(model.isLive)
+    #expect(model.clock == clock.date)
     #expect(model.recent?.wider == 300)
 }
 
