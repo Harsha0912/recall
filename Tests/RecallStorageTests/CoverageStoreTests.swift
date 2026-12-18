@@ -234,6 +234,141 @@ private struct ForcedFailure: Error {}
         #expect(after.map(\.answer) == [.unknown(.noRecord)])
     }
 
+    @Test func aRolledBackOuterTransactionKeepsFilesQueuedByAFinishedInnerScope() throws {
+        let rig = try CoverageRig()
+        let kept = try rig.localOnly(from: 0, frames: [1])
+
+        #expect(throws: ForcedFailure.self) {
+            try rig.database.inTransaction {
+                try rig.database.database.inWriteScope {
+                    _ = try rig.database.video.deleteSegments(from: rig.at(0), to: rig.at(10))
+                }
+                throw ForcedFailure()
+            }
+        }
+        try rig.database.inTransaction {}
+        _ = try rig.database.database.inWriteScope { try rig.rows() }
+
+        #expect(rig.coverageFiles().count == 2)
+        let left = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(300))
+        #expect(left.map(\.movie) == [kept])
+        #expect(try rig.reader.movieStore().read(kept.file) == Data("local pixels".utf8))
+    }
+
+    @Test func shareVerdictRefusesWhenAnotherPageCoversTheSameInstant() throws {
+        let rig = try CoverageRig()
+        let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)
+        _ = try rig.shareable(from: 0, frames: [1, 50, 100, 200], apps: apps)
+        let frames = try rig.frames()
+        for frame in frames {
+            guard case .allowed = try rig.reader.shareVerdict(for: frame) else {
+                Issue.record("expected an allowed verdict before the overlap")
+                return
+            }
+        }
+
+        try rig.writer.record(
+            gaps: [
+                CoverageSlot(start: rig.at(0.5), end: rig.at(2), state: .blocked(.privateWindow))
+            ],
+            displayID: 1,
+            session: rig.session
+        )
+        try rig.writer.record(
+            gaps: [CoverageSlot(start: rig.at(49), end: rig.at(51), state: .missing(.other))],
+            displayID: 1,
+            session: rig.session
+        )
+        let other = CoverageSlot(
+            start: rig.at(99.75),
+            end: rig.at(100.25),
+            state: .fresh(offsetMilliseconds: 750, source: .stream),
+            apps: apps
+        )
+        _ = try rig.shareable(from: 99, frames: [99.75], slots: [other])
+        try rig.writer.record(
+            gaps: [CoverageSlot(start: rig.at(199), end: rig.at(201), state: .blocked(.away))],
+            displayID: 1,
+            session: rig.session
+        )
+        let unreadable = try #require(try rig.rows().last?.file)
+        try Data("not a page".utf8).write(to: try rig.pageURL(of: unreadable))
+        for frame in frames {
+            #expect(try rig.reader.shareVerdict(for: frame) == .refused(.mismatch))
+        }
+    }
+
+    @Test func shareVerdictAllowsFramesCapturedAtFractionalTimes() throws {
+        let rig = try CoverageRig()
+        let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)
+        let start = 5_000.3337
+        let seconds = (0..<24).map { start + Double($0) * 7.0123457 }
+        _ = try rig.shareable(from: start, frames: seconds, apps: apps)
+        _ = try rig.localOnly(from: 6_000.4242, frames: [6_000.4242, 6_001.7171])
+        try rig.writer.record(
+            gaps: [CoverageSlot(start: rig.at(5_000), end: rig.at(5_300), state: .blocked(.away))],
+            displayID: 2,
+            session: rig.session
+        )
+
+        let frames = try rig.frames()
+        #expect(frames.count == seconds.count)
+        var drifted = 0
+        for (frame, second) in zip(frames, seconds) {
+            if frame.capturedAt != rig.at(second) { drifted += 1 }
+            guard case .allowed(let proof) = try rig.reader.shareVerdict(for: frame) else {
+                Issue.record("a frame at second \(second) must be allowed")
+                continue
+            }
+            #expect(proof.capturedAt == rig.at(second))
+        }
+        #expect(drifted > 0)
+        let local = try rig.reader.localOnlyFrames(from: rig.at(6_000), to: rig.at(6_300))
+        #expect(local.map(\.capturedAt) == [rig.at(6_000.4242), rig.at(6_001.7171)])
+        for frame in local {
+            #expect(try rig.reader.isLive(frame))
+        }
+    }
+
+    @Test func shareVerdictUsesTheExactInstantAtFractionalOverlapEdges() throws {
+        let rig = try CoverageRig()
+        let apps = VisibleApps(bundleIDs: ["com.allowed"], browserWindows: 0)
+        let start = 7_000.6181
+        let seconds = [10.1234567, 20.7654321, 30.3141592, 40.2718281, 50.5772156].map {
+            start + $0
+        }
+        _ = try rig.shareable(from: start, frames: seconds, apps: apps)
+        let frames = try rig.frames()
+        func allowed(_ index: Int) throws -> Bool {
+            if case .allowed = try rig.reader.shareVerdict(for: frames[index]) { return true }
+            return false
+        }
+        func block(from first: TimeInterval, to last: TimeInterval) throws {
+            try rig.writer.record(
+                gaps: [
+                    CoverageSlot(start: rig.at(first), end: rig.at(last), state: .blocked(.away))
+                ],
+                displayID: 1,
+                session: rig.session
+            )
+        }
+        for index in frames.indices {
+            #expect(try allowed(index))
+        }
+
+        try block(from: seconds[0] - 1.25, to: seconds[0])
+        try block(from: seconds[1], to: seconds[1] + 0.3)
+        try block(from: seconds[2] - 1, to: seconds[2] + 0.0001)
+        try block(from: seconds[3] + 0.0001, to: seconds[3] + 0.3)
+
+        #expect(0.0001 < CoverageLimits.timeTolerance)
+        #expect(try allowed(0))
+        #expect(try rig.reader.shareVerdict(for: frames[1]) == .refused(.mismatch))
+        #expect(try rig.reader.shareVerdict(for: frames[2]) == .refused(.mismatch))
+        #expect(try allowed(3))
+        #expect(try allowed(4))
+    }
+
     @Test func aRolledBackInnerScopeKeepsItsFilesWhileTheOuterDeleteCommits() throws {
         let rig = try CoverageRig()
         let kept = try rig.localOnly(from: 0, frames: [1])

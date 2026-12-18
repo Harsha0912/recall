@@ -99,6 +99,7 @@ private struct EvidenceRig {
         }
         #expect(proof.apps == apps)
         #expect(try rig.reader.localOnlyFrames(from: .distantPast, to: .distantFuture).isEmpty)
+        #expect(MediaLossLog(dataDirectory: rig.folder).entries().isEmpty)
     }
 
     @Test func oneLocalOnlyFrameKeepsTheWholeSegmentOutOfFrameRows() throws {
@@ -120,6 +121,7 @@ private struct EvidenceRig {
         #expect(local.map(\.offsetMilliseconds) == [10_000, 11_000])
         #expect(local.allSatisfy { $0.movie == movie && $0.restriction.isLocalOnly })
         #expect(try rig.reader.movieStore().read(movie.file) == rig.segment.movie)
+        #expect(MediaLossLog(dataDirectory: rig.folder).entries().isEmpty)
     }
 
     @Test func evidenceThatDisagreesWithTheKeptFramesSavesNothing() throws {
@@ -133,6 +135,7 @@ private struct EvidenceRig {
         #expect(try rig.database.video.segments(from: .distantPast, to: .distantFuture).isEmpty)
         #expect(rig.fileCount(under: MediaFolder.folderName) == 0)
         #expect(rig.fileCount(under: CoverageFiles.folderName) == 0)
+        #expect(MediaLossLog(dataDirectory: rig.folder).entries().count == 1)
     }
 
     @Test func plainSaveStillWritesNoPage() throws {

@@ -212,9 +212,13 @@ package struct CoverageReader: Sendable {
             return .refused(.localOnly)
         }
         guard let apps = evidence.apps else { return .refused(.unattributed) }
+        guard let store = try? CoverageStore(main: files.store()) else {
+            return .refused(.unreadable)
+        }
+        let claims = try claims(at: evidence.capturedAt, displayID: frame.displayID, in: store)
+        guard claims == [.kept(evidence)] else { return .refused(.mismatch) }
         guard let id = frame.id,
             let segment = try database.video.segment(id: frame.videoSegmentID),
-            let store = try? CoverageStore(main: files.store()),
             case .page(let page) = store.page(forWitness: segment.file),
             let movie = page.movie,
             let url = try? store.main.folder.url(for: segment.file),
@@ -284,6 +288,34 @@ package struct CoverageReader: Sendable {
 
     package func movieStore() throws -> EncryptedFileStore {
         try CoverageStore(main: files.store()).sealed
+    }
+
+    private func claims(at instant: Date, displayID: UInt32, in store: CoverageStore) throws
+        -> [CoverageAnswer]
+    {
+        let early = instant.addingTimeInterval(-CoverageLimits.timeTolerance)
+        let late = instant.addingTimeInterval(CoverageLimits.timeTolerance)
+        var claims: [CoverageAnswer] = []
+        var rows = Rows()
+        for segment in try database.video.segments(from: early, to: late)
+        where segment.displayID == displayID {
+            switch lookup(segment, in: store) {
+            case .none:
+                continue
+            case .broken(let reason):
+                claims.append(.unknown(reason))
+            case .found(let found):
+                for slot in found.page.slots where slot.start <= instant && instant < slot.end {
+                    claims.append(try answer(for: slot, in: found, store: store, rows: &rows))
+                }
+            }
+        }
+        if let live {
+            claims += live.pendingSpans(from: early, to: late, displayID: displayID)
+                .filter { $0.displayID == displayID && $0.start <= instant && instant < $0.end }
+                .map(\.answer)
+        }
+        return claims
     }
 
     private var gone: UnknownReason {
