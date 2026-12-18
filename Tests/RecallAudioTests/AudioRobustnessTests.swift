@@ -250,7 +250,10 @@ private final class ManualClock: @unchecked Sendable {
     await recorder.stop()
 }
 
-@Test func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock() async throws {
+@Test(arguments: [false, true])
+func audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(
+    pausedDuringTheStart: Bool
+) async throws {
     let clock = ManualClock()
     let away = AwayFlag()
     let mic = FakeAudioInput(stoppingStarts: 1, holdingStoppingStarts: true)
@@ -261,44 +264,53 @@ private final class ManualClock: @unchecked Sendable {
         now: { clock.now },
         isAway: { away.isOn }
     )
-    await recorder.apply(RecordingState(paused: true))
-    try await recorder.start()
-    let resuming = Task { await recorder.apply(RecordingState(paused: false)) }
+    if !pausedDuringTheStart {
+        await recorder.apply(RecordingState(paused: true))
+    }
+    let starting = Task {
+        try await recorder.start()
+        await recorder.apply(RecordingState())
+    }
     defer { mic.releaseStart() }
     try #require(await eventually(within: 5) { mic.isHoldingStart })
+    if pausedDuringTheStart {
+        await recorder.apply(RecordingState(paused: true))
+        await recorder.apply(RecordingState())
+    }
     let began = Date()
     let origin = clock.now
 
-    clock.advance(by: .milliseconds(1500))
     mic.push(TestAudio.syllables(seconds: 1.5), startingAt: began, heardAt: origin)
+    clock.advance(by: .milliseconds(1600))
     away.set(true)
     var locked = RecordingState()
     locked.isAway = true
     await recorder.apply(locked)
-    clock.advance(by: .milliseconds(1500))
+    clock.advance(by: .milliseconds(800))
     away.set(false)
     await recorder.apply(RecordingState())
     mic.push(
-        Array(repeating: 0.5, count: Int(1.5 * TestAudio.rate)),
-        startingAt: began.addingTimeInterval(1.5),
-        heardAt: origin + .milliseconds(1500)
+        Array(repeating: 0.5, count: Int(0.8 * TestAudio.rate)),
+        startingAt: began.addingTimeInterval(1.6),
+        heardAt: origin + .milliseconds(1600)
     )
     mic.push(
         TestAudio.syllables(seconds: 3),
-        startingAt: began.addingTimeInterval(3),
-        heardAt: origin + .seconds(3)
+        startingAt: began.addingTimeInterval(2.4),
+        heardAt: origin + .milliseconds(2400)
     )
     #expect(mic.startCount == 1)
     #expect(mic.isHoldingStart)
     mic.releaseStart()
-    await resuming.value
+    try await starting.value
 
     #expect(await eventually(within: 5) { handler.chunks.count == 2 })
     let chunks = handler.chunks
     #expect(chunks.count == 2)
     #expect(chunks.allSatisfy { $0.samples.allSatisfy { abs($0) < 0.4 } })
     #expect(chunks.map { ($0.duration * 10).rounded() / 10 } == [1.5, 3])
-    #expect(chunks.last.map { $0.startedAt >= began.addingTimeInterval(3) } == true)
+    #expect(chunks.last.map { $0.startedAt >= began.addingTimeInterval(2.4) } == true)
+    #expect(chunks.last?.startsNewStretch == true)
     await recorder.stop()
 }
 
