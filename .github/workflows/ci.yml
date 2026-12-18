@@ -77,6 +77,11 @@ jobs:
             audioAfterAPauseAndResumeDuringAStartIsKept
             theWatchFiresWhenTheParentExits
             theWatchFiresAtOnceForAParentThatIsAlreadyGone
+            speechIsSavedSoonAfterItEndsWithNoScreenMomentToMatch
+            aReplayCutMakesNoPlayableAudioBeforeTheWordsAreSaved
+            speechOnBothStreamsCarriesOnInTheSameStretchAfterAReplayCut
+            aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
+            aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
           )
           for test_name in "${audio[@]}"; do
             probes="$probes|$test_name"
