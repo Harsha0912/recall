@@ -324,17 +324,19 @@ struct MCPVisualTests {
         #expect(shown.images.count == 1)
     }
 
-    @Test func aShortIntervalShowsUpToThreeFramesAndDeliversTheApprovedOnesInOrder()
+    @Test(arguments: [false, true])
+    func aShortIntervalShowsUpToThreeFramesAndDeliversTheApprovedOnesInOrder(delayed: Bool)
         async throws
     {
-        let fixture = try await VisualFixture.make()
+        let (fixture, held) = try await intervalFixture(delayed: delayed)
         defer { fixture.remove() }
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0], fixture.frames[1], fixture.frames[3])
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
 
-        let first = try await screenImage(server, span)
+        let first = try await approvedScreenImage(server, span, releasing: held)
 
+        #expect(fixture.user.requests.value.count == 1)
         let shown = try #require(fixture.user.requests.value.first)
         #expect(shown.candidates == [0, 1, 3].compactMap { fixture.frames[$0].id })
         #expect(first.images.count == 3)
@@ -348,7 +350,10 @@ struct MCPVisualTests {
         #expect((first.note?["requested"] as? [String: String]) == span)
 
         try fixture.approve(fixture.frames[0])
-        let edge = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(2)])
+        let edge = try await approvedScreenImage(
+            server,
+            ["since": fixture.at(0), "until": fixture.at(2)]
+        )
         #expect(edge.stills.compactMap { $0["capturedAt"] as? String } == [fixture.at(0)])
         #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
@@ -367,8 +372,9 @@ struct MCPVisualTests {
         #expect(fixture.gate.status(attempt: attempt) == .failed)
     }
 
-    @Test func onlyFramesThatPassEveryCheckTakeASampleSlot() async throws {
-        let fixture = try await VisualFixture.make()
+    @Test(arguments: [false, true])
+    func onlyFramesThatPassEveryCheckTakeASampleSlot(delayed: Bool) async throws {
+        let (fixture, held) = try await intervalFixture(delayed: delayed)
         defer { fixture.remove() }
         let ids = fixture.frames.compactMap(\.id)
         try #require(ids.count == 4)
@@ -398,10 +404,12 @@ struct MCPVisualTests {
         #expect(try picked(instant(4)) == [ids[2]])
 
         try fixture.approve(fixture.frames[0], fixture.frames[2], fixture.frames[3])
-        let reply = try await screenImage(
+        let reply = try await approvedScreenImage(
             try fixture.server(),
-            ["since": fixture.at(0), "until": fixture.at(7)]
+            ["since": fixture.at(0), "until": fixture.at(7)],
+            releasing: held
         )
+        #expect(fixture.user.requests.value.count == 1)
         #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[2], ids[3]])
         #expect(
             reply.stills.compactMap { $0["capturedAt"] as? String }
@@ -694,4 +702,44 @@ struct MCPVisualTests {
         #expect(tally.bytes == reply.text.utf8.count + size.width * size.height * 4 / 750)
         #expect(tally.bytes < reply.bytes)
     }
+}
+
+private func intervalFixture(
+    delayed: Bool
+) async throws -> (VisualFixture, VisualLocks<Bool>?) {
+    guard delayed else { return (try await VisualFixture.make(), nil) }
+    var limits = VisualFixture.limits
+    limits.wait = .seconds(3)
+    let fixture = try await VisualFixture.make(limits: limits)
+    let held = VisualLocks(true)
+    fixture.user.before.update { hook in
+        hook = { _ in
+            for _ in 0..<4_000 where held.value {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+    return (fixture, held)
+}
+
+private func approvedScreenImage(
+    _ server: any VisualEndpoint,
+    _ arguments: [String: Any],
+    releasing held: VisualLocks<Bool>? = nil
+) async throws -> VisualReply {
+    let asked = try await screenImage(server, arguments)
+    if let held {
+        #expect(asked.isAwaiting)
+        held.update { $0 = false }
+    }
+    guard asked.isAwaiting else { return asked }
+    let request = try #require(asked.request)
+    for _ in 0..<5 {
+        let reply = try await screenImage(server, ["request": request])
+        #expect(!reply.isError)
+        #expect(reply.request == request)
+        guard reply.isAwaiting else { return reply }
+    }
+    Issue.record("Request \(request) was still awaiting approval after five more waits.")
+    return asked
 }
