@@ -137,20 +137,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     var bufferedGeneration: Int { meeting.generation }
 
-    func withBufferedAudio(generation: Int, _ body: () throws -> Void) rethrows {
-        let app = meeting.approvedApp
-        let manual = meeting.isManual
-        try meeting.withPermission(
-            generation: generation,
-            validating: {
-                manual
-                    || (source.permission() == .granted
-                        && app.map { wanted in
-                            runningApps().filter { $0.processID == wanted.processID } == [wanted]
-                        } == true)
-            },
-            body
-        )
+    func savePermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: !meeting.isManual) { [self] in
+            allowsMeetingAudio(generation: generation)
+        }
     }
 
     func allowsBufferedAudio(generation: Int) -> Bool {

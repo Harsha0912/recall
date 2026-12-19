@@ -59,28 +59,10 @@ final class MeetingAudioPermission: @unchecked Sendable {
         }
     }
 
-    func withPermission(
-        generation: Int,
-        validating: () -> Bool,
-        _ body: () throws -> Void
-    ) rethrows {
-        guard allows(generation) else { return }
-        guard validating() else {
-            end(generation: generation)
-            return
-        }
-        try lock.withLock {
-            guard allowsLocked(generation) else { return }
-            try body()
-        }
-    }
-
     func allows(_ generation: Int) -> Bool {
-        lock.withLock { allowsLocked(generation) }
-    }
-
-    private func allowsLocked(_ generation: Int) -> Bool {
-        guard generation == revision else { return false }
-        return manual || (app != nil && until.map { now() < $0 } == true)
+        lock.withLock {
+            guard generation == revision else { return false }
+            return manual || (app != nil && until.map { now() < $0 } == true)
+        }
     }
 }

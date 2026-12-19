@@ -54,42 +54,42 @@ struct MeetingAudioPermissionTests {
         #expect(!permission.allows(permission.generation))
     }
 
+    private func automaticInput(clock: TestClock) -> (SystemAudioInput, FakeSystemAudioSource) {
+        let source = FakeSystemAudioSource(apps: [app])
+        let input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: source,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil
+        )
+        input.meeting.useManual(false)
+        input.meeting.renew(app)
+        return (input, source)
+    }
+
     @Test func expiryDuringValidationPreventsStorage() {
         let clock = TestClock(Date())
-        let permission = MeetingAudioPermission(now: { clock.instant })
-        permission.useManual(false)
-        permission.renew(app)
-        permission.withPermission(
-            generation: permission.generation,
-            validating: {
-                clock.set(clock.wall(at: 2.5))
-                return true
-            }
-        ) { Issue.record("Stored audio after expiry") }
-        #expect(permission.approvedApp == nil)
+        let (input, source) = automaticInput(clock: clock)
+        let permission = input.savePermission(generation: input.bufferedGeneration)
+        source.onNextPermissionCheck { clock.set(clock.wall(at: 2.5)) }
+        #expect(!permission.allows())
+        #expect(input.meeting.approvedApp == nil)
     }
 
     @Test func failedValidationRevokesOnlyTheValidatedLease() {
-        let permission = MeetingAudioPermission()
-        permission.useManual(false)
-        permission.renew(app)
-        let generation = permission.generation
-        permission.withPermission(generation: generation, validating: { false }) {
-            Issue.record("Stored audio after failed validation")
-        }
-        #expect(!permission.allows(generation))
-        #expect(permission.approvedApp == nil)
+        let (input, source) = automaticInput(clock: TestClock(Date()))
+        let permission = input.savePermission(generation: input.bufferedGeneration)
+        source.setPermission(.missing("Screen Recording"))
+        #expect(!permission.allows())
+        #expect(input.meeting.approvedApp == nil)
 
-        permission.renew(app)
+        input.meeting.renew(app)
+        let second = input.savePermission(generation: input.bufferedGeneration)
         let replacement = ListedApp(processID: 11, bundleID: app.bundleID)
-        permission.withPermission(
-            generation: permission.generation,
-            validating: {
-                permission.renew(replacement)
-                return false
-            }
-        ) { Issue.record("Stored audio for a replaced app") }
-        #expect(permission.approvedApp == replacement)
+        source.onNextPermissionCheck { input.meeting.renew(replacement) }
+        #expect(!second.allows())
+        #expect(input.meeting.approvedApp == replacement)
     }
 
     @Test func aHeartbeatCannotReviveADeniedExpiredOrReplacedCall() {
@@ -110,14 +110,14 @@ struct MeetingAudioPermissionTests {
         #expect(permission.approvedApp == replacement)
     }
 
-    @Test func staleSaveNeverExecutes() {
-        let permission = MeetingAudioPermission()
-        permission.useManual(false)
-        permission.renew(app)
-        let generation = permission.generation
-        permission.end()
-        var saved = false
-        permission.withPermission(generation: generation, validating: { true }) { saved = true }
-        #expect(!saved)
+    @Test func staleSaveCannotBorrowManualPermission() {
+        let (input, _) = automaticInput(clock: TestClock(Date()))
+        let generation = input.bufferedGeneration
+        let permission = input.savePermission(generation: generation)
+        input.meeting.end()
+        input.meeting.useManual(true)
+        #expect(!permission.allows())
+        #expect(!input.savePermission(generation: generation).allows())
+        #expect(input.savePermission(generation: input.bufferedGeneration).allows())
     }
 }

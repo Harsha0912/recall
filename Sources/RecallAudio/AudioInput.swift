@@ -55,7 +55,7 @@ extension AudioSamples {
 
 protocol AudioInput: AnyObject, Sendable {
     var bufferedGeneration: Int { get }
-    func withBufferedAudio(generation: Int, _ body: () throws -> Void) rethrows
+    func savePermission(generation: Int) -> AudioSavePermission
     func allowsBufferedAudio(generation: Int) -> Bool
     func permission() -> AudioPermission
 
@@ -86,8 +86,8 @@ extension AudioInput {
 
     func allowsBufferedAudio(generation: Int) -> Bool { true }
 
-    func withBufferedAudio(generation: Int, _ body: () throws -> Void) rethrows {
-        try body()
+    func savePermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: false) { self.allowsBufferedAudio(generation: generation) }
     }
 
     func start(

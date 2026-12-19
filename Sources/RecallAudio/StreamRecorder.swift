@@ -450,21 +450,23 @@ actor StreamRecorder {
     }
 
     private func store(_ chunk: AudioChunk, outcome: SpeechOutcome?) {
-        guard input.allowsBufferedAudio(generation: inputGeneration) else {
-            chunker.discard()
-            return
-        }
+        let permission = input.savePermission(generation: inputGeneration)
         do {
-            try input.withBufferedAudio(generation: inputGeneration) {
-                let segment = try saver.save(chunk)
-                savedCount += 1
-                if let outcome { chunker.gates?.saved(outcome) }
-                lastSaveError = nil
-                var saved = chunk
-                saved.audioSegment = segment
-                saved.startsNewStretch = startsNewStretch
-                if queue?.send(saved) == true { startsNewStretch = false }
+            let segment = try saver.save(chunk, permission: permission)
+            var saved = chunk
+            saved.audioSegment = segment
+            saved.startsNewStretch = startsNewStretch
+            if permission.automatic && !permission.allows() {
+                if let identity = segment.identity { saver.delete(segments: [identity]) }
+                chunker.discard()
+                return
             }
+            if queue?.send(saved) == true { startsNewStretch = false }
+            savedCount += 1
+            if let outcome { chunker.gates?.saved(outcome) }
+            lastSaveError = nil
+        } catch is CancellationError {
+            chunker.discard()
         } catch {
             chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"
