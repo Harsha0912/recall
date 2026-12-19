@@ -22,37 +22,41 @@ struct SearchPanelView: View {
     var body: some View {
         let context = model.search?.context
         let session = context == nil ? nil : model.timeline
+        let covered = model.listCovered
         return ZStack {
-            if let item = model.detail, let context {
-                if session == nil {
-                    MomentDetail(
-                        item: item,
-                        context: context,
-                        canAccess: { model.detail == item && canAccess(context) },
-                        onBack: model.back,
-                        offloaded: model.search?.offloaded,
-                        audio: { model.audioCapture }
-                    )
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("recall.search.detail")
+            VStack(spacing: 0) {
+                header
+                if model.filtered { activeFilters }
+                Divider()
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                footer
+            }
+            .task(id: model.focus) {
+                await Task.yield()
+                if !model.listCovered { focused = true }
+            }
+            .onChange(of: covered) { _, hidden in
+                if hidden {
+                    focused = false
+                    marks.cancelPointer(restoring: false)
                 }
-            } else {
-                VStack(spacing: 0) {
-                    header
-                    if model.filtered { activeFilters }
-                    Divider()
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Divider()
-                    footer
-                }
-                .task(id: model.focus) {
-                    await Task.yield()
-                    focused = true
-                }
-                .opacity(session == nil ? 1 : 0)
-                .disabled(session != nil)
-                .allowsHitTesting(session == nil)
-                .accessibilityHidden(session != nil)
+            }
+            .opacity(covered ? 0 : 1)
+            .disabled(covered)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            if session == nil, let item = model.detail, let context {
+                MomentDetail(
+                    item: item,
+                    context: context,
+                    canAccess: { model.detail == item && canAccess(context) },
+                    onBack: model.back,
+                    offloaded: model.search?.offloaded,
+                    audio: { model.audioCapture }
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("recall.search.detail")
             }
             if let session, let context {
                 MomentTimeline(
@@ -339,7 +343,12 @@ struct SearchPanelView: View {
                     query: model.request.phrase ? "" : model.request.query,
                     cursor: model.selection,
                     completed: model.completed,
+                    canInteract: { [weak model] in
+                        guard let model else { return false }
+                        return !model.listCovered
+                    },
                     open: { index in
+                        guard model.detail == nil, model.timeline == nil else { return }
                         model.selection = index
                         model.open()
                     },

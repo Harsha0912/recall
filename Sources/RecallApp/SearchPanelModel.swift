@@ -241,7 +241,12 @@ final class SearchPanelModel: ObservableObject {
         pageDemand = demands
     }
 
+    var listCovered: Bool {
+        search != nil && (detail != nil || timeline != nil)
+    }
+
     func retryPage() {
+        guard !listCovered else { return }
         pageError = nil
         reachedRow(items.count)
     }
@@ -483,6 +488,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func open() {
+        guard detail == nil, timeline == nil else { return }
         if loading {
             if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 openWhenReady = request
