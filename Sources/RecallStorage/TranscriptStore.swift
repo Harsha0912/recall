@@ -58,13 +58,32 @@ public final class TranscriptStore: @unchecked Sendable {
         withTextOnly: Bool = false
     ) throws -> [TranscriptRecord] {
         try segments(
+            startedFrom: start,
+            to: end,
+            speaker: speaker,
+            limit: limit,
+            withTextOnly: withTextOnly,
+            micOnly: false
+        )
+    }
+
+    package func segments(
+        startedFrom start: Date,
+        to end: Date,
+        speaker: String?,
+        limit: Int?,
+        withTextOnly: Bool,
+        micOnly: Bool
+    ) throws -> [TranscriptRecord] {
+        try segments(
             in: TimeRange.startsWithinSQL,
             start: start,
             end: end,
             speaker: speaker,
             limit: limit,
             newestFirst: false,
-            withTextOnly: withTextOnly
+            withTextOnly: withTextOnly,
+            micOnly: micOnly
         )
     }
 
@@ -75,7 +94,8 @@ public final class TranscriptStore: @unchecked Sendable {
         speaker: String?,
         limit: Int?,
         newestFirst: Bool,
-        withTextOnly: Bool
+        withTextOnly: Bool,
+        micOnly: Bool = false
     ) throws -> [TranscriptRecord] {
         try database.locked {
             let order = newestFirst ? "started_at DESC" : "started_at"
@@ -84,6 +104,7 @@ public final class TranscriptStore: @unchecked Sendable {
                     + "WHERE \(range) "
                     + "AND (?3 IS NULL OR speaker = ?3 COLLATE NOCASE) "
                     + "AND (?5 = 0 OR text != '') "
+                    + (micOnly ? "AND stream = 'mic' " : "")
                     + "ORDER BY \(order) LIMIT ?4"
             )
             try TimeRange.bind(start, end, to: statement)

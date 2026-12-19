@@ -40,6 +40,7 @@ struct MCPTools: Sendable {
         let group = name == "search" ? arguments.removeValue(forKey: "group") : nil
         do {
             let phrase = name == "search" ? arguments.removeValue(forKey: "phrase") : nil
+            let micOnly = name == "get_transcript" ? arguments.removeValue(forKey: "micOnly") : nil
             let parameters = QueryParameters(try Self.strings(from: arguments))
             switch name {
             case "search":
@@ -84,7 +85,11 @@ struct MCPTools: Sendable {
                     throw APIError.badRequest("format must be json, lines, compact or evidence.")
                 }
             case "get_timeline": return try Self.result(queries.timeline(parameters))
-            case "get_transcript": return try Self.result(queries.transcript(parameters))
+            case "get_transcript":
+                guard case .bool(let mic) = micOnly ?? .bool(false) else {
+                    throw APIError.badRequest("micOnly must be a boolean.")
+                }
+                return try Self.result(queries.transcript(parameters, micOnly: mic))
             case "get_web_searches":
                 return try Self.result(
                     queries.webSearches(parameters),
@@ -274,6 +279,11 @@ struct MCPTools: Sendable {
                 "since": text("2h, default 1h before until"),
                 "until": text("30m, default now"),
                 "speaker": text("Speaker label"),
+                "micOnly": .object([
+                    "type": "boolean",
+                    "description":
+                        "Mic only, last 2m. No windows. Keep flag on pages. Omit call and conversations.",
+                ]),
                 "limit": count("Segments per page, default 500, max 2000"),
                 "conversations": count(
                     "Replaces since. Start N groups before until. "
