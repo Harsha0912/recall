@@ -25,6 +25,7 @@ struct ScriptSandbox {
         try makeFakeApp()
         try addFakeTool("bash-env", "kill() { return 1; }\n")
         try addFakeTool("pgrep", "#!/bin/sh\nexit 1\n")
+        try addFakeTool("lsof", "#!/bin/sh\nexit 1\n")
         for name in ["open", "osascript"] {
             try addFakeTool(name, "#!/bin/sh\necho \(name) >> \"$FAKE_CALL_LOG\"\nexit 1\n")
         }
