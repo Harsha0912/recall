@@ -17,7 +17,7 @@ import sys
 import time
 import uuid
 
-from . import children, client
+from . import children, client, guardian
 from .core import Hold, Scene, require, stamp, when
 
 
@@ -64,10 +64,11 @@ def check_bundle(bundle, revision):
     require(len(teams) == 1, "verification_signature_mismatch")
 
 
-def verify_console(account):
+def verify_console(account, *, admin_test=False):
     uid = os.getuid()
-    require(uid >= 501 and os.geteuid() == uid and 80 not in os.getgroups()
-            and pwd.getpwuid(uid).pw_name == account, "dedicated_standard_account_required")
+    require(uid >= 501 and os.geteuid() == uid and pwd.getpwuid(uid).pw_name == account,
+            "dedicated_account_required")
+    require(admin_test or 80 not in os.getgroups(), "dedicated_standard_account_required")
     require(sys.stdin.isatty() and sys.stderr.isatty() and os.stat("/dev/console").st_uid == uid
             and not any(name in os.environ for name in ("SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION",
                                                          "SUDO_USER")), "local_console_required")
@@ -77,8 +78,10 @@ def verify_console(account):
     require(shutil.disk_usage("/private/tmp").free >= 10 * 1024**3, "disk_space")
 
 
-def authorize():
+def authorize(*, admin_test=False):
     say("Use only a dedicated test login, with one display and no personal apps or accounts.")
+    if admin_test:
+        say("This run allows a dedicated admin login. Never grant an elevation request.")
     say("The recorder can see the whole display, including any alerts. Keep other windows closed.")
     say("This records a generated window with audio off, checks images in a local Codex session,")
     say("then revokes the test registration and removes this run’s test data.")
@@ -130,6 +133,20 @@ def validate_status(status, control, bundle, pid, revision, started, clock):
                 status.get("accessibilityTrusted") is True, "missing_screen_permissions")
 
 
+def sources_paused(status, control, requested):
+    if control.get("paused") is not True or control.get("pausedUntil") is not None:
+        return False
+    if status.get("state") != "paused" or status.get("message"):
+        return False
+    if when(status.get("writtenAt")).timestamp() < int(requested):
+        return False
+    for name in ("Screen text", "Visual record"):
+        rows = [s for s in status["sources"] if s.startswith(name + ":")]
+        if rows != [name + ": paused"]:
+            return False
+    return True
+
+
 def permissions_ready(status):
     return status.get("screenRecording") == "granted" and status.get("accessibilityTrusted") is True
 
@@ -158,6 +175,15 @@ def capacity_error(error):
     raise Hold("test_size_unknown")
 
 
+def app_environment(root):
+    return dict(client.environment(root), RECALL_VERIFICATION_NO_MIC="1", RECALL_VIDEO_SEGMENT_SECONDS="10")
+
+
+def initial_control():
+    return dict(paused=True, callMode=False, visualRecordEnabled=True,
+                visualTrial={"steadySampling": True})
+
+
 def test_settings():
     return {
         "captureIntervalSeconds": 0.5,
@@ -178,9 +204,10 @@ def stop_child(process):
 
 
 class Desktop:
-    def __init__(self, root, bundle, revision, pattern, report):
+    def __init__(self, root, bundle, revision, pattern, report, *, admin_test=False):
         self.root = root
         self.report = report
+        self.admin_test = admin_test
         self.cleanup = report["cleanup"]
         self.cleanup.update(app="not_started", test_keys="not_used", session="not_started",
                             fixture="not_started", registration="not_created")
@@ -197,12 +224,12 @@ class Desktop:
         self.app = None
         self.finished = False
         self.fixture = None
+        self.display = None
         self.launch_id = None
         self.config = test_settings()
         self.registration = self.data / "visual-codex.json"
         self.receipt = self.data / "visual-codex-connected.json"
-        self.env = client.environment(root)
-        self.env.update(RECALL_VERIFICATION_NO_MIC="1", RECALL_VIDEO_SEGMENT_SECONDS="10")
+        self.env = app_environment(root)
 
     def command(self, *args):
         result = subprocess.run(["/usr/bin/sandbox-exec", "-p", PROFILE, self.cli, *args,
@@ -296,8 +323,7 @@ class Desktop:
     def start(self):
         require(not any(self.data.iterdir()), "test_folder_not_empty")
         write_json(self.data / "config.json", self.config)
-        write_json(self.data / "control.json", dict(paused=True, callMode=False,
-                   visualRecordEnabled=True, visualTrial={"steadySampling": True}))
+        write_json(self.data / "control.json", initial_control())
         write_json(self.data / "screen-images.json", dict(version=1, enabled=True))
         self.register()
         self.cleanup_tool = self.root / "Cleanup"
@@ -305,15 +331,11 @@ class Desktop:
                                  Path(__file__).with_name("Cleanup.swift"), "-o", self.cleanup_tool],
                                 capture_output=True, timeout=90)
         require(result.returncode == 0, "cleanup_tool_unavailable")
-        verify_console(self.account)
+        verify_console(self.account, admin_test=self.admin_test)
         check_bundle(self.bundle, self.revision)
         self.started = time.time()
-        self.app = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", PROFILE,
-                                    self.bundle / "Contents/MacOS/RecallApp"],
-                                    env=self.env, cwd=self.root / "work", start_new_session=True,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL)
         self.cleanup.update(app="unconfirmed", test_keys="unconfirmed")
+        self.app = guardian.GuardedApp(self.root, self.bundle, self.revision, self.env)
         say("Keep Recall paused. Grant missing screen permissions in Welcome, then close it.")
         say("If macOS quits the app, rerun this command with the same signed copy.")
         self.wait(lambda: (self.data / "app-status.json").exists() or self.app.poll() is not None,
@@ -357,8 +379,12 @@ class Desktop:
         self.fixture.stdin.write(f"show {token}\n".encode())
         self.fixture.stdin.flush()
         channel = self.fixture.stdout
-        require(select.select([channel], [], [], 10)[0] and channel.readline(12) == b"READY\n",
-                "fixture_not_frontmost")
+        require(select.select([channel], [], [], 10)[0], "fixture_not_frontmost")
+        ready = re.fullmatch(rb"READY ([1-9][0-9]{0,9})\n", channel.readline(24))
+        require(ready is not None, "fixture_not_frontmost")
+        display = int(ready[1])
+        require(display <= 0xffffffff and self.display in (None, display), "changed_display")
+        self.display = display
 
     def recording_ready(self):
         progress = video_progress(self.status())
@@ -380,9 +406,12 @@ class Desktop:
             time.sleep(0.1)
 
     def pause(self):
+        requested = time.time()
         self.command("pause")
-        self.wait(lambda: self.status(check_fixture=False)["state"] == "paused",
-                  12, "pause_unconfirmed")
+        self.wait(lambda: sources_paused(self.status(check_fixture=False),
+                                         read_json(self.data / "control.json"), requested),
+                  20, "pause_unconfirmed")
+        self.app.send(b"P")
 
     def capture(self):
         self.wait(self.authorized, 120, "grant_not_confirmed")
@@ -390,6 +419,7 @@ class Desktop:
         self.show(first)
         require(self.authorized() and self.fixture.poll() is None, "grant_disappeared")
         self.report["live_capture"] = "requested"
+        self.app.send(b"R")
         try:
             self.command("resume")
             self.wait(self.recording_ready, 30, "waiting_for_video")
@@ -454,7 +484,8 @@ class Desktop:
     def clear_test_keys(self):
         if self.app is None:
             return
-        require(self.app.poll() is not None, "test_app_not_stopped")
+        require(self.app.poll() is not None and children.exited(self.app.pid),
+                "test_app_not_stopped")
         result = subprocess.run([self.cleanup_tool, self.root.name], env=self.env,
                                 cwd=self.root, capture_output=True, timeout=15)
         require(result.returncode == 0, "isolated_key_cleanup_failed")
@@ -464,6 +495,13 @@ class Desktop:
         if not self.app:
             return
         if self.app.poll() is not None:
+            self.app.close()
+            if not children.exited(self.app.pid):
+                try:
+                    self.command("pause")
+                finally:
+                    self.command("quit", "--app-pid", str(self.app.pid))
+                self.wait(lambda: children.exited(self.app.pid), 20, "test_app_not_stopped")
             self.cleanup["app"] = "unexpected_exit"
             require(not self.finished, "test_app_exited")
             return
@@ -474,11 +512,9 @@ class Desktop:
                 self.command("quit", "--app-pid", str(self.app.pid))
                 require(self.app.wait(timeout=20) == 0, "test_app_failed")
         finally:
-            if self.app.poll() is None:
-                stop_child(self.app)
-                self.cleanup["app"] = "forced"
-            else:
-                self.cleanup["app"] = "exited" if self.app.returncode == 0 else "failed"
+            self.app.close()
+            require(children.exited(self.app.pid), "test_app_not_stopped")
+            self.cleanup["app"] = "exited" if self.app.returncode == 0 else "failed"
 
     def stop_fixture(self):
         if not self.fixture:
@@ -486,10 +522,13 @@ class Desktop:
         fixture, self.fixture = self.fixture, None
         try:
             try:
+                if self.cleanup["app"] != "unconfirmed" or self.report.get("live_capture") == "paused":
+                    fixture.stdin.write(b"quit\n")
                 fixture.stdin.close()
             except BrokenPipeError:
-                pass
-            require(fixture.wait(timeout=3) == 0, "fixture_failed")
+                fixture.stdin.close()
+            require(fixture.wait(timeout=48 if self.cleanup["app"] == "unconfirmed" else 3) == 0,
+                    "fixture_failed")
         finally:
             if fixture.poll() is None:
                 stop_child(fixture)
@@ -516,8 +555,8 @@ class Desktop:
 
 
 @contextmanager
-def supervised(root, bundle, revision, pattern, report):
-    lab = Desktop(root, bundle, revision, pattern, report)
+def supervised(root, bundle, revision, pattern, report, *, admin_test=False):
+    lab = Desktop(root, bundle, revision, pattern, report, admin_test=admin_test)
     try:
         lab.start()
         yield lab

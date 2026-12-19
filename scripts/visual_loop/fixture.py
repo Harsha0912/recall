@@ -99,6 +99,8 @@ def serve(folder, mode):
 
 
 class Generated:
+    display = 1
+
     def __init__(self, root, pattern, linked=False):
         from .core import Scene, UNAVAILABLE, stamp
         from .client import invoke

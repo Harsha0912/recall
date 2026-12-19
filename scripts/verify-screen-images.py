@@ -64,6 +64,9 @@ def workspace(report):
     finally:
         cleanup = report["cleanup"]
         cleanup["workspace"] = "unconfirmed"
+        if cleanup.get("app") == "unconfirmed":
+            cleanup["workspace"] = "held_until_exit"
+            raise Hold("test_app_not_stopped")
         require(root.is_dir() and not root.is_symlink() and os.path.samestat(root.stat(), identity),
                 "workspace_changed")
         shutil.rmtree(root)
@@ -142,9 +145,11 @@ def generated(root, lab, report):
                 time.sleep(0.05)
             client.drive(root, lab.control(counts), cleanup, label="control_codex")
             lab.drained(cleanup, control=True)
-            require(process.wait(timeout=35) == 0, "generated_server_failed")
+            exit_code = process.wait(timeout=35)
             require((root / "swift.txt").stat().st_size <= 32 * 1024 * 1024, "compiler_output_limit")
-            check_swift((root / "swift.txt").read_bytes())
+            output = (root / "swift.txt").read_bytes()
+            check_swift(output)
+            require(exit_code == 0, "swift_process_failed")
             counts["verified_video_samples"] = 22
             counts["registration_refused"] = 1
             counts["new_session"] = 1
@@ -159,6 +164,8 @@ def generated(root, lab, report):
 
 
 def check_swift(output):
+    for message in (b"Plaintext playback remained", b"Fixture cleanup failed", b"Inspection cleanup failed"):
+        require(message not in output, "generated_cleanup_failed")
     passed = re.findall(rb"Test ([a-zA-Z0-9_]+)\([^\n)]*\) passed after ", output)
     require(passed == [b"exerciseGeneratedImageLoop"]
             and not re.search(rb"exerciseGeneratedImageLoop\(\) (?:skipped|failed|recorded)", output),
@@ -176,11 +183,15 @@ def options():
     parser.add_argument("mode", choices=["doctor", "transport", "generated", "desktop"])
     parser.add_argument("--app", type=Path, help="Stable test bundle under app/Recall.app")
     parser.add_argument("--revision", help="Independently reviewed 40-character source revision")
-    parser.add_argument("--test-account", help="Dedicated standard macOS user for desktop checks")
+    parser.add_argument("--test-account", help="Dedicated macOS user for desktop checks")
+    parser.add_argument("--allow-admin-test-account", action="store_true",
+                        help="Permit the named, dedicated lab login to belong to the admin group. Never elevate.")
     parser.add_argument("--codex", type=Path, help="Native signed Codex binary")
     parser.add_argument("--repeat", type=int, choices=range(1, 11), default=1,
                         help="Fresh generated or transport runs. Stop at the first failed check.")
     args = parser.parse_args()
+    if args.allow_admin_test_account and not args.test_account:
+        parser.error("Name the dedicated test login first.")
     if args.mode in ("doctor", "desktop") and args.repeat != 1:
         parser.error("Attended checks run one at a time.")
     if args.mode in ("generated", "transport") and (args.app or args.test_account):
@@ -207,10 +218,10 @@ def check(args):
         if args.mode == "desktop" or (args.mode == "doctor" and (args.app or args.test_account)):
             stage = "attended_preflight"
             desktop.check_bundle(args.app, args.revision)
-            desktop.verify_console(args.test_account)
+            desktop.verify_console(args.test_account, admin_test=args.allow_admin_test_account)
             report["desktop_preflight"] = "eligible"
         if args.mode == "desktop":
-            desktop.authorize()
+            desktop.authorize(admin_test=args.allow_admin_test_account)
         with workspace(report) as root:
             stage = "isolated_profile"
             report["cleanup"]["workspace"] = "pending"
@@ -221,9 +232,10 @@ def check(args):
             pattern = build_pattern(root)
             if args.mode == "desktop":
                 stage = "supervised_desktop"
-                desktop.verify_console(args.test_account)
+                desktop.verify_console(args.test_account, admin_test=args.allow_admin_test_account)
                 desktop.check_bundle(args.app, args.revision)
-                with desktop.supervised(root, args.app, args.revision, pattern, report) as lab:
+                with desktop.supervised(root, args.app, args.revision, pattern, report,
+                                        admin_test=args.allow_admin_test_account) as lab:
                     client.drive(root, scenario(lab, counts), report["cleanup"], args.app)
                     stage = "fresh_registration"
                     lab.check_fresh_session()

@@ -125,7 +125,7 @@ class Reply:
         except ValueError:
             raise Hold("review_not_confirmed") from None
 
-    def image_times(self, query, count, *, age_ms=0):
+    def image_times(self, query, count, *, display=1, age_ms=0):
         require(len(self.images) == count, "wrong_image_count")
         note = self.note
         info = note.get("images")
@@ -145,6 +145,7 @@ class Reply:
                     and type(row.get("offsetMs")) is int and row["offsetMs"] == round((t - first).total_seconds() * 1000)
                     for row, t in zip(info, times)), "bad_metadata")
         require(len({x["display"] for x in info}) == 1, "mixed_displays")
+        require(type(display) is int and all(x["display"] == display for x in info), "wrong_display")
         return [stamp(t) for t in times]
 
     def revoked(self):
@@ -171,7 +172,7 @@ def scenario(lab, counts):
     missing.denied()
     counts["missing_refused"] = 1
     pictures = yield scene.interval
-    times = pictures.image_times(scene.interval, 3)
+    times = pictures.image_times(scene.interval, 3, display=lab.display)
     for index, token in enumerate([scene.first, scene.middle, scene.last]):
         require(matches(lab.pattern, token, pictures.images[index]), "wrong_pattern")
     require(len(set(map(digest, pictures.images))) == 3, "reused_image")
@@ -182,7 +183,7 @@ def scenario(lab, counts):
     del pictures
 
     def verify_exact(reply):
-        reply.image_times(at, 1)
+        reply.image_times(at, 1, display=lab.display)
         require(digest(reply.images[0]) == expected, "wrong_replay")
 
     verify_exact((yield at))

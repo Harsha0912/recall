@@ -227,6 +227,7 @@ private final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var line = [UInt8]()
     private var pending: ContinuousClock.Instant?
     private var cancelling = false
+    private var disconnected: ContinuousClock.Instant?
 
     init(screen: NSScreen) {
         window = FixtureWindow(
@@ -297,7 +298,11 @@ private final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         while poll(&input, 1, 0) > 0 {
             var byte: UInt8 = 0
-            guard Darwin.read(STDIN_FILENO, &byte, 1) == 1 else { exit(0) }
+            guard Darwin.read(STDIN_FILENO, &byte, 1) == 1 else {
+                disconnected = .now
+                cancel()
+                return nil
+            }
             if byte == 10 {
                 defer { line.removeAll(keepingCapacity: true) }
                 let text = String(decoding: line, as: UTF8.self)
@@ -316,6 +321,10 @@ private final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let now = ContinuousClock.now
         let elapsed = started.duration(to: now)
         guard elapsed < .seconds(300) else { exit(2) }
+        if let disconnected {
+            if disconnected.duration(to: now) >= .seconds(45) { exit(2) }
+            return
+        }
         if !singleDisplay { cancel() }
         if cancelling {
             _ = command()
@@ -346,9 +355,11 @@ private final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 self.pending = nil
                 do {
-                    try FileHandle.standardOutput.write(contentsOf: Data("READY\n".utf8))
+                    try FileHandle.standardOutput.write(contentsOf: Data("READY \(display)\n".utf8))
                 } catch {
-                    exit(2)
+                    disconnected = .now
+                    cancel()
+                    return
                 }
             } else if !front {
                 cancel()
@@ -372,6 +383,7 @@ private final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Bundle.main.bundleIdentifier == "org.example.RecallVisualFixture",
             Bundle.main.bundleURL.pathExtension == "app"
         else { return 2 }
+        signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         guard app.setActivationPolicy(.regular), let screen = NSScreen.screens.first else {
             return 2

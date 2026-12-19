@@ -41,6 +41,8 @@ For a repeatability check, append `--repeat 3`. Each run creates new patterns, a
 
 Follow [test Mac preparation](test-mac.md) and [verification build instructions](verification-builds.md). Use a dedicated, empty standard account with a local console, one awake display and a stable path ending in `app/Recall.app`. Close unrelated apps. Sign out of personal accounts and suppress notifications before starting. **The recorder can capture the entire display, including alerts or another window.** The pixel checks cover the pattern and sample its margins. They cannot guarantee that nothing else appeared on screen.
 
+The launcher expects a standard account by default. If the owner specifically authorizes an existing dedicated administrator test login, add `--allow-admin-test-account` to both commands below. This option permits that account's group membership. It does not elevate the process or permit a remote session. Never run the test with sudo. Do not use a daily login.
+
 The app and embedded command must carry matching Apple signatures, the hardened runtime and the expected verification revision. Ad hoc builds cannot run this trial. Keep the signed app out of Applications. Use the reviewed source and the same full revision for the verifier and the app. Do not copy signing keys, a Codex profile or a recording library to the test Mac.
 
 From the reviewed checkout, set the following three variables to the absolute path of the verification bundle, the independently confirmed commit and the short name of the test account. Run the preflight, then start the trial from the test Mac itself.
@@ -55,10 +57,12 @@ From the reviewed checkout, set the following three variables to the absolute pa
 1. Read the local confirmation and type **TEST**. The helper sets up a fresh private folder, separate test keys and model folder, no global shortcuts and no Recall HTTP server. It starts the app paused with the microphone omitted, Call Mode off, screen image sharing enabled and steady sampling selected.
 2. In Welcome, grant Accessibility and Screen Recording to the test copy if needed. Close Welcome without choosing Start Recording. If macOS asks you to quit and reopen, let the run end. Run the same launcher again. A marked copy exits without its test environment. Stop on an unexpected prompt.
 3. Under **Settings → AI Apps → Manage**, check the signed Codex session and choose **Allow Full Image Access** for that test setup. The grant applies to all sessions using this registration and launcher until it is removed. It can expose visible secrets. Use generated material only.
-4. Leave the generated window in front. Escape requests cancellation. Keep the test screen clear until pause is confirmed. The runner waits for steady video and saved segments, pauses, then checks the images through the connected client.
+4. Leave the generated window in front. Escape requests cancellation. Keep the test screen clear until pause is confirmed. The runner waits for steady video and saved segments. It checks that screen text and video both report paused before closing the fixture and requesting images.
 5. The runner removes the registration, checks that the old relay ends and opens a fresh connection. Leave the final preview unanswered for about 20 seconds. The new client must require individual review for the previously verified frame. A preview status alone does not establish that the window appeared. Record separately whether you saw it.
 
-The runner asks the isolated copy to quit, checks relay shutdown, removes that run’s keys and deletes its workspace. It leaves the prepared test bundle, the build cache and macOS permissions in place. If cleanup is incomplete, confirm the test copy has stopped before retrying. Never discard an unfamiliar directory.
+A separate, short-lived process owns the isolated app. If the supervisor disappears or the capture exceeds its deadline, that process requests pause and quit, then stops only its own child if necessary. A lost supervisor can leave private test files or keys. If the verifier cannot confirm app exit, it retains the workspace to avoid removing a running app's data.
+
+On normal shutdown the runner asks the isolated copy to quit, checks relay shutdown, removes that run’s keys and deletes its workspace. It leaves the prepared test bundle, the build cache and macOS permissions in place. If cleanup is incomplete, confirm the test copy has stopped before retrying. Never discard an unfamiliar directory.
 
 ## Read a result
 

@@ -13,7 +13,7 @@ import uuid
 
 SCRIPTS = Path(__file__).resolve().parent
 RUNNER = runpy.run_path(str(SCRIPTS / "verify-screen-images.py"))
-from visual_loop import children, client, core, desktop, fixture
+from visual_loop import children, client, core, desktop, fixture, guardian
 
 
 SCENE = core.Scene("first", "middle", "last", "2026-01-01T00:00:00.000Z",
@@ -134,6 +134,12 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(core.Hold):
                 core.Reply(json.dumps(note), IMAGES).image_times(SCENE.interval, 3)
 
+    def test_a_consistently_wrong_display_cannot_pass(self):
+        with self.assertRaisesRegex(core.Hold, "wrong_display"):
+            stills().image_times(SCENE.interval, 3, display=2)
+        with self.assertRaisesRegex(core.Hold, "wrong_display"):
+            stills([TIMES[-1]], (IMAGES[-1],), AT).image_times(AT, 1, display=5)
+
     def test_checks_interval_order_query_and_reuse_instant(self):
         self.assertEqual(stills().image_times(SCENE.interval, 3), TIMES)
         for times in ([TIMES[0], TIMES[0], TIMES[2]], list(reversed(TIMES)),
@@ -158,7 +164,7 @@ class ProtocolTests(unittest.TestCase):
             steps.send(DENIED)
 
     def test_duplicate_middle_or_end_images_fail_the_interval(self):
-        fake = Mock()
+        fake = Mock(display=1)
         fake.capture.return_value = SCENE
         for images in ((b"first", b"last", b"last"), tuple(reversed(IMAGES))):
             steps = core.scenario(fake, {})
@@ -169,7 +175,7 @@ class ProtocolTests(unittest.TestCase):
                     steps.send(stills(images=images))
 
     def test_instant_lookup_needs_the_same_bytes(self):
-        fake = Mock()
+        fake = Mock(display=1)
         fake.capture.return_value = SCENE
         steps = core.scenario(fake, {})
         next(steps)
@@ -366,6 +372,7 @@ class DesktopTests(unittest.TestCase):
         with lab() as rig:
             actions = []
             rig.fixture = Mock()
+            rig.app = Mock()
             rig.fixture.poll.return_value = None
             rig.authorized = Mock(return_value=True)
             rig.show = Mock()
@@ -375,6 +382,63 @@ class DesktopTests(unittest.TestCase):
             with self.assertRaisesRegex(core.Hold, "fixture_cancelled"):
                 rig.capture()
             self.assertEqual(actions, ["resume", "pause"])
+
+    def test_control_alone_cannot_confirm_screen_capture_has_paused(self):
+        complete = dict(status(), state="paused", sources=[
+            "Screen text: paused", "Visual record: paused", desktop.NO_MIC, desktop.SILENT])
+        paused = dict(control(), paused=True)
+        requested = core.when(SCENE.since).timestamp()
+        self.assertTrue(desktop.sources_paused(complete, paused, requested))
+        for sources in ([], ["Screen text: paused"], ["Visual record: paused"],
+                        [*complete["sources"], VIDEO], [*complete["sources"], "Screen text: recording"]):
+            self.assertFalse(desktop.sources_paused(dict(complete, sources=sources), paused, requested))
+        self.assertFalse(desktop.sources_paused(complete, dict(paused, paused=False), requested))
+        self.assertFalse(desktop.sources_paused(complete, paused, requested + 2))
+
+    def test_supervisor_channel_closing_aborts_the_test_copy(self):
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as channel:
+            os.close(write)
+            self.assertFalse(guardian.listen(Mock(poll=lambda: None), channel.fileno(), timeout=1))
+
+    def test_deadline_holds_even_when_the_supervisor_is_still_connected(self):
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as channel, os.fdopen(write, "wb", buffering=0) as owner:
+            owner.write(b"R")
+            self.assertFalse(guardian.listen(Mock(poll=lambda: None), channel.fileno(),
+                                             timeout=3, recording_limit=0.01))
+
+    def test_emergency_pause_failure_still_attempts_a_targeted_quit(self):
+        app = Mock(pid=TEST_PID)
+        app.poll.return_value = None
+        command = Mock(side_effect=[OSError(), None])
+        guardian.emergency_stop(app, command)
+        self.assertEqual([call.args[0] for call in command.call_args_list],
+                         [["pause"], ["quit", "--app-pid", str(TEST_PID)]])
+        app.terminate.assert_not_called()
+
+    def test_dedicated_admin_permission_never_allows_root_or_ssh(self):
+        with patch.object(desktop.os, "getuid", return_value=509), \
+             patch.object(desktop.os, "geteuid", return_value=509) as euid, \
+             patch.object(desktop.os, "getgroups", return_value=[20, 80]), \
+             patch.object(desktop.pwd, "getpwuid", return_value=Mock(pw_name="tester")), \
+             patch.object(desktop.sys, "stdin", Mock(isatty=lambda: True)), \
+             patch.object(desktop.sys, "stderr", Mock(isatty=lambda: True)), \
+             patch.object(desktop.os, "stat", return_value=Mock(st_uid=509)), \
+             patch.object(desktop.shutil, "disk_usage", return_value=Mock(free=11 * 1024**3)), \
+             patch.object(desktop.subprocess, "run", return_value=Mock(returncode=1, stderr=b"")), \
+             patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(core.Hold, "dedicated_standard_account_required"):
+                desktop.verify_console("tester")
+            desktop.verify_console("tester", admin_test=True)
+            with self.assertRaisesRegex(core.Hold, "dedicated_account_required"):
+                desktop.verify_console("someoneelse", admin_test=True)
+            os.environ["SSH_CONNECTION"] = "test"
+            with self.assertRaisesRegex(core.Hold, "local_console_required"):
+                desktop.verify_console("tester", admin_test=True)
+            euid.return_value = 0
+            with self.assertRaisesRegex(core.Hold, "dedicated_account_required"):
+                desktop.verify_console("tester", admin_test=True)
 
     def test_active_cancellation_signal_keeps_the_fixture_until_pause(self):
         with lab() as rig, patch.object(desktop.os, "stat", return_value=Mock(st_uid=os.getuid())), \
@@ -419,7 +483,8 @@ class DesktopTests(unittest.TestCase):
             (sessions / "test.session").touch()
             self.assertFalse(rig.drained())
 
-    def test_quit_is_attempted_even_if_pause_fails(self):
+    @patch.object(children, "exited", return_value=True)
+    def test_quit_is_attempted_even_if_pause_fails(self, exited):
         with lab() as rig:
             rig.app = Mock(pid=TEST_PID, returncode=0)
             rig.app.poll.side_effect = [None, 0]
@@ -430,7 +495,8 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual([item.args for item in rig.command.call_args_list],
                              [("pause",), ("quit", "--app-pid", str(TEST_PID))])
 
-    def test_crashed_app_at_shutdown_cannot_pass(self):
+    @patch.object(children, "exited", return_value=True)
+    def test_crashed_app_at_shutdown_cannot_pass(self, exited):
         with lab() as rig:
             rig.finished = True
             rig.app = Mock()
@@ -439,7 +505,8 @@ class DesktopTests(unittest.TestCase):
                 rig.stop_app()
             self.assertEqual(rig.cleanup["app"], "unexpected_exit")
 
-    def test_key_cleanup_failure_is_not_coalesced_with_workspace_removal(self):
+    @patch.object(children, "exited", return_value=True)
+    def test_key_cleanup_failure_is_not_coalesced_with_workspace_removal(self, exited):
         with lab() as rig:
             rig.app = Mock()
             rig.app.poll.return_value = 0
