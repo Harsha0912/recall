@@ -96,3 +96,24 @@ func aShortPasswordDoesNotRewriteLargerWordsOrMasks(value: String) throws {
     #expect(text.contains("password: [REDACTED:password]"))
     #expect(!text.contains("[REDACTED:[REDACTED:"))
 }
+
+@Test(arguments: ["one+two", "one%2B"])
+func maskShortLinesBeforeDecodingAnAddress(value: String) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let db = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let link = "https://example.org/?next=%3Fpassword%3Dgenerated"
+    let capture = CapturePipeline(
+        provider: FakeSnapshotProvider([
+            makeSnapshot("password: \(value)\nRegion"),
+            makeSnapshot("\(value)\nRegion\n\(link)", at: 1_800_000_005),
+        ]),
+        store: db.moments,
+        exclusions: .defaults
+    )
+    _ = try capture.captureOnce()
+    let text = try #require(savedText(try capture.captureOnce()))
+    #expect(!text.contains("one"))
+    #expect(!text.contains("generated"))
+    #expect(text.contains("[REDACTED:password]"))
+}

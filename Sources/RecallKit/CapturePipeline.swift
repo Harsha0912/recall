@@ -90,19 +90,19 @@ public final class CapturePipeline {
             return try flushHeld().map(CaptureOutcome.updated) ?? .unchanged
         }
 
+        snapshot.text.makeContiguousUTF8()
         let carried = carriedSecrets(in: snapshot)
         let shared = carried.filter { $0.text.count >= Self.minimumCarriedLength }
         let redacted = redactor.redactCollectingSecrets(snapshot.text, carrying: shared)
-        var moment = redactedMoment(
+        let short = carried.filter { $0.text.count < Self.minimumCarriedLength }
+        let safe =
+            short.isEmpty ? redacted.text : PasswordLines.maskStandalone(short, in: redacted.text)
+        let moment = redactedMoment(
             from: snapshot,
             source: source,
-            redacted: redacted.text,
+            redacted: safe,
             carrying: shared
         )
-        if carried.count != shared.count {
-            let short = carried.filter { $0.text.count < Self.minimumCarriedLength }
-            moment.text = PasswordLines.maskStandalone(short, in: moment.text)
-        }
         let found = redacted.secrets.flatMap(Self.lines(of:))
         pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
