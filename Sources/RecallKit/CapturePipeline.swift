@@ -97,12 +97,15 @@ public final class CapturePipeline {
         let short = carried.filter { $0.text.count < Self.minimumCarriedLength }
         let safe =
             short.isEmpty ? redacted.text : PasswordLines.maskStandalone(short, in: redacted.text)
-        let moment = redactedMoment(
+        var moment = redactedMoment(
             from: snapshot,
             source: source,
             redacted: safe,
             carrying: shared
         )
+        if !short.isEmpty && moment.text != safe {
+            moment.text = PasswordLines.maskStandalone(short, in: moment.text)
+        }
         let found = redacted.secrets.flatMap(Self.lines(of:))
         pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,

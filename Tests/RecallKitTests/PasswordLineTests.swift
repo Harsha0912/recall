@@ -117,3 +117,26 @@ func maskShortLinesBeforeDecodingAnAddress(value: String) throws {
     #expect(!text.contains("generated"))
     #expect(text.contains("[REDACTED:password]"))
 }
+
+@Test func aDecodedLineKeepsTheSameShortMaskAsItsVisibleCopy() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let db = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let value = "test"
+    let link = "https://example.org/?next=%3Fpassword%3Dgenerated"
+    let capture = CapturePipeline(
+        provider: FakeSnapshotProvider([
+            makeSnapshot("password: \(value)\nRegion"),
+            makeSnapshot(
+                "\(value)\nfirst%0A\(value)%0Alast\npytest\n\(link)",
+                at: 1_800_000_005
+            ),
+        ]),
+        store: db.moments,
+        exclusions: .defaults
+    )
+    _ = try capture.captureOnce()
+    let text = try #require(savedText(try capture.captureOnce()))
+    #expect(text.contains("[REDACTED:password]\nfirst\n[REDACTED:password]\nlast\npytest"))
+    #expect(!text.contains("generated"))
+}
