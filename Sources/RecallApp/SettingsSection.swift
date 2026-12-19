@@ -19,9 +19,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         + "in Recording. Screens recorded without them can’t be shared."
 
     static let trialNotes =
-        "With either trial on, Recall can keep the time and reason a picture was skipped, "
-        + "such as a blocked app. These notes stay encrypted on this Mac and leave out "
-        + "names and addresses."
+        "With either trial on, Recall can save encrypted lists of app identifiers, including "
+        + "background apps, to check whether images can be shared. It can also save when and "
+        + "why a picture was skipped."
 
     var id: Self { self }
 

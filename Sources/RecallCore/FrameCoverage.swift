@@ -158,7 +158,8 @@ public enum CoverageLimits {
     public static let version = 1
     public static let maxSlots = 4096
     public static let maxAffectedWindows = 16
-    public static let maxVisibleApps = 128
+    public static let maxVisibleApps = 256
+    static let wideVisibleApps = 128
     public static let earlierVisibleApps = 16
     public static let maxAppSets = 256
     public static let maxWitnessBytes = 1 << 19
@@ -349,11 +350,12 @@ extension CoveragePage: Codable {
         var affectedWindows: [UInt32]
         var apps: Int?
         var wideApps: Int?
+        var extendedApps: Int?
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, path, displayID, session, start, end, movie, appSets, wideAppSets, slots
-        case attribution
+        case attribution, extendedAppSets
     }
 
     public init(from decoder: Decoder) throws {
@@ -370,17 +372,24 @@ extension CoveragePage: Codable {
             mark == AppAttribution.captureFilter.rawValue ? .captureFilter : .windowListings
         let sets = try values.decode([VisibleApps].self, forKey: .appSets)
         let wide = try values.decodeIfPresent([VisibleApps].self, forKey: .wideAppSets) ?? []
+        let extended =
+            try values.decodeIfPresent([VisibleApps].self, forKey: .extendedAppSets) ?? []
         guard sets.count <= CoverageLimits.maxAppSets,
-            wide.count <= CoverageLimits.maxAppSets - sets.count
+            wide.count <= CoverageLimits.maxAppSets - sets.count,
+            extended.count <= CoverageLimits.maxAppSets - sets.count - wide.count,
+            sets.allSatisfy({ $0.bundleIDs.count <= CoverageLimits.wideVisibleApps }),
+            wide.allSatisfy({ $0.bundleIDs.count <= CoverageLimits.wideVisibleApps })
         else { throw CoverageProblem.overLimit }
         let stored = try values.decode([StoredSlot].self, forKey: .slots)
         guard stored.count <= CoverageLimits.maxSlots else { throw CoverageProblem.overLimit }
         slots = try stored.map { slot in
             let apps: VisibleApps?
-            switch (slot.apps, slot.wideApps) {
-            case (nil, nil): apps = nil
-            case (let index?, nil) where sets.indices.contains(index): apps = sets[index]
-            case (nil, let index?) where wide.indices.contains(index): apps = wide[index]
+            switch (slot.apps, slot.wideApps, slot.extendedApps) {
+            case (nil, nil, nil): apps = nil
+            case (let index?, nil, nil) where sets.indices.contains(index): apps = sets[index]
+            case (nil, let index?, nil) where wide.indices.contains(index): apps = wide[index]
+            case (nil, nil, let index?) where extended.indices.contains(index):
+                apps = extended[index]
             default: throw CoverageProblem.overLimit
             }
             return CoverageSlot(
@@ -398,14 +407,21 @@ extension CoveragePage: Codable {
     public func encode(to encoder: Encoder) throws {
         var sets: [VisibleApps] = []
         var wide: [VisibleApps] = []
+        var extended: [VisibleApps] = []
         var places: [VisibleApps: Int] = [:]
         let stored = slots.map { slot in
             var place: Int?
             var isWide = false
+            var isExtended = false
             if let apps = slot.apps {
-                isWide = apps.bundleIDs.count > CoverageLimits.earlierVisibleApps
+                isExtended = apps.bundleIDs.count > CoverageLimits.wideVisibleApps
+                isWide = !isExtended && apps.bundleIDs.count > CoverageLimits.earlierVisibleApps
                 if let known = places[apps] {
                     place = known
+                } else if isExtended {
+                    places[apps] = extended.count
+                    place = extended.count
+                    extended.append(apps)
                 } else if isWide {
                     places[apps] = wide.count
                     place = wide.count
@@ -423,8 +439,9 @@ extension CoveragePage: Codable {
                 state: slot.state,
                 restriction: slot.restriction,
                 affectedWindows: slot.affectedWindows,
-                apps: isWide ? nil : place,
-                wideApps: isWide ? place : nil
+                apps: isWide || isExtended ? nil : place,
+                wideApps: isWide ? place : nil,
+                extendedApps: isExtended ? place : nil
             )
         }
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -437,6 +454,7 @@ extension CoveragePage: Codable {
         try values.encodeIfPresent(movie, forKey: .movie)
         try values.encode(sets, forKey: .appSets)
         if !wide.isEmpty { try values.encode(wide, forKey: .wideAppSets) }
+        if !extended.isEmpty { try values.encode(extended, forKey: .extendedAppSets) }
         if attribution == .captureFilter {
             try values.encode(attribution.rawValue, forKey: .attribution)
         }

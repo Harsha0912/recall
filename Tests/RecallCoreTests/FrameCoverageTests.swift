@@ -155,6 +155,42 @@ import Testing
         #expect(text.components(separatedBy: "com.example.099.").count == 3)
     }
 
+    @Test func extendedListsSurviveWithoutExposingPartialListsToOldReaders() throws {
+        let previous = VisibleApps(bundleIDs: ids(128), browserWindows: 0)
+        let extended = VisibleApps(bundleIDs: ids(129), browserWindows: 2)
+        let original = page([
+            fresh(1, apps: previous), fresh(2, apps: extended), fresh(3, apps: extended),
+        ])
+        let bytes = try JSONEncoder().encode(original)
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: bytes) == original)
+        var encoded = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var slots = try #require(encoded["slots"] as? [[String: Any]])
+        #expect(slots.map { $0["apps"] as? Int } == [nil, nil, nil])
+        #expect(slots.map { $0["wideApps"] as? Int } == [0, nil, nil])
+        #expect(slots.map { $0["extendedApps"] as? Int } == [nil, 0, 0])
+        let lists = try #require(encoded["extendedAppSets"] as? [[String: Any]])
+        #expect(lists.count == 1)
+        func refused(_ object: [String: Any]) throws {
+            let changed = try JSONSerialization.data(withJSONObject: object)
+            #expect(throws: CoverageProblem.overLimit) {
+                try JSONDecoder().decode(CoveragePage.self, from: changed)
+            }
+        }
+        var old = encoded
+        old["wideAppSets"] = lists
+        try refused(old)
+        old = encoded
+        old["extendedAppSets"] = Array(repeating: lists[0], count: CoverageLimits.maxAppSets)
+        try refused(old)
+        slots[1]["wideApps"] = 0
+        encoded["slots"] = slots
+        try refused(encoded)
+        slots[1]["wideApps"] = nil
+        slots[1]["extendedApps"] = 1
+        encoded["slots"] = slots
+        try refused(encoded)
+    }
+
     @Test func aPageWithOnlySmallListsIsStoredWithTheEarlierKeysOnly() throws {
         let small = VisibleApps(
             bundleIDs: ids(CoverageLimits.earlierVisibleApps),

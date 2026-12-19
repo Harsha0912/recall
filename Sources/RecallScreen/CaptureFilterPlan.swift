@@ -8,6 +8,10 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var clearedBrowserWindows: [UInt32: String] = [:]
     public var localOnlyBrowserWindows: [UInt32: String] = [:]
     public var leftOutProcessIDs: Set<Int32> = []
+    private(set) var unnamedBackgroundProcesses: Set<Int32> = []
+    private(set) var unnamedOnScreen: Set<Int32> = []
+    private(set) var recordingEvidence = false
+    var streamProcessIDs: Set<Int32> { includedProcessIDs.subtracting(unnamedBackgroundProcesses) }
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
     public var bundleIDs: [Int32: String] = [:]
@@ -28,7 +32,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         ownBundleID: String? = nil,
         browserReads: BrowserWindowReads = BrowserWindowReads(),
         titleReads: WindowTitleReads = WindowTitleReads(),
-        unreadAddress: UnreadAddressPolicy = .leaveOut
+        unreadAddress: UnreadAddressPolicy = .leaveOut,
+        recordingEvidence: Bool = false
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -37,10 +42,27 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID
         )
+        var unnamed = Set<Int32>()
+        plan.recordingEvidence = recordingEvidence
+        if recordingEvidence {
+            var names: [Int32: String] = [:]
+            for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
+                let previous = names.updateValue(app.bundleID, forKey: app.processID)
+                if app.bundleID.allSatisfy(\.isWhitespace)
+                    || app.bundleID.utf8.count > CoverageLimits.maxTextBytes
+                    || (previous != nil && previous != app.bundleID)
+                {
+                    unnamed.insert(app.processID)
+                }
+            }
+            let visible = Set(windows.lazy.filter(\.isOnScreen).map(\.processID))
+            plan.unnamedBackgroundProcesses = unnamed.subtracting(visible)
+            plan.unnamedOnScreen = unnamed.intersection(visible)
+        }
         var included: [Int32: ScreenApp] = [:]
         for app in apps where !plan.leftOutProcessIDs.contains(app.processID) {
             plan.includedProcessIDs.insert(app.processID)
-            plan.bundleIDs[app.processID] = app.bundleID
+            plan.bundleIDs[app.processID] = unnamed.contains(app.processID) ? "" : app.bundleID
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
@@ -127,6 +149,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         case none
         case widens
         case tightens
+        case refreshesEvidence
     }
 
     public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
@@ -136,10 +159,15 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         {
             return .tightens
         }
-        if !includedProcessIDs.isSubset(of: shown.includedProcessIDs)
+        if !streamProcessIDs.isSubset(of: shown.streamProcessIDs)
             || !shown.exceptedWindowIDs.isSubset(of: exceptedWindowIDs)
         {
             return .widens
+        }
+        if !unnamedBackgroundProcesses.isDisjoint(with: shown.streamProcessIDs)
+            || !shown.unnamedOnScreen.isSubset(of: unnamedOnScreen)
+        {
+            return .refreshesEvidence
         }
         return .none
     }

@@ -204,6 +204,9 @@ final class CaptureGate: @unchecked Sendable {
             guard plan.includedProcessIDs.contains(window.processID),
                 !plan.exceptedWindowIDs.contains(window.windowID)
             else { continue }
+            if window.isNormal, plan.unnamedBackgroundProcesses.contains(window.processID) {
+                return .unjudgedWindow
+            }
             judged.append(window)
             if plan.browserProcessIDs.contains(window.processID) {
                 guard plan.clearedBrowserWindows[window.windowID] != window.title else { continue }

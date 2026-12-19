@@ -37,9 +37,10 @@ extension SCShareableContent {
     }
 
     func filter(for display: SCDisplay, plan: CaptureFilterPlan) -> SCContentFilter {
-        SCContentFilter(
+        let included = plan.streamProcessIDs
+        return SCContentFilter(
             display: display,
-            including: applications.filter { plan.includedProcessIDs.contains($0.processID) },
+            including: applications.filter { included.contains($0.processID) },
             exceptingWindows: windows.filter { plan.exceptedWindowIDs.contains($0.windowID) }
         )
     }

@@ -5,6 +5,7 @@ import ScreenCaptureKit
 struct CaptureSurvey: Sendable {
     var exclusions: ExclusionList
     var unreadAddress: UnreadAddressPolicy = .leaveOut
+    var recordingEvidence = false
     var detection: BrowserDetection = .shared
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
@@ -51,7 +52,8 @@ struct CaptureSurvey: Sendable {
             ownBundleID: ownBundleID,
             browserReads: reads,
             titleReads: titleReads,
-            unreadAddress: unreadAddress
+            unreadAddress: unreadAddress,
+            recordingEvidence: recordingEvidence
         )
     }
 
