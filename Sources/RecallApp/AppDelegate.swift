@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dismiss: { [visualShareWindow] in visualShareWindow.dismiss() }
     )
     var settingsWindow: SettingsWindow?
+    lazy var contextRange = makeContextRangeController()
     let searchPanel = SearchPanelController()
     let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        contextRange.shutdown()
         housekeeping?.invalidate()
         if closesConnectionsOnQuit { askSessionsToClose() }
         visualSharing.quit()
@@ -238,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        if contextRange.enabled { contextRange.refreshAvailability() }
         if awayGate.isAway || state.isAway || state.isAsleep {
             statusItem.cancelMenu()
             settingsWindow?.close()

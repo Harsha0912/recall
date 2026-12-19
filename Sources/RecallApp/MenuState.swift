@@ -44,6 +44,7 @@ struct MenuState: Equatable {
     var searchHotKey: HotKeyCombo?
     var replayHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
+    var contextRange: ContextRangeMenu = .off
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false

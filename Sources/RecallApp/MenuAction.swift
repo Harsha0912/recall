@@ -23,6 +23,9 @@ enum MenuAction: Equatable {
     case openSearchPage
     case openRecentReplay
     case copyContext
+    case beginContextRange
+    case copyContextRange
+    case cancelContextRange
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
     case toggleLocalServer

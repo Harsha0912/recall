@@ -233,3 +233,31 @@ private func probeTwice(_ rig: LifecycleRig) async {
         )
     )
 }
+
+@MainActor
+@Test func confirmedSessionRequiresCurrentAwakeEvidenceAndHonorsCalibration() async throws {
+    let rig = try LifecycleRig()
+    await rig.started()
+    rig.system.seen = .unlocked
+    #expect(rig.coordinator.confirmedSession)
+    for probe in [
+        SessionProbe.unknown, keyAbsent, lockedProbe,
+        SessionProbe(screenLocked: false, onConsole: false, displayAsleep: false),
+        SessionProbe(screenLocked: false, onConsole: true, displayAsleep: true),
+    ] {
+        rig.system.seen = probe
+        #expect(!rig.coordinator.confirmedSession)
+    }
+    rig.system.seen = lockedProbe
+    await rig.send(.lock)
+    rig.system.seen = keyAbsent
+    rig.coordinator.reconcile()
+    #expect(!rig.coordinator.confirmedSession)
+    rig.coordinator.reconcile()
+    await rig.coordinator.idle()
+    #expect(rig.coordinator.confirmedSession)
+    rig.system.seen = .unknown
+    #expect(!rig.coordinator.confirmedSession)
+    await rig.finish()
+    #expect(!rig.coordinator.confirmedSession)
+}
