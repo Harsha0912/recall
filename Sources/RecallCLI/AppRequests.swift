@@ -17,6 +17,30 @@ enum AppRequests {
         }
     }
 
+    static func askToQuit(
+        pid: Int32,
+        thisCopy: String?,
+        build: AppBuildStamp?,
+        dataDirectory: URL,
+        now: Date = Date()
+    ) throws -> Bool {
+        guard let app = runningApp(in: dataDirectory, now: now), app.pid == pid,
+            let launch = app.launchID, let build, app.buildStamp == build,
+            app.version == RecallVersion.current, let thisCopy, let path = app.appPath,
+            canonical(path) == canonical(thisCopy)
+        else { return false }
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        guard FileManager.default.fileExists(atPath: control.fileURL.path) else { return false }
+        _ = try control.update {
+            $0.request = AppRequest(kind: .quit, requestedAt: now, launchID: launch)
+        }
+        return true
+    }
+
+    private static func canonical(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     static func setServer(
         enabled: Bool,
         dataDirectory: URL,
@@ -50,7 +74,13 @@ struct QuitCommand: ParsableCommand {
     @Flag(help: "Quit only the app and leave AI connections open, like Quit Recall in the menu.")
     var appOnly = false
 
+    @Option(help: .hidden) var appPid: Int32?
+
     func run() throws {
+        if let appPid {
+            try askOnly(appPid)
+            return
+        }
         let sessions = appOnly ? nil : closeSessions()
         defer { if let sessions { report(sessions) } }
         guard let app = AppRequests.runningApp(in: data.directory) else {
@@ -71,6 +101,20 @@ struct QuitCommand: ParsableCommand {
                 + "\(Int(wait)) seconds. It may still be saving; run `recall status` to check."
         )
         throw ExitCode.failure
+    }
+
+    private func askOnly(_ pid: Int32) throws {
+        let asked = try AppRequests.askToQuit(
+            pid: pid,
+            thisCopy: LoginItemReport.appBundlePath(),
+            build: AppBuildStamp(info: Bundle.main.infoDictionary ?? [:]),
+            dataDirectory: data.directory
+        )
+        guard asked else {
+            print("Recall.app (pid \(pid)) is not this copy running with this data folder.")
+            throw ExitCode.failure
+        }
+        print("Asked Recall.app (pid \(pid)) to quit.")
     }
 
     private func closeSessions() -> Int? {

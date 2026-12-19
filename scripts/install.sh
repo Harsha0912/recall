@@ -342,11 +342,16 @@ terminate_script='function run(argv) {
     const url = app.executableURL;
     if (url.isNil() || app.bundleIdentifier.js !== argv[2]) return "other";
     if (url.URLByResolvingSymlinksInPath.path.js.replace(/^\/private\//, "/") !== argv[1]) return "other";
+    if (argv[3] === "check") return "ours";
     return app.terminate ? "asked" : "refused";
 }'
 
 own_app_pids() {
     pgrep -u "$UID" -f -- "$app_pattern" || true
+}
+
+user_app_pids() {
+    pgrep -u "$UID" -x RecallApp | sort -n || true
 }
 
 copy_in_use() {
@@ -365,13 +370,22 @@ same_schema() {
 }
 
 ask_to_quit() {
-    local pid verdict executable waited=0
+    local pid verdict executable command="" waited=0
     executable="$(physical_folder "$dest/Contents/MacOS")" || executable=""
+    if [[ "$executable" == */Contents/MacOS && -f "$executable/recall" && ! -L "$executable/recall" && -x "$executable/recall" &&
+          "$(user_app_pids)" == "$(sort -n <<<"$1")" ]] &&
+        codesign --verify --deep --strict "${executable%/Contents/MacOS}" >/dev/null 2>&1; then
+        command="$executable/recall"
+    fi
     if [[ "$executable" == /private/* ]]; then
         executable="${executable#/private}"
     fi
     for pid in $1; do
         echo "==> Asking Recall to save and quit (pid $pid)"
+        if [[ -n "$command" && "$(osascript -l JavaScript -e "$terminate_script" "$pid" "$executable/RecallApp" "$BUNDLE_ID" check 2>/dev/null)" == ours ]] &&
+            "$command" quit --app-only --app-pid "$pid" </dev/null >/dev/null 2>&1; then
+            continue
+        fi
         verdict="$(osascript -l JavaScript -e "$terminate_script" "$pid" "$executable/RecallApp" "$BUNDLE_ID" 2>/dev/null)" || verdict=""
         if [[ "$verdict" != asked && "$verdict" != refused && "$verdict" != gone ]]; then
             echo "error: could not confirm that pid $pid is Recall from $dest, so nothing was changed. Quit Recall from its menu bar icon, then run the same command again." >&2

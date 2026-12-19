@@ -11,10 +11,12 @@ public struct AppRequest: Equatable, Codable, Sendable {
 
     public var kind: Kind
     public var requestedAt: Date
+    public var launchID: UUID?
 
-    public init(kind: Kind, requestedAt: Date) {
+    public init(kind: Kind, requestedAt: Date, launchID: UUID? = nil) {
         self.kind = kind
         self.requestedAt = requestedAt
+        self.launchID = launchID
     }
 }
 
@@ -43,11 +45,16 @@ public struct AppRequestInbox: Equatable, Sendable {
         handled = request?.requestedAt
     }
 
-    public mutating func take(_ request: AppRequest?, now: Date) -> AppRequest? {
+    public mutating func take(
+        _ request: AppRequest?,
+        now: Date,
+        launch: UUID? = nil
+    ) -> AppRequest? {
         guard let request, request.requestedAt != handled else { return nil }
         handled = request.requestedAt
         let age = now.timeIntervalSince(request.requestedAt)
         guard age >= -AppRequest.lifetime, age <= AppRequest.lifetime else { return nil }
+        guard request.launchID == nil || request.launchID == launch else { return nil }
         return request
     }
 }
