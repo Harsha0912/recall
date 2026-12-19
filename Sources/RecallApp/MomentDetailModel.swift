@@ -266,9 +266,10 @@ final class MomentDetailModel {
                     )) ?? []
                 guard !Task.isCancelled, token == loadID, canAccess() else { return }
                 if found != screen || local != localDisplays {
+                    let changedDisplays = local != localDisplays
                     screen = found
                     localDisplays = local
-                    showScreen()
+                    showScreen(changedDisplays: changedDisplays)
                 }
                 guard remaining > 0 else { break }
                 waitingForFrames = found.frames.isEmpty
@@ -296,12 +297,12 @@ final class MomentDetailModel {
         await screenTask?.value
     }
 
-    private func showScreen() {
+    private func showScreen(changedDisplays: Bool = false) {
         guard let screen, let spokenAt, canAccess() else { return }
         let time = spokenAt.addingTimeInterval(position)
         let next = screen.frame(at: time)
         let local = !localDisplays.isEmpty
-        if next == nil, screenFrame == nil, local {
+        if next == nil, screenFrame == nil, local, !changedDisplays {
             if localPicture?.covers(time) == true { return }
             if playing, let asked = localAsked, localPicture == nil,
                 asked.token == imageID || abs(time.timeIntervalSince(asked.time)) < 0.5
