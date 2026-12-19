@@ -167,3 +167,17 @@ func onlyACurrentTranscriptionFailureLimitsTheMenu(_ line: String) {
     state.sourceLines[2] = healthySpeech
     #expect(infoLines(state) == ["Recording", "Screen 3s · Mic 4s ago"])
 }
+
+@Test func micDeliveryStallLowersRecordingStatusUntilInputReturns() {
+    var state = speaking(healthySpeech)
+    state.sourceLines[1] =
+        "Audio: mic saving nothing (no microphone input for 10 seconds. Check Sound → Input), system off, 0 clips saved"
+    #expect(infoLines(state) == ["Recording Limited"])
+    #expect(state.menuWarning == reviewDiagnostics)
+    #expect(state.savedAges(at: now) == nil)
+    #expect(AudioCapture(state).unknown.contains(.mic))
+    #expect(!AudioCapture(state).recording.contains(.mic))
+    state.sourceLines[1] = "Audio: mic recording, system off, 1 clip saved"
+    #expect(state.menuWarning == nil)
+    #expect(AudioCapture(state).recording.contains(.mic))
+}

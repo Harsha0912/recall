@@ -130,3 +130,56 @@ private struct PieceMaker {
 
     #expect(out.all.isEmpty)
 }
+
+@Test func micDeliveryWarnsForAbsentBuffersAndRecoversOnSilence() {
+    let batcher = AudioSampleBatcher(deliver: { _ in Issue.record("Unexpected handoff") })
+    let maker = PieceMaker()
+    let start = maker.instant
+    #expect(batcher.deliveryIssue(at: start + .seconds(60)) == nil)
+    batcher.started(at: start)
+    #expect(batcher.deliveryIssue(at: start + .milliseconds(9_999)) == nil)
+    #expect(
+        batcher.deliveryIssue(at: start + .seconds(10))?.contains("no microphone input") == true
+    )
+    let silence = maker.piece(at: 0, count: 100, level: 0)
+    batcher.add(silence, at: start + .seconds(12))
+    batcher.discard()
+    #expect(batcher.deliveryIssue(at: start + .seconds(12)) == nil)
+    #expect(batcher.deliveryIssue(at: start + .seconds(21)) == nil)
+    #expect(
+        batcher.deliveryIssue(at: start + .seconds(22))?.contains("no microphone input") == true
+    )
+    batcher.close()
+    #expect(batcher.deliveryIssue(at: start + .seconds(50)) == nil)
+}
+
+@Test func micDeliverySeparatesEmptyConversionsFromNoInput() {
+    let batcher = AudioSampleBatcher(deliver: { _ in Issue.record("Empty data was handed off") })
+    let maker = PieceMaker()
+    batcher.started(at: maker.instant)
+    for second in 0...11 {
+        batcher.add(maker.piece(at: 0, count: 0), at: maker.instant + .seconds(second))
+    }
+    let now = maker.instant + .seconds(11)
+    #expect(batcher.deliveryIssue(at: now)?.contains("without usable samples") == true)
+    batcher.add(maker.piece(at: 0, count: 1), at: now)
+    #expect(batcher.deliveryIssue(at: now) == nil)
+}
+
+@Test func micDeliveryIgnoresAwayGapsAndOldCallbacks() {
+    let maker = PieceMaker()
+    let late = maker.instant + .seconds(15)
+    let away = AudioSampleBatcher(isAway: { true }, deliver: { _ in Issue.record("Away audio") })
+    away.started(at: maker.instant)
+    #expect(away.deliveryIssue(at: late) == nil)
+    away.add(maker.piece(at: 0, count: 1_600), at: late)
+    away.close()
+    let retired = AudioSampleBatcher(deliver: { _ in })
+    retired.started(at: maker.instant)
+    retired.close()
+    let active = AudioSampleBatcher(deliver: { _ in })
+    active.started(at: maker.instant + .seconds(1))
+    retired.add(maker.piece(at: 0, count: 500), at: late)
+    #expect(active.deliveryIssue(at: late)?.contains("no microphone input") == true)
+    #expect(retired.deliveryIssue(at: late) == nil)
+}
