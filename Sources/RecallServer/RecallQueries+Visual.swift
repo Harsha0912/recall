@@ -26,6 +26,19 @@ package enum VisualWithheld: Error, Equatable, Sendable {
     case settingsUnreadable
 }
 
+package enum VisualLookupIssue: Equatable, Sendable {
+    case noMatch, unverified, foreground, otherDisplay, withheld
+
+    init(_ error: Error) {
+        switch error as? VisualWithheld {
+        case .unprovenOrigin: self = .unverified
+        case .sourceMissing, .unprovenApp: self = .foreground
+        case .otherDisplay: self = .otherDisplay
+        default: self = .withheld
+        }
+    }
+}
+
 package struct VisualStill: Equatable, Sendable {
     package let frameID: Int64
     package let capturedAt: Date
@@ -285,12 +298,19 @@ extension RecallQueries {
         _ ask: VisualAsk,
         display: UInt32?,
         origin: any VisualOrigin,
-        now: Date = Date()
+        now: Date = Date(),
+        onRefusal: (VisualLookupIssue) -> Void = { _ in }
     ) throws -> [Int64] {
         let evidence = try visualEvidence(origin: origin)
         func eligible(_ frame: FrameRecord, through: Date?) -> Bool {
             guard let id = frame.id else { return false }
-            return (try? evidence.source(frameID: id, through: through, now: now)) != nil
+            do {
+                _ = try evidence.source(frameID: id, through: through, now: now)
+                return true
+            } catch {
+                onRefusal(VisualLookupIssue(error))
+                return false
+            }
         }
         switch ask {
         case .instant(let at):

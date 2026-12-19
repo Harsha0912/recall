@@ -173,10 +173,16 @@ package final class VisualGate: Sendable {
         update { state, _ in Array(state.connections.values) }
     }
 
+    package var lookupIssues: [UUID: VisualLookupIssue] {
+        guard !locked() else { return [:] }
+        return update { state, _ in state.lookupIssues }
+    }
+
     package func disconnect(_ connection: VisualConnection) {
         let closed = update { state, now in
             guard state.connections.removeValue(forKey: connection.id) != nil else { return false }
             state.reservations[connection.id] = nil
+            state.lookupIssues[connection.recipient.session] = nil
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 state.end(id, .disconnected, now: now)
             }
@@ -191,6 +197,7 @@ package final class VisualGate: Sendable {
                 state.end(id, .revoked, now: now)
             }
             let open = state.connections.count
+            state.lookupIssues[session] = nil
             state.connections = state.connections.filter { $0.value.session != session }
             state.reservations = state.reservations.filter { state.connections[$0.key] != nil }
             return state.connections.count < open
@@ -202,6 +209,7 @@ package final class VisualGate: Sendable {
         update { state, now in
             for (id, recipient) in state.connections where recipient.registration == registration {
                 state.reservations[id] = nil
+                state.lookupIssues[recipient.session] = nil
             }
             for (id, attempt) in state.attempts where attempt.recipient.registration == registration
             {
@@ -216,6 +224,7 @@ package final class VisualGate: Sendable {
             let hadSessions = !state.connections.isEmpty
             state.connections.removeAll()
             state.reservations.removeAll()
+            state.lookupIssues.removeAll()
             return hadSessions
         }
         if closed { sessionsChanged() }
@@ -343,15 +352,36 @@ package final class VisualGate: Sendable {
         guard !locked(), standing(connection.recipient),
             let permission = trust.permission(for: connection.recipient)
         else { return nil }
-        return update { state, now in
+        var cleared = false
+        let reservation: VisualReservation? = update { state, now in
             guard state.connections[connection.id] == connection.recipient else { return nil }
             let recent = state.asked[connection.id, default: []]
             guard recent.count < limits.requests else { return nil }
             state.asked[connection.id] = recent + [now]
             let ticket = VisualReservation(connection: connection, permission: permission)
             state.reservations[connection.id] = ticket.id
+            cleared = state.lookupIssues.removeValue(forKey: connection.recipient.session) != nil
             return ticket
         }
+        if cleared { sessionsChanged() }
+        return reservation
+    }
+
+    func noCandidates(for reservation: VisualReservation, issue: VisualLookupIssue) {
+        let connection = reservation.connection
+        let recipient = connection.recipient
+        guard !locked(), standing(recipient),
+            trust.permission(for: recipient) == reservation.permission
+        else { return }
+        let changed = update { state, _ in
+            guard state.reservations[connection.id] == reservation.id,
+                state.connections[connection.id] == recipient
+            else { return false }
+            state.reservations[connection.id] = nil
+            state.lookupIssues[recipient.session] = issue
+            return true
+        }
+        if changed { sessionsChanged() }
     }
 
     func request(
@@ -690,6 +720,7 @@ package final class VisualGate: Sendable {
         var nonces: [Data: ContinuousClock.Instant] = [:]
         var connections: [UUID: VisualRecipient] = [:]
         var reservations: [UUID: UUID] = [:]
+        var lookupIssues: [UUID: VisualLookupIssue] = [:]
         var attempts: [UUID: Attempt] = [:]
         var asked: [UUID: [ContinuousClock.Instant]] = [:]
         var submissions: [UUID: Use] = [:]

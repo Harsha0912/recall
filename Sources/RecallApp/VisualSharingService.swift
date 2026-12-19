@@ -123,7 +123,8 @@ final class VisualSharingService {
                     registrations: registrations,
                     recall: recall,
                     permissionChanged: { gate.permissionChanged(registration: $0) },
-                    endSession: endSession
+                    endSession: endSession,
+                    lookupIssues: { gate.lookupIssues }
                 )
             )
         }

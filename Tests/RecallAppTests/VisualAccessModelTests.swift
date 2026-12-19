@@ -10,6 +10,7 @@ private final class Ended {
     var ids: [UUID] = []
     var changed: [UUID] = []
     var connections: [VisualRecipient] = []
+    var issues: [UUID: VisualLookupIssue] = [:]
 
     @discardableResult
     func connect(_ registration: VisualRegistration, host: String = "com.example.host") -> UUID {
@@ -45,9 +46,32 @@ private func makeModel(
         endSession: { id in
             ended.ids.append(id)
             ended.connections.removeAll { $0.session == id }
-        }
+        },
+        lookupIssues: { ended.issues }
     )
     return (model, store, root)
+}
+
+@MainActor
+@Test func imageLookupHintsAppearOnlyForTheAffectedConnectedSession() throws {
+    let ended = Ended()
+    let (model, _, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    model.showSetup(.t3)
+    let registration = try #require(model.registered[.t3])
+    let session = ended.connect(registration)
+    let other = ended.connect(registration)
+    ended.issues = [session: .unverified, UUID(): .noMatch]
+    model.refresh()
+    #expect(model.imageHints.count == 1)
+    #expect(model.imageHints[session]?.contains("Steady Video Sampling") == true)
+    #expect(model.imageHints[other] == nil)
+    ended.issues = [session: .otherDisplay]
+    model.refresh()
+    #expect(model.imageHints[session]?.contains("display") == true)
+    let connected = try #require(model.sessions.first { $0.id == session })
+    model.end(connected)
+    #expect(model.imageHints.isEmpty)
 }
 
 @MainActor

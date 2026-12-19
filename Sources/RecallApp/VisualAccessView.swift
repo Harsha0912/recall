@@ -120,6 +120,10 @@ struct VisualAccessSection: View {
                 Text("Recall can’t show the signed launcher. Image access is unavailable.")
                     .font(.caption)
             }
+            if let hint = model.imageHints[session.id] {
+                Label(hint, systemImage: "info.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

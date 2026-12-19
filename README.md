@@ -636,6 +636,12 @@ The ordinary `recall` connection stays text-only. The optional `recall-visual` s
 
 Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. A request returns at most three recorded stills. Full access does not turn on recording or stream live video.
 
+If an image is unavailable, check the connected session under **Settings → AI Apps → Manage Codex and Claude Desktop…**. When Recall can explain why it found no eligible frame, the hint appears there only. Your agent gets the same reply whether the recording is missing or protected.
+
+If you just copied a marked interval, saving the overlapping video segment can take a few seconds. Try the same interval again. The agent’s request still uses the times you give it. Turning on sampling later cannot make an older recording shareable.
+
+With either video trial on, Recall can save encrypted lists of app identifiers, including background apps. An unidentified app with no visible windows is left out of the screen capture filter. A visible unidentified app, a hidden app in the filter, or a second display recorded within an hour can prevent sharing.
+
 If the server fails to start, check that Recall is running with screen images enabled. Recall accepts four visual connections across all clients, and idle sessions can hold a connection. Close any you no longer need and start a fresh Codex session. Do the same after a screen lock closes the connection.
 
 To disconnect, run the same command with `--revoke`. Recall revokes the registration first. If the launch command matches, Codex removes the entire `recall-visual` entry, including any custom tool permissions. To keep those settings, remove Codex in Recall’s Screen images section instead. If an entry remains, inspect `codex mcp get recall-visual` privately before using `codex mcp remove recall-visual`. The original `recall` connection is independent.

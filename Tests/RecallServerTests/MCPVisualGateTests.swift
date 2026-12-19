@@ -750,3 +750,34 @@ struct MCPVisualGateTests {
     #expect(select(current) != nil)
     #expect(select(current) == nil)
 }
+
+@Test func screenLookupHintsCannotSurviveGrantChangesOrMoveBetweenSessions() throws {
+    let rig = GateRig()
+    let first = try rig.connect()
+    let other = try rig.connect()
+    let missed = try #require(rig.gate.reserve(on: first))
+    rig.gate.noCandidates(for: missed, issue: .unverified)
+    #expect(rig.gate.lookupIssues == [first.recipient.session: .unverified])
+    let next = try #require(rig.gate.reserve(on: first))
+    #expect(rig.gate.lookupIssues.isEmpty)
+    rig.gate.noCandidates(for: missed, issue: .otherDisplay)
+    #expect(rig.gate.lookupIssues.isEmpty)
+    rig.gate.noCandidates(for: next, issue: .noMatch)
+    #expect(rig.gate.lookupIssues == [first.recipient.session: .noMatch])
+    let stale = try #require(rig.gate.reserve(on: other))
+    rig.gate.permissionChanged(registration: rig.registration)
+    rig.gate.noCandidates(for: stale, issue: .foreground)
+    #expect(rig.gate.lookupIssues.isEmpty)
+    let active = try #require(rig.gate.reserve(on: first))
+    rig.gate.noCandidates(for: active, issue: .foreground)
+    rig.gate.disconnect(first)
+    #expect(rig.gate.lookupIssues.isEmpty)
+    let latest = try #require(rig.gate.reserve(on: other))
+    rig.locked.update { $0 = true }
+    rig.gate.noCandidates(for: latest, issue: .foreground)
+    rig.locked.update { $0 = false }
+    #expect(rig.gate.lookupIssues.isEmpty)
+    rig.gate.revokeAll()
+    rig.gate.noCandidates(for: latest, issue: .withheld)
+    #expect(rig.gate.lookupIssues.isEmpty)
+}
