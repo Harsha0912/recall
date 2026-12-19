@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
+    private var lastSourceRefresh: ContinuousClock.Instant?
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
         -> Bool
@@ -233,10 +234,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshSourceLines()
     }
 
-    func refreshSourceLines() {
+    func refreshSourceLines(ifOlderThan minimum: Duration = .zero) {
         guard let sources else { return }
+        let now = ContinuousClock.now
+        if let lastSourceRefresh, now - lastSourceRefresh < minimum { return }
         Task {
             let lines = await sources.statusLines()
+            guard self.sources === sources else { return }
+            if let lastSourceRefresh, lastSourceRefresh > now { return }
+            lastSourceRefresh = now
             if lines != controller.state.sourceLines {
                 controller.update { $0.sourceLines = lines }
             }
