@@ -161,7 +161,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Control-Option-Command-F from any app, or set a shorter shortcut in **Settings… > Advanced**. Search works with the local server off.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
@@ -196,7 +196,7 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # end manual mode, keeping per-app preferences
 ```
 
-Two global shortcuts work by default. Control-Option-Command-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To use two keys for Search, open **Settings… > Advanced**, click the current Quick Search shortcut and press a combination such as Option-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
+Two global shortcuts work by default. Option-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To change Search, open **Settings… > Advanced**, click the current Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
 
 Call Mode, Copy Context, Pin This Window and Replay have no global shortcut unless you set one. Existing explicit choices still apply. Shortcuts inside Search stay the same.
 
@@ -410,7 +410,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "", "search": "ctrl+opt+cmd+F", "context": "", "pin": "", "replay": ""}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "", "search": "opt+F", "context": "", "pin": "", "replay": ""}
 }
 ```
 
@@ -426,7 +426,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` sets global shortcuts. Use a letter, digit or `space` with at least one of `ctrl`, `opt` and `cmd`. You can add `shift`. An empty string disables a shortcut. For example, `"replay": "ctrl+opt+cmd+T"` enables Replay. Reopen Recall after editing the file. A Quick Search choice in Settings takes priority on this Mac until you click Reset. The picker reserves common Mac commands such as Copy and Close. Global shortcuts can still displace shortcuts in other apps.
+- `hotKeys` sets global shortcuts. Use a letter, digit or `space` with at least one of `ctrl`, `opt` and `cmd`. You can add `shift`. An empty string disables a shortcut. For example, `"replay": "ctrl+opt+cmd+T"` enables Replay. Reopen Recall after editing the file. If you omit `search` and another Recall action uses Option-F, Search keeps Control-Option-Command-F. A Quick Search choice in Settings takes priority on this Mac until you click Reset. The picker reserves common Mac commands such as Copy and Close. Global shortcuts can still displace shortcuts in other apps.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -676,7 +676,7 @@ claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/m
 
 ## Search in Recall
 
-Press Control-Option-Command-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
+Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
 
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 
