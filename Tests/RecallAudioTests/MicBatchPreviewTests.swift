@@ -10,9 +10,18 @@ private final class BatchedMic: AudioInput {
     private let batcher = OSAllocatedUnfairLock<AudioSampleBatcher?>(initialState: nil)
 
     private let isAway: @Sendable () -> Bool
+    private let now: @Sendable () -> ContinuousClock.Instant
 
-    init(isAway: @escaping @Sendable () -> Bool = { false }) {
+    init(
+        isAway: @escaping @Sendable () -> Bool = { false },
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
         self.isAway = isAway
+        self.now = now
+    }
+
+    func savingNothing() -> String? {
+        batcher.withLock { $0 }?.deliveryIssue(at: now())
     }
 
     func permission() -> AudioPermission { .granted }
@@ -21,7 +30,9 @@ private final class BatchedMic: AudioInput {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        batcher.withLock { $0 = AudioSampleBatcher(isAway: isAway, deliver: onSamples) }
+        let next = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
+        next.started(at: now())
+        batcher.withLock { $0 = next }
     }
 
     func stop() async {
@@ -36,7 +47,7 @@ private final class BatchedMic: AudioInput {
     }
 
     func push(_ piece: AudioSamples) {
-        batcher.withLock { $0?.add(piece) }
+        batcher.withLock { $0?.add(piece, at: now()) }
     }
 }
 
@@ -90,6 +101,35 @@ struct MicBatchPreviewTests {
         )
         try #require(saved.count == 1 && handler.chunks.count == 1)
         return try #require(handler.chunks.first)
+    }
+
+    @Test func micDeliveryStatusResetsOnResumeAndTracksSilentSamples() async throws {
+        let context = try makeTestContext()
+        defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+        let clock = TestClock(date, origin: origin)
+        let mic = BatchedMic(now: { clock.instant })
+        let recorder = AudioRecorder(
+            context: context,
+            chunkHandler: CollectingHandler(),
+            inputs: [.mic: mic],
+            options: AudioRecorderOptions(streams: [.mic]),
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            now: { clock.instant }
+        )
+        try await recorder.start()
+        clock.set(date + 10)
+        #expect(await recorder.statusLine().hasPrefix("mic saving nothing (no microphone input"))
+        mic.push(piece(10_000, []))
+        #expect(await recorder.statusLine().contains("without usable samples"))
+        mic.push(piece(10_000, [0]))
+        #expect(await recorder.statusLine() == "mic recording, 0 clips saved")
+        await recorder.apply(RecordingState(paused: true))
+        clock.set(date + 60)
+        #expect(await recorder.statusLine() == "mic off, 0 clips saved")
+        await recorder.apply(RecordingState())
+        #expect(await recorder.statusLine() == "mic recording, 0 clips saved")
+        await recorder.stop()
     }
 
     @Test(arguments: [false, true])

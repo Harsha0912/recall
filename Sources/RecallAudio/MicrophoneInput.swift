@@ -3,7 +3,6 @@ import CoreAudio
 import os
 
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
-    static let ioBufferFrames: UInt32 = 4096
     private let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
@@ -59,20 +58,6 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     "\(format.sampleRate) Hz from a \(deviceRate) Hz microphone"
                 )
             }
-            if let unit = input.audioUnit {
-                var frames = Self.ioBufferFrames
-                let status = AudioUnitSetProperty(
-                    unit,
-                    kAudioDevicePropertyBufferFrameSize,
-                    kAudioUnitScope_Global,
-                    0,
-                    &frames,
-                    UInt32(MemoryLayout<UInt32>.size)
-                )
-                if status != noErr {
-                    AudioLog.logger.error("mic IO buffer size not set: \(status, privacy: .public)")
-                }
-            }
             let resampler = try AudioResampler(from: format)
             let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
@@ -113,6 +98,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                 self.batcher = nil
                 throw error
             }
+            batcher.started()
             self.engine = engine
             startup?.handOffToEngine(
                 pinned: usesBuiltIn,
@@ -124,6 +110,10 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
 
     func stop() async {
         lock.withLock { stopLocked() }
+    }
+
+    func savingNothing() -> String? {
+        lock.withLock { batcher }?.deliveryIssue()
     }
 
     func discardHeld() {

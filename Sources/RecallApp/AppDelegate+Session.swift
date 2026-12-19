@@ -57,6 +57,9 @@ extension AppDelegate {
         noteMenuBarItem()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
+        if lifecycleCoordinator.running, !awayGate.stopsAudio, !controller.state.control.paused {
+            refreshSourceLines(ifOlderThan: .seconds(4))
+        }
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }
         do {
