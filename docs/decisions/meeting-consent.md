@@ -18,6 +18,6 @@ Apply preference changes on the next observation. Moving from Ask to Always repl
 
 Keep one model and serialize observations, preference updates and user actions. Treat `prompt` as the current offer. Present it once and bind actions to that presentation. Discard stale sensor results and callbacks when the presentation or episode ends. The model ignores answers for a different endpoint or a closed prompt. An app can reuse its process ID across calls, so the endpoint alone cannot distinguish two presentations after absence.
 
-On lock, pause, lost observation or a failed start, call `interrupt()` and revoke automatic audio immediately. Use `stop()` for a user stop and `decline(_:)` for a skipped prompt. Reserve `.none` for observed absence. A disabled reader can return `.none` without sampling, which would clear suppression prematurely.
+On lock, pause, lost observation or a failed start, call `interrupt()` and revoke automatic audio immediately. Use `stop()` for a user stop and `decline(_:)` for a skipped prompt. Reserve `.none` for observed absence. A disabled reader returns uncertainty without sampling. If only some apps are enabled, remaining activity or a known call assertion from a disabled app still prevents a false end to the episode.
 
 Reconcile `active` after every action. Close the old range and revoke its audio before switching endpoints. Renew only Teams or Webex audio on fresh confirmation. Neither `prompt` nor `waiting` grants capture. The model performs no recording and does not change manual Call Mode.

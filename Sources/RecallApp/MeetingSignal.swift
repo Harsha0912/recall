@@ -73,7 +73,7 @@ nonisolated struct MeetingSignalReader: Sendable {
     }
 
     func read(enabled: Set<MeetingApp>) -> MeetingSignal {
-        guard !enabled.isEmpty else { return .none }
+        guard !enabled.isEmpty else { return .uncertain }
         let clock = ContinuousClock()
         let start = clock.now
         guard let first = sample(), let second = sample(), first == second,
@@ -86,18 +86,14 @@ nonisolated struct MeetingSignalReader: Sendable {
                 && MeetingApp.allCases.contains { $0.callAssertionName == assertion.name }
         }
         guard !candidates.isEmpty else {
-            let remainingOutput = active.contains { enabled.contains($0.endpoint.app) }
-            let remainingAssertion = callAssertions.contains { assertion in
-                enabled.contains { $0.callAssertionName == assertion.name }
-            }
-            return remainingOutput || remainingAssertion ? .uncertain : .none
+            return active.isEmpty && callAssertions.isEmpty ? .none : .uncertain
         }
         guard active.count == 1, let candidate = candidates.first else { return .uncertain }
         let endpoint = candidate.endpoint
         guard let expected = endpoint.app.callAssertionName else { return .possible(endpoint) }
         guard !callAssertions.isEmpty else { return .possible(endpoint) }
         guard callAssertions.count == 1, let assertion = callAssertions.first,
-            assertion.level == Int(kIOPMAssertionLevelOn) || assertion.level == 1,
+            assertion.level == Int(kIOPMAssertionLevelOn),
             assertion.pid == endpoint.pid, assertion.name == expected,
             assertion.type == "PreventUserIdleDisplaySleep", candidate.output
         else { return .uncertain }

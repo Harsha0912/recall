@@ -61,7 +61,7 @@ private func meetingRead(_ snapshot: MeetingSignalSnapshot?, enabled: Set<Meetin
         Issue.record("Disabled detection accessed a source")
         return nil
     })
-    #expect(reader.read(enabled: []) == .none)
+    #expect(reader.read(enabled: []) == .uncertain)
 }
 
 @Test func meetingConfirmsOnlyExactCallEvidenceAndDuplexActivity() {
@@ -95,7 +95,7 @@ private func meetingRead(_ snapshot: MeetingSignalSnapshot?, enabled: Set<Meetin
     #expect(meetingRead(meetingFixture(input: false, output: false)) == .uncertain)
     #expect(meetingRead(meetingFixture(input: false, assertionCount: 0)) == .uncertain)
     #expect(meetingRead(meetingFixture(input: false, output: false, assertionCount: 0)) == .none)
-    #expect(meetingRead(meetingFixture(), enabled: [.webex]) == .none)
+    #expect(meetingRead(meetingFixture(), enabled: [.webex]) == .uncertain)
     let other = MeetingSignalProcess(
         endpoint: MeetingEndpoint(app: .webex, pid: 43),
         input: true,
@@ -136,16 +136,25 @@ private func meetingRead(_ snapshot: MeetingSignalSnapshot?, enabled: Set<Meetin
     var consent = MeetingConsent()
     let settings: [MeetingApp: MeetingPreference] = [.teams: .always]
     let endpoint = MeetingEndpoint(app: .teams, pid: 42)
-    for level in [1, Int(kIOPMAssertionLevelOn)] {
-        let signal = meetingRead(meetingFixture(level: level))
-        #expect(signal == .confirmed(endpoint))
-        consent.observe(signal, preferences: settings)
-        #expect(consent.active == endpoint)
-        consent.stop()
-        consent.observe(meetingRead(meetingFixture(input: false)), preferences: settings)
-        consent.observe(signal, preferences: settings)
-        #expect(consent.active == nil)
-        consent.observe(.none, preferences: settings)
-    }
+    let signal = meetingRead(meetingFixture())
+    #expect(signal == .confirmed(endpoint))
+    consent.observe(signal, preferences: settings)
+    #expect(consent.active == endpoint)
+    consent.stop()
+    consent.observe(meetingRead(meetingFixture(input: false)), preferences: settings)
+    consent.observe(signal, preferences: settings)
+    #expect(consent.active == nil)
+    let disabled = meetingRead(meetingFixture(), enabled: [.webex])
+    consent.observe(disabled, preferences: [.webex: .ask])
+    consent.observe(meetingRead(meetingFixture(), enabled: []), preferences: [:])
+    consent.observe(signal, preferences: settings)
+    #expect(consent.active == nil)
+    consent.observe(
+        meetingRead(MeetingSignalSnapshot(processes: [], assertions: [])),
+        preferences: settings
+    )
+    consent.observe(signal, preferences: settings)
+    #expect(consent.active == endpoint)
+    #expect(meetingRead(meetingFixture(level: 1)) == .uncertain)
     #expect(meetingRead(meetingFixture(level: 17)) == .uncertain)
 }
