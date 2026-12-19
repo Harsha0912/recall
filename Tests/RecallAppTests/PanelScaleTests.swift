@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RecallCore
 import RecallKit
@@ -121,6 +122,11 @@ private func measurePages(
 ) async throws {
     var page = try await panel.page(request)
     var keys = Set(page.items.map(\.rowKey))
+    func signature(_ item: SearchItem) -> String {
+        let stamp = Int(item.time.timeIntervalSince1970)
+        return "\(stamp)|\(item.snippet)|\(item.similar)"
+    }
+    var signatures = page.items.map(signature)
     var samples: [Double] = []
     for _ in 0..<25 {
         let next = try #require(page.next)
@@ -130,7 +136,12 @@ private func measurePages(
         samples.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
         #expect(page.items.count == request.limit)
         for item in page.items { #expect(keys.insert(item.rowKey).inserted) }
+        signatures += page.items.map(signature)
     }
+    #expect(keys.count == 1040)
+    let sequence = try JSONEncoder().encode(signatures)
+    let checksum = Data(SHA256.hash(data: sequence)).base64EncodedString()
+    print("\(name) ordered rows digest=\(checksum)")
     let shown = samples.map { String(format: "%.1f", $0) }.joined(separator: ",")
     print("\(name) pages rows=\(keys.count) page_ms=\(shown)")
 }

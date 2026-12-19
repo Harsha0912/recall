@@ -1,6 +1,6 @@
 public enum SimHash {
     public static func of(_ text: String) -> UInt64? {
-        combine(asciiWordHashes(text) ?? wordHashes(text))
+        combine(plainWordHashes(text) ?? wordHashes(text))
     }
 
     public static func distance(_ left: UInt64, _ right: UInt64) -> Int {
@@ -13,16 +13,28 @@ public enum SimHash {
 
     static func combine(_ hashes: [UInt64]) -> UInt64? {
         guard !hashes.isEmpty else { return nil }
-        var weights = [Int](repeating: 0, count: 64)
+        var planes: [UInt64] = []
         for word in hashes {
-            let hash = mix(word)
-            for bit in 0..<64 {
-                weights[bit] += (hash >> UInt64(bit)) & 1 == 1 ? 1 : -1
+            var carry = mix(word)
+            var plane = 0
+            while carry != 0 {
+                guard plane < planes.count else {
+                    planes.append(carry)
+                    break
+                }
+                (planes[plane], carry) = (planes[plane] ^ carry, planes[plane] & carry)
+                plane += 1
             }
         }
         var result: UInt64 = 0
-        for bit in 0..<64 where weights[bit] > 0 {
-            result |= UInt64(1) << UInt64(bit)
+        for bit in 0..<64 {
+            var ones = 0
+            for (plane, bits) in planes.enumerated() {
+                ones |= Int((bits >> UInt64(bit)) & 1) << plane
+            }
+            if ones * 2 > hashes.count {
+                result |= UInt64(1) << UInt64(bit)
+            }
         }
         return result
     }
@@ -30,20 +42,21 @@ public enum SimHash {
     private static let offsetBasis: UInt64 = 0xcbf2_9ce4_8422_2325
     private static let prime: UInt64 = 0x0000_0100_0000_01b3
 
-    static func asciiWordHashes(_ text: String) -> [UInt64]? {
+    static func plainWordHashes(_ text: String) -> [UInt64]? {
         var text = text
         return text.withUTF8 { bytes in
             var hashes: [UInt64] = []
             var hash = offsetBasis
             var inWord = false
-            for byte in bytes {
+            for index in bytes.indices {
+                let byte = bytes[index]
                 let folded: UInt8
                 switch byte {
                 case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "0")...UInt8(ascii: "9"):
                     folded = byte
                 case UInt8(ascii: "A")...UInt8(ascii: "Z"):
                     folded = byte | 0x20
-                case 0x80...:
+                case 0xC0... where !separatesWords(bytes[index...]):
                     return nil
                 default:
                     if inWord {
@@ -60,6 +73,24 @@ public enum SimHash {
                 hashes.append(hash)
             }
             return hashes
+        }
+    }
+
+    private static func separatesWords(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
+        var decoder = UTF8()
+        var iterator = bytes.makeIterator()
+        guard case .scalarValue(let scalar) = decoder.decode(&iterator) else { return false }
+        let properties = scalar.properties
+        switch properties.generalCategory {
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+            .initialPunctuation, .finalPunctuation, .otherPunctuation, .mathSymbol,
+            .currencySymbol, .modifierSymbol, .otherSymbol, .spaceSeparator, .lineSeparator,
+            .paragraphSeparator:
+            return !properties.isAlphabetic && properties.numericType == nil
+                && !properties.isGraphemeExtend && !properties.isEmojiModifier
+                && !properties.changesWhenLowercased
+        default:
+            return false
         }
     }
 

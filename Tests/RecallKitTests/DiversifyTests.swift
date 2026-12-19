@@ -64,20 +64,70 @@ private func texts(_ items: [SearchItem]) -> [String] {
     "MiXeD123case under_score dash-ed a.b@c ~`!", budget, banana,
 ])
 func simHashReadsPlainTextWordsLikeTheGeneralWordSplit(text: String) {
-    #expect(SimHash.asciiWordHashes(text) == SimHash.wordHashes(text))
+    #expect(SimHash.plainWordHashes(text) == SimHash.wordHashes(text))
 }
 
 @Test(arguments: UInt8(0)..<128)
 func simHashTreatsEachPlainCharacterLikeTheGeneralWordSplit(code: UInt8) {
     let character = Character(Unicode.Scalar(code))
     let text = "Ab\(character)9z \(character)\(character)Q\(character)"
-    #expect(SimHash.asciiWordHashes(text) == SimHash.wordHashes(text))
+    #expect(SimHash.plainWordHashes(text) == SimHash.wordHashes(text))
 }
 
-@Test(arguments: ["Café Ünïcode 東京 İstanbul ﬁle ½ ٣", "plain words then é"])
+@Test(arguments: [
+    "Ticket 12 • Team 3 • Review the revised delivery forecast and highlight overdue shipments.",
+    "It’s “quoted” — dashed – and… done · next → item",
+    "Price: €12 × 3 = £36 ± 2 ‰ § ¶ † © ® ™ № ℃",
+    "Line\u{2028}separator\u{2029}paragraph\u{00A0}nbsp\u{3000}wide space",
+    "😀 emoji 👍 alone 🇺🇸 flag",
+])
+func simHashReadsPunctuatedWordsLikeTheGeneralWordSplit(text: String) {
+    #expect(SimHash.plainWordHashes(text) == SimHash.wordHashes(text))
+}
+
+@Test func simHashTreatsEachSymbolLikeTheGeneralWordSplit() {
+    var accepted = 0
+    var differing = [Unicode.Scalar]()
+    for value in UInt32(0x80)...0x10_FFFF {
+        guard let scalar = Unicode.Scalar(value) else { continue }
+        let text = "Ab\(scalar)9z \(scalar)\(scalar)Q\(scalar)"
+        guard let fast = SimHash.plainWordHashes(text) else { continue }
+        accepted += 1
+        if fast != SimHash.wordHashes(text) {
+            differing.append(scalar)
+        }
+    }
+    #expect(accepted > 5_000)
+    #expect(differing.isEmpty)
+}
+
+@Test(arguments: [
+    "Café Ünïcode 東京 İstanbul ﬁle ½ ٣", "plain words then é", "e\u{0301}clair", "thumbs 👍🏽 up",
+    "Ⓐ circled", "x² squared", "a\u{200D}b", "1\u{FE0F}\u{20E3}", "soft\u{00AD}hyphen",
+    "zero\u{200B}width",
+])
 func simHashLeavesOtherTextToTheGeneralWordSplit(text: String) {
-    #expect(SimHash.asciiWordHashes(text) == nil)
+    #expect(SimHash.plainWordHashes(text) == nil)
     #expect(SimHash.of(text) == SimHash.combine(SimHash.wordHashes(text)))
+}
+
+@Test(arguments: [0, 1, 2, 3, 64, 255, 256, 1_000, 4_097])
+func simHashSetsEachBitByMajorityOfWords(count: Int) {
+    var seed: UInt64 = 0x9e37_79b9_7f4a_7c15
+    let hashes = (0..<count).map { index -> UInt64 in
+        seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return index % 3 == 0 ? 42 : seed
+    }
+    var weights = [Int](repeating: 0, count: 64)
+    for hash in hashes.map(SimHash.mix) {
+        for bit in 0..<64 {
+            weights[bit] += (hash >> UInt64(bit)) & 1 == 1 ? 1 : -1
+        }
+    }
+    let majority = (0..<64).filter { weights[$0] > 0 }.reduce(UInt64(0)) {
+        $0 | UInt64(1) << UInt64($1)
+    }
+    #expect(SimHash.combine(hashes) == (hashes.isEmpty ? nil : majority))
 }
 
 @Test func simHashOfAOneWordChangeIsClose() throws {
