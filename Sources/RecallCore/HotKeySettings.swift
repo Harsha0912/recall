@@ -1,10 +1,6 @@
 public struct HotKeySettings: Equatable, Codable, Sendable {
     public static let defaultPause = "ctrl+opt+cmd+R"
-    public static let defaultCallMode = "ctrl+opt+cmd+C"
     public static let defaultSearch = "ctrl+opt+cmd+F"
-    public static let defaultContext = "ctrl+opt+cmd+K"
-    public static let defaultPin = "ctrl+opt+cmd+P"
-    public static let defaultReplay = "ctrl+opt+cmd+T"
 
     public var pause: String?
     public var callMode: String?
@@ -34,7 +30,7 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     public var callModeCombo: HotKeyCombo? {
-        Self.combo(callMode, default: Self.defaultCallMode)
+        callMode.flatMap(HotKeyCombo.init(parsing:))
     }
 
     public var searchCombo: HotKeyCombo? {
@@ -42,18 +38,15 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     public var contextCombo: HotKeyCombo? {
-        Self.combo(context, default: Self.defaultContext)
+        context.flatMap(HotKeyCombo.init(parsing:))
     }
 
     public var pinCombo: HotKeyCombo? {
-        Self.combo(pin, default: Self.defaultPin)
+        pin.flatMap(HotKeyCombo.init(parsing:))
     }
 
     public var replayCombo: HotKeyCombo? {
-        guard replay == nil else { return Self.combo(replay, default: Self.defaultReplay) }
-        let fallback = HotKeyCombo(parsing: Self.defaultReplay)
-        let taken = [pauseCombo, callModeCombo, searchCombo, contextCombo, pinCombo]
-        return taken.contains(fallback) ? nil : fallback
+        replay.flatMap(HotKeyCombo.init(parsing:))
     }
 
     public func check() throws {

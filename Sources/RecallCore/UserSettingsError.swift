@@ -30,8 +30,8 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
         case .outOfRange(let key, let value, let allowed):
             return "\(key) is \(value); it must be from \(allowed)."
         case .invalidHotKey(let key, let value):
-            return "\(key) is \"\(value)\"; write it like \"ctrl+opt+cmd+R\" (one letter or "
-                + "digit, at least one of ctrl, opt or cmd, and not the same as the other "
+            return "\(key) is \"\(value)\"; write it like \"ctrl+opt+cmd+R\" (one letter, digit or "
+                + "Space, at least one of ctrl, opt or cmd, and not the same as the other "
                 + "hot key), or \"\" to turn it off."
         }
     }

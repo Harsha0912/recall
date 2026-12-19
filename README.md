@@ -160,8 +160,8 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Control-Option-Command-F from any app. Search works with the local server off.
-- **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. Press Control-Option-Command-T from any app. "Replay" below says what it shows and when.
+- **Search Recall…** opens native search. Press Control-Option-Command-F from any app, or set a shorter shortcut in **Settings… > Advanced**. Search works with the local server off.
+- **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens a window with the controls below.
@@ -175,7 +175,7 @@ The menu shows recording status, whether private windows are included and an act
 | AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
 | Permissions | Check macOS access or request missing permissions. |
-| Advanced | Review shortcuts or enable the optional local server. |
+| Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
@@ -195,7 +195,9 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # microphone only (the default)
 ```
 
-Recall has six shortcuts that work from any app. Control-Option-Command-R pauses and resumes, Control-Option-Command-C turns call mode on or off, Control-Option-Command-F opens the search panel, Control-Option-Command-K copies context for Claude, Control-Option-Command-P pins the front window, and Control-Option-Command-T opens Replay. The shortcuts need no permission. "Settings" shows how to change them.
+Two global shortcuts work by default. Control-Option-Command-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To use two keys for Search, open **Settings… > Advanced**, click the current Quick Search shortcut and press a combination such as Option-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
+
+Call Mode, Copy Context, Pin This Window and Replay have no global shortcut unless you set one. Existing explicit choices still apply. Shortcuts inside Search stay the same.
 
 ## Delete recent history
 
@@ -394,7 +396,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
   "audio": {"retentionDays": 30, "multilingual": false},
   "storage": {"budgetGB": 50, "deleteOldTextWhenFull": false, "textRetentionDays": 90},
   "server": {"enabled": false, "port": 3939, "allowedOrigins": []},
-  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "ctrl+opt+cmd+C", "search": "ctrl+opt+cmd+F", "context": "ctrl+opt+cmd+K", "pin": "ctrl+opt+cmd+P", "replay": "ctrl+opt+cmd+T"}
+  "hotKeys": {"pause": "ctrl+opt+cmd+R", "callMode": "", "search": "ctrl+opt+cmd+F", "context": "", "pin": "", "replay": ""}
 }
 ```
 
@@ -410,7 +412,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 - `storage.textRetentionDays` is how many days screen text and transcripts are kept, 1 to 3,650. The default is 90. The retention job deletes older text, its search index entries and its meaning vectors.
 - `storage.budgetGB` is the most disk Recall may use, 1 to 100,000 GB. The default is 50 GB on the heavy tier and 20 GB on the light tier. Without the setting, the budget also shrinks on a Mac that is short of space: it is at most a quarter of the free disk plus what Recall already uses, and never under 1 GB. With 15 GB free and Recall using 3 GB, that is 4.5 GB. `recall status` shows the budget in use. When the retention job (at launch and every 6 hours) finds the data folder over it, it deletes the oldest video, then the oldest audio, until it is under. It never deletes the last 24 hours of video and audio, or audio that is not transcribed yet. Text goes only when `storage.deleteOldTextWhenFull` is true, oldest first, and also never from the last 24 hours. If deleting old video and audio cannot bring the folder under the budget and text is kept, the job deletes nothing and says so in its summary and in `recall status`, with what to change. Recording does not stop because of the budget.
 - `server` turns on the local server in the menu bar app. "Server and MCP" explains it.
-- `hotKeys` changes the six shortcuts: pause, Call mode, opening the search panel, copying context for Claude, pinning the front window (app, title and web address only, listed by `recall pins`), and opening Replay. A shortcut is one letter or digit plus at least one of `ctrl`, `opt` and `cmd` (`shift` is allowed too). Set one to `""` to turn it off. Replay's default, Control-Option-Command-T, is used only when none of the other five shortcuts already uses it. If one does and `hotKeys.replay` is not set, Replay has no shortcut from other apps. The menu item and the button in the search panel still open it. If another app already owns a shortcut, `recall status` says "not registered" next to it. Choose a different shortcut in `config.json` and reopen Recall.
+- `hotKeys` sets global shortcuts. Use a letter, digit or `space` with at least one of `ctrl`, `opt` and `cmd`. You can add `shift`. An empty string disables a shortcut. For example, `"replay": "ctrl+opt+cmd+T"` enables Replay. Reopen Recall after editing the file. A Quick Search choice in Settings takes priority on this Mac until you click Reset. The picker reserves common Mac commands such as Copy and Close. Global shortcuts can still displace shortcuts in other apps.
 
 If the file has a typo, an unknown key or a number out of range, Recall stops with an error naming the file instead of ignoring it.
 
@@ -661,7 +663,7 @@ Sound from a recording starts muted. Before it plays, Recall lists the audio str
 
 ## Replay
 
-Choose **Replay Last 30 Seconds** in the menu, press Control-Option-Command-T from any app, or press Option-Command-R in the search panel. Replay opens on the last 30 seconds. **Replay length** changes that to the last 5 minutes or the last hour.
+Choose **Replay Last 30 Seconds** in the menu or press Option-Command-R in the search panel. Replay opens on the last 30 seconds. **Replay length** changes that to the last 5 minutes or the last hour.
 
 Replay shows only what Recall has saved. Left alone, Recall saves a stretch of speech about 3 seconds after you stop talking, at a short pause once its chunk is 20 seconds long, or when the chunk reaches 30 seconds. It saves video in 5-minute files. So that the last moments get there sooner, opening Replay asks the recorders to start saving early:
 
@@ -831,7 +833,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 
 Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
 
-- **Copy context.** Control-Option-Command-K copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
+- **Copy context.** In **Settings… > AI Apps**, **Copy Context for Claude** copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
 - **Call receipt.** `recall status --claude` and **Settings… > AI Apps** show how many times Claude asked today and about how many tokens Recall sent back.
 - **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
 - **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.

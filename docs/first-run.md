@@ -42,7 +42,7 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Press Control-Option-Command-F, type `purple harbor`, and press Return on the TextEdit result.
+Choose **Search Recall…** or press Control-Option-Command-F, type `purple harbor`, and press Return on the TextEdit result.
 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
 
@@ -52,7 +52,7 @@ The same search from Terminal:
 recall search "purple harbor" --app TextEdit --since 30m
 ```
 
-Press Control-Option-Command-T to replay the last 30 seconds. Sound starts muted and plays only after you choose **Play Sound**.
+Choose **Replay Last 30 Seconds** in the Recall menu. Sound starts muted and plays only after you choose **Play Sound**.
 
 ## 6. Check the deletion scope
 

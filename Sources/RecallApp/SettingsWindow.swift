@@ -15,6 +15,7 @@ final class SettingsModel {
     var hiddenAppsUnavailable = false
     private let dataDirectory: URL
     var hotKeys: [String] = []
+    var quickSearchShortcut: QuickSearchShortcut?
     var presentation = UUID()
     private let check: () -> PermissionReport
     private let login: LoginItem
@@ -144,7 +145,33 @@ final class SettingsWindow: NSWindow {
         model.refresh()
     }
 
+    private func captureShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isKeyWindow, model.section == .advanced,
+            let shortcut = model.quickSearchShortcut, shortcut.listening
+        else { return false }
+        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command,
+            let key = event.charactersIgnoringModifiers?.lowercased(), key == "c" || key == "w"
+        {
+            return false
+        }
+        return shortcut.record(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            repeated: event.isARepeat
+        )
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !captureShortcut(event) { super.sendEvent(event) }
+    }
+
+    override func resignKey() {
+        model.quickSearchShortcut?.cancel()
+        super.resignKey()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if captureShortcut(event) { return true }
         if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "w": performClose(nil)
@@ -183,6 +210,9 @@ private struct SettingsView: View {
                     .padding([.horizontal, .top], 20)
                 Form {
                     if model.section == .general { login }
+                    if model.section == .advanced, let shortcut = model.quickSearchShortcut {
+                        QuickSearchShortcutRow(shortcut: shortcut)
+                    }
                     if model.section == .permissions { permissionRows }
                     if model.section == .storage { StorageSummary(measure: model.storage) }
                     ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
