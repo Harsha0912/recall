@@ -123,7 +123,7 @@ struct AppUpdateSettingsTests {
         )
         #expect(
             ready(.automatic).statusLine
-                == "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Pair again to share screen images."
+                == "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Screen image connections may need to reconnect."
         )
     }
 

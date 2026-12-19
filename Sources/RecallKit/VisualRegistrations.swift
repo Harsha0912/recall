@@ -14,10 +14,23 @@ public enum VisualClientKind: String, CaseIterable, Codable, Sendable {
     }
 }
 
+package struct VisualImageGrant: Codable, Equatable, Sendable {
+    package let id: UUID
+    package let team: String
+    package let identifier: String
+
+    package init(team: String, identifier: String) {
+        self.id = UUID()
+        self.team = team
+        self.identifier = identifier
+    }
+}
+
 public struct VisualRegistration: Codable, Equatable, Sendable {
     public let kind: VisualClientKind
     public let id: UUID
     public let created: Date
+    package var fullAccess: VisualImageGrant? = nil
 }
 
 public struct VisualRegistrations: Sendable {
@@ -46,6 +59,19 @@ public struct VisualRegistrations: Sendable {
             return saved
         }
         return made
+    }
+
+    package func setFullAccess(_ grant: VisualImageGrant?, for expected: VisualRegistration) throws
+    {
+        try guarded {
+            let profile = file(expected.kind)
+            guard let bytes = try profile.read(),
+                var current = try? JSONDecoder().decode(VisualRegistration.self, from: bytes),
+                current == expected
+            else { throw AISetupError.changed }
+            current.fullAccess = grant
+            try profile.replace(bytes, with: Self.encode(current))
+        }
     }
 
     @discardableResult

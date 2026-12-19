@@ -287,6 +287,26 @@ struct RegionBoard {
         VisualTool.stamp(start.addingTimeInterval(seconds))
     }
 
+    func expectNoOffer(_ server: any VisualEndpoint, _ arguments: [String: Any]) async throws {
+        let reply = try await screenImage(server, arguments)
+        #expect(reply.isUnavailable)
+        #expect(reply.request == nil)
+        #expect(reply.images.isEmpty)
+    }
+
+    func emptyAttempt(at seconds: TimeInterval = 2, display: UInt32 = 1) throws -> VisualPending {
+        let region = try #require(VisualRegion(Self.region))
+        return try #require(
+            gate.request(
+                .instant(start.addingTimeInterval(seconds)),
+                display: display,
+                candidates: [],
+                region: region,
+                on: connection
+            )
+        )
+    }
+
     func ask(_ server: any VisualEndpoint, _ arguments: [String: Any]) async throws
         -> VisualPending
     {

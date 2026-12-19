@@ -67,7 +67,7 @@ Only on a disposable history, choose **Last 15 minutes…** if it includes your 
 - **Pause Recording** stops all capture. **Resume Recording** starts it again.
 - **Quit Recall** saves work and quits the app. Standalone text connections can keep answering.
 - **Quit & Close AI Connections** also asks Recall’s registered helpers to stop. The chat apps stay open. Use `recall quit` in Terminal for this option.
-- Choosing **Quit Recall** or updating ends paired screen image sessions. Reconnect and pair again to request more images.
+- Choosing **Quit Recall** or updating ends screen image sessions. Reconnect to request more images. A saved full image grant still applies to the same setup and signed launcher.
 
 ## Next
 

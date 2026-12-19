@@ -70,7 +70,7 @@ scripts/install.sh --update
 
 The installer builds and checks the replacement first. If the installed app is running, the installer asks that copy to save and quit. If it cannot confirm the app has stopped, it leaves the installed files in place. A slow quit can finish later. Open Recall yourself if it closes after the installer has stopped.
 
-**With matching database versions recorded in both builds**, text connections can stay open while you update. An existing connection can keep using the old version. Reconnect the Recall server in your chat app to pick up new tools and instructions. Screen image sessions end with the app. Pair again to request images.
+**With matching database versions recorded in both builds**, text connections can stay open while you update. An existing connection can keep using the old version. Reconnect the Recall server in your chat app to pick up new tools and instructions. Screen image sessions end with the app. Reconnect to request images.
 
 **For a source ZIP**, close the Recall connections in your chat apps first. The apps can stay open. ZIP builds lack the Git revision and database layout stamps. If either build lacks those stamps, a running helper can block replacement. You can also choose **Quit & Close AI Connections** in Recall. If a client reconnects while the update builds, turn off that connection until the update finishes. Wait for running commands to finish and retry the update. If you quit manually, open Recall again yourself. A client using an older helper may need to turn its connection off and back on.
 
@@ -166,7 +166,7 @@ The menu shows recording status, whether private windows are included and an act
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens a window with the controls below.
 - **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Helpers get a short time to finish a reply. A blocked reply can be interrupted. New connections pause for up to 30 seconds, or until you reopen Recall. Older helpers and a separate `recall server run` are outside this action. To use Recall in that AI app again, reconnect its Recall server or start a new session.
-- **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect and pair again to request more images.
+- **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect to request more images.
 
 | Settings section | What you can do |
 | --- | --- |
@@ -602,16 +602,19 @@ Start a new Codex session. This registers a local MCP server for your Codex user
 
 The ordinary `recall` connection stays text-only. The optional `recall-visual` server works across projects for your Codex user. It also offers text tools. Screen text and transcripts can reach the model provider without per-image review. Only add it if you want that access across projects.
 
-1. In Recall, turn on **Settings → AI Apps → Screen Images for Paired Sessions**. To record a new test moment, enable **Save Screen Video** and **Steady Video Sampling** in Recording. Use a harmless example.
+1. In Recall, turn on **Settings → AI Apps → Screen Images for AI Apps**. To record a new test moment, enable **Save Screen Video** and **Steady Video Sampling** in Recording. Use a harmless example.
 2. Open **Manage Codex and Claude Desktop…** and find **Codex** under **Screen images**. Choose **Set Up…**, run the command shown in Terminal, then click **Done** to refresh the row. With the default installation and history folder you can also use the command below.
-3. Start a new interactive Codex session with an image-capable model. Ask for one image at the time of the example. Codex may ask permission to call `get_screen_image`. Enter the pairing code from that session in Recall and choose **Pair**.
-4. Check the session, launcher, time and exact preview. Choose **Cancel** to send no image. A fresh request needs its own **Approve once**. A close-up can reveal small text. The surrounding screen marked **Only on this Mac** stays local.
+3. Start an interactive Codex session with an image-capable model. The connection appears under **Screen images**. Check the signed launcher before granting access. The setup name alone cannot identify a chat.
+4. To skip image prompts, choose **Allow Full Image Access** once on the connected session. All sessions using that registration and signed launcher can request eligible screenshots and close-ups, including across projects for a user-wide setup. Images can contain unmasked secrets and reach the model provider.
+5. Ask for an image from the time of your test. With full access, Recall returns it directly if it passes the recording and privacy checks. Otherwise Recall asks you to review each request and choose **Approve once** or **Cancel**. No session code is needed. Codex may have its own tool permissions.
+
+**Turn Off Full Access** goes back to individual reviews, even if the app has disconnected. **End Session** closes one connection and leaves the saved choice intact. **Remove** revokes the registration and the choice. A different signed launcher cannot inherit the grant. The same controls apply to T3 Code and Claude Code with their own setups.
 
 ```sh
 ~/Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
 ```
 
-Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. Pairing never grants continuous access to video.
+Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. A request returns at most three recorded stills. Full access does not turn on recording or stream live video.
 
 If the server fails to start, check that Recall is running with screen images enabled. Recall accepts four visual connections across all clients, and idle sessions can hold a connection. Close any you no longer need and start a fresh Codex session. Do the same after a screen lock closes the connection.
 

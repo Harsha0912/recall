@@ -13,13 +13,6 @@ extension VisualListening {
     var hasActiveRequests: Bool { false }
 }
 
-protocol VisualSessionEnding: AnyObject {
-    func end(session: UUID)
-    func endAll()
-}
-
-extension VisualPairings: VisualSessionEnding {}
-
 protocol VisualPeerSockets: AnyObject, Sendable {
     func recheck(session: UUID) -> Bool
     func close(session: UUID)
@@ -31,7 +24,6 @@ extension PeerListener: VisualPeerSockets {}
 
 final class VisualPeerGlue: VisualListening, @unchecked Sendable {
     private let gate: VisualGate
-    private let pairings: any VisualSessionEnding & Sendable
     private let serve: @Sendable (VisualChannel) -> MCPServer
     private let connected: @Sendable (UUID) -> Void
     private let isLocked: @Sendable () -> Bool
@@ -42,13 +34,11 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
 
     init(
         gate: VisualGate,
-        pairings: any VisualSessionEnding & Sendable,
         serve: @escaping @Sendable (VisualChannel) -> MCPServer,
         connected: @escaping @Sendable (UUID) -> Void = { _ in },
         isLocked: @escaping @Sendable () -> Bool
     ) {
         self.gate = gate
-        self.pairings = pairings
         self.serve = serve
         self.connected = connected
         self.isLocked = isLocked
@@ -100,7 +90,8 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
             settle: { [gate] attempt, release in
                 gate.settle(attempt: attempt, on: connection, release: release, at: Date())
             },
-            activity: activity
+            activity: activity,
+            permitsImage: { [gate] in gate.permitsRelease(of: $0, on: connection) }
         )
     }
 
@@ -127,7 +118,6 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
 
     private func ended(_ connection: VisualConnection, peer: UUID) {
         gate.disconnect(connection)
-        pairings.end(session: connection.recipient.session)
         lock.withLock { peers[connection.recipient.session] = nil }
     }
 }
@@ -140,6 +130,7 @@ struct VisualPeerSession: PeerSession {
     let releases: VisualReleases
     let settle: @Sendable (UUID, VisualRelease) -> Void
     var activity = RequestActivity()
+    var permitsImage: @Sendable (UUID) -> Bool = { _ in false }
 
     func handle(_ message: Data) async -> Data? {
         let hold = activity.begin()
@@ -150,7 +141,7 @@ struct VisualPeerSession: PeerSession {
         }
         guard let reply = await serve(message) else { return nil }
         let attempt = MCPServer.releasedScreenAttempt(in: reply)
-        guard live() else {
+        guard live(), attempt.map(permitsImage) ?? true else {
             if let attempt { settle(attempt, .nothing) }
             close()
             return nil

@@ -79,7 +79,7 @@ Expected: the data folder, the moment count and what the app is doing. A missing
 | Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio still waiting for transcription. Already transcribed history stays |
 | Timed pause | **Pause For** 15 minutes or 1 hour | Resumes on its own, even after a restart |
 | Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or preview with `recall delete --last 15m` | The menu asks before deleting text, transcripts, audio, video and vectors in that range. The command shown here only previews the deletion. |
-| Quit the app | **Quit Recall** or `recall quit --app-only` | Saves work and exits. Paired image sessions end. Standalone text connections can still answer. |
+| Quit the app | **Quit Recall** or `recall quit --app-only` | Saves work and exits. Screen image sessions end. Standalone text connections can still answer. |
 | Quit and close connections | **Quit & Close AI Connections** or `recall quit` | Also asks this data folder’s registered AI helpers to close. Chat apps stay open. The command waits up to 20 seconds for the app. Older helpers can require a manual reconnect. |
 
 Preview the scope before deleting anything. Deleting an interval affects all activity in that range. It can also remove an entire recording that only partly overlaps it, as well as older database upgrade backups from outside the interval.
@@ -143,7 +143,9 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - Control-Option-Command-K copies a short context note for any chat, with no MCP needed.
 - **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
-- An ad hoc build cannot share screen images. With a signed Recall build and a supported signed launcher, screen images for Codex are **opt-in** and need a pairing code. One request can include up to three frames. Review every frame shown before choosing **Approve once**. A new request needs fresh approval. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
+- Screen images are **opt-in**. Use a signed build of Recall and a supported signed launcher. Ad hoc builds cannot share images. Start with the [visual setup](../README.md#request-a-still-or-close-up-from-codex). Existing setups keep per-request review without a pairing code.
+- **Allow Full Image Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Removing the app revokes its grant. **Turn Off Full Access** returns to per-request review. Ending one session leaves other sessions and the saved grant alone.
+- The separate visual server has text tools too. Screen text, transcripts and shared images may reach the model provider. A user-wide setup can be used across projects.
 
 Task: check that the assistant reached Recall.
 
@@ -197,7 +199,7 @@ There is no live update feed. Build an update from a new extracted archive or an
 
 ### Background updates
 
-Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > General**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. A paired session needs to pair again after restart. There is no public channel for this source candidate.
+Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > General**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart. There is no public channel for this source candidate.
 
 - A database layout change makes an encrypted backup first, `recall.db-backup-YYYYMMDD-HHMMSS`, kept for 7 days. The menu shows progress; recording starts when it finishes.
 - Build with the same Apple Development certificate each time. An ad hoc build changes its signature, so macOS may ask for permissions and the Keychain password again. The installer refuses to replace a certificate-signed app with an ad hoc one unless you pass `--allow-signature-downgrade`.

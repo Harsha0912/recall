@@ -13,17 +13,7 @@ private final class Trust: VisualTrust, @unchecked Sendable {
     func owner(of registration: UUID) -> String? {
         registration == self.registration ? "t3" : nil
     }
-    func pair(_ recipient: VisualRecipient) -> VisualPairing { .paired }
-    func isPaired(_ recipient: VisualRecipient) -> Bool { true }
-    func end(session: UUID) {}
-}
-
-private final class Ended: VisualSessionEnding, @unchecked Sendable {
-    private let lock = NSLock()
-    private var sessions: [UUID] = []
-    var ended: [UUID] { lock.withLock { sessions } }
-    func end(session: UUID) { lock.withLock { sessions.append(session) } }
-    func endAll() {}
+    func permission(for recipient: VisualRecipient) -> VisualPermission? { .review }
 }
 
 private func process(_ pid: Int32, _ version: Int32) -> PeerProcess {
@@ -116,7 +106,8 @@ struct VisualPeerGlueTests {
                 close: {},
                 end: {},
                 releases: VisualReleases(),
-                settle: { found, outcome in settled.withLock { $0.append("\(found) \(outcome)") } }
+                settle: { found, outcome in settled.withLock { $0.append("\(found) \(outcome)") } },
+                permitsImage: { $0 == attempt }
             )
         }
         let fetch = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.utf8)
@@ -147,7 +138,6 @@ struct VisualPeerGlueTests {
         let folder = FileManager.default.temporaryDirectory
         let glue = VisualPeerGlue(
             gate: gate,
-            pairings: Ended(),
             serve: { _ in MCPServer(nothingRecordedIn: folder) },
             isLocked: { false }
         )
@@ -172,16 +162,12 @@ struct VisualPeerGlueTests {
         let registrations = VisualRegistrations(dataDirectory: folder)
         let codex = try registrations.register(.codex, now: .now)
         let t3 = try registrations.register(.t3, now: .now)
-        let pairings = VisualPairings(registrations: registrations)
         let trust = VisualRegisteredTrust(
             relay: VisualCodeIdentity(team: "RELAYTEAM1", identifier: "recall"),
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: { false }
+            registrations: registrations
         )
         let glue = VisualPeerGlue(
             gate: VisualGate(trust: trust, origin: VisualUnprovenOrigin(), locked: { false }),
-            pairings: pairings,
             serve: { _ in MCPServer(nothingRecordedIn: folder) },
             isLocked: { false }
         )
@@ -238,7 +224,6 @@ struct VisualPeerGlueTests {
 
     private func glue(
         _ trust: Trust,
-        _ ended: Ended,
         served: OSAllocatedUnfairLock<Int>,
         locked: OSAllocatedUnfairLock<Bool> = OSAllocatedUnfairLock(initialState: false)
     ) -> VisualPeerGlue {
@@ -246,7 +231,6 @@ struct VisualPeerGlueTests {
         let folder = FileManager.default.temporaryDirectory
         return VisualPeerGlue(
             gate: gate,
-            pairings: ended,
             serve: { _ in
                 served.withLock { $0 += 1 }
                 return MCPServer(nothingRecordedIn: folder)
@@ -259,7 +243,7 @@ struct VisualPeerGlueTests {
         let trust = Trust()
         let served = OSAllocatedUnfairLock(initialState: 0)
         let locked = OSAllocatedUnfairLock(initialState: true)
-        let glue = glue(trust, Ended(), served: served, locked: locked)
+        let glue = glue(trust, served: served, locked: locked)
         glue.attach(Sockets())
         #expect(glue.admit(admission(registration: trust.registration)) == nil)
         #expect(served.withLock { $0 } == 0)
@@ -275,7 +259,6 @@ struct VisualPeerGlueTests {
         let trust = Trust()
         let glue = glue(
             trust,
-            Ended(),
             served: OSAllocatedUnfairLock(initialState: 0),
             locked: locked
         )
@@ -294,7 +277,7 @@ struct VisualPeerGlueTests {
     @Test func onlyAnAttestedSignedLauncherWithARegistrationGetsASession() {
         let trust = Trust()
         let served = OSAllocatedUnfairLock(initialState: 0)
-        let glue = glue(trust, Ended(), served: served)
+        let glue = glue(trust, served: served)
         #expect(glue.admit(admission(registration: trust.registration)) == nil)
         glue.attach(Sockets())
         #expect(
@@ -315,12 +298,16 @@ struct VisualPeerGlueTests {
         #expect(served.withLock { $0 } == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aSessionWithoutALiveSocketAnswersNothingAndEndsItsPairing()
+    @Test(.timeLimit(.minutes(1))) func aSessionWithoutALiveSocketAnswersNothingAndCloses()
         async throws
     {
         let trust = Trust()
-        let ended = Ended()
-        let glue = glue(trust, ended, served: OSAllocatedUnfairLock(initialState: 0))
+        let gate = VisualGate(trust: trust, origin: VisualUnprovenOrigin(), locked: { false })
+        let glue = VisualPeerGlue(
+            gate: gate,
+            serve: { _ in MCPServer(nothingRecordedIn: FileManager.default.temporaryDirectory) },
+            isLocked: { false }
+        )
         let sockets = Sockets()
         glue.attach(sockets)
         let admitted = admission(registration: trust.registration)
@@ -328,17 +315,19 @@ struct VisualPeerGlueTests {
         let list = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
         #expect(await session.handle(list) == nil)
         #expect(sockets.closed == [admitted.session])
+        let firstID = try #require(gate.sessions.first?.session)
         session.ended()
-        #expect(ended.ended.count == 1)
+        #expect(gate.sessions.isEmpty)
 
         let second = admission(registration: trust.registration)
         let live = try #require(glue.admit(second))
         sockets.open(second.session)
         #expect(await live.handle(list) != nil)
+        let otherID = try #require(gate.sessions.first?.session)
+        #expect(firstID != otherID)
         live.ended()
-        #expect(ended.ended.count == 2)
-        #expect(Set(ended.ended).count == 2)
-        glue.close(session: try #require(ended.ended.last))
+        #expect(gate.sessions.isEmpty)
+        glue.close(session: otherID)
         #expect(sockets.closed == [admitted.session])
     }
 }

@@ -30,8 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
     let visualShareWindow = VisualShareWindow()
     var visualAIApps: (window: AIAppsWindow, access: VisualAccessModel)?
-    var announcedPairings: Set<UUID> = []
-    var knownPairings: Set<UUID> = []
     lazy var visualSharing = VisualSharingService(
         make: screenImagesMaker(),
         away: { [awayGate] in awayGate.isAway },

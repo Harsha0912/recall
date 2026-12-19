@@ -27,8 +27,7 @@ final class TestTrust: VisualTrust, @unchecked Sendable {
     static let launcherIdentity = VisualCodeIdentity(team: "HOSTTEAM01", identifier: "example.host")
 
     let owners: VisualLocks<[UUID: String]>
-    let pairedSessions = VisualLocks<Set<UUID>?>(nil)
-    let ended = VisualLocks<[UUID]>([])
+    let access = VisualLocks<VisualPermission?>(.review)
     let relay: VisualCodeIdentity? = TestTrust.relayIdentity
 
     init(owners: [UUID: String]) {
@@ -37,16 +36,7 @@ final class TestTrust: VisualTrust, @unchecked Sendable {
 
     func owner(of registration: UUID) -> String? { owners.value[registration] }
 
-    func pair(_ recipient: VisualRecipient) -> VisualPairing {
-        isPaired(recipient)
-            ? .paired : .pending(code: "ABC-DEF", until: Date().addingTimeInterval(120))
-    }
-
-    func isPaired(_ recipient: VisualRecipient) -> Bool {
-        pairedSessions.value?.contains(recipient.session) ?? true
-    }
-
-    func end(session: UUID) { ended.update { $0.append(session) } }
+    func permission(for recipient: VisualRecipient) -> VisualPermission? { access.value }
 }
 
 final class TestOrigin: VisualOrigin, @unchecked Sendable {

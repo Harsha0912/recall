@@ -27,7 +27,7 @@ struct ConnectCommand: ParsableCommand {
     @Flag(
         help: ArgumentHelp(
             "Set up Recall's screen image relay for Claude Code, T3 Code or Codex instead. "
-                + "Each session must still be paired in Recall, and each image approved. "
+                + "Choose full image access in Recall to share eligible images without a prompt. "
                 + "Codex setup is user-wide and includes text history without image review."
         )
     )
@@ -192,9 +192,9 @@ struct ConnectCommand: ParsableCommand {
 
     static func visualNote(_ kind: VisualClientKind) -> String {
         let note =
-            "Screen images stay off until you turn them on in Recall. When a \(kind.displayName) "
-            + "session asks for one, it shows a code in the chat. Type that code in Recall's "
-            + "AI Apps window to pair that session only. You still approve every image."
+            "Screen images stay off until you turn them on in Recall. Connect \(kind.displayName), "
+            + "then choose Allow Full Image Access in AI Apps to share recorded screens without prompts. "
+            + "Otherwise, you review each image request in Recall."
         switch kind {
         case .claudeCode, .t3:
             return note
@@ -208,13 +208,14 @@ struct ConnectCommand: ParsableCommand {
         guard removed else { return "No screen image setup for \(kind.displayName) was found." }
         switch kind {
         case .t3:
-            return "Removed. Recall now refuses T3 Code screen image sessions, paired ones "
-                + "included. Also remove the \(VisualLaunch.serverName) server from T3 Code's MCP settings."
+            return
+                "Removed. Recall now refuses T3 Code screen image sessions, including open sessions. Also remove the \(VisualLaunch.serverName) server from T3 Code's MCP settings."
         case .claudeCode:
-            return "Removed. Recall now refuses Claude Code screen image sessions, paired ones "
-                + "included."
+            return
+                "Removed. Recall now refuses Claude Code screen image sessions, including open sessions."
         case .codex:
-            return "Removed. Recall now refuses Codex screen image sessions, paired ones included."
+            return
+                "Removed. Recall now refuses Codex screen image sessions, including open sessions."
         }
     }
 

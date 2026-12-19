@@ -196,7 +196,7 @@ extension VisualTool {
         schema["properties"] = .object(properties)
         tool["inputSchema"] = .object(schema)
         tool["description"] = .string(
-            description + " With region, the user approves one part of one still instead."
+            description + " With region, the result contains only the requested part of one still."
         )
         return .object(tool)
     }

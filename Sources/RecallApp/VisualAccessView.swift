@@ -10,18 +10,35 @@ struct VisualAccessSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Screen images").font(.headline)
                 Text(
-                    "A session must pair before it can ask. Pairing covers one session. You still approve every image in Recall."
+                    "Choose full image access once for a connected app to skip previews. All sessions using that setup and signed launcher can then read recorded screens, including visible secrets, and send them to a model provider."
                 )
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 ForEach(VisualClientKind.allCases, id: \.self) { kind in
                     client(kind)
+                    if let entry = model.registered[kind] {
+                        if let grant = entry.fullAccess {
+                            let label = ShareRecipient.signed("\(grant.identifier) (\(grant.team))")
+                            HStack {
+                                Text("Full image access for \(label ?? "a saved launcher")")
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button("Turn Off Full Access") { model.stopFullAccess(entry) }
+                                    .accessibilityLabel(
+                                        "Turn off full image access for \(kind.displayName)"
+                                    )
+                            }
+                        } else if !model.sessions.contains(where: { $0.kind == kind }) {
+                            Text("Connect a session to allow full image access.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let setup = model.setup {
                     setupText(setup.kind, setup.text)
                 }
-                Divider()
-                pairing
+                if !model.sessions.isEmpty { Divider() }
                 ForEach(model.sessions) { session in
                     row(session)
                 }
@@ -71,36 +88,39 @@ struct VisualAccessSection: View {
         }
     }
 
-    private var pairing: some View {
-        HStack {
-            TextField("Code from the chat", text: $model.code)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-                .onSubmit { model.pair() }
-                .accessibilityLabel("Pairing code from the chat")
-            Button("Pair") { model.pair() }
-                .disabled(!model.canPair)
-        }
-    }
-
     private func row(_ session: VisualSession) -> some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(session.kind.displayName) session").font(.subheadline.bold())
-                Text(
-                    "Named by your \(session.kind.displayName) setup. \(session.hostLabel)"
-                )
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-                Text(session.stateLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        let grant = model.registered[session.kind]?.fullAccess
+        let allowed =
+            grant?.team == session.launcher.team && grant?.identifier == session.launcher.identifier
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("\(session.kind.displayName) · Session \(session.id.uuidString.prefix(8))")
+                    .font(.subheadline.bold())
+                Spacer()
+                Button("End Session") { model.end(session) }
+                    .accessibilityLabel(
+                        "End \(session.kind.displayName) session \(session.id.uuidString.prefix(8))"
+                    )
             }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
-            Button(session.pendingCode == nil ? "Revoke" : "Refuse") { model.end(session) }
-                .accessibilityLabel("End \(session.kind.displayName) session")
+            if let host = session.hostLabel {
+                Text("Started by \(host)").font(.caption)
+                if grant == nil {
+                    Button("Allow Full Image Access") { model.allowFullAccess(session) }
+                        .accessibilityLabel(
+                            "Allow full image access for \(session.kind.displayName) started by \(host)"
+                        )
+                } else {
+                    Text(
+                        allowed
+                            ? "Full image access" : "Different launcher. Image requests blocked."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Recall can’t show the signed launcher. Image access is unavailable.")
+                    .font(.caption)
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

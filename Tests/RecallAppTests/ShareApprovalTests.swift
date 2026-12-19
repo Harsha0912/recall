@@ -113,25 +113,22 @@ private let moment = Date(timeIntervalSince1970: 1_800_000_000)
 private let later = moment.addingTimeInterval(2)
 private let registration = UUID(uuid: (0x5E, 0xED, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
 private let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-private let assistant = ShareRecipient(
-    name: "Claude Desktop",
-    registration: registration,
-    pairing: "K7QF-M2PX",
-    code: "K7QD"
-)
+private let sessionID = UUID(uuid: (0xAA, 0xBB, 0, 1, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
+private let requestID = UUID(uuid: (0xCA, 0xFE, 0, 2, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 2))
+private let assistant = labelled()
 private let confirmed = ShareHandoff.confirmed(until: .distantFuture)
 
 private func labelled(
-    launcher: String? = nil,
-    pairing: String? = "K7QF-M2PX",
-    code: String? = "K7QD"
+    launcher: String = "com.example.host (ABCDE12345)",
+    session: UUID = sessionID,
+    request: UUID = requestID
 ) -> ShareRecipient {
     ShareRecipient(
         name: "Claude Desktop",
         registration: registration,
         launcher: launcher,
-        pairing: pairing,
-        code: code
+        session: session,
+        request: request
     )
 }
 private let deadline = moment.addingTimeInterval(60)
@@ -565,25 +562,24 @@ struct ShareApprovalTests {
                 recipient: ShareRecipient(
                     name: "Codex",
                     registration: registration,
-                    pairing: "K7QF-M2PX",
-                    code: "K7QD"
+                    launcher: "com.example.host (ABCDE12345)",
+                    session: sessionID,
+                    request: requestID
                 )
             ),
             try material(
                 recipient: ShareRecipient(
                     name: "Claude Desktop",
                     registration: UUID(),
-                    pairing: "K7QF-M2PX",
-                    code: "K7QD"
+                    launcher: "com.example.host (ABCDE12345)",
+                    session: sessionID,
+                    request: requestID
                 )
             ),
             try material(recipient: labelled(launcher: "com.example.client (ABCDE12345)")),
-            try material(recipient: labelled(pairing: "ABCD-EFGH")),
-            try material(recipient: labelled(code: "ZZZZ")),
-            try material(recipient: labelled(pairing: nil)),
-            try material(recipient: labelled(code: nil)),
+            try material(recipient: labelled(session: UUID())),
+            try material(recipient: labelled(request: UUID())),
             try material(recipient: labelled(launcher: "")),
-            try material(recipient: labelled(code: "")),
             try material(frames: [
                 .screen(still(data: jpeg(image(marked: true)))),
                 .withheld(capturedAt: later, reason: .privacyRule),
@@ -716,7 +712,10 @@ struct ShareApprovalTests {
         model.review(base)
         #expect(try harness.render("reviewing").runs == 1)
         #expect(view.headline == "Share with Claude Desktop?")
-        #expect(view.detail == "Paired K7QF-M2PX\nRequest K7QD\nConnection 5EED0000\nDisplay 1")
+        #expect(
+            view.detail
+                == "Started by com.example.host (ABCDE12345)\nSession AABB0001\nRequest CAFE0002\nDisplay 1"
+        )
         #expect(
             view.consequence
                 == "Claude Desktop can fetch exactly these pixels once, within 60 seconds of approval. Revoke stops a release that hasn’t happened. It can’t take back screens already released."
@@ -755,16 +754,14 @@ struct ShareApprovalTests {
         model.review(
             try material(
                 recipient: labelled(
-                    launcher: "com.example.client (ABCDE12345)",
-                    pairing: "K7QF-M2PX",
-                    code: "K7QD"
+                    launcher: "com.example.client (ABCDE12345)"
                 )
             )
         )
         #expect(
             view.detail
-                == "Started by com.example.client (ABCDE12345)\nPaired K7QF-M2PX\nRequest K7QD\n"
-                + "Connection 5EED0000\nDisplay 1"
+                == "Started by com.example.client (ABCDE12345)\nSession AABB0001\nRequest CAFE0002\n"
+                + "Display 1"
         )
     }
 
@@ -780,8 +777,9 @@ struct ShareApprovalTests {
             recipient: ShareRecipient(
                 name: "Claude Desktop",
                 registration: UUID(),
-                pairing: "K7QF-M2PX",
-                code: "K7QD"
+                launcher: "com.example.host (ABCDE12345)",
+                session: sessionID,
+                request: requestID
             )
         )
         let otherPixels = try material(frames: [
@@ -1311,19 +1309,20 @@ struct ShareApprovalTests {
             model.review(try material(recipient: labelled(launcher: label)))
             let view = ShareApprovalView(model: model)
             #expect(
-                view.detail?.hasPrefix("Started by an app Recall can’t name\nPaired K7QF-M2PX\n")
+                view.detail?.hasPrefix("Started by an app Recall can’t name\nSession AABB0001\n")
                     == true
             )
             model.useReplacement(model.presentation)
-            #expect(harness.element("Approve once")?.enabled == true)
+            #expect(harness.element("Approve once")?.enabled == false)
 
             guard unusable.contains(label) else { continue }
             let named = try material(
                 recipient: ShareRecipient(
                     name: label,
                     registration: registration,
-                    pairing: "K7QF-M2PX",
-                    code: "K7QD"
+                    launcher: "com.example.host (ABCDE12345)",
+                    session: sessionID,
+                    request: requestID
                 )
             )
             model.review(named)
@@ -1346,8 +1345,9 @@ struct ShareApprovalTests {
                 recipient: ShareRecipient(
                     name: longest,
                     registration: registration,
-                    pairing: "K7QF-M2PX",
-                    code: "K7QD"
+                    launcher: "com.example.host (ABCDE12345)",
+                    session: sessionID,
+                    request: requestID
                 )
             )
         )
@@ -1365,62 +1365,17 @@ struct ShareApprovalTests {
         }
         model.review(try material(recipient: labelled(launcher: "com.paired.k7qf-m2px" + team)))
         let lines = try #require(ShareApprovalView(model: model).detail).split(separator: "\n")
-        #expect(lines.count == 5)
+        #expect(lines.count == 4)
         #expect(lines.first == "Started by com.paired.k7qf-m2px (ABCDE12345)")
         #expect(
             Array(lines.dropFirst()) == [
-                "Paired K7QF-M2PX", "Request K7QD", "Connection 5EED0000", "Display 1",
+                "Session AABB0001", "Request CAFE0002", "Display 1",
             ]
         )
-        let unpaired = try material(
-            recipient: ShareRecipient(name: "Claude Desktop", registration: registration)
-        )
-        model.review(unpaired)
+        let invalid = try material(recipient: labelled(launcher: ""))
+        model.review(invalid)
         model.useReplacement(model.presentation)
-        #expect(
-            ShareApprovalView(model: model).detail
-                == "Not paired\nNo request code\nConnection 5EED0000\nDisplay 1"
-        )
-        #expect(harness.element("Approve once")?.enabled == false)
-        #expect(!model.approve(unpaired.fingerprint, presentation: model.presentation))
-        for (missing, detail) in [
-            (labelled(pairing: nil), "Not paired\nRequest K7QD\n"),
-            (labelled(code: nil), "Paired K7QF-M2PX\nNo request code\n"),
-        ] {
-            let partial = try material(recipient: missing)
-            model.review(partial)
-            model.useReplacement(model.presentation)
-            let view = ShareApprovalView(model: model)
-            #expect(view.detail?.hasPrefix(detail) == true)
-            #expect(view.status == "Recall can’t show who is asking, so this can’t be approved.")
-            #expect(harness.element("Approve once")?.enabled == false)
-            #expect(try await harness.press("Approve once") == false)
-            #expect(!model.approve(partial.fingerprint, presentation: model.presentation))
-        }
-        for pairing in [
-            "ABC-DEF", "K7QFM2PX", "K7QF-M2PI", "K7QF-M2P0", "K7QF-M2P1", "K7QF-M2PO",
-            "K7QF-M2PL", "K7QF-M2PU", "k7qf-m2px", "K7QF-M2PX ", "K7QF\u{2010}M2PX",
-            "K7QF-M2P\u{0425}", "K7QF-M2PXK", "K7Q-FM2PX",
-        ] {
-            let unreadable = try material(recipient: labelled(pairing: pairing))
-            model.review(unreadable)
-            model.useReplacement(model.presentation)
-            let view = ShareApprovalView(model: model)
-            #expect(view.detail?.hasPrefix("Pairing code unreadable\nRequest K7QD\n") == true)
-            #expect(view.status == "Recall can’t show who is asking, so this can’t be approved.")
-            #expect(harness.element("Approve once")?.enabled == false)
-            #expect(!model.approve(unreadable.fingerprint, presentation: model.presentation))
-        }
-        for code in ["K7Q", "K7QDA", "k7qd", "K7Q1", "K7Q8", "K7Q0", "K7Q\u{0414}", ""] {
-            let unreadable = try material(recipient: labelled(code: code))
-            model.review(unreadable)
-            model.useReplacement(model.presentation)
-            let view = ShareApprovalView(model: model)
-            #expect(view.detail?.hasPrefix("Paired K7QF-M2PX\nRequest code unreadable\n") == true)
-            #expect(view.status == "Recall can’t show who is asking, so this can’t be approved.")
-            #expect(harness.element("Approve once")?.enabled == false)
-            #expect(!model.approve(unreadable.fingerprint, presentation: model.presentation))
-        }
+        #expect(!model.approve(invalid.fingerprint, presentation: model.presentation))
         #expect(sink.recorded.isEmpty)
 
         let plain = try material(recipient: labelled(launcher: "com.example.client" + team))
@@ -1441,21 +1396,10 @@ struct ShareApprovalTests {
             ) == true
         )
 
-        let pairingSymbols = Array("ABCDEFGHJKMNPQRSTVWXYZ23456789")
-        for start in stride(from: 0, to: pairingSymbols.count, by: 8) {
-            let symbols = (0..<8).map { pairingSymbols[(start + $0) % pairingSymbols.count] }
-            let pairing = String(symbols[..<4]) + "-" + String(symbols[4...])
-            let issued = labelled(pairing: pairing)
-            #expect(issued.readablePairing == pairing)
-            #expect(issued.isReadable)
-        }
-        let requestSymbols = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
-        for start in stride(from: 0, to: requestSymbols.count, by: 4) {
-            let code = String((0..<4).map { requestSymbols[start + $0] })
-            let issued = labelled(code: code)
-            #expect(issued.readableCode == code)
-            #expect(issued.isReadable)
-        }
+        var changed = requestID.uuid
+        changed.15 ^= 1
+        let samePrefix = try material(recipient: labelled(request: UUID(uuid: changed)))
+        #expect(samePrefix.fingerprint != (try material()).fingerprint)
         for launcher in [
             "COM.Example.Client9 (Z9Y8X7W6V5)", "com.apple.Terminal (0123456789)",
             "io.github.some-org.Tool-2 (QWERTYUIOP)",
@@ -1541,8 +1485,9 @@ struct ShareApprovalTests {
             recipient: ShareRecipient(
                 name: "Claude Desktop",
                 registration: UUID(),
-                pairing: "K7QF-M2PX",
-                code: "K7QD"
+                launcher: "com.example.host (ABCDE12345)",
+                session: sessionID,
+                request: requestID
             )
         )
         for replacement in [otherPixels, otherRecipient, first] {

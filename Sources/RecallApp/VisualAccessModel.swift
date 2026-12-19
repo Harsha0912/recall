@@ -1,11 +1,32 @@
 import Foundation
 import Observation
 import RecallKit
+import RecallServer
+
+struct VisualSession: Equatable, Identifiable {
+    let id: UUID
+    let kind: VisualClientKind
+    let registration: UUID
+    let launcher: VisualCodeIdentity
+
+    init?(_ connection: VisualRecipient) {
+        guard let kind = VisualClientKind(rawValue: connection.client.kind) else { return nil }
+        self.kind = kind
+        id = connection.session
+        registration = connection.registration
+        launcher = connection.client.launcher
+    }
+
+    var hostLabel: String? {
+        ShareRecipient.signed("\(launcher.identifier) (\(launcher.team))")
+    }
+}
 
 @MainActor
 @Observable
 final class VisualAccessModel {
-    private let pairings: VisualPairings
+    private let connections: () -> [VisualRecipient]
+    private let permissionChanged: (UUID) -> Void
     private let registrations: VisualRegistrations
     private let recall: URL
     private let endSession: (UUID) -> Void
@@ -13,49 +34,71 @@ final class VisualAccessModel {
     private(set) var registered: [VisualClientKind: VisualRegistration] = [:]
     private(set) var setup: (kind: VisualClientKind, text: String)?
     private(set) var message: String?
-    var code = ""
 
     init(
-        pairings: VisualPairings,
+        connections: @escaping () -> [VisualRecipient],
         registrations: VisualRegistrations,
         recall: URL,
-        endSession: @escaping (UUID) -> Void = { _ in }
+        permissionChanged: @escaping (UUID) -> Void,
+        endSession: @escaping (UUID) -> Void
     ) {
-        self.pairings = pairings
+        self.connections = connections
+        self.permissionChanged = permissionChanged
         self.registrations = registrations
         self.recall = recall
         self.endSession = endSession
     }
 
-    var canPair: Bool {
-        VisualPairings.normalized(code).count == VisualPairings.length
-    }
-
     func refresh() {
-        sessions = pairings.sessions
         var found: [VisualClientKind: VisualRegistration] = [:]
         for kind in VisualClientKind.allCases {
             found[kind] = try? registrations.registration(for: kind)
         }
         registered = found
+        sessions = connections().compactMap(VisualSession.init)
+            .filter { found[$0.kind]?.id == $0.registration }
+            .sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
-    func pair() {
-        guard canPair else { return }
-        switch pairings.pair(code: code) {
-        case .paired(let session):
-            message = "Paired this \(session.kind.displayName) session only."
-            code = ""
-        case .noMatch:
-            message = "No waiting session has that code. Check the code in the chat."
+    func allowFullAccess(_ session: VisualSession) {
+        guard let expected = registered[session.kind],
+            expected.id == session.registration, expected.fullAccess == nil,
+            session.hostLabel != nil, connections().compactMap(VisualSession.init).contains(session)
+        else {
+            message = "This connection changed. Check the app and try again."
+            refresh()
+            return
+        }
+        let grant = VisualImageGrant(
+            team: session.launcher.team,
+            identifier: session.launcher.identifier
+        )
+        save(grant, for: expected)
+    }
+
+    func stopFullAccess(_ registration: VisualRegistration) {
+        guard registration.fullAccess != nil else { return }
+        save(nil, for: registration)
+    }
+
+    private func save(_ grant: VisualImageGrant?, for registration: VisualRegistration) {
+        do {
+            try registrations.setFullAccess(grant, for: registration)
+            permissionChanged(registration.id)
+            message =
+                grant == nil
+                ? "Full image access is off. Future requests need a review."
+                : "\(registration.kind.displayName) can now get screen images without asking each time."
+        } catch {
+            message =
+                "Recall couldn’t change image access. Check the current setting and try again."
         }
         refresh()
     }
 
     func end(_ session: VisualSession) {
-        pairings.end(session: session.id)
         endSession(session.id)
-        message = "Ended. That session must pair again to ask for screen images."
+        message = "Session ended. To block future connections, remove the app."
         refresh()
     }
 
@@ -99,8 +142,7 @@ final class VisualAccessModel {
         } catch {
             message = "Recall couldn’t remove the \(kind.displayName) setup."
         }
-        let ending = pairings.sessions.filter { $0.kind == kind }.map(\.id)
-        pairings.end(kind: kind)
+        let ending = connections().filter { $0.client.kind == kind.rawValue }.map(\.session)
         ending.forEach(endSession)
         refresh()
     }
@@ -120,7 +162,7 @@ final class VisualAccessModel {
             "Run this once in Terminal. It checks Codex’s MCP settings, then adds "
                 + "\(VisualLaunch.serverName) for your Codex user across projects. "
                 + VisualLaunch.codexTextAccess
-                + " A Codex session must still pair, and you approve every image."
+                + " You can allow full image access when the first session connects."
         }
     }
 
@@ -132,21 +174,6 @@ final class VisualAccessModel {
         case .codex:
             return removed + "If the \(VisualLaunch.serverName) entry belongs to this setup, "
                 + "also run codex mcp remove \(VisualLaunch.serverName)."
-        }
-    }
-}
-
-extension VisualSession {
-    var hostLabel: String {
-        "Started by \(host.identifier), signed by team \(host.team)."
-    }
-
-    var stateLabel: String {
-        switch state {
-        case .pending(_, let until):
-            "Waiting for the code shown in its chat until \(until.formatted(date: .omitted, time: .shortened))."
-        case .paired(let at):
-            "Paired at \(at.formatted(date: .omitted, time: .shortened)). It can ask for screen images. You approve each one."
         }
     }
 }

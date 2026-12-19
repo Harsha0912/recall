@@ -76,18 +76,15 @@ package struct VisualRecipient: Hashable, Sendable {
     package let session: UUID
 }
 
-package enum VisualPairing: Equatable, Sendable {
-    case paired
-    case pending(code: String, until: Date)
-    case refused
+package enum VisualPermission: Equatable, Sendable {
+    case review
+    case full(UUID)
 }
 
 package protocol VisualTrust: Sendable {
     var relay: VisualCodeIdentity? { get }
     func owner(of registration: UUID) -> String?
-    func pair(_ recipient: VisualRecipient) -> VisualPairing
-    func isPaired(_ recipient: VisualRecipient) -> Bool
-    func end(session: UUID)
+    func permission(for recipient: VisualRecipient) -> VisualPermission?
 }
 
 package struct VisualApprovedStill: Equatable, Sendable {

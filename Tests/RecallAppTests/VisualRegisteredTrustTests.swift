@@ -30,196 +30,67 @@ struct VisualRegisteredTrustTests {
         )
     }
 
-    @Test func pairingBindsOneSessionOfTheRegisteredKindAndEndsWithIt() throws {
+    @Test func aRegisteredSessionStartsInReviewAndFullAccessIsScopedToItsLauncher() throws {
         let directory = try folder()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let registered = try registrations.register(.t3, now: Date())
-        let pairings = VisualPairings(registrations: registrations)
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: { false }
-        )
-        #expect(trust.owner(of: registered.id) == VisualClientKind.t3.rawValue)
-        #expect(trust.owner(of: UUID()) == nil)
-
-        let asking = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        guard case .pending(let code, _) = trust.pair(asking) else {
-            Issue.record("expected a pairing code")
-            return
-        }
-        #expect(trust.isPaired(asking) == false)
-        guard case .paired = pairings.pair(code: code) else {
-            Issue.record("the shown code did not pair")
-            return
-        }
-        #expect(trust.isPaired(asking))
-        #expect(trust.pair(asking) == .paired)
-
-        let other = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        #expect(trust.isPaired(other) == false)
-
-        trust.end(session: asking.session)
-        #expect(trust.isPaired(asking) == false)
-    }
-
-    @Test func aCodexRecipientPairsOnlyWithTheCodexRegistration() throws {
-        let directory = try folder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let codex = try registrations.register(.codex, now: Date())
-        let t3 = try registrations.register(.t3, now: Date())
-        let pairings = VisualPairings(registrations: registrations)
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: { false }
-        )
-        #expect(trust.owner(of: codex.id) == "codex")
-        #expect(trust.pair(recipient(kind: "codex", registration: t3.id)) == .refused)
-        #expect(trust.pair(recipient(kind: "t3", registration: codex.id)) == .refused)
-
-        let asking = recipient(kind: "codex", registration: codex.id)
-        guard case .pending(let code, _) = trust.pair(asking) else {
-            Issue.record("expected a pairing code")
-            return
-        }
-        guard case .paired(let session) = pairings.pair(code: code) else {
-            Issue.record("the shown code did not pair")
-            return
-        }
-        #expect(session.kind == .codex)
-        #expect(trust.isPaired(asking))
-
-        try registrations.revoke(.codex)
-        #expect(trust.owner(of: codex.id) == nil)
-        #expect(trust.isPaired(asking) == false)
-    }
-
-    @Test func theSheetGetsTheCodeThatWasIssuedOnlyWhileThatSessionIsPaired() throws {
-        let directory = try folder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let registered = try registrations.register(.t3, now: Date())
-        let pairings = VisualPairings(registrations: registrations)
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: { false }
-        )
-        let asking = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        guard case .pending(let code, _) = trust.pair(asking) else {
-            Issue.record("expected a pairing code")
-            return
-        }
-        #expect(code.count == 9)
-        #expect(code.split(separator: "-").map(\.count) == [4, 4])
-        #expect(code == code.uppercased())
-        #expect(trust.pairingCode(of: asking.session) == nil)
-        guard case .paired = pairings.pair(code: code.lowercased()) else {
-            Issue.record("the shown code did not pair")
-            return
-        }
-        #expect(trust.pairingCode(of: asking.session) == code)
-        #expect(trust.pair(asking) == .paired)
-        #expect(trust.pairingCode(of: asking.session) == code)
-        #expect(trust.pairingCode(of: UUID()) == nil)
-        #expect(
-            ShareRecipient(
-                name: "T3 Code session",
-                registration: registered.id,
-                pairing: code,
-                code: "K7QF"
-            ).isReadable
-        )
-        trust.end(session: asking.session)
-        #expect(trust.pairingCode(of: asking.session) == nil)
-    }
-
-    @Test func whileLockedNothingPairsAndNoPairingCounts() throws {
-        let directory = try folder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let registered = try registrations.register(.t3, now: Date())
-        let pairings = VisualPairings(registrations: registrations)
-        let locked = OSAllocatedUnfairLock(initialState: false)
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: { locked.withLock { $0 } }
-        )
-        let asking = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        guard case .pending(let code, _) = trust.pair(asking),
-            case .paired = pairings.pair(code: code)
-        else {
-            Issue.record("expected an unlocked pairing")
-            return
-        }
-        #expect(trust.isPaired(asking))
-        locked.withLock { $0 = true }
-        #expect(trust.isPaired(asking) == false)
-        #expect(trust.pair(asking) == .refused)
-        let fresh = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        #expect(trust.pair(fresh) == .refused)
-        locked.withLock { $0 = false }
-        #expect(trust.isPaired(asking))
-    }
-
-    @Test func aLockDuringARequestLeavesNoPendingPairing() throws {
-        let directory = try folder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let registered = try registrations.register(.t3, now: Date())
-        let pairings = VisualPairings(registrations: registrations)
-        let checks = OSAllocatedUnfairLock(initialState: 0)
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: pairings,
-            isLocked: {
-                checks.withLock { count in
-                    count += 1
-                    return count > 1
-                }
-            }
-        )
-        let asking = recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id)
-        #expect(trust.pair(asking) == .refused)
-        #expect(checks.withLock { $0 } == 2)
-        #expect(pairings.sessions.contains { $0.id == asking.session } == false)
-    }
-
-    @Test func unregisteredKindsAndTeamlessLaunchersAreRefused() throws {
-        let directory = try folder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let registrations = VisualRegistrations(dataDirectory: directory)
-        let registered = try registrations.register(.t3, now: Date())
-        let trust = VisualRegisteredTrust(
-            relay: nil,
-            registrations: registrations,
-            pairings: VisualPairings(registrations: registrations),
-            isLocked: { false }
-        )
-        #expect(
-            trust.pair(recipient(kind: "unknown-client", registration: registered.id)) == .refused
-        )
-        #expect(
-            trust.pair(
-                recipient(kind: VisualClientKind.claudeCode.rawValue, registration: registered.id)
+        let store = VisualRegistrations(dataDirectory: directory)
+        let trust = VisualRegisteredTrust(relay: nil, registrations: store)
+        for kind in VisualClientKind.allCases {
+            let saved = try store.register(kind, now: .now)
+            let first = recipient(kind: kind.rawValue, registration: saved.id)
+            #expect(trust.permission(for: first) == .review)
+            let grant = VisualImageGrant(team: "TEAMID1234", identifier: "com.example.client")
+            try store.setFullAccess(grant, for: saved)
+            let reopened = VisualRegisteredTrust(
+                relay: nil,
+                registrations: VisualRegistrations(dataDirectory: directory)
             )
-                == .refused
-        )
-        #expect(
-            trust.pair(
-                recipient(kind: VisualClientKind.t3.rawValue, registration: registered.id, team: "")
+            #expect(reopened.permission(for: first) == .full(grant.id))
+            let second = recipient(kind: kind.rawValue, registration: saved.id)
+            #expect(first.session != second.session)
+            #expect(reopened.permission(for: second) == .full(grant.id))
+            #expect(
+                trust.permission(for: recipient(kind: kind.rawValue, registration: UUID())) == nil
             )
-                == .refused
-        )
-        #expect(trust.relay == nil)
+            #expect(trust.permission(for: recipient(kind: "other", registration: saved.id)) == nil)
+            #expect(
+                trust.permission(
+                    for: recipient(kind: kind.rawValue, registration: saved.id, team: "OTHERTEAM1")
+                ) == nil
+            )
+            #expect(
+                trust.permission(
+                    for: recipient(kind: kind.rawValue, registration: saved.id, team: "")
+                ) == nil
+            )
+            let other = VisualRecipient(
+                client: VisualClient(
+                    kind: kind.rawValue,
+                    launcher: VisualCodeIdentity(team: grant.team, identifier: "com.example.other")
+                ),
+                registration: saved.id,
+                session: first.session
+            )
+            #expect(trust.permission(for: other) == nil)
+            try store.revoke(kind)
+            #expect(reopened.permission(for: first) == nil)
+            let replacement = try store.register(kind, now: .now)
+            #expect(replacement.fullAccess == nil)
+            #expect(reopened.permission(for: first) == nil)
+        }
+    }
+
+    @Test func aDifferentRegistrationCannotBorrowTheSameLaunchersGrant() throws {
+        let directory = try folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = VisualRegistrations(dataDirectory: directory)
+        let codex = try store.register(.codex, now: .now)
+        let t3 = try store.register(.t3, now: .now)
+        let grant = VisualImageGrant(team: "TEAMID1234", identifier: "com.example.client")
+        try store.setFullAccess(grant, for: codex)
+        let trust = VisualRegisteredTrust(relay: nil, registrations: store)
+        #expect(trust.permission(for: recipient(kind: "t3", registration: t3.id)) == .review)
+        #expect(trust.permission(for: recipient(kind: "codex", registration: t3.id)) == nil)
+        #expect(trust.permission(for: recipient(kind: "t3", registration: codex.id)) == nil)
     }
 }

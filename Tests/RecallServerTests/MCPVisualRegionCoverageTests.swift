@@ -85,10 +85,10 @@ struct MCPVisualRegionCoverageTests {
                 origin: VisualCoverageOrigin()
             )
 
-            let pending = try await board.ask(server, board.asking)
-
-            #expect(pending.region == region, "\(page.name)")
             guard page.name == "capture filter" else {
+                try await board.expectNoOffer(server, board.asking)
+                let pending = try board.emptyAttempt()
+                #expect(pending.region == region, "\(page.name)")
                 #expect(part == .failure(.unprovenOrigin), "\(page.name)")
                 #expect(whole == .failure(.unprovenOrigin), "\(page.name)")
                 #expect(pending.candidates.isEmpty, "\(page.name)")
@@ -108,6 +108,8 @@ struct MCPVisualRegionCoverageTests {
                 #expect(try await board.fetch(server, pending).isUnavailable, "\(page.name)")
                 continue
             }
+            let pending = try await board.ask(server, board.asking)
+            #expect(pending.region == region, "\(page.name)")
             let shown = try part.get()
             let full = try whole.get()
             #expect(pending.candidates == [newest])
@@ -200,8 +202,7 @@ struct MCPVisualRegionCoverageTests {
                 #expect(board.gate.status(attempt: pending.attempt) == .failed, "\(label)")
                 let hidden = try await board.preview(pending, region: region)
                 #expect(hidden == .failure(.unprovenOrigin), "\(label)")
-                let next = try await board.ask(server, board.asking)
-                #expect(next.candidates.isEmpty, "\(label)")
+                try await board.expectNoOffer(server, board.asking)
             }
             #expect(!board.hasPlaintextMedia, "\(label)")
         }

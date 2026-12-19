@@ -167,7 +167,8 @@ struct MCPVisualCoverageTests {
                 #expect(reply.images == [shown.image], "\(attribution)")
             } else {
                 #expect(preview == .failure(.unprovenOrigin), "\(attribution)")
-                #expect(offered == [[]], "\(attribution)")
+                #expect(offered.isEmpty, "\(attribution)")
+                #expect(reply.request == nil)
                 #expect(reply.isUnavailable, "\(attribution)")
             }
             #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(attribution)")

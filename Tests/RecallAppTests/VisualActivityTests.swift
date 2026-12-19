@@ -36,7 +36,7 @@ private final class Held: @unchecked Sendable {
     }
 }
 
-private final class BusyListener: VisualListening, VisualSessionEnding, @unchecked Sendable {
+private final class BusyListener: VisualListening, @unchecked Sendable {
     private let lock = NSLock()
     private var busy = false
 
@@ -45,8 +45,6 @@ private final class BusyListener: VisualListening, VisualSessionEnding, @uncheck
         set { lock.withLock { busy = newValue } }
     }
 
-    func end(session: UUID) {}
-    func endAll() {}
     func close(session: UUID) {}
     func closeAll() {}
     func stop() {}
@@ -91,7 +89,8 @@ private func session(
         end: {},
         releases: VisualReleases(activity: activity),
         settle: { _, _ in },
-        activity: activity
+        activity: activity,
+        permitsImage: { _ in true }
     )
 }
 
@@ -177,9 +176,7 @@ private func session(
             VisualSharingParts(
                 gate: VisualTestGate(),
                 preview: { _, _ in .failure(.deleted) },
-                pairings: listener,
-                listener: listener,
-                pairingCode: { _ in nil }
+                listener: listener
             )
         },
         present: { _ in },

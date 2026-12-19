@@ -3,6 +3,8 @@ import Foundation
 import RecallServer
 
 protocol VisualGating: AnyObject, Sendable {
+    func canReview(_ pending: VisualPending) -> Bool
+    func previewUnavailable(_ id: UUID)
     func approve(
         attempt: UUID,
         submission: UUID,

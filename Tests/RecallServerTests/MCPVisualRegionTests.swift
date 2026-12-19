@@ -142,7 +142,6 @@ struct MCPVisualRegionTests {
         )
         let pending = VisualPending(
             attempt: UUID(),
-            code: "K7QF",
             recipient: recipient,
             ask: .instant(still.capturedAt),
             display: nil,
@@ -504,10 +503,11 @@ struct MCPVisualRegionTests {
         #expect(try await board.fetch(server, forged).isUnavailable)
         #expect(board.gate.status(attempt: forged.attempt) == .failed)
 
-        let late = try await board.ask(
+        try await board.expectNoOffer(
             server,
             ["at": board.at(6), "display": 1, "region": RegionBoard.region]
         )
+        let late = try board.emptyAttempt(at: 6)
         #expect(late.candidates.isEmpty)
         #expect(board.approve(late, VisualApprovedStill(part)) == .outsideLimits)
         #expect(try await board.fetch(server, late).isAwaiting)
@@ -528,7 +528,8 @@ struct MCPVisualRegionTests {
         try board.origin.fallback.update { $0 = .unproven }
         #expect(try await board.preview(unproven, region: region) == .failure(.unprovenOrigin))
         #expect(try await board.preview(unproven, region: nil) == .failure(.unprovenOrigin))
-        let unseen = try await board.ask(server, ask)
+        try await board.expectNoOffer(server, ask)
+        let unseen = try board.emptyAttempt()
         #expect(unseen.candidates.isEmpty)
         try board.origin.fallback.update { $0 = TestOrigin.witnessed }
         #expect(unseen.region == region && unseen.display == offered.displayID)
@@ -559,10 +560,11 @@ struct MCPVisualRegionTests {
         board.locked.update { $0 = false }
         #expect(try await board.fetch(server, locked).isUnavailable)
 
-        let elsewhere = try await board.ask(
+        try await board.expectNoOffer(
             server,
             ["at": board.at(2), "display": 2, "region": RegionBoard.region]
         )
+        let elsewhere = try board.emptyAttempt(display: 2)
         #expect(elsewhere.candidates.isEmpty)
         #expect(elsewhere.display == 2)
         #expect(board.approve(elsewhere, VisualApprovedStill(part)) == .outsideLimits)
@@ -592,8 +594,7 @@ struct MCPVisualRegionTests {
 
         let two = try await RegionBoard.make(displays: [1, 2])
         defer { two.remove() }
-        let ambiguous = try await two.ask(two.server(), ask)
-        #expect(ambiguous.candidates.isEmpty)
+        try await two.expectNoOffer(two.server(), ask)
         let asked = two.start.addingTimeInterval(2)
         let shown = two.frames.last { $0.displayID == 1 && $0.capturedAt == asked }
         let shownID = try #require(shown?.id)
