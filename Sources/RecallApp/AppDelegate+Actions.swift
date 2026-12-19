@@ -41,6 +41,7 @@ extension AppDelegate {
             settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
             settingsWindow?.model.quickSearchShortcut = hotKeys.quickSearchShortcut
             settingsWindow?.model.contextRange = contextRange
+            settingsWindow?.model.meetings = meetingPreferencesEnabled ? meetings : nil
             if section == .general { checkLocalUpdate() }
             settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
@@ -51,6 +52,12 @@ extension AppDelegate {
             openRecentReplay()
         case .copyContext:
             copyContext()
+        case .replyToMeeting(let offer, let accept):
+            meetings.respond(to: offer, accept: accept)
+        case .stopMeeting(let episode):
+            meetings.stop(episode)
+        case .reviewMeeting(let review):
+            reviewMeeting(review)
         case .beginContextRange:
             if !contextRange.active { contextRange.toggle() }
         case .copyContextRange:
@@ -190,6 +197,8 @@ extension AppDelegate {
             canAccess(context) && watch.isStillThere()
         }
         guard DeleteDialogs.confirm(minutes: minutes, isCurrent: isCurrent) else { return }
+        interruptMeetings(forget: true)
+        contextRange.cancel()
         let deleter = RecentDeleter(
             database: context.database,
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)

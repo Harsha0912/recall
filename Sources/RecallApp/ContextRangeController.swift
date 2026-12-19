@@ -204,7 +204,9 @@ struct ContextRangeSettings: View {
                     }
                 }
                 if !controller.available {
-                    Text("Available only while Recall is recording and you are present.")
+                    Text(
+                        "Requires active recording and a confirmed unlocked session. On some Macs this becomes available after the first normal lock and unlock while Recall is running."
+                    )
                 }
                 if let result = controller.result { Text(result).foregroundStyle(.secondary) }
             }

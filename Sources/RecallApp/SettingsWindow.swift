@@ -17,6 +17,7 @@ final class SettingsModel {
     var hotKeys: [String] = []
     var quickSearchShortcut: QuickSearchShortcut?
     var contextRange: ContextRangeController?
+    var meetings: MeetingController?
     var presentation = UUID()
     private let check: () -> PermissionReport
     private let login: LoginItem
@@ -216,6 +217,13 @@ private struct SettingsView: View {
                     }
                     if model.section == .advanced, let marker = model.contextRange {
                         ContextRangeSettings(controller: marker)
+                    }
+                    if model.section == .recording, let meetings = model.meetings {
+                        MeetingSettings(
+                            controller: meetings,
+                            manual: model.state.control.callMode,
+                            review: { model.handle(.reviewMeeting($0)) }
+                        )
                     }
                     if model.section == .permissions { permissionRows }
                     if model.section == .storage { StorageSummary(measure: model.storage) }

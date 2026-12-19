@@ -44,12 +44,15 @@ Use made-up words so nothing private is involved.
 
 Choose **Search Recall…** or press Control-Option-Command-F, type `purple harbor`, and press Return on the TextEdit result.
 
+For a shorter shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Option-F. Esc cancels.
+
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
 
-The same search from Terminal:
+To check the TextEdit screen text in Terminal, run the first command. If you also spoke the phrase, use the second for the transcript.
 
 ```sh
 recall search "purple harbor" --app TextEdit --since 30m
+recall search "purple harbor" --kind audio --since 30m
 ```
 
 Choose **Replay Last 30 Seconds** in the Recall menu. Sound starts muted and plays only after you choose **Play Sound**.

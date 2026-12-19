@@ -16,7 +16,7 @@ Recall records four things while it is not paused:
 
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
 - **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
-- **System audio**, what your Mac plays, only while call mode is on (`recall call-mode on`). That is the other side of a call. The two streams are saved separately and never mixed.
+- **System audio** is off by default. Manual Call Mode can capture sound from several apps. Optional [meeting notes](#meeting-notes) can add sound from one supported app during a detected call. The microphone and system streams are saved separately.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
 
 Audio becomes text with speaker labels, on the Mac. Screen text and transcripts are indexed for search by meaning too.
@@ -114,6 +114,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 | Accessibility | Reads the text on your screen so you can search it | No Accessibility text. Recall may also exclude browser windows from video and silence system audio when it cannot check them. |
 | Screen & System Audio Recording | Keeps the visual record and records the other side of calls | No visual record, no call audio |
 | Microphone | Records your voice | No microphone audio |
+| Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Use Calendar Suggestions…** | Enter a title and names yourself |
 
 Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. The first time Claude Code wants a Recall tool, it asks; choose Allow. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app. On the first launch Recall stays paused until you click "Start recording". The window then says Recall is recording, names the last app and window it saw once you switch to another app and back, shows the search shortcut, and offers **Open search**. That button opens the same search panel as the menu and shortcut. If you skip or close the window, it stays paused until you choose **Resume Recording** in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. Choose **Settings… > Permissions > Request Missing Permissions…** to ask again at any time, and `recall permissions` lists the steps.
 
@@ -144,7 +145,7 @@ The menu bar icon is a ring with an arrow going back round it. The mark inside s
 | An X | Stopped with an error |
 | Three small dots | Starting |
 
-A small phone next to the icon means call mode is on. Hover over the icon to read the state in words.
+A small phone next to the icon means manual Call Mode is on. **Notes** means a meeting range is active. **Marking** means you started a context range. Hover over the icon to read the state in words.
 
 When the menu bar is full, macOS moves icons it has no room for behind « at the left of the status icons, and draws nothing for them. A full-screen app hides the whole bar. Recall notices when its icon is not showing: `recall status` then has a "Menu bar" line saying where to look, and the welcome window says the same. You can use these commands even when the icon is hidden.
 
@@ -171,7 +172,7 @@ The menu shows recording status, whether private windows are included and an act
 | Settings section | What you can do |
 | --- | --- |
 | General | Check the version and change **Open at Login**. |
-| Recording | Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
+| Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
 | Permissions | Check macOS access or request missing permissions. |
@@ -192,12 +193,25 @@ The timed pauses under **Pause For** and the shortcut's 1-hour pause start recor
 recall pause                 # stop all recording
 recall resume                # start again
 recall call-mode on          # also record system audio, the other side of a call
-recall call-mode off         # microphone only (the default)
+recall call-mode off         # end manual mode, keeping per-app preferences
 ```
 
 Two global shortcuts work by default. Control-Option-Command-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To use two keys for Search, open **Settings… > Advanced**, click the current Quick Search shortcut and press a combination such as Option-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
 
 Call Mode, Copy Context, Pin This Window and Replay have no global shortcut unless you set one. Existing explicit choices still apply. Shortcuts inside Search stay the same.
+
+## Meeting notes
+
+On macOS 14.2 or later, open **Settings… > Recording > Meeting notes**. Each app starts at **Off**. Choose **Ask me** to see a small offer when an app may be joining a call. **Skip** dismisses the offer for that meeting. The same choice is available from the menu bar while the offer is open.
+
+- **Microsoft Teams and Webex** can add system audio from the selected app after Recall detects a call. In the offer, choose **Take Notes** for one call. For future calls without a prompt, choose **Always during detected calls** for that app in **Settings… > Recording > Meeting notes**. This can include other windows, alerts and people in that app. Get consent first.
+- **Zoom** can mark a range of your existing microphone transcript when you accept. It cannot turn on system audio. Browser meetings and other apps have no automatic option.
+
+Detection uses local audio activity and call signals. It can miss meetings or mistake a device check for one. It waits for an active recording and a confirmed unlocked session. On some Macs this may require a normal lock and unlock while Recall is running. If the signal becomes uncertain, a permission expires, or the session is interrupted, automatic meeting audio stops. This may leave gaps. Manual Call Mode has its own broader scope and pauses automatic detection.
+
+Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review Last Meeting…** for a local draft of timestamped quotes. Refresh for late speech. Check the quotes before relying on them. The draft can contain unrelated conversation from that time. Selecting **Use Calendar Suggestions…** may ask macOS for full Calendar access. Recall checks for one matching invitation. Invited names are labels, never proof of attendance or who spoke.
+
+**Copy Notes** copies your edited draft. **Copy Meeting Context** copies a time range, any supplied names or tags and a request for a summary. Paste it into a connected chat only if you want the agent to retrieve that context. Its model provider may receive the results. Recall sends nothing automatically. Closing or locking clears the draft. The latest range lasts for the current launch and is replaced by the next completed range. Existing recording retention still applies.
 
 ## Delete recent history
 
@@ -454,7 +468,7 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. Choose **Settings… > Recording > Review Unverified Browser Audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
 
-Quit and reopen Recall to apply a change. To stop recording system audio immediately, turn off Call mode.
+Quit and reopen Recall to apply a change. To stop manual system audio, turn off Call Mode. Per-app meeting preferences stay enabled. For a detected meeting, choose **Stop Meeting Notes**. Pause Recording stops all sources.
 
 The second setting affects only system audio. Recall still checks for blocked addresses and excluded apps. Without Accessibility permission, Recall still silences system audio when it cannot read a browser window that may contain a page. Recall also silences system audio if it cannot get the window list.
 
@@ -572,6 +586,10 @@ The MCP server has nine tools: `get_current_context`, `search`, `get_timeline`, 
 
 ### Review a change with your agent
 
+For a precise test interval, turn on **Settings… > Advanced > Enable double-Fn time marker** for this launch. Double-tap Fn at the start of the test. When the menu bar says **Marking**, try the change and describe what you see. Double-tap Fn again. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording, saves no clip and sends nothing.
+
+If macOS uses Fn for another shortcut or keyboard monitoring is unavailable, use **Mark Context Start** and **Stop and Copy Time Range** in Recall’s menu. The prototype requires an active recording and a confirmed unlocked session. Pause, sleep or lock discards an unfinished range. Existing recording exclusions and image permissions still apply.
+
 Once Recall is recording with everyone's permission and microphone transcription is enabled, you can talk through a change as you try it. You do not need to start a separate recording for each test.
 
 For a quick check, ask **“You got that?”** in your connected agent’s chat during the walkthrough. If the request is ambiguous, say “Use Recall to check my last spoken feedback.” An agent following Recall’s guidance checks for a new microphone transcript and gives you a detail and time, for example “At 3:14 PM Central, the mic picked up that Gloss reset three copies to one.” This confirms what the transcript says. It cannot establish who spoke or prove that the screen changed. If the new remark is missing, the agent should say so. A previous test or the question itself does not count.
@@ -608,9 +626,9 @@ The ordinary `recall` connection stays text-only. The optional `recall-visual` s
 2. Open **Manage Codex and Claude Desktop…** and find **Codex** under **Screen images**. Choose **Set Up…**, run the command shown in Terminal, then click **Done** to refresh the row. With the default installation and history folder you can also use the command below.
 3. Start an interactive Codex session with an image-capable model. The connection appears under **Screen images**. Check the signed launcher before granting access. The setup name alone cannot identify a chat.
 4. To skip image prompts, choose **Allow Full Image Access** once on the connected session. All sessions using that registration and signed launcher can request eligible screenshots and close-ups, including across projects for a user-wide setup. Images can contain unmasked secrets and reach the model provider.
-5. Ask for an image from the time of your test. With full access, Recall returns it directly if it passes the recording and privacy checks. Otherwise Recall asks you to review each request and choose **Approve once** or **Cancel**. No session code is needed. Codex may have its own tool permissions.
+5. Ask for an image from the time of your test. With full access, Recall returns it directly if it passes the recording and privacy checks. With no full-access grant on this setup, review each request and choose **Approve once** or **Cancel**. No session code is needed. Codex may have its own tool permissions.
 
-**Turn Off Full Access** goes back to individual reviews, even if the app has disconnected. **End Session** closes one connection and leaves the saved choice intact. **Remove** revokes the registration and the choice. A different signed launcher cannot inherit the grant. The same controls apply to T3 Code and Claude Code with their own setups.
+**Turn Off Full Access** goes back to individual reviews, even if the app has disconnected. **End Session** closes one connection and leaves the saved choice intact. **Remove** revokes the registration and the choice. A different signed launcher is blocked while that grant is active. Choose **Turn Off Full Access** before switching launchers. The same controls apply to T3 Code and Claude Code with their own setups.
 
 ```sh
 ~/Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
@@ -849,7 +867,7 @@ Recall stops before your Mac sleeps and starts again when it wakes. macOS waits 
 
 While the screen is locked, the screensaver runs or another user has the screen, Recall records nothing: no screen text, no video, no audio. The meaning index stops too and gives back the memory its model used. A lock always wins over wake. If the Mac wakes to a locked screen, Recall waits for the unlock. If the Mac wakes without turning the display on, as Power Nap does, Recall records nothing until the display comes on.
 
-When only the display sleeps and the screen is not locked, Recall stops screen text and video but keeps the microphone going, and system audio too if call mode is on. A call you take with the display off is still recorded. Lock the screen if you want everything to stop. While the screen is locked the audio recorder drops every sample it receives, so even a microphone that is slow to let go records nothing.
+When only the display sleeps and the screen is not locked, Recall stops screen text and video but keeps the microphone going, and system audio too if call mode is on. Manual Call Mode can continue with the display off. Automatic meeting audio requires an awake display. Lock the screen if you want everything to stop. While the screen is locked the audio recorder drops every sample it receives, so even a microphone that is slow to let go records nothing.
 
 Every 5 seconds Recall also checks the session. A lock it finds there stops everything at once, even without a notice. Only an unlock notice, or a check that clearly reads unlocked, starts recording again. On current macOS the lock flag simply disappears when the screen is unlocked, so Recall learns what that means on your Mac first: once it has seen the flag set while macOS said the screen locked, a missing flag counts as unlocked and a missed unlock notice is caught within about 10 seconds. Until then, after a macOS update, or if a lock ever arrives without the flag, only the unlock notice counts, and a missed one leaves Recall stopped until the next unlock. `recall status` shows which it is as "Lock check: confirmed on this macOS build" or "Lock check: notices only". Waking from sleep without a lock starts recording at once.
 

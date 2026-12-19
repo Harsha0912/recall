@@ -15,7 +15,7 @@ Labels used below:
 | Mac | Apple Silicon. Intel Macs are not supported. |
 | macOS to run | 14 or newer. Meaning search needs macOS 15 or newer; on macOS 14 search is keyword only. |
 | To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). Recall is installed by building from source with `scripts/install.sh`. |
-| Permissions | Accessibility, Screen & System Audio Recording, Microphone. Each one is optional; a missing one turns off only its part. |
+| Permissions | Accessibility, Screen & System Audio Recording and Microphone. Calendar is optional for meeting suggestions. Each one is optional, and a missing one turns off only its part. |
 | Network | None for recording or search. Speech and meaning models download once from Hugging Face, with no account. |
 
 Two tiers set the defaults. `auto` picks light under 16 GB of memory and heavy otherwise. The light tier has not been measured on the small Macs it is meant for.
@@ -51,11 +51,13 @@ Limits you should know before you rely on it:
 | --- | --- | --- |
 | Screen text | App, window title, text and page address of the front window, about every 2 seconds, only when something changed | Accessibility |
 | Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved | Microphone |
-| System audio | What your Mac plays, only while call mode is on. Saved separately from the microphone | Screen & System Audio Recording |
+| System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Recording**. Locking the screen turns it off.
-- To keep text only, turn off **Settings… > Recording > Save Screen Video**.
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Recording**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
+- After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
+- To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
 
 Task: check what Recall is doing.
@@ -144,7 +146,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 - **Settings… > AI Apps > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
 - **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
 - Screen images are **opt-in**. Use a signed build of Recall and a supported signed launcher. Ad hoc builds cannot share images. Start with the [visual setup](../README.md#request-a-still-or-close-up-from-codex). Existing setups keep per-request review without a pairing code.
-- **Allow Full Image Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Removing the app revokes its grant. **Turn Off Full Access** returns to per-request review. Ending one session leaves other sessions and the saved grant alone.
+- **Allow Full Image Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Other launchers cannot use the same setup while that grant is active. Removing the app revokes its grant. **Turn Off Full Access** returns to per-request review. Ending one session leaves other sessions and the saved grant alone.
 - The separate visual server has text tools too. Screen text, transcripts and shared images may reach the model provider. A user-wide setup can be used across projects.
 
 Task: check that the assistant reached Recall.
@@ -156,6 +158,8 @@ recall status --claude
 Expected: the assistant that last started `recall mcp`, when, and today's count of tool calls and bytes sent. No text, titles or queries are kept for this.
 
 ### Review a test with your coding agent
+
+**Optional prototype.** In **Settings… > Advanced**, enable the double-Fn time marker. Double-tap Fn before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. It resets at quit.
 
 Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
 

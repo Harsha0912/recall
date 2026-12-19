@@ -78,6 +78,7 @@ extension AppDelegate {
     }
 
     private func buffersDiscarded(at request: Date?) {
+        interruptMeetings(forget: true)
         if let request {
             logger.log("delete request: dropped buffered audio, video and screen text state")
             statusWriter.buffersDiscardedAt = request

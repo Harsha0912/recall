@@ -67,8 +67,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func updateMarker(_ newValue: ContextRangeMenu) {
         guard marker != newValue else { return }
         marker = newValue
-        item.button?.title = marker == .marking ? " Marking" : ""
-        item.button?.setAccessibilityValue(marker == .marking ? "Marking context" : "")
+        updateActivity()
+    }
+
+    private var meeting = MeetingStatus()
+
+    func updateMeeting(_ status: MeetingStatus) {
+        meeting = status
+        updateActivity()
+    }
+
+    private func updateActivity() {
+        var labels: [String] = []
+        if meeting.active != nil { labels.append("Notes") }
+        if marker == .marking { labels.append("Marking") }
+        item.button?.title = labels.isEmpty ? "" : " " + labels.joined(separator: " · ")
+        item.button?.setAccessibilityValue(labels.joined(separator: ", "))
     }
 
     func flash() {
@@ -95,6 +109,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         var shown = state
         shown.contextRange = marker
+        shown.meeting = meeting
         shown.frontApp = Self.frontApp()
         shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
         renderer.populate(menu, state: shown)

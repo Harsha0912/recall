@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     var settingsWindow: SettingsWindow?
     lazy var contextRange = makeContextRangeController()
+    lazy var meetings = makeMeetingController()
+    let meetingPrompt = MeetingPrompt()
+    let meetingNotes = MeetingNotesWindow()
     let searchPanel = SearchPanelController()
     let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
@@ -116,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        meetings.shutdown()
+        meetingPrompt.dismiss()
+        meetingNotes.close()
         contextRange.shutdown()
         housekeeping?.invalidate()
         if closesConnectionsOnQuit { askSessionsToClose() }
@@ -238,8 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }
         if awayGate.isAway || state.isAway || state.isAsleep {
+            interruptMeetings()
             statusItem.cancelMenu()
             settingsWindow?.close()
         } else if let settingsWindow, settingsWindow.isVisible || settingsWindow.isMiniaturized {
