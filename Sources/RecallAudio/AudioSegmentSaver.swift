@@ -2,6 +2,17 @@ import Foundation
 import RecallStorage
 import os
 
+struct AudioSavePermission: Sendable {
+    static let standard = AudioSavePermission(automatic: false) { true }
+
+    let automatic: Bool
+    let allows: @Sendable () -> Bool
+
+    func check() throws {
+        guard allows() else { throw CancellationError() }
+    }
+}
+
 struct AudioSegmentSaver: Sendable {
     let database: RecallDatabase
     let mediaFiles: LazyMediaFiles
@@ -18,10 +29,16 @@ struct AudioSegmentSaver: Sendable {
             .appendingPathComponent(MediaFolder.id(of: dataDirectory), isDirectory: true)
     }
 
-    func save(_ chunk: AudioChunk) throws -> AudioSegment {
+    func save(
+        _ chunk: AudioChunk,
+        permission: AudioSavePermission = .standard
+    ) throws -> AudioSegment {
+        try permission.check()
         let store = try mediaFiles.store()
+        let encoded = try AACFile.encode(chunk.samples)
+        try permission.check()
         let file = try store.write(
-            AACFile.encode(chunk.samples),
+            encoded,
             kind: .audio,
             startedAt: chunk.startedAt,
             fileExtension: "m4a"
@@ -39,15 +56,26 @@ struct AudioSegmentSaver: Sendable {
                 endedAt: chunk.endedAt,
                 bytes: size ?? 0
             )
-            pending = .audio(segment)
-            let saved = try busyRetry.run { try database.audioSegments.insert(segment) }
+            if !permission.automatic { pending = .audio(segment) }
+            let saved = try busyRetry.run {
+                try permission.check()
+                guard permission.automatic else {
+                    return try database.audioSegments.insert(segment)
+                }
+                return try database.inTransaction {
+                    try permission.check()
+                    let inserted = try database.audioSegments.insert(segment)
+                    try permission.check()
+                    return inserted
+                }
+            }
             if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
             return saved
         } catch {
-            if !BusyRetry.isBusy(error) {
-                try? store.delete(file)
-            } else if let pending {
+            if let pending, BusyRetry.isBusy(error) {
                 PendingMediaRows.keepOrRecordLoss(pending, in: store)
+            } else {
+                try? store.delete(file)
             }
             throw error
         }

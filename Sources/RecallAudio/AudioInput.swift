@@ -54,9 +54,18 @@ extension AudioSamples {
 }
 
 protocol AudioInput: AnyObject, Sendable {
+    var bufferedGeneration: Int { get }
+    func savePermission(generation: Int) -> AudioSavePermission
+    func allowsBufferedAudio(generation: Int) -> Bool
     func permission() -> AudioPermission
 
     func start(
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws
+
+    func start(
+        generation: Int,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws
@@ -73,6 +82,22 @@ protocol AudioInput: AnyObject, Sendable {
 }
 
 extension AudioInput {
+    var bufferedGeneration: Int { 0 }
+
+    func allowsBufferedAudio(generation: Int) -> Bool { true }
+
+    func savePermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: false) { self.allowsBufferedAudio(generation: generation) }
+    }
+
+    func start(
+        generation: Int,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try await start(onSamples: onSamples, onStop: onStop)
+    }
+
     func statusNote() -> String? { nil }
 
     func statusDetails() -> [String] { [] }

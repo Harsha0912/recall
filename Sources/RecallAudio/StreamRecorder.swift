@@ -27,6 +27,7 @@ actor StreamRecorder {
     private var processedSamples = 0
     private var discards = 0
     private var lastSaveError: String?
+    private var inputGeneration = 0
     private var wanted = false
     private var running = false
     private var stopDuringStart: String?
@@ -43,6 +44,7 @@ actor StreamRecorder {
     private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
+    private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private var retryTask: Task<Void, Never>?
 
     init(
@@ -81,6 +83,11 @@ actor StreamRecorder {
         }
         offSince = nil
         wanted = true
+        if running || retryTask != nil, inputGeneration != input.bufferedGeneration {
+            retryTask?.cancel()
+            retryTask = nil
+            await stopInput(keepingOpenChunk: false)
+        }
         guard !running, !busy, retryTask == nil else { return }
         await tryStart()
     }
@@ -91,6 +98,7 @@ actor StreamRecorder {
         if !keep {
             discardOnStop = true
             discards += 1
+            if stream == .system { chunker.discard() }
         }
         retryTask?.cancel()
         retryTask = nil
@@ -99,6 +107,9 @@ actor StreamRecorder {
             await tryStart()
         } else {
             phase = .off
+            if keep, stream == .system, busy, !starting {
+                await withCheckedContinuation { stopWaiters.append($0) }
+            }
         }
     }
 
@@ -149,7 +160,22 @@ actor StreamRecorder {
 
     private func tryStart() async {
         retryTask = nil
-        guard wanted, !running, !busy else { return }
+        while wanted, !running, !busy {
+            inputGeneration = input.bufferedGeneration
+            if input.allowsBufferedAudio(generation: inputGeneration) {
+                await startAttempt()
+            }
+            if inputGeneration != input.bufferedGeneration {
+                retryTask?.cancel()
+                retryTask = nil
+                continue
+            }
+            if !running, retryTask == nil { phase = .off }
+            return
+        }
+    }
+
+    private func startAttempt() async {
         if case .missing(let name) = input.permission() {
             phase = .needsPermission(name)
             scheduleRetry(after: timing.permissionCheck)
@@ -173,6 +199,7 @@ actor StreamRecorder {
         let stream = self.stream
         do {
             try await input.start(
+                generation: inputGeneration,
                 onSamples: { batch in
                     guard !isAway() else {
                         continuation.yield(nil)
@@ -211,15 +238,18 @@ actor StreamRecorder {
             )
         } catch {
             continuation.finish()
+            guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else { return }
             failuresInARow += 1
             phase = .waiting("\(error)")
             scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
             return
         }
-        guard wanted else {
+        guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
             await input.stop()
             continuation.finish()
-            if wanted { scheduleRetry(after: timing.afterInterruption) }
+            if wanted, inputGeneration == input.bufferedGeneration {
+                scheduleRetry(after: timing.afterInterruption)
+            }
             return
         }
         running = true
@@ -238,7 +268,11 @@ actor StreamRecorder {
     private func stopInput(keepingOpenChunk keep: Bool) async {
         guard running, !busy else { return }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            for waiter in stopWaiters { waiter.resume() }
+            stopWaiters.removeAll()
+        }
         running = false
         await input.stop()
         samplesIn?.finish()
@@ -265,8 +299,12 @@ actor StreamRecorder {
             stopDuringStart = reason
             return
         }
-        await stopInput(keepingOpenChunk: true)
+        await stopInput(keepingOpenChunk: input.allowsBufferedAudio(generation: inputGeneration))
         guard wanted else { return }
+        guard input.allowsBufferedAudio(generation: inputGeneration) else {
+            await tryStart()
+            return
+        }
         failuresInARow = heardSteadyAudio ? 1 : failuresInARow + 1
         phase = .waiting(reason)
         scheduleRetry(
@@ -281,6 +319,10 @@ actor StreamRecorder {
     }
 
     private func scheduleRetry(after delay: TimeInterval) {
+        guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
+            phase = .off
+            return
+        }
         retryTask?.cancel()
         retryTask = Task { [weak self, wait = timing.wait] in
             await wait(delay)
@@ -298,6 +340,10 @@ actor StreamRecorder {
             }
             for index in 0..<batch.partCount {
                 guard drained == session else { return }
+                guard input.allowsBufferedAudio(generation: inputGeneration) else {
+                    chunker.discard()
+                    continue
+                }
                 let piece = batch.part(index)
                 guard discardedUntil.map({ piece.heardAt >= $0 }) ?? true else { continue }
                 guard !wasOff(piece) else {
@@ -404,15 +450,23 @@ actor StreamRecorder {
     }
 
     private func store(_ chunk: AudioChunk, outcome: SpeechOutcome?) {
+        let permission = input.savePermission(generation: inputGeneration)
         do {
-            let segment = try saver.save(chunk)
-            savedCount += 1
-            if let outcome { chunker.gates?.saved(outcome) }
-            lastSaveError = nil
+            let segment = try saver.save(chunk, permission: permission)
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
+            if permission.automatic && !permission.allows() {
+                if let identity = segment.identity { saver.delete(segments: [identity]) }
+                chunker.discard()
+                return
+            }
             if queue?.send(saved) == true { startsNewStretch = false }
+            savedCount += 1
+            if let outcome { chunker.gates?.saved(outcome) }
+            lastSaveError = nil
+        } catch is CancellationError {
+            chunker.discard()
         } catch {
             chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"

@@ -8,6 +8,9 @@ public actor AudioRecorder: CaptureSource {
     private let chunkHandler: any AudioChunkHandler
     private let saver: AudioSegmentSaver
     private let recorders: [StreamRecorder]
+    private nonisolated let systemInput: SystemAudioInput?
+    private var manualDrain: Task<Void, Never>?
+    private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
     private var state = RecordingState()
     private var started = false
@@ -66,6 +69,7 @@ public actor AudioRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
+        systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -75,7 +79,7 @@ public actor AudioRecorder: CaptureSource {
         self.saver = saver
         self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
         self.watchesSleep = watchesSleep
-        recorders = AudioStream.allCases.compactMap { stream in
+        recorders = [AudioStream.mic, .system].compactMap { stream in
             guard options.streams.contains(stream), let input = inputs[stream] else { return nil }
             return StreamRecorder(
                 input: input,
@@ -88,6 +92,46 @@ public actor AudioRecorder: CaptureSource {
                 now: now
             )
         }
+    }
+
+    @discardableResult
+    package nonisolated func updateMeetingAudio(
+        bundleID: String,
+        pid: Int32,
+        continuing: Bool = false
+    ) -> Bool {
+        guard pid > 0, !bundleID.isEmpty, let input = systemInput, !input.meeting.isManual else {
+            endMeetingAudio()
+            return false
+        }
+        let previous = input.meeting.generation
+        guard
+            input.meeting.renew(
+                ListedApp(processID: pid, bundleID: bundleID),
+                continuing: continuing
+            )
+        else { return false }
+        if previous != input.meeting.generation { input.discardHeld() }
+        Task { await self.reconcileMeetingAudio() }
+        return true
+    }
+
+    package nonisolated func endMeetingAudio() {
+        systemInput?.meeting.end()
+        if systemInput?.meeting.isManual == false { systemInput?.discardHeld() }
+        Task { await self.reconcileMeetingAudio() }
+    }
+
+    private func reconcileMeetingAudio() async {
+        meetingExpiry?.cancel()
+        if let remaining = systemInput?.meeting.remaining {
+            meetingExpiry = Task { [weak self] in
+                try? await Task.sleep(for: remaining)
+                guard !Task.isCancelled else { return }
+                await self?.update()
+            }
+        }
+        await update()
     }
 
     public nonisolated var lastSavedMicrophoneEnd: Date? { saver.lastMicEnd }
@@ -110,8 +154,11 @@ public actor AudioRecorder: CaptureSource {
 
     public func stop() async {
         started = false
+        systemInput?.meeting.end()
+        meetingExpiry?.cancel()
         sleepObserver = nil
         await update()
+        await manualDrain?.value
         queue?.finish()
         await queue?.waitUntilDone(atMost: Self.quitWait)
     }
@@ -148,6 +195,8 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
+        if state.isStopped || state.callMode { systemInput?.meeting.end() }
         await update()
     }
 
@@ -180,29 +229,57 @@ public actor AudioRecorder: CaptureSource {
     private func setAsleep(_ asleep: Bool, start: Int) async {
         guard start == startCount, started else { return }
         self.asleep = asleep
+        if asleep { systemInput?.meeting.end() }
         await update()
     }
 
+    private func activeQueue(for stream: AudioStream) -> ChunkQueue? {
+        guard started, !asleep, !state.isStopped else { return nil }
+        guard stream == .mic || state.callMode || systemInput?.meeting.approvedApp != nil else {
+            return nil
+        }
+        return queue
+    }
+
+    private func drainManual(_ recorder: StreamRecorder, meeting: MeetingAudioPermission) async {
+        await recorder.turnOff(keepingOpenChunk: true)
+        manualDrain = nil
+        meeting.useManual(state.callMode)
+        if let queue = activeQueue(for: .system) {
+            streamsOn.insert(.system)
+            await recorder.turnOn(sendingTo: queue)
+        } else if streamsOn.remove(.system) != nil {
+            queue?.finishStretches()
+        }
+    }
+
     private func update() async {
-        let active = started && !asleep
-        var nowOn: Set<AudioStream> = []
+        var ended = false
         for recorder in recorders {
-            let wanted =
-                recorder.stream == .mic ? !state.isStopped : state.recordsSystemAudio
-            if active, wanted, let queue {
+            if recorder.stream == .system, let meeting = systemInput?.meeting {
+                let phase = await recorder.phase
+                if manualDrain != nil {
+                    if !state.paused { continue }
+                } else if meeting.isManual, !state.callMode, !state.paused, phase == .recording {
+                    manualDrain = Task { await drainManual(recorder, meeting: meeting) }
+                    continue
+                } else {
+                    meeting.useManual(state.callMode)
+                }
+            }
+            if let queue = activeQueue(for: recorder.stream) {
+                streamsOn.insert(recorder.stream)
                 await recorder.turnOn(sendingTo: queue)
-                nowOn.insert(recorder.stream)
             } else {
-                await recorder.turnOff(keepingOpenChunk: !state.paused)
+                if streamsOn.remove(recorder.stream) != nil { ended = true }
+                let automatic = recorder.stream == .system && systemInput?.meeting.isManual == false
+                await recorder.turnOff(keepingOpenChunk: !state.paused && !automatic)
             }
         }
         if state.paused, let queue {
             saver.delete(segments: await queue.dropWaiting())
             saver.forgetMicEnd()
         }
-        if !streamsOn.subtracting(nowOn).isEmpty {
-            queue?.finishStretches()
-        }
-        streamsOn = nowOn
+        if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
     }
 }
