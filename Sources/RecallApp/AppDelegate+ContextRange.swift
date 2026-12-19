@@ -21,6 +21,7 @@ enum ContextRangeFrames {
 enum ContextRangeAvailability: Equatable {
     case starting
     case paused
+    case needsAccessibility
     case recordingUnavailable
     case sessionUnavailable
     case needsCalibration
@@ -35,7 +36,8 @@ enum ContextRangeAvailability: Equatable {
         switch state.phase {
         case .starting, .upgrading: return .starting
         case .paused: return .paused
-        case .error, .needsPermission: return .recordingUnavailable
+        case .needsPermission: return .needsAccessibility
+        case .error: return .recordingUnavailable
         case .away, .asleep: return .sessionUnavailable
         case .recording: break
         }

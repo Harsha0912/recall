@@ -56,8 +56,11 @@ final class ContextRangeController {
             return "Recall is starting. Wait for recording to begin."
         case .paused:
             return "Recording is paused. Choose Resume Recording in the Recall menu."
+        case .needsAccessibility:
+            return
+                "Time marking needs Accessibility. Choose Review Permissions in the Recall menu. Audio can still be recording."
         case .recordingUnavailable:
-            return "Recording is unavailable. Check the Recall menu for details."
+            return "Time marking is unavailable. Check the Recall menu for details."
         case .sessionUnavailable:
             return "Recall can’t verify this session. "
                 + "Try again when your Mac is awake and unlocked."

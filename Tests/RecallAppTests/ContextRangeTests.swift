@@ -498,7 +498,11 @@ private final class ContextRangeTestInput: ContextRangeInput {
     state.control.paused = false
     state.lastTick = .needsPermission
     controller.refreshAvailability()
-    #expect(controller.guidance.contains("Recording is unavailable"))
+    #expect(controller.guidance.contains("Review Permissions"))
+    #expect(controller.guidance.contains("Audio can still be recording"))
+    state.lastTick = .failed("unavailable")
+    controller.refreshAvailability()
+    #expect(controller.guidance.contains("Time marking is unavailable"))
     state.lastTick = .recording
     state.isDatabaseOpen = true
     controller.refreshAvailability()
