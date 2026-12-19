@@ -157,6 +157,8 @@ Expected: the assistant that last started `recall mcp`, when, and today's count 
 
 Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
 
+To check your last remark, ask **“You got that?”** in the connected agent’s chat while testing. Look for a specific new detail and its time. If the transcript has not arrived, the agent should say it cannot verify the remark yet. A microphone transcript can include other people or sound in the room. It does not identify you. This question goes to your agent. Recall does not listen for a wake word. If the remark is missing, let the clip finish processing and ask “Did that come through?” in the same conversation. The agent should check the original time window.
+
 A connected agent may send the text it retrieves to its model provider. Once the transcript is ready, type or dictate “**Recall context**” in the agent’s chat about that change. The agent can compare the screen text with what you said, keep what worked and draft a bug report with the evidence and any gaps. You decide whether to file it or change the code.
 
 After a fix, repeat the test. Wait for the new transcript and ask “**Recall context**” again in chat. Check that the agent cites the new test. If there are several, name the app or give a time range. If you never tried a new order, it should leave that case unverified. See [agent setup and alternate prompts](../README.md#review-a-change-with-your-agent) if the agent needs more detail.

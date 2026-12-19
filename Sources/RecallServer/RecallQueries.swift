@@ -160,9 +160,24 @@ public struct RecallQueries: Sendable {
     }
 
     public func transcript(_ parameters: QueryParameters) throws -> RecordPage {
-        try parameters.requireOnly(["since", "until", "speaker", "limit", "conversations", "call"])
+        try transcript(parameters, micOnly: false)
+    }
+
+    func transcript(_ parameters: QueryParameters, micOnly: Bool) throws -> RecordPage {
+        let fields = ["since", "until", "speaker", "limit"]
+        try parameters.requireOnly(micOnly ? fields : fields + ["conversations", "call"])
         let call = try callRange(parameters)
-        let range = try call ?? speechRange(parameters)
+        var bounds = parameters
+        if micOnly, parameters.values["until"] == nil {
+            bounds.values["until"] = Self.micTime(parameters.now)
+            bounds.now = try bounds.time("until") ?? parameters.now
+        }
+        let range =
+            if micOnly {
+                try bounds.timeRange(defaultSpan: 120)
+            } else {
+                try call ?? speechRange(parameters)
+            }
         let speaker = try parameters.string("speaker")
         let limit = try parameters.limit(default: 500, max: 2_000)
         var fetch = limit + 1
@@ -172,7 +187,8 @@ public struct RecallQueries: Sendable {
                 to: range.until,
                 speaker: speaker,
                 limit: fetch,
-                withTextOnly: true
+                withTextOnly: true,
+                micOnly: micOnly
             )
             var entries = segments.map(RecordEntry.init(transcript:))
             let count = RecordEntry.pageCount(of: entries, limit: limit)
@@ -180,18 +196,47 @@ public struct RecallQueries: Sendable {
                 fetch *= 2
                 continue
             }
-            let labeled = try withWindows(Array(entries.prefix(count)), until: range.until)
-            entries.replaceSubrange(0..<count, with: labeled)
+            if !micOnly {
+                let labeled = try withWindows(Array(entries.prefix(count)), until: range.until)
+                entries.replaceSubrange(0..<count, with: labeled)
+            }
             var page = RecordPage(
                 sorted: entries,
                 limit: limit,
                 budgetNote: Self.transcriptPageNote
             )
-            if call != nil, page.hasMore {
+            if micOnly, let anchor = bounds.values["until"], parameters.values["until"] == nil {
+                let start = Self.micTime(range.since)
+                let action =
+                    if page.hasMore {
+                        "Next page uses since=nextSince, "
+                    } else if parameters.values["since"] == nil {
+                        "To recheck this remark later omit since and use "
+                    } else if QueryParameters.date(from: start) == range.since {
+                        "To recheck later use since=\(start), "
+                    } else {
+                        "To recheck later keep the original absolute start and use "
+                    }
+                page.note = action + "until=\(anchor), micOnly=true and the same speaker filter."
+            } else if micOnly, page.hasMore {
+                page.note =
+                    "Next page uses since=nextSince and the same until, speaker and micOnly=true."
+            } else if call != nil, page.hasMore {
                 page.note = Self.callPageNote(until: range.until)
+            }
+            if micOnly, page.entries.isEmpty {
+                let gap =
+                    "No matching mic transcript. Audio may still be processing. Recording status is unknown."
+                page.note = [gap, page.note].compactMap { $0 }.joined(separator: " ")
             }
             return page
         }
+    }
+
+    private static func micTime(_ time: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: time)
     }
 
     static let transcriptWindowLimit = 256

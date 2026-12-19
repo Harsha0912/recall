@@ -570,7 +570,13 @@ The MCP server has nine tools: `get_current_context`, `search`, `get_timeline`, 
 
 ### Review a change with your agent
 
-With Recall connected to your coding agent, record a test with permission and say what worked and what broke. Speech needs microphone access and transcription. Type or say **“Recall context”** in the agent. In a conversation about a change, the agent can find the test, compare screen text with your spoken feedback and draft a report. You do not need to copy a transcript or enter timestamps.
+Once Recall is recording with everyone's permission and microphone transcription is enabled, you can talk through a change as you try it. You do not need to start a separate recording for each test.
+
+For a quick check, ask **“You got that?”** in your connected agent’s chat during the walkthrough. If the request is ambiguous, say “Use Recall to check my last spoken feedback.” An agent following Recall’s guidance checks for a new microphone transcript and gives you a detail and time, for example “At 3:14 PM Central, the mic picked up that Gloss reset three copies to one.” This confirms what the transcript says. It cannot establish who spoke or prove that the screen changed. If the new remark is missing, the agent should say so. A previous test or the question itself does not count.
+
+If you see **Processing mic audio…**, give it time. Ask **“Did that come through?”** in the same chat. Your agent should recheck the original interval. If the menu says **Recording Limited**, choose **Review Diagnostics…** to see which source needs attention. A missing transcript alone cannot tell you whether audio was recorded.
+
+For the full review, type or say **“Recall context”** in the agent. In a conversation about a change, the agent can find the test, compare screen text with your spoken feedback and draft a report. You do not need to copy a transcript or enter timestamps.
 
 For example, after testing a print order, ask “Recall context. Did changing the finish reset the quantity?” On the next pass, ask “Recall context. Check whether that still happens.” If there were several tests, name the app or give a short time range. A missing record is not evidence that a fix worked.
 
