@@ -68,6 +68,8 @@ recall status
 
 Expected: the data folder, the moment count and what the app is doing. A missing permission is named, for example "Visual record: needs Screen Recording permission".
 
+If you see **Recording Limited**, open **Settings → Diagnostics**. After ten seconds without microphone buffers or usable samples, the next status check can flag missing input. Check **System Settings → Sound → Input** on your Mac. Silent samples still count as input. A missing transcript alone does not mean the microphone stopped.
+
 ### Screen video options
 
 **Steady Video Sampling** aims for one frame per second per display, including pointer movement. It can use more storage. A recording gap can mean a moment is unavailable.
@@ -160,6 +162,8 @@ Expected: the assistant that last started `recall mcp`, when, and today's count 
 ### Review a test with your coding agent
 
 **Optional prototype.** In **Settings… > Advanced**, enable the double-Fn time marker. Double-tap Fn before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. With image sharing and a video trial on, it can save an overlapping video segment early, including frames before and after the marked interval. Pausing leaves saved segments intact. The marker resets at quit.
+
+If marking is unavailable, check the message in **Settings → Advanced**. A recording can be active while macOS has yet to confirm that the session is unlocked. If Recall asks for that check, leave it open through the next normal lock and unlock. When keyboard monitoring fails, choose **Retry Double-Fn** or use **Start Marking** and **Stop and Copy**. [Try a first mark](first-run.md#try-a-time-marker-optional).
 
 Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
 
