@@ -117,6 +117,20 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
         switch filter {
         case .hearingNothing:
             return (SCContentFilter(display: display, including: [], exceptingWindows: []), [:])
+        case .only(let approved):
+            let matches = content.applications.filter {
+                $0.processID == approved.processID && $0.bundleIdentifier == approved.bundleID
+            }
+            guard matches.count == 1 else { throw CancellationError() }
+            return (
+                SCContentFilter(display: display, including: matches, exceptingWindows: []),
+                Dictionary(
+                    content.applications.filter { $0.processID != approved.processID }.map {
+                        ($0.processID, $0.bundleIdentifier)
+                    },
+                    uniquingKeysWith: { first, _ in first }
+                )
+            )
         case .leavingOut(let excluded):
             let apps = content.applications.filter { excluded.contains($0.processID) }
             return (

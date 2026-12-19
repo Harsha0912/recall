@@ -3,6 +3,8 @@ import Foundation
 import RecallCore
 
 final class SystemAudioInput: AudioInput, @unchecked Sendable {
+    let meeting: MeetingAudioPermission
+    var captureGeneration = 0
     let lock = NSLock()
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
@@ -74,6 +76,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         ownApp: ListedApp? = .playerHost,
         previews: PreviewAudioGate = .shared
     ) {
+        meeting = MeetingAudioPermission(now: now)
         self.logSurvey = logSurvey
         self.ownApp = ownApp
         self.previews = previews
@@ -132,6 +135,41 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { filter == nil ? nil : ledger.savingNothing() }
     }
 
+    var bufferedGeneration: Int { meeting.generation }
+
+    func withBufferedAudio(generation: Int, _ body: () throws -> Void) rethrows {
+        let app = meeting.approvedApp
+        let manual = meeting.isManual
+        try meeting.withPermission(
+            generation: generation,
+            validating: {
+                manual
+                    || (source.permission() == .granted
+                        && app.map { wanted in
+                            runningApps().filter { $0.processID == wanted.processID } == [wanted]
+                        } == true)
+            },
+            body
+        )
+    }
+
+    func allowsBufferedAudio(generation: Int) -> Bool {
+        allowsMeetingAudio(generation: generation)
+    }
+
+    func allowsMeetingAudio(generation: Int) -> Bool {
+        guard meeting.allows(generation) else { return false }
+        guard !meeting.isManual else { return meeting.allows(generation) }
+        guard source.permission() == .granted,
+            let app = meeting.approvedApp,
+            runningApps().filter({ $0.processID == app.processID }) == [app]
+        else {
+            meeting.end(generation: generation)
+            return false
+        }
+        return meeting.allows(generation)
+    }
+
     func permission() -> AudioPermission {
         source.permission()
     }
@@ -140,10 +178,24 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
+        try await start(generation: meeting.generation, onSamples: onSamples, onStop: onStop)
+    }
+
+    func start(
+        generation: Int,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        guard meeting.allows(generation) else { throw CancellationError() }
         let requested = source.delivery.map { _ in now() }
         let current = await resetSession()
-        guard lock.withLock({ session == current }) else { throw CancellationError() }
-        guard !lock.withLock({ sourceCalls.anyOverdue }) else { throw SystemAudioNotResponding() }
+        try lock.withLock {
+            guard session == current, allowsMeetingAudio(generation: generation) else {
+                throw CancellationError()
+            }
+            guard !sourceCalls.anyOverdue else { throw SystemAudioNotResponding() }
+            captureGeneration = generation
+        }
         startWatchingOutput(session: current)
         let surveyedAt = now()
         let filter: SystemAudioFilter
@@ -151,11 +203,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         switch await surveyedFilter(surveyedAt: surveyedAt, session: current) {
         case .success(let found): (filter, note) = found
         case .failure(let error):
-            if lock.withLock({ session == current }) { outputWatch?.stop() }
+            if lock.withLock({ session == current }) {
+                meeting.end(generation: generation)
+                outputWatch?.stop()
+            }
             throw error
         }
-        let effective = try lock.withLock {
-            guard current == session else { throw CancellationError() }
+        let effective = lock.withLock { () -> SystemAudioFilter? in
+            guard current == session, meeting.allows(generation) else { return nil }
             self.note = note.text
             noteDetails = note.details
             formerGuards = [:]
@@ -174,6 +229,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             markSilence()
             return self.filter ?? filter
         }
+        guard let effective else {
+            if lock.withLock({ session == current }) { outputWatch?.stop() }
+            throw CancellationError()
+        }
         remember(note, session: current)
         let samples: @Sendable (AudioSamples) -> Void = { [weak self] in
             self?.received($0, session: current)
@@ -181,7 +240,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let stopped: @Sendable (String) -> Void = { [weak self] in
             self?.reportStop($0, session: current)
         }
-        let started = await withinSourceDeadline { [source] in
+        let started = await withinSourceDeadline { [source, meeting] in
+            guard meeting.allows(generation) else { throw CancellationError() }
             try await source.start(
                 session: current,
                 filter: effective,
@@ -205,6 +265,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         case .timedOut:
             abandonStart(session: current)
             throw SystemAudioNotResponding()
+        }
+        guard allowsMeetingAudio(generation: generation) else {
+            await stop()
+            throw CancellationError()
         }
         let ownLeftOut = leavesOutOwnApp(session: current)
         let active = lock.withLock {
@@ -301,7 +365,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func reportStop(_ reason: String, session current: Int) {
-        let report = lock.withLock { session == current && filter != nil ? onStop : nil }
+        let report = lock.withLock { () -> (@Sendable (String) -> Void)? in
+            guard session == current, filter != nil else { return nil }
+            if !meeting.isManual {
+                meeting.end(generation: captureGeneration)
+                ledger.dropped(.stopped, held.dropAll())
+                filter = nil
+                refreshTask?.cancel()
+            }
+            return onStop
+        }
         report?(reason)
     }
 
@@ -325,8 +398,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     private func received(_ piece: AudioSamples, session current: Int) {
+        var denied = false
         lock.withLock {
             guard current == session, let filter else { return }
+            guard allowsMeetingAudio(generation: captureGeneration) else {
+                denied = true
+                return
+            }
             ledger.received(piece.seconds)
             guard filter != .hearingNothing else {
                 ledger.dropped(silencedBy, piece.seconds)
@@ -340,6 +418,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             piece.leavesOutRecall = selfExcludedSince.map { piece.heardAt >= $0 } ?? false
             ledger.dropped(held.hold(piece))
         }
+        if denied { reportStop("meeting permission unavailable", session: current) }
     }
 
     func leavesOutOwnApp(session current: Int) -> Bool {

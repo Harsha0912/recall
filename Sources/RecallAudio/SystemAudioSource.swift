@@ -28,6 +28,7 @@ struct ListedApp: Equatable, Sendable {
 
 enum SystemAudioFilter: Equatable, Sendable {
     case leavingOut(Set<Int32>)
+    case only(ListedApp)
     case hearingNothing
 
     func leavesOutMore(than other: SystemAudioFilter) -> Bool {
@@ -35,6 +36,8 @@ enum SystemAudioFilter: Equatable, Sendable {
         case (.hearingNothing, .hearingNothing): false
         case (.hearingNothing, .leavingOut): true
         case (.leavingOut, .hearingNothing): false
+        case (.only(let mine), .only(let theirs)): mine != theirs
+        case (.only, _), (_, .only): true
         case (.leavingOut(let mine), .leavingOut(let theirs)): !mine.isSubset(of: theirs)
         }
     }

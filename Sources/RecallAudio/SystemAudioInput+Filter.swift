@@ -56,7 +56,12 @@ extension SystemAudioInput {
 
     private func surveyOnce(session current: Int) async {
         let surveyedAt = now()
-        guard lock.withLock({ session == current }) else { return }
+        let generation = lock.withLock { session == current ? captureGeneration : nil }
+        guard let generation else { return }
+        guard allowsMeetingAudio(generation: generation) else {
+            reportStop("meeting permission unavailable", session: current)
+            return
+        }
         ledger.surveys.begin()
         defer {
             if lock.withLock({ session == current }) { ledger.surveys.finish() }
@@ -70,6 +75,10 @@ extension SystemAudioInput {
             return
         }
         guard lock.withLock({ session == current }) else { return }
+        guard meeting.allows(generation) else {
+            reportStop("meeting permission unavailable", session: current)
+            return
+        }
         ledger.surveys.phase("filter update")
         let change = lock.withLock { () -> (tightening: Bool, update: Task<Void, Never>?)? in
             guard session == current, let previous = filter else { return nil }
@@ -108,6 +117,10 @@ extension SystemAudioInput {
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
             guard session == current else { return ([], nil) }
+            guard allowsMeetingAudio(generation: captureGeneration) else {
+                ledger.dropped(.silenced, held.dropAll())
+                return ([], nil)
+            }
             guard filter != .hearingNothing || silencedForPlayback else {
                 ledger.dropped(silencedBy, held.dropAll())
                 return ([], nil)
@@ -208,7 +221,9 @@ extension SystemAudioInput {
         }
         let outcome = await deadline.run { [self] in
             try Task.checkCancellation()
-            guard lock.withLock({ session == current }) else { throw CancellationError() }
+            guard lock.withLock({ session == current && meeting.allows(captureGeneration) }) else {
+                throw CancellationError()
+            }
             ledger.surveys.phase("window list")
             let apps: [ListedApp]
             do {
@@ -250,6 +265,7 @@ extension SystemAudioInput {
     }
 
     private func failClosed(because error: any Error, session current: Int) {
+        if !meeting.isManual { reportStop("privacy check failed", session: current) }
         let refused = error is ListingStillRunning
         let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
         lock.withLock {
@@ -275,8 +291,10 @@ extension SystemAudioInput {
             countSurvey(session: current) { $0.privacy.finish(elapsed) }
         }
         try Task.checkCancellation()
-        guard lock.withLock({ session == current }) else { throw CancellationError() }
+        let generation = lock.withLock { session == current ? captureGeneration : nil }
+        guard let generation, meeting.allows(generation) else { throw CancellationError() }
         if silence.everything {
+            meeting.end(generation: generation)
             let text = "silenced: \(silence.reason ?? "privacy")"
             return (
                 .hearingNothing,
@@ -287,6 +305,21 @@ extension SystemAudioInput {
                     forcedMute: true
                 )
             )
+        }
+        if !meeting.isManual {
+            guard allowsMeetingAudio(generation: generation),
+                let app = meeting.approvedApp,
+                apps.filter({ $0.processID == app.processID }) == [app],
+                !silence.bundleIDs.contains(where: { $0.lowercased() == app.bundleID.lowercased() }
+                ),
+                !silence.whilePlaying.contains(where: { $0.bundleID == app.bundleID })
+            else {
+                meeting.end(generation: generation)
+                return (
+                    .hearingNothing, SurveyNote(text: "silenced: meeting permission unavailable")
+                )
+            }
+            return (.only(app), SurveyNote(text: "meeting app audio", details: silence.details))
         }
         let running = runningApps()
         let unlisted = Set(
@@ -345,6 +378,8 @@ extension SystemAudioInput {
         switch filter {
         case .leavingOut(let excluded):
             AudioLog.logger.log("system audio filter: leaving out \(excluded.count) apps")
+        case .only:
+            AudioLog.logger.log("system audio filter: one approved app")
         case .hearingNothing:
             AudioLog.logger.log("system audio filter: leaving out every app")
         }

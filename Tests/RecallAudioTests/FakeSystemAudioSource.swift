@@ -143,6 +143,25 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     private var appliedFilters: [SystemAudioFilter] = []
     var filters: [SystemAudioFilter] { lock.withLock { appliedFilters } }
     private var listingFails = false
+    private var listings = 0
+    private var failNextStart = false
+    private var granted = AudioPermission.granted
+    private var beforePermission: (@Sendable () -> Void)?
+
+    var listingCount: Int { lock.withLock { listings } }
+
+    func failStartOnce() {
+        lock.withLock { failNextStart = true }
+    }
+
+    func setPermission(_ permission: AudioPermission) {
+        lock.withLock { granted = permission }
+    }
+
+    func onNextPermissionCheck(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { beforePermission = action }
+    }
+
     private let instant: @Sendable (Date) -> ContinuousClock.Instant
 
     func setListingFails(_ value: Bool) {
@@ -169,10 +188,18 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
 
     var listed: [ListedApp] { lock.withLock { apps } }
 
-    func permission() -> AudioPermission { .granted }
+    func permission() -> AudioPermission {
+        let action = lock.withLock {
+            defer { beforePermission = nil }
+            return beforePermission
+        }
+        action?()
+        return lock.withLock { granted }
+    }
 
     func listedApps(session: Int) async throws -> [ListedApp] {
         try lock.withLock {
+            listings += 1
             if listingFails { throw CocoaError(.featureUnsupported) }
             return apps
         }
@@ -184,8 +211,12 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        lock.withLock {
+        try lock.withLock {
             startCount += 1
+            if failNextStart {
+                failNextStart = false
+                throw CocoaError(.featureUnsupported)
+            }
             self.filter = filter
             appliedFilters.append(filter)
             leftOut = Self.leftOut(by: filter, among: apps)
@@ -234,6 +265,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
         let heard = sounds.filter { processID, _ in
             switch filter {
             case .hearingNothing: false
+            case .only(let app): app.processID == processID
             case .leavingOut(let excluded): !excluded.contains(processID)
             }
         }
