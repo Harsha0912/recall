@@ -197,13 +197,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     group.addTask { await stream.stop() }
                 }
             }
+            shutdown = nil
         }
         shutdown = task
         await task.value
-        shutdown = nil
     }
 
-    func refresh() async {
+    private func refresh(for flow: FrameFlow) async {
+        guard self.flow === flow else { return }
         await refresher?.request()
     }
 
@@ -218,7 +219,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             sinceLast: ContinuousClock.now - lastSurveyAt,
             ticketDenied: denied
         )
-        if due { await refresh() }
+        if due { await refresh(for: flow) }
     }
 
     static func surveyDue(resting: Bool, heldFrames: Int, sinceLast: Duration) -> Bool {
@@ -238,7 +239,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
         { [weak self] frame in
             if flow.arrived(frame, onDisplayAt: displayFrame) {
-                Task { await self?.refresh() }
+                Task { await self?.refresh(for: flow) }
             }
         }
     }
@@ -278,8 +279,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func refreshOnce() async {
-        guard !Task.isCancelled, !streams.isEmpty, let flow, await flow.maySurvey,
+    typealias Survey =
+        @Sendable (isolated ScreenCaptureFrameSource, SurveyWatch) async throws ->
+        (SCShareableContent, CaptureFilterPlan)
+
+    func makeRefresher(for flow: FrameFlow, survey: @escaping Survey) -> CoalescingRefresh {
+        CoalescingRefresh { [weak self] in
+            await self?.refreshOnce(for: flow, survey: survey)
+        }
+    }
+
+    private func refreshOnce(for flow: FrameFlow, survey: Survey) async {
+        guard !Task.isCancelled, !streams.isEmpty, self.flow === flow, await flow.maySurvey,
             self.flow === flow, !Task.isCancelled
         else { return }
         let startedAt = ContinuousClock.now
@@ -290,7 +301,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         receivedAtLastSurvey = received
         defer { watch.finish() }
         let surveyResult = await repeatSurvey(for: flow) { source in
-            try await source.survey(watch: watch)
+            try await survey(source, watch)
         }
         guard let (content, plan) = surveyResult, !streams.isEmpty, self.flow === flow else {
             return
@@ -327,7 +338,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             retryTask = Task { [weak self] in
                 try? await Task.sleep(for: delay)
                 guard !Task.isCancelled else { return }
-                await self?.refresh()
+                await self?.refresh(for: flow)
             }
         }
         for frame in result.released {
@@ -367,13 +378,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
-        refresher = CoalescingRefresh { [weak self] in await self?.refreshOnce() }
+        refresher = makeRefresher(for: flow) { source, watch in
+            try await source.survey(watch: watch)
+        }
         let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
         let events = BrowserWindowEvents(host: host)
         windowEvents = events
         events.start { [weak self] in
             flow.windowAppeared(at: ContinuousClock.now)
-            Task { await self?.refresh() }
+            Task { await self?.refresh(for: flow) }
         }
         observers.append(
             NotificationCenter.default.addObserver(
@@ -389,7 +402,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         ] {
             observers.append(
                 center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                    Task { await self?.refresh() }
+                    Task { await self?.refresh(for: flow) }
                 }
             )
         }

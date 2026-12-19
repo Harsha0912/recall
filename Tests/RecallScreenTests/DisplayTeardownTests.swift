@@ -137,17 +137,58 @@ private final class TestDisplayStream: CapturedDisplay {
         #expect(next.records === replacement.records)
     }
 
+    private func makeFlow() -> FrameFlow {
+        FrameFlow(
+            maxFramesPerSecond: 1,
+            displays: 1,
+            exclusions: .defaults,
+            ledger: FrameLedger(),
+            listWindows: { [] }
+        )
+    }
+    @Test func queuedSurveyCannotAdoptAReplacementDuringStartup() async throws {
+        let source = ScreenCaptureFrameSource()
+        let old = makeFlow()
+        let current = makeFlow()
+        let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
+        await source.beginFlow(old, plan: plan, displays: [1])
+        try await source.startDisplay(TestDisplayStream(1))
+        let release = AsyncStream<Void>.makeStream()
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        defer { release.continuation.finish() }
+        let events = await source.makeRefresher(for: old) { _, _ in
+            attempts.withLock { $0 += 1 }
+            for await _ in release.stream {}
+            throw CancellationError()
+        }
+        let first = Task { await events.request() }
+        try await waitUntil(within: 5) { attempts.withLock { $0 == 1 } }
+        await events.request()
+        await source.stop()
+        await source.beginFlow(current, plan: plan, displays: [1])
+        let replacement = TestDisplayStream(1, holdStart: true)
+        defer { replacement.resumeStart() }
+        let opening = Task { try await source.startDisplay(replacement) }
+        try await waitUntil(within: 5) { replacement.counts.starts == 1 }
+        let began = await source.lastSurveyAt
+        release.continuation.finish()
+        await first.value
+        await events.request()
+        #expect(attempts.withLock { $0 } == 1)
+        #expect(await source.lastSurveyAt == began)
+        replacement.resumeStart()
+        try await opening.value
+        let fresh = await source.makeRefresher(for: current) { _, _ in
+            attempts.withLock { $0 += 1 }
+            throw CancellationError()
+        }
+        await fresh.request()
+        #expect(attempts.withLock { $0 } == 2)
+        await source.stop()
+    }
+
     @Test func staleAndCancelledRefreshCannotRestTheNextCapture() async throws {
         let source = ScreenCaptureFrameSource()
-        func makeFlow() -> FrameFlow {
-            FrameFlow(
-                maxFramesPerSecond: 1,
-                displays: 1,
-                exclusions: .defaults,
-                ledger: FrameLedger(),
-                listWindows: { [] }
-            )
-        }
         let old = makeFlow()
         let current = makeFlow()
         let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
