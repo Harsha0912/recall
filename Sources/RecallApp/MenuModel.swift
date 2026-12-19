@@ -95,9 +95,53 @@ enum MenuModel {
                 )
             )
         }
+        entries += [.submenu("Delete Recent", deletes), .separator]
+        if let update = state.appUpdate, update.isReady {
+            let reachable = !state.isAway && !state.isAsleep
+            if update.hasRestart {
+                entries.append(
+                    .button(
+                        MenuButton(
+                            title: "Restart to Update",
+                            action: .installPendingUpdate,
+                            isEnabled: reachable
+                        )
+                    )
+                )
+                if let wait = update.waitLine { entries.append(.info(wait)) }
+            } else if let version = update.offeredVersion {
+                entries.append(
+                    .button(
+                        MenuButton(
+                            title: "Recall \(version) Is Available…",
+                            action: .checkForUpdates,
+                            isEnabled: update.canCheck && reachable
+                        )
+                    )
+                )
+            }
+            if update.consent == .undecided {
+                entries.append(
+                    .button(
+                        MenuButton(
+                            title: "Choose How Recall Updates…",
+                            action: .settings(.general),
+                            isEnabled: reachable
+                        )
+                    )
+                )
+            }
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Check for Updates…",
+                        action: .checkForUpdates,
+                        isEnabled: update.canCheck && reachable
+                    )
+                )
+            )
+        }
         entries += [
-            .submenu("Delete Recent", deletes),
-            .separator,
             .button(
                 MenuButton(
                     title: "Settings…",

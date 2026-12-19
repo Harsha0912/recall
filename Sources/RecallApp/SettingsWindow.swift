@@ -70,6 +70,8 @@ final class SettingsModel {
         return entries
     }
 
+    var rows: [SettingsRow] { SettingsRow.group(entries) }
+
     func setLogin(_ enabled: Bool) {
         do {
             try login.setEnabled(enabled)
@@ -79,6 +81,33 @@ final class SettingsModel {
             alert.runModal()
         }
         refresh()
+    }
+}
+
+enum SettingsRow: Equatable {
+    case entry(MenuEntry)
+    case updateChoice([MenuButton])
+
+    static func group(_ entries: [MenuEntry]) -> [SettingsRow] {
+        var rows: [SettingsRow] = []
+        for entry in entries {
+            guard case .button(let item) = entry, item.updateConsent != nil else {
+                rows.append(.entry(entry))
+                continue
+            }
+            if case .updateChoice(let items) = rows.last {
+                rows[rows.count - 1] = .updateChoice(items + [item])
+            } else {
+                rows.append(.updateChoice([item]))
+            }
+        }
+        return rows
+    }
+}
+
+extension MenuButton {
+    var updateConsent: UpdateConsent? {
+        if case .setUpdateConsent(let consent) = action { consent } else { nil }
     }
 }
 
@@ -156,15 +185,17 @@ private struct SettingsView: View {
                     if model.section == .general { login }
                     if model.section == .permissions { permissionRows }
                     if model.section == .storage { StorageSummary(measure: model.storage) }
-                    ForEach(Array(model.entries.enumerated()), id: \.offset) { _, entry in
-                        switch entry {
-                        case .info(let text):
+                    ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
+                        switch row {
+                        case .entry(.info(let text)):
                             Text(verbatim: text)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                        case .button(let item):
+                        case .entry(.button(let item)):
                             control(item).disabled(!item.isEnabled)
+                        case .updateChoice(let items):
+                            updateChoice(items)
                         default: EmptyView()
                         }
                     }
@@ -219,6 +250,26 @@ private struct SettingsView: View {
             }
         }
         Button("Recheck Permissions") { model.refresh() }
+    }
+
+    private func updateChoice(_ items: [MenuButton]) -> some View {
+        let chosen = items.first(where: \.isChecked)?.updateConsent
+        return Picker(
+            "Updates",
+            selection: Binding<UpdateConsent?>(
+                get: { chosen },
+                set: {
+                    if let consent = $0, consent != chosen {
+                        model.handle(.setUpdateConsent(consent))
+                    }
+                }
+            )
+        ) {
+            ForEach(items, id: \.title) { item in
+                Text(item.title).tag(item.updateConsent)
+            }
+        }
+        .pickerStyle(.radioGroup)
     }
 
     @ViewBuilder private func control(_ item: MenuButton) -> some View {

@@ -31,6 +31,9 @@ enum MenuAction: Equatable {
     case signInToGoogleDrive
     case updateNow(UUID)
     case checkLocalUpdate
+    case checkForUpdates
+    case setUpdateConsent(UpdateConsent)
+    case installPendingUpdate
     case connectClaude
     case retry
     case quit

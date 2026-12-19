@@ -45,7 +45,7 @@ is written through a copy and keeps its mode.
 | `SUPublicEDKey` | the public key | Sparkle refuses archives it did not sign |
 | `SUVerifyUpdateBeforeExtraction` | true | Check the archive before unpacking it |
 | `SURequireSignedFeed` | true | The appcast itself must carry a valid signature |
-| `SUEnableAutomaticChecks` | false | Sparkle never asks on its own. Recall asks. |
+| `SUEnableAutomaticChecks` | false | Sparkle never asks on its own. Updates stay off until the user chooses in Settings. |
 | `SUAutomaticallyUpdate` | false | Nothing installs silently until the person chooses it |
 | `SUAllowsAutomaticUpdates` | true | The person may choose automatic updates |
 | `SUEnableSystemProfiling` | false | No system profile leaves the Mac |

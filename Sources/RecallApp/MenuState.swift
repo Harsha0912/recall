@@ -55,6 +55,7 @@ struct MenuState: Equatable {
     var googleDrive: GoogleDriveStatus?
     var updates: UpdateMenuState?
     var localUpdate: LocalUpdateMonitor.Progress?
+    var appUpdate: AppUpdateMenuState?
 
     var systemStatus: String {
         guard let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") }) else { return "" }
@@ -156,6 +157,43 @@ struct GoogleDriveStatus: Equatable {
     var isOn: Bool
     var needsSignIn = false
     var note: String?
+}
+
+struct AppUpdateMenuState: Equatable {
+    var availability: UpdateAvailability
+    var consent: UpdateConsent
+    var canCheck: Bool
+    var pendingVersion: String?
+    var heldBy: [UpdateHolds.Reason] = []
+    var waiting: UpdateWait?
+    var allowsAutomatic = true
+    var offeredVersion: String?
+
+    var isReady: Bool {
+        if case .ready = availability { return true }
+        return false
+    }
+
+    var choices: [UpdateConsent] {
+        allowsAutomatic || consent == .automatic
+            ? [.off, .notify, .automatic] : [.off, .notify]
+    }
+}
+
+extension AppUpdateMenuState {
+    @MainActor
+    init(_ updater: AppUpdater, info: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
+        self.init(
+            availability: updater.availability,
+            consent: updater.consent,
+            canCheck: updater.mayCheck,
+            pendingVersion: updater.pendingVersion,
+            heldBy: updater.holds.active,
+            waiting: updater.waitingFor,
+            allowsAutomatic: (info["SUAllowsAutomaticUpdates"] as? Bool) != false,
+            offeredVersion: updater.offeredVersion
+        )
+    }
 }
 
 struct UpdateMenuState: Equatable {

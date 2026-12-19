@@ -5,18 +5,22 @@ final class HTTPConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let timeouts: HTTPTimeouts
     private let handler: HTTPListener.Handler
+    private let activity: RequestActivity
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
     private var buffer = Data()
     private var finished = false
     private var deadline: DispatchWorkItem?
+    private var hold: RequestActivity.Hold?
 
     init(
         connection: NWConnection,
         timeouts: HTTPTimeouts,
+        activity: RequestActivity,
         handler: @escaping HTTPListener.Handler
     ) {
         self.connection = connection
         self.timeouts = timeouts
+        self.activity = activity
         self.handler = handler
     }
 
@@ -36,6 +40,7 @@ final class HTTPConnection: @unchecked Sendable {
             }
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
+                hold = activity.begin()
                 startDeadline(after: timeouts.handler) {
                     .error(
                         APIError(
@@ -77,7 +82,10 @@ final class HTTPConnection: @unchecked Sendable {
         deadline?.cancel()
         connection.send(
             content: response.serialized(),
-            completion: .contentProcessed { [self] _ in connection.cancel() }
+            completion: .contentProcessed { [self] _ in
+                connection.cancel()
+                hold?.end()
+            }
         )
     }
 
@@ -85,5 +93,6 @@ final class HTTPConnection: @unchecked Sendable {
         finished = true
         deadline?.cancel()
         connection.cancel()
+        hold?.end()
     }
 }

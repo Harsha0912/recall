@@ -10,6 +10,7 @@ public final class HTTPServer: Sendable {
     private let token: ServerToken
     private let allowedOrigins: [String]
     private let listener = LockedListener()
+    private let activity = RequestActivity()
 
     public init(
         queries: RecallQueries,
@@ -43,7 +44,9 @@ public final class HTTPServer: Sendable {
             ),
             searchPage: page
         )
-        let http = HTTPListener { request in await router.respond(to: request) }
+        let http = HTTPListener(activity: activity) { request in
+            await router.respond(to: request)
+        }
         let actual = try await http.start(port: port)
         guard listener.install(http, port: actual, page: page, attempt: attempt) else {
             http.stop()
@@ -57,6 +60,8 @@ public final class HTTPServer: Sendable {
         let code = HMAC<SHA256>.authenticationCode(for: Data(serverToken.utf8), using: key)
         return code.map { String(format: "%02x", $0) }.joined()
     }
+
+    package var hasActiveRequests: Bool { activity.isBusy }
 
     public func stop() {
         listener.stop()

@@ -65,6 +65,7 @@ extension AppDelegate {
         noteTimeAway()
         checkForUpdate()
         checkLocalUpdate()
+        appUpdater.tick()
     }
 
     static let awayAfter: TimeInterval = 300
@@ -120,14 +121,24 @@ extension AppDelegate {
 
     private func finishPendingPurge() {
         guard let database = context?.database, database.hasPendingPurge else { return }
-        Task.detached(priority: .utility) {
-            _ = try? database.finishPendingPurge()
+        let hold = appUpdater.hold(.recording)
+        Task {
+            do {
+                _ = try await Task.detached(priority: .utility) {
+                    try database.finishPendingPurge()
+                }.value
+            } catch {
+                logger.error("pending purge could not finish, will retry")
+            }
+            hold.release()
+            appUpdater.tick()
         }
     }
 
     private func scrubFreePagesIfDue() {
         guard isFreePageScrubDue, let database = context?.database else { return }
         isFreePageScrubDue = false
+        let hold = appUpdater.hold(.recording)
         let log = logger
         Task.detached(priority: .utility) {
             do {
@@ -137,6 +148,7 @@ extension AppDelegate {
                 let reason = String(describing: error)
                 log.error("free page scrub failed: \(reason, privacy: .public)")
             }
+            await hold.release()
         }
     }
 

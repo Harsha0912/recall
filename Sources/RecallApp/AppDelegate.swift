@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
+    lazy var appUpdater = AppUpdater.live()
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
@@ -97,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHousekeeping()
         setUpGoogleDrive()
         start()
+        wireAppUpdater()
+        followAppUpdater()
     }
 
     private func showOnboardingIfNeeded() {

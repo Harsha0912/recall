@@ -139,6 +139,7 @@ final class VisualSharingService {
 
     var access: VisualAccessModel? { running?.parts.access }
     private var running: (parts: VisualSharingParts, coordinator: VisualShareCoordinator)?
+    private var draining: [any VisualListening] = []
     private let make: Make
     private let away: @Sendable () -> Bool
     private let present: @MainActor (ShareApprovalModel) -> Void
@@ -155,6 +156,11 @@ final class VisualSharingService {
         self.away = away
         self.present = present
         self.dismiss = dismiss
+    }
+
+    var hasActiveRequests: Bool {
+        if running?.parts.listener.hasActiveRequests == true { return true }
+        return draining.contains { $0.hasActiveRequests }
     }
 
     func apply(enabled: Bool) {
@@ -236,6 +242,7 @@ final class VisualSharingService {
         running.coordinator.stop()
         running.parts.pairings.endAll()
         running.parts.listener.stop()
+        draining = (draining + [running.parts.listener]).filter { $0.hasActiveRequests }
     }
 }
 

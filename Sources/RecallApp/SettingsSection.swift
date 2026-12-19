@@ -57,6 +57,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     entries += updateItems(updates, state: state, now: now)
                 }
             }
+            if let update = state.appUpdate {
+                entries += Self.appUpdateEntries(update, state: state)
+            }
         case .recording:
             button(
                 "System Audio (Call Mode)",
@@ -184,6 +187,43 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         ]
     }
 
+    static func appUpdateEntries(_ update: AppUpdateMenuState, state: MenuState) -> [MenuEntry] {
+        if case .unavailable(let reason) = update.availability {
+            return [.info(reason.explanation)]
+        }
+        var entries: [MenuEntry] = [.info(update.statusLine)]
+        entries += update.choices.map { choice in
+            .button(
+                MenuButton(
+                    title: choice.settingsTitle,
+                    action: .setUpdateConsent(choice),
+                    isChecked: update.consent == choice
+                )
+            )
+        }
+        if update.consent == .automatic, !update.allowsAutomatic {
+            entries.append(
+                .info("This build asks before installing, so Recall will ask you first.")
+            )
+        }
+        entries.append(
+            .button(
+                MenuButton(
+                    title: "Check for Updates…",
+                    action: .checkForUpdates,
+                    isEnabled: update.canCheck && !state.isAway && !state.isAsleep
+                )
+            )
+        )
+        if update.hasRestart {
+            entries.append(
+                .button(MenuButton(title: "Restart to Update", action: .installPendingUpdate))
+            )
+            if let wait = update.waitLine { entries.append(.info(wait)) }
+        }
+        return entries
+    }
+
     private func localUpdateItems(
         _ progress: LocalUpdateMonitor.Progress,
         now: Date
@@ -258,5 +298,61 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             entries.append(.info("Next daily update check \(relative)"))
         }
         return entries
+    }
+}
+
+extension AppUpdateMenuState {
+    var statusLine: String {
+        if let version = pendingVersion { return "Recall \(version) is ready to install." }
+        switch consent {
+        case .undecided:
+            return
+                "Automatic updates are off. Choose below if you want Recall to check for updates. Nothing changes until you choose."
+        case .off:
+            return "Recall checks for updates only when you ask."
+        case .notify:
+            return "Recall checks once a day and asks before installing."
+        case .automatic:
+            return allowsAutomatic
+                ? "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Pair again to share screen images."
+                : "Recall checks once a day and asks before installing."
+        }
+    }
+
+    var hasRestart: Bool { pendingVersion != nil || waiting != nil }
+
+    var waitLine: String? {
+        var reasons: [String] = []
+        for hold in heldBy where !reasons.contains(hold.settingsPhrase) {
+            reasons.append(hold.settingsPhrase)
+        }
+        if !reasons.isEmpty {
+            return "Waiting until \(reasons.joined(separator: " and ")) before restarting."
+        }
+        if let waiting { return waiting.explanation }
+        guard consent == .automatic, allowsAutomatic else { return nil }
+        return "Recall will restart to finish when it’s idle, or when you quit it."
+    }
+}
+
+extension UpdateConsent {
+    var settingsTitle: String {
+        switch self {
+        case .undecided: "Not Chosen"
+        case .off: "Don’t Check Automatically"
+        case .notify: "Check Daily and Ask Before Installing"
+        case .automatic: "Install Updates Automatically"
+        }
+    }
+}
+
+extension UpdateHolds.Reason {
+    var settingsPhrase: String {
+        switch self {
+        case .recording: "the current moment is saved"
+        case .clientRequest: "an AI app request finishes"
+        case .userInteraction: "an open Recall dialog closes"
+        case .onboarding: "setup finishes"
+        }
     }
 }
