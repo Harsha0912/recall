@@ -15,7 +15,12 @@ private struct PagingHistory: Sendable {
     let fixture: PanelSearchFixture
     private(set) var rows: [(key: PanelRowKey, item: SearchItem, kind: Int, sequence: Int)] = []
 
-    init(screens: Int = 230, speech: Int = 95, keyword: String = "ledger") throws {
+    init(
+        screens: Int = 230,
+        speech: Int = 95,
+        keyword: String = "ledger",
+        separator: String = " "
+    ) throws {
         fixture = try PanelSearchFixture()
         let apps = ["Browser", "Editor", "Mail", "Calendar", "Notes"]
         let words = [
@@ -38,7 +43,7 @@ private struct PagingHistory: Sendable {
             if index % 25 == 24 { time = previousTime }
             var text =
                 (0..<(3 + index % 5)).map { line in
-                    "Ticket \(index * 10 + line) \(sentence(6 + line % 5))"
+                    "Ticket \(index * 10 + line)\(separator)\(sentence(6 + line % 5))"
                 }.joined(separator: "\n")
             if index % 3 != 2 { text += "\n\(keyword) entry \(index) \(sentence(4))" }
             if index % 9 == 8 { text = previous }
@@ -227,10 +232,9 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
     #expect(scrolled.items.map(\.similar) == expected.map(\.similar))
 }
 
-@Test(.timeLimit(.minutes(2))) func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch()
-    async throws
-{
-    let history = try PagingHistory()
+@Test(.timeLimit(.minutes(2)), arguments: [" ", " • "])
+func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) async throws {
+    let history = try PagingHistory(separator: separator)
     defer { history.clean() }
     let request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
 
@@ -260,6 +264,7 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
     }
     let shown = Set(scrolled.items.map(\.rowKey))
     let folded = scrolled.items.map(\.similar).reduce(0, +)
+    #expect(folded > 0)
     #expect(shown.count + folded >= matching.count)
     #expect(shown.isSubset(of: Set(matching.map(\.key))))
 }
