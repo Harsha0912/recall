@@ -112,8 +112,13 @@ public final class TranscriptionPipeline: AudioChunkHandler {
     }
 
     public func statusLine() async -> String {
-        let counts = await counts()
+        let mic = await micWorker.statusCounts
+        let system = await systemWorker.statusCounts
+        let counts = mic.adding(system)
         var parts = ["\(counts.transcribed + counts.caughtUp) chunks transcribed"]
+        if await micWorker.segmentInProgress != nil {
+            parts.append("processing mic audio")
+        }
         let waiting = await queuedCount()
         if waiting > 0 {
             parts.append("\(waiting) waiting")
@@ -124,8 +129,11 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         if counts.emptyWithSound > 0 {
             parts.append("\(counts.emptyWithSound) empty with sound")
         }
-        if counts.failed > 0, let lastError = counts.lastError {
-            parts.append("\(counts.failed) failed, last: \(lastError)")
+        if mic.failed > 0, let lastError = mic.lastError {
+            parts.append("\(mic.failed) failed, last: \(lastError)")
+        }
+        if system.failed > 0, let lastError = system.lastError {
+            parts.append("\(system.failed) failed in system audio, last: \(lastError)")
         }
         return parts.joined(separator: ", ")
     }

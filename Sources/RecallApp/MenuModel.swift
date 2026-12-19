@@ -10,6 +10,13 @@ enum MenuModel {
     static func entries(for state: MenuState, now: Date = Date()) -> [MenuEntry] {
         var entries: [MenuEntry] = [.info(state.menuStatus)]
         if let ages = state.savedAges(at: now) { entries.append(.info(ages)) }
+        if state.isDatabaseOpen, state.phase == .recording, state.menuWarning == nil,
+            state.sourceLines.contains(where: {
+                $0.hasPrefix("Transcription: ") && $0.contains(", processing mic audio")
+            })
+        {
+            entries.append(.info("Processing mic audio…"))
+        }
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
@@ -223,6 +230,11 @@ extension MenuState {
                 return line.hasPrefix("Visual record: stopped")
                     || line.hasPrefix("Visual record: failed to start")
                     || line.contains(", last failure:")
+            }
+            if line.hasPrefix("Transcription: ") {
+                return line.contains(" failed, last: ")
+                    || control.recordsSystemAudio
+                        && line.contains(" failed in system audio, last: ")
             }
             return line.hasPrefix("Screen text: error:")
                 || line.hasPrefix("Screen text: failed to start")

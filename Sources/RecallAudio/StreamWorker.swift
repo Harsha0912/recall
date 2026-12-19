@@ -25,6 +25,17 @@ actor StreamWorker {
     var segmentInProgress: AudioSegment.Identity?
     let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "transcription")
     var counts = TranscriptionCounts()
+    private var currentFailure: (segment: AudioSegment.Identity?, reason: String)?
+
+    var statusCounts: TranscriptionCounts {
+        var snapshot = counts
+        snapshot.lastError = currentFailure?.reason
+        return snapshot
+    }
+
+    func recovered(_ segment: AudioSegment.Identity) {
+        if currentFailure?.segment == segment { currentFailure = nil }
+    }
 
     init(
         stream: AudioStream,
@@ -144,6 +155,7 @@ actor StreamWorker {
             )
             counts.transcribed += 1
             counts.lastError = nil
+            currentFailure = nil
         } catch is TranscriptSaver.SourceChanged {
             needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
@@ -203,7 +215,8 @@ actor StreamWorker {
         }
     }
 
-    func record(failure: String) {
+    func record(failure: String, segment: AudioSegment.Identity? = nil) {
+        currentFailure = (segment ?? segmentInProgress, failure)
         logger.error("\(self.stream.rawValue, privacy: .public): \(failure, privacy: .public)")
         counts.failed += 1
         counts.lastError = failure
