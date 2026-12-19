@@ -126,7 +126,8 @@ struct ConnectCommand: ParsableCommand {
         _ kind: VisualClientKind,
         recall: URL,
         relay: Bool = Self.relayAvailable,
-        path: String? = ProcessInfo.processInfo.environment["PATH"]
+        path: String? = ProcessInfo.processInfo.environment["PATH"],
+        signedForImages: () -> Bool = { (try? PeerPolicy.recall()) != nil }
     ) throws {
         let store = VisualRegistrations(dataDirectory: data.directory)
         let codex = CodexSetup(recall: recall, dataDirectory: data.directory)
@@ -148,6 +149,10 @@ struct ConnectCommand: ParsableCommand {
         }
         guard relay else {
             print(Self.unavailableNote)
+            throw ExitCode.failure
+        }
+        guard signedForImages() else {
+            print(Self.unsignedNote)
             throw ExitCode.failure
         }
         if !Self.isInsideApp(recall) {
@@ -185,6 +190,11 @@ struct ConnectCommand: ParsableCommand {
         }
         print(Self.visualNote(kind))
     }
+
+    static let unsignedNote =
+        "This copy can share text, but its signature does not support screen images. "
+        + "For images, build Recall with an Apple Development identity and run the command "
+        + "inside that app. No setup was changed."
 
     static let unavailableNote =
         "Screen images aren't available in this copy of Recall yet, so nothing was set up. "

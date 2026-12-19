@@ -63,12 +63,14 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     )
 
     if ConnectCommand.relayAvailable {
-        try command.runVisual(.t3, recall: shippedRecall)
+        try command.runVisual(.t3, recall: shippedRecall, signedForImages: { true })
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"]
         )
     } else {
-        #expect(throws: ExitCode.self) { try command.runVisual(.t3, recall: shippedRecall) }
+        #expect(throws: ExitCode.self) {
+            try command.runVisual(.t3, recall: shippedRecall, signedForImages: { true })
+        }
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 }
@@ -116,8 +118,8 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
         ["--client", "t3", "--visual", "--data-dir", root.path]
     )
 
-    try command.runVisual(.t3, recall: shippedRecall, relay: true)
-    try command.runVisual(.t3, recall: shippedRecall, relay: true)
+    try command.runVisual(.t3, recall: shippedRecall, relay: true, signedForImages: { true })
+    try command.runVisual(.t3, recall: shippedRecall, relay: true, signedForImages: { true })
 
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["visual-t3.json"])
     let store = VisualRegistrations(dataDirectory: root)
@@ -136,7 +138,7 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     let root = try visualFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     try ConnectCommand.parse(["--client", "t3", "--visual", "--data-dir", root.path])
-        .runVisual(.t3, recall: shippedRecall, relay: true)
+        .runVisual(.t3, recall: shippedRecall, relay: true, signedForImages: { true })
     let store = VisualRegistrations(dataDirectory: root)
     let registration = try #require(try store.registration(for: .t3))
     #expect(registration.fullAccess == nil)
@@ -185,4 +187,36 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
 
     #expect(store.owner(of: t3.id) == nil)
     #expect(store.owner(of: claude.id) == .claudeCode)
+}
+
+@Test func connectVisualDoesNotCreateARegistrationForAnIneligibleBuild() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let command = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--data-dir", root.path]
+    )
+    #expect(throws: ExitCode.self) {
+        try command.runVisual(.t3, recall: shippedRecall, relay: true, signedForImages: { false })
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    #expect(ConnectCommand.unsignedNote.contains("share text"))
+    #expect(ConnectCommand.unsignedNote.contains("Apple Development"))
+    let store = VisualRegistrations(dataDirectory: root)
+    let stored = try store.register(.t3, now: Date())
+    #expect(throws: ExitCode.self) {
+        try command.runVisual(.t3, recall: shippedRecall, relay: true, signedForImages: { false })
+    }
+    #expect(try store.registration(for: .t3) == stored)
+    let revoke = try ConnectCommand.parse(
+        ["--client", "t3", "--visual", "--revoke", "--data-dir", root.path]
+    )
+    try revoke.runVisual(
+        .t3,
+        recall: shippedRecall,
+        signedForImages: {
+            Issue.record("Removing an obsolete setup must not require signing")
+            return false
+        }
+    )
+    #expect(try store.registration(for: .t3) == nil)
 }

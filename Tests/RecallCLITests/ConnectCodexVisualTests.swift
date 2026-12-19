@@ -186,7 +186,13 @@ enum CodexRelayConflict: CaseIterable, Sendable {
     try lab.list([ordinary])
     let command = try lab.command()
 
-    try command.runVisual(.codex, recall: recall, relay: true, path: lab.bin.path)
+    try command.runVisual(
+        .codex,
+        recall: recall,
+        relay: true,
+        path: lab.bin.path,
+        signedForImages: { true }
+    )
 
     let registration = try #require(try lab.store.registration(for: .codex))
     let launch = lab.launch(registration)
@@ -201,7 +207,13 @@ enum CodexRelayConflict: CaseIterable, Sendable {
     #expect(lab.savedFiles == ["visual-codex.json"])
 
     try lab.list([ordinary, relay(launch)])
-    try command.runVisual(.codex, recall: recall, relay: true, path: lab.bin.path)
+    try command.runVisual(
+        .codex,
+        recall: recall,
+        relay: true,
+        path: lab.bin.path,
+        signedForImages: { true }
+    )
 
     #expect(lab.calls == added + listCall)
     #expect(try lab.store.registration(for: .codex) == registration)
@@ -396,4 +408,22 @@ func codexRevokeLeavesAnyOtherRelayEntryInPlace(_ conflict: CodexRelayConflict) 
     #expect(leftAlone.contains("codex mcp remove recall-visual"))
     #expect(ConnectCommand.codexCleanupNote(.removed).contains("Removed recall-visual"))
     #expect(!ConnectCommand.codexCleanupNote(.notListed).contains("codex mcp remove"))
+}
+
+@Test func codexVisualUnsignedSetupDoesNotTouchTheClientOrData() throws {
+    let lab = try Lab()
+    defer { lab.remove() }
+    try lab.codex()
+    try lab.list([ordinary])
+    #expect(throws: ExitCode.self) {
+        try lab.command().runVisual(
+            .codex,
+            recall: recall,
+            relay: true,
+            path: lab.bin.path,
+            signedForImages: { false }
+        )
+    }
+    #expect(lab.calls.isEmpty)
+    #expect(lab.savedFiles.isEmpty)
 }
