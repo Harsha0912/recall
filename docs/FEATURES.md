@@ -45,7 +45,7 @@ Limits you should know before you rely on it:
 
 ## Capture
 
-**On by default** after the first launch, which stays paused until you click **Start recording**.
+**On by default** once you start recording. Check that Recall is paused when it first opens, then choose **Start recording** when ready.
 
 | Source | What is saved | Needs |
 | --- | --- | --- |
@@ -79,7 +79,8 @@ Expected: the data folder, the moment count and what the app is doing. A missing
 | Pause | **Pause Recording**, `recall pause`, or Control-Option-Command-R (pauses for 1 hour) | Stops all capture within about a second. Drops unfinished video, open audio and audio still waiting for transcription. Already transcribed history stays |
 | Timed pause | **Pause For** 15 minutes or 1 hour | Resumes on its own, even after a restart |
 | Delete recent | **Delete Recent** (last 5 or 15 minutes, 1 hour, 24 hours) or preview with `recall delete --last 15m` | The menu asks before deleting text, transcripts, audio, video and vectors in that range. The command shown here only previews the deletion. |
-| Quit | **Quit Recall** or `recall quit` | Saves the open audio chunk and video file, then exits. `recall quit` waits up to 20 seconds |
+| Quit the app | **Quit Recall** or `recall quit --app-only` | Saves work and exits. Paired image sessions end. Standalone text connections can still answer. |
+| Quit and close connections | **Quit & Close AI Connections** or `recall quit` | Also asks this data folder’s registered AI helpers to close. Chat apps stay open. The command waits up to 20 seconds for the app. Older helpers can require a manual reconnect. |
 
 Preview the scope before deleting anything. Deleting an interval affects all activity in that range. It can also remove an entire recording that only partly overlaps it, as well as older database upgrade backups from outside the interval.
 
@@ -142,7 +143,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - Control-Option-Command-K copies a short context note for any chat, with no MCP needed.
 - **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
-- Screen images for Codex are **opt-in** and need a pairing code. One request can include up to three frames. Review every frame shown before choosing **Approve once**. A new request needs fresh approval. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
+- An ad hoc build cannot share screen images. With a signed Recall build and a supported signed launcher, screen images for Codex are **opt-in** and need a pairing code. One request can include up to three frames. Review every frame shown before choosing **Approve once**. A new request needs fresh approval. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
 
 Task: check that the assistant reached Recall.
 
@@ -151,6 +152,14 @@ recall status --claude
 ```
 
 Expected: the assistant that last started `recall mcp`, when, and today's count of tool calls and bytes sent. No text, titles or queries are kept for this.
+
+### Review a test with your coding agent
+
+Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
+
+A connected agent may send the text it retrieves to its model provider. Once the transcript is ready, type or dictate “**Recall context**” in the agent’s chat about that change. The agent can compare the screen text with what you said, keep what worked and draft a bug report with the evidence and any gaps. You decide whether to file it or change the code.
+
+After a fix, repeat the test. Wait for the new transcript and ask “**Recall context**” again in chat. Check that the agent cites the new test. If there are several, name the app or give a time range. If you never tried a new order, it should leave that case unverified. See [agent setup and alternate prompts](../README.md#review-a-change-with-your-agent) if the agent needs more detail.
 
 ## Local server
 
@@ -180,7 +189,13 @@ For a feedback preview, use UTC timestamps such as `2026-01-02T15:04:05Z` and in
 
 ## Update
 
-Recall does not update itself for a normal install and does not check the internet for updates. To upgrade a source checkout, quit Recall and any running `recall` command, pull, and run `scripts/install.sh` again. With `--force`, the script quits Recall the same way **Quit Recall** does, replaces it and reopens it.
+### Upgrading from source
+
+There is no live update feed. Build an update from a new extracted archive or an updated checkout with `scripts/install.sh --update`. Read the [upgrade instructions](../README.md#upgrade) before changing versions. A connection can stay open when both builds carry matching database layout stamps. Builds without stamps can require closing the connection first.
+
+### Background updates
+
+Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > General**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. A paired session needs to pair again after restart. There is no public channel for this source candidate.
 
 - A database layout change makes an encrypted backup first, `recall.db-backup-YYYYMMDD-HHMMSS`, kept for 7 days. The menu shows progress; recording starts when it finishes.
 - Build with the same Apple Development certificate each time. An ad hoc build changes its signature, so macOS may ask for permissions and the Keychain password again. The installer refuses to replace a certificate-signed app with an ad hoc one unless you pass `--allow-signature-downgrade`.

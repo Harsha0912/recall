@@ -4,11 +4,11 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 ## 1. Install
 
+Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
+
 With a [source ZIP](https://github.com/Harsha0912/recall/releases), extract the archive to a new folder. Open Terminal there and run `scripts/install.sh`. Skip the clone below.
 
 For the latest development version, use the following commands from a folder that does not already contain `recall-source`. If any step fails, stop and read the error.
-
-Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
 
 ```sh
 git clone https://github.com/Harsha0912/recall.git recall-source &&
@@ -22,13 +22,13 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-In the welcome window, use the button on each row: Accessibility, Screen & System Audio Recording, Microphone. A row turns green once its switch is on. Screen Recording takes effect after macOS quits and reopens Recall.
+Use the welcome window to grant only the permissions you want. Each row turns green when its switch is on. Screen Recording takes effect after macOS quits and reopens Recall.
 
-Permissions are optional. The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and screen video.
+The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and screen video.
 
 ## 3. Start recording
 
-Recall stays paused until you click **Start recording**. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
+Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
 The window should say Recall is recording and name the last app and window it saw. The menu bar icon shows a dot.
 
@@ -65,7 +65,9 @@ Only on a disposable history, choose **Last 15 minutes…** if it includes your 
 ## 7. Pause and quit
 
 - **Pause Recording** stops all capture. **Resume Recording** starts it again.
-- **Quit Recall** saves what is in progress and exits. `recall quit` does the same from Terminal.
+- **Quit Recall** saves work and quits the app. Standalone text connections can keep answering.
+- **Quit & Close AI Connections** also asks Recall’s registered helpers to stop. The chat apps stay open. Use `recall quit` in Terminal for this option.
+- Choosing **Quit Recall** or updating ends paired screen image sessions. Reconnect and pair again to request more images.
 
 ## Next
 
