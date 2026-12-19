@@ -31,7 +31,7 @@ final class QuickSearchShortcut {
         let restored = saved.flatMap(HotKeyCombo.init(parsing:))
         if let restored, Self.reserved(restored) {
             _ = set(configured)
-            issue = "\(restored.symbols) is a standard Mac shortcut. Choose another combination."
+            issue = "\(restored.symbols) is reserved. Choose another combination."
         } else if let restored {
             if !set(restored), restored != configured {
                 let warning = issue
@@ -50,9 +50,10 @@ final class QuickSearchShortcut {
 
     func cancel() { listening = false }
 
-    func record(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
-        guard listening else { return }
-        if keyCode == 53 { cancel(); return }
+    @discardableResult
+    func record(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, repeated: Bool = false) -> Bool {
+        guard listening else { return false }
+        if keyCode == 53 { cancel(); return true }
         guard
             let key = HotKeyCombo(
                 keyCode: keyCode,
@@ -63,12 +64,18 @@ final class QuickSearchShortcut {
             )
         else {
             issue = "Use a letter, number or Space with Control, Option or Command."
-            return
+            return !modifiers.contains(.command)
         }
-        choose(key)
+        if Self.reserved(key) {
+            issue = "\(key.symbols) is reserved. Choose another combination."
+            return false
+        }
+        if !repeated { choose(key) }
+        return true
     }
 
     private static func reserved(_ key: HotKeyCombo) -> Bool {
+        if key.command && key.option && !key.control && !key.shift && key.key == "R" { return true }
         guard key.command, !key.control, !key.option else { return false }
         if key.shift {
             return ["Z", "V", "W", "S", "N", "T", "Q", "3", "4", "5"].contains(key.key)
@@ -81,7 +88,7 @@ final class QuickSearchShortcut {
 
     func choose(_ key: HotKeyCombo?) {
         if let key, Self.reserved(key) {
-            issue = "\(key.symbols) is a standard Mac shortcut. Choose another combination."
+            issue = "\(key.symbols) is reserved. Choose another combination."
             return
         }
         listening = false

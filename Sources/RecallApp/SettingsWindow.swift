@@ -149,10 +149,16 @@ final class SettingsWindow: NSWindow {
         guard event.type == .keyDown, isKeyWindow, model.section == .advanced,
             let shortcut = model.quickSearchShortcut, shortcut.listening
         else { return false }
-        if !event.isARepeat {
-            shortcut.record(keyCode: event.keyCode, modifiers: event.modifierFlags)
+        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command,
+            let key = event.charactersIgnoringModifiers?.lowercased(), key == "c" || key == "w"
+        {
+            return false
         }
-        return true
+        return shortcut.record(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            repeated: event.isARepeat
+        )
     }
 
     override func sendEvent(_ event: NSEvent) {

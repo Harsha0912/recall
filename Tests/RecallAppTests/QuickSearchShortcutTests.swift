@@ -131,11 +131,13 @@ struct QuickSearchShortcutTests {
         let shortcut = registry.make(configured: "opt+F")
         shortcut.startListening()
         for code: UInt16 in [0x08, 0x0D, 0x09, 0x07, 0x0C, 0x06, 0x03, 0x31] {
-            shortcut.record(keyCode: code, modifiers: [.command])
-            #expect(shortcut.issue?.contains("standard Mac shortcut") == true)
+            #expect(!shortcut.record(keyCode: code, modifiers: [.command]))
+            #expect(shortcut.issue?.contains("reserved") == true)
             #expect(shortcut.listening)
             #expect(shortcut.active?.text == "opt+F")
         }
+        #expect(!shortcut.record(keyCode: 15, modifiers: [.command, .option]))
+        #expect(!shortcut.record(keyCode: 13, modifiers: [.command], repeated: true))
         #expect(registry.events == ["bind opt+F"])
         #expect(registry.writes == 0)
         let restored = Registry()
