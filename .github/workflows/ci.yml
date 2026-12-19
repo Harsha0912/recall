@@ -69,7 +69,9 @@ jobs:
         run: |
           set -euo pipefail
           probes='updateProcessHealth|^RecallAudioTests\.'
-          audio=(
+          serial_cases=(
+            aSlowHandlerIsNotCutOffByTheReadDeadline
+            aHandlerThatRunsPastItsBudgetGetsServiceUnavailable
             timelineZoomKeepsTheDefaultScrubAndExactEdges
             timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
             timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms
@@ -96,7 +98,7 @@ jobs:
             aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
             aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
           )
-          for test_name in "${audio[@]}"; do
+          for test_name in "${serial_cases[@]}"; do
             probes="$probes|$test_name"
           done
           legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
@@ -109,7 +111,7 @@ jobs:
           grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
           grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
           grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
-          for test_name in "${audio[@]}"; do
+          for test_name in "${serial_cases[@]}"; do
             grep -F "Test $test_name() passed" "$log"
           done
           log="$RUNNER_TEMP/legacy-frame-tests.log"
