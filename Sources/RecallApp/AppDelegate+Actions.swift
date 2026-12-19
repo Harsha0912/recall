@@ -39,6 +39,7 @@ extension AppDelegate {
                 settingsWindow = SettingsWindow(model: model)
             }
             settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
+            settingsWindow?.model.quickSearchShortcut = hotKeys.quickSearchShortcut
             if section == .general { checkLocalUpdate() }
             settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
@@ -121,7 +122,6 @@ extension AppDelegate {
         let wanted: [(String, HotKeyCombo?, MenuAction)] = [
             ("Pause", settings.pauseCombo, .control(.togglePause)),
             ("Call mode", settings.callModeCombo, .control(.toggleCallMode)),
-            ("Search", settings.searchCombo, .openSearchPage),
             ("Context", settings.contextCombo, .copyContext),
             ("Pin", settings.pinCombo, .pinFrontWindow),
             ("Replay", settings.replayCombo, .openRecentReplay),
@@ -136,25 +136,45 @@ extension AppDelegate {
                 lines.append("\(name) \(combo.text)")
                 switch action {
                 case .control(.togglePause): controller.update { $0.pauseHotKey = combo }
-                case .openSearchPage: controller.update { $0.searchHotKey = combo }
                 case .copyContext: controller.update { $0.contextHotKey = combo }
                 case .pinFrontWindow: controller.update { $0.pinHotKey = combo }
                 case .openRecentReplay: controller.update { $0.replayHotKey = combo }
                 default: break
                 }
             } catch {
-                if case .openSearchPage = action {
-                    controller.update {
-                        $0.searchShortcutIssue =
-                            "\(combo.symbols) unavailable. Change hotKeys.search in config.json and reopen Recall."
-                    }
-                }
                 lines.append("\(name) \(combo.text) not registered (\(error))")
             }
         }
-        logger.log("hot keys: \(lines.joined(separator: ", "), privacy: .public)")
-        statusWriter.hotKeys = lines
-        statusWriter.write(controller.state)
+        let configuredLines = lines
+        let preference = "quickSearchShortcutOverride"
+        hotKeys.quickSearchShortcut = QuickSearchShortcut(
+            configured: settings.searchCombo,
+            saved: UserDefaults.standard.string(forKey: preference),
+            save: { UserDefaults.standard.set($0, forKey: preference) },
+            register: { [weak self] combo in
+                guard let self, !wanted.contains(where: { $0.1 == combo }) else {
+                    throw GlobalHotKeys.Failure.taken
+                }
+                return try self.hotKeys.registerRemovable(combo) { [weak self] in
+                    self?.handle(.openSearchPage)
+                }
+            },
+            changed: { [weak self] combo, issue in
+                guard let self else { return }
+                self.controller.update {
+                    $0.searchHotKey = combo
+                    $0.searchShortcutIssue = issue
+                }
+                var lines = configuredLines
+                lines.insert("Search \(combo?.text ?? "off")", at: 2)
+                self.statusWriter.hotKeys = lines
+                self.settingsWindow?.model.hotKeys = lines
+                self.statusWriter.write(self.controller.state)
+            }
+        )
+        logger.log(
+            "hot keys: \((self.statusWriter.hotKeys ?? []).joined(separator: ", "), privacy: .public)"
+        )
     }
 
     func deleteLast(minutes: Int) {

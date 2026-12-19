@@ -11,6 +11,10 @@ final class GlobalHotKeys {
     private static weak var current: GlobalHotKeys?
 
     private var handler: EventHandlerRef?
+    var quickSearchShortcut: QuickSearchShortcut?
+    private var nextID: UInt32 = 0
+    private var references: [UInt32: EventHotKeyRef] = [:]
+    private var keys: [UInt32: HotKeyCombo] = [:]
     private var actions: [UInt32: () -> Void] = [:]
 
     func install() throws {
@@ -31,7 +35,13 @@ final class GlobalHotKeys {
     }
 
     func register(_ combo: HotKeyCombo, action: @escaping () -> Void) throws {
-        let id = UInt32(actions.count + 1)
+        _ = try registerRemovable(combo, action: action)
+    }
+
+    func registerRemovable(_ combo: HotKeyCombo, action: @escaping () -> Void) throws -> () -> Void
+    {
+        nextID += 1
+        let id = nextID
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(
             combo.keyCode,
@@ -44,13 +54,28 @@ final class GlobalHotKeys {
         if status == eventHotKeyExistsErr {
             throw Failure.taken
         }
-        guard status == noErr, reference != nil else { throw Failure.failed(status) }
+        guard status == noErr, let reference else { throw Failure.failed(status) }
         actions[id] = action
+        keys[id] = combo
+        references[id] = reference
+        return { [weak self] in
+            guard let self, let reference = self.references[id] else { return }
+            UnregisterEventHotKey(reference)
+            self.references[id] = nil
+            self.actions[id] = nil
+            self.keys[id] = nil
+        }
     }
 
     fileprivate static func pressed(_ key: EventHotKeyID) -> OSStatus {
         guard key.signature == signature, let action = current?.actions[key.id] else {
             return OSStatus(eventNotHandledErr)
+        }
+        if let choice = current?.quickSearchShortcut, choice.listening,
+            let combo = current?.keys[key.id]
+        {
+            choice.choose(combo)
+            return noErr
         }
         action()
         return noErr

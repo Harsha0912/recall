@@ -29,13 +29,34 @@ public struct HotKeyCombo: Equatable, Hashable, Sendable {
         guard Self.keyCodes[key] != nil, control || option || command else { return nil }
     }
 
+    package init?(
+        keyCode: UInt16,
+        control: Bool,
+        option: Bool,
+        command: Bool,
+        shift: Bool
+    ) {
+        guard control || option || command,
+            let name = Self.keyCodes.first(where: { $0.value == UInt32(keyCode) })?.key
+        else { return nil }
+        key = name
+        self.control = control
+        self.option = option
+        self.command = command
+        self.shift = shift
+    }
+
+    package var menuKey: String {
+        key == "SPACE" ? " " : key.lowercased()
+    }
+
     public var keyCode: UInt32 {
         Self.keyCodes[key] ?? 0
     }
 
     public var symbols: String {
         (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
-            + key
+            + (key == "SPACE" ? "Space" : key)
     }
 
     public var text: String {
@@ -52,6 +73,6 @@ public struct HotKeyCombo: Equatable, Hashable, Sendable {
         "R": 0x0F, "Y": 0x10, "T": 0x11, "1": 0x12, "2": 0x13, "3": 0x14, "4": 0x15,
         "6": 0x16, "5": 0x17, "9": 0x19, "7": 0x1A, "8": 0x1C, "0": 0x1D, "O": 0x1F,
         "U": 0x20, "I": 0x22, "P": 0x23, "L": 0x25, "J": 0x26, "K": 0x28, "N": 0x2D,
-        "M": 0x2E,
+        "M": 0x2E, "SPACE": 0x31,
     ]
 }

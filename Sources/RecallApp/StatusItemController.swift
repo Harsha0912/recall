@@ -188,7 +188,7 @@ final class StatusMenuRenderer: NSObject {
             line.state = button.isChecked ? .on : .off
             line.isEnabled = button.isEnabled
             if let shortcut = button.shortcut {
-                line.keyEquivalent = shortcut.key.lowercased()
+                line.keyEquivalent = shortcut.menuKey
                 line.keyEquivalentModifierMask = Self.modifiers(of: shortcut)
             }
             return line

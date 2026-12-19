@@ -54,7 +54,7 @@ Limits you should know before you rely on it:
 | System audio | What your Mac plays, only while call mode is on. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
-- Call mode is **opt-in**. Use `recall call-mode on`, Control-Option-Command-C, or **Settings… > Recording**. Locking the screen turns it off.
+- Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Recording**. Locking the screen turns it off.
 - To keep text only, turn off **Settings… > Recording > Save Screen Video**.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
 
@@ -98,8 +98,8 @@ All of these work with the local server off, except the search page.
 
 | Way | Start it | Good for |
 | --- | --- | --- |
-| Search panel | **Search Recall…** or Control-Option-Command-F | Typing words you saw or heard, then opening the moment |
-| Replay | **Replay Last 30 Seconds** or Control-Option-Command-T | The last 30 seconds, 5 minutes or hour |
+| Search panel | **Search Recall…** or Control-Option-Command-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment |
+| Replay | **Replay Last 30 Seconds** or Option-Command-R inside Search | The last 30 seconds, 5 minutes or hour |
 | Terminal | `recall search` | Filters, scripts and JSON |
 | Still image | `recall frame --at "<time>" --out frame.png` | The screen at a search hit's time |
 | Search page | `recall ui` (needs the local server) | A browser view with frames and nearby speech |
@@ -141,7 +141,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 | Codex from Terminal | `~/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
-- Control-Option-Command-K copies a short context note for any chat, with no MCP needed.
+- **Settings… > AI Apps > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
 - **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
 - An ad hoc build cannot share screen images. With a signed Recall build and a supported signed launcher, screen images for Codex are **opt-in** and need a pairing code. One request can include up to three frames. Review every frame shown before choosing **Approve once**. A new request needs fresh approval. Pairing never grants continuous access to video. The separate visual server also provides text tools across projects without an image review. Read [Codex setup](../README.md#request-a-still-or-close-up-from-codex) before enabling it.
 

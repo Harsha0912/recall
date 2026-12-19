@@ -298,7 +298,7 @@ private final class Store {
     }
     var state = MenuState()
     state.isDatabaseOpen = true
-    state.replayHotKey = HotKeyCombo(parsing: HotKeySettings.defaultReplay)
+    state.replayHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+T")
     #expect(replay(state)?.isEnabled == true)
     #expect(replay(state)?.shortcut?.text == "ctrl+opt+cmd+T")
     state.replayHotKey = nil
