@@ -57,8 +57,8 @@ public final class CapturePipeline {
             throw error
         }
         guard var snapshot = next, !AccessibilityReader.isRecall(bundleID: snapshot.bundleID) else {
-            try finishHeld()
             ocr?.leaveWindow()
+            try finishHeld()
             return .nothingOnScreen
         }
         if let reason = ScreenPrivacy.reason(
@@ -68,8 +68,8 @@ public final class CapturePipeline {
             exclusions: exclusions,
             isBrowser: snapshot.isBrowser
         ) {
-            try finishHeld()
             ocr?.leaveWindow()
+            try finishHeld()
             return .excluded(reason)
         }
         var source = Moment.Source.accessibility
@@ -182,6 +182,8 @@ public final class CapturePipeline {
             heldBase = nil
             if !saved { resetMerge() }
             return saved
+        } catch let error where heldBase != nil && BusyRetry.isBusy(error) {
+            throw error
         } catch {
             resetMerge()
             throw error
