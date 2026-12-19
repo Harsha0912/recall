@@ -8,6 +8,7 @@ SPARKLE_ACCOUNT="io.github.harsha0912.recall.sparkle"
 usage() {
     echo "usage: scripts/make-appcast.sh --release <folder> --tag <tag> --public-key <base64>" >&2
     echo "                               --sparkle-bin <folder> --out <new folder>" >&2
+    echo "                               (--previous <last release>/release.json | --first-release)" >&2
     exit 2
 }
 
@@ -16,8 +17,13 @@ fail() {
     exit 1
 }
 
-release="" tag="" public_key="" sparkle_bin="" out=""
+release="" tag="" public_key="" sparkle_bin="" out="" previous="" first_release=0
 while (($# > 0)); do
+    if [[ "$1" == --first-release ]]; then
+        first_release=1
+        shift
+        continue
+    fi
     (($# >= 2)) || usage
     case "$1" in
         --release) release="$2" ;;
@@ -25,11 +31,19 @@ while (($# > 0)); do
         --public-key) public_key="$2" ;;
         --sparkle-bin) sparkle_bin="$2" ;;
         --out) out="$2" ;;
+        --previous) previous="$2" ;;
         *) usage ;;
     esac
     shift 2
 done
 [[ -n "$release" && -n "$tag" && -n "$public_key" && -n "$sparkle_bin" && -n "$out" ]] || usage
+if [[ -n "$previous" ]]; then
+    ((first_release == 0)) || usage
+    sequence=(--previous "$previous")
+else
+    ((first_release == 1)) || fail "pass --previous <last release>/release.json, or --first-release only for the very first signed release"
+    sequence=(--first-release)
+fi
 
 export LC_ALL=C
 [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ && "$tag" != latest ]] || fail "invalid release tag"
@@ -67,6 +81,11 @@ name="$(basename "$archive")"
 [[ "$name" =~ ^Recall-[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.zip$ && -f "$archive" && ! -L "$archive" ]] ||
     fail "the update archive name or type is invalid"
 [[ -f "$release/SHA256SUMS" ]] || fail "the release has no SHA256SUMS"
+/usr/bin/python3 -IB "$ROOT/scripts/distribute.py" sequence "$release" "${sequence[@]}" >/dev/null || exit 1
+read -r build short_version < <(node -e '
+const manifest = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+process.stdout.write(`${manifest.build} ${manifest.version}\n`);
+' "$release/release.json") && [[ -n "$build" && -n "$short_version" ]] || fail "release.json cannot be read"
 sha256="$(awk -v entry="updates/$name" '$2 == entry { print $1 }' "$release/SHA256SUMS")"
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || fail "SHA256SUMS has no single checksum for updates/$name"
 
@@ -100,6 +119,8 @@ node "$ROOT/scripts/appcast.mjs" check "$work/appcast.xml" \
     --archive "$work/updates/$name" \
     --tag "$tag" \
     --sha256 "$sha256" \
+    --version "$build" \
+    --short-version "$short_version" \
     --app-plist "$work/app/Recall.app/Contents/Info.plist" >"$work/check.json"
 
 mkdir "$out"

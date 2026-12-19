@@ -19,6 +19,8 @@ You need a Developer ID Application certificate in your Keychain, a notarytool k
 
 Every public build must carry the signed update feed. The release refuses a build without it, so nobody can publish a download that can never update itself.
 
+Every signed release ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
+
 1. Check out the reviewed commit in a clean folder outside your home folder, so that no build path from your home folder ends up in the binaries. The release step refuses a bundle that contains your home folder path.
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
 
@@ -40,10 +42,12 @@ Every public build must carry the signed update feed. The release refuses a buil
    ```sh
    /usr/bin/python3 -IB scripts/distribute.py release --app build/Recall.app \
        --revision "$(git rev-parse HEAD)" --notary-profile <profile> --out <new folder> \
-       [--cdhash <reviewed cdhash>] [--previous <last release>/release.json] [--publish-drive-client]
+       --previous <last release>/release.json [--cdhash <reviewed cdhash>] [--publish-drive-client]
    ```
 
-   `--cdhash` stops the release unless the build is the one that was reviewed. `--previous` stops it unless the team and designated requirement match the last release and the build number is higher. Pass it for every release after the first.
+   `--previous` takes the last published release folder or its `release.json`. The release stops unless the team, designated requirement and schema match it, and both the build number and the version are higher. Use `--first-release` instead only for the very first signed release. It skips no other check. The release stops before any work if you pass neither or both.
+
+   `--cdhash` stops the release unless the build is the one that was reviewed.
 
    A Developer ID build without secure timestamps is refused. `--resign` re-signs a copy with the same certificate and a timestamp instead, and checks that every designated requirement stays the same. The shipped cdhash then differs from the build's.
 
@@ -53,7 +57,14 @@ The release never changes `build/Recall.app`. It copies it, notarizes and staple
 
    ```sh
    scripts/make-appcast.sh --release <folder> --tag <tag> \
-       --public-key <SUPublicEDKey> --sparkle-bin <Sparkle bin folder> --out <new folder>
+       --public-key <SUPublicEDKey> --sparkle-bin <Sparkle bin folder> --out <new folder> \
+       --previous <last release>/release.json
+   ```
+
+   Pass the same `--previous` as in step 4, or `--first-release` for the very first signed release. Before Sparkle runs, the script checks the folder against `release.json` and the previous release with `scripts/distribute.py sequence`. It then checks that the app in the update archive has the build, version and schema 10 from `release.json`. This check needs no credentials or network:
+
+   ```sh
+   /usr/bin/python3 -IB scripts/distribute.py sequence <folder> --previous <last release>/release.json
    ```
 
    Do not run `generate_appcast` on `<folder>/updates`, and do not re-zip or change the archives. Either one breaks the published checksums or makes `verify` refuse the folder.

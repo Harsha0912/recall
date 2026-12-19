@@ -87,7 +87,7 @@ def make_app(root, info=None, cli=None, sqlcipher=None, sparkle=True, app_state=
     data = {
         "CFBundleIdentifier": ship.BUNDLE_ID, "CFBundleExecutable": ship.EXECUTABLE, "CFBundleName": "Recall",
         "CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "0.2.0", "LSMinimumSystemVersion": "14.0",
-        "RecallRevision": REVISION, "RecallSchemaVersion": 7,
+        "RecallRevision": REVISION, "RecallSchemaVersion": 10,
     }
     if sparkle:
         data.update(SUFeedURL="https://updates.example.invalid/appcast.xml", SUPublicEDKey=FEED_KEY,
@@ -343,8 +343,9 @@ class Base(unittest.TestCase):
         return err
 
     def release(self, app, out, *extra):
+        sequence = () if "--previous" in extra else ("--first-release",)
         return self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
-                         "--out", str(out), "--resign", *extra)
+                         "--out", str(out), "--resign", *sequence, *extra)
 
 
 class MachO(Base):
@@ -411,6 +412,9 @@ class Preflight(Base):
             ("revision", {"RecallRevision": "b" * 40}),
             ("revision", {"RecallRevision": None}),
             ("schema", {"RecallSchemaVersion": None}),
+            ("schema", {"RecallSchemaVersion": 9}),
+            ("schema", {"RecallSchemaVersion": 11}),
+            ("schema", {"RecallSchemaVersion": True}),
             ("minimum-os", {"LSMinimumSystemVersion": "13.5"}),
             ("drive-client", {"RecallGoogleClientID": "id", "RecallGoogleClientSecret": "secret"}),
             ("updates", {"SUEnableAutomaticChecks": True}),
@@ -431,6 +435,10 @@ class Preflight(Base):
             ("updates", {"SUSignedFeedFailureExpirationInterval": False}),
             ("updates", {"SUSignedFeedFailureExpirationInterval": "0"}),
             ("updates", {"SUEnableAutomaticChecks": None}),
+            ("updates", {"SUEnableAutomaticChecks": "NO"}),
+            ("updates", {"SUAutomaticallyUpdate": None}),
+            ("updates", {"SUAutomaticallyUpdate": 0}),
+            ("updates", {"SUEnableJavaScript": "YES"}),
             ("updates", {"SUEnableJavaScript": True}),
         ):
             with self.subTest(guard=guard, info=info):
@@ -488,7 +496,7 @@ class Release(Base):
         self.assertEqual(sorted(p.relative_to(out).as_posix() for p in out.rglob("*")),
                          ["Recall-0.2.0.dmg", "SHA256SUMS", "release.json", "updates", "updates/Recall-0.2.0.zip"])
         manifest = json.loads((out / "release.json").read_text())
-        self.assertEqual((manifest["version"], manifest["build"], manifest["revision"], manifest["schema"]), ("0.2.0", "0.2.0", REVISION, 7))
+        self.assertEqual((manifest["version"], manifest["build"], manifest["revision"], manifest["schema"]), ("0.2.0", "0.2.0", REVISION, 10))
         self.assertEqual((manifest["teamIdentifier"], manifest["architectures"], manifest["minimumSystemVersion"]), (TEAM, ["arm64"], "14.0"))
         self.assertEqual(manifest["designatedRequirement"], requirement(ship.BUNDLE_ID))
         self.assertTrue(manifest["sparkle"])
@@ -536,7 +544,7 @@ class Release(Base):
         cdhash = ship.signature(self.tools, app)["cdhash"]
         out = self.root / "out"
         code, _, err = self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
-                                 "--out", str(out), "--cdhash", cdhash.upper())
+                                 "--out", str(out), "--first-release", "--cdhash", cdhash.upper())
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads((out / "release.json").read_text())["cdhash"], cdhash)
         signs = [c for c in self.tools.calls if Path(c[0]).name == "codesign" and c[1] == "--force"]
@@ -545,16 +553,16 @@ class Release(Base):
     def test_refuses_a_different_build_or_one_without_timestamps(self):
         app = self.shipping_app()
         self.refused("cdhash", "release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
-                     "--out", str(self.root / "out"), "--cdhash", "0" * 40)
+                     "--out", str(self.root / "out"), "--first-release", "--cdhash", "0" * 40)
         shutil.rmtree(app)
         self.refused("timestamp", "release", "--app", str(self.app()), "--revision", REVISION, "--notary-profile", "recall-notary",
-                     "--out", str(self.root / "out"))
+                     "--out", str(self.root / "out"), "--first-release")
         self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"] or c[1:2] == ["--force"]])
 
     def test_refuses_a_release_without_the_update_feed_before_any_upload(self):
         out = self.root / "out"
         self.refused("updates", "release", "--app", str(self.app(sparkle=False)), "--revision", REVISION,
-                     "--notary-profile", "recall-notary", "--out", str(out), "--resign")
+                     "--notary-profile", "recall-notary", "--out", str(out), "--resign", "--first-release")
         self.assertFalse(out.exists())
         self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"] or c[1:2] == ["--force"]])
 
@@ -585,6 +593,44 @@ class Release(Base):
                      "--notary-profile", "recall-notary", "--out", str(out))
         self.assertEqual(self.tools.calls, [])
 
+    def test_needs_the_previous_release_or_an_explicit_first_release(self):
+        out = self.root / "out"
+        err = self.refused("usage", "release", "--app", str(self.app()), "--revision", REVISION,
+                           "--notary-profile", "recall-notary", "--out", str(out), "--resign")
+        self.assertIn("--previous <last release>/release.json, or --first-release", err)
+        self.assertEqual(self.tools.calls, [])
+        self.refused("manifest", "release", "--app", str(self.root / "build" / "Recall.app"), "--revision", REVISION,
+                     "--notary-profile", "recall-notary", "--out", str(out), "--resign", "--previous", str(self.root / "missing.json"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            ship.main(["release", "--app", "x", "--revision", REVISION, "--notary-profile", "recall-notary", "--out", str(out),
+                       "--first-release", "--previous", "release.json"], self.tools)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(out.exists())
+
+    def test_refuses_a_previous_release_on_another_schema_or_an_older_version(self):
+        first = self.root / "first"
+        self.assertEqual(self.release(self.app(), first)[0], 0)
+        shutil.rmtree(self.root / "build" / "Recall.app")
+        newer = self.app(info={"RecallRevision": "c" * 40, "CFBundleShortVersionString": "0.3.0", "CFBundleVersion": "0.3.0"})
+        argv = ("release", "--app", str(newer), "--revision", "c" * 40, "--notary-profile", "recall-notary", "--resign")
+        for guard, change in (
+            ("manifest", {"schema": 9}),
+            ("manifest", {"schema": 11}),
+            ("continuity", {"version": "0.3.0"}),
+            ("continuity", {"build": "0.3.0"}),
+            ("continuity", {"revision": "c" * 40}),
+        ):
+            with self.subTest(change=change):
+                moved = json.loads((first / "release.json").read_text())
+                moved.update(change)
+                for item in moved["files"]:
+                    item["name"] = item["name"].replace("0.2.0", moved["version"])
+                path = self.root / "old" / "release.json"
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(json.dumps(moved))
+                self.refused(guard, *argv, "--out", str(self.root / "second"), "--previous", str(path))
+                self.assertFalse((self.root / "second").exists())
+
     def test_continuity_with_the_previous_release(self):
         first = self.root / "first"
         self.assertEqual(self.release(self.app(), first)[0], 0)
@@ -603,6 +649,42 @@ class Release(Base):
         (self.root / "other.json").write_text(json.dumps(moved))
         self.refused("continuity", "release", "--app", str(newer), "--revision", "c" * 40, "--notary-profile", "recall-notary",
                      "--out", str(self.root / "third"), "--resign", "--previous", str(self.root / "other.json"))
+
+
+class Sequence(Base):
+    def setUp(self):
+        super().setUp()
+        self.first = self.root / "first"
+        self.assertEqual(self.release(self.app(), self.first)[0], 0)
+        shutil.rmtree(self.root / "build" / "Recall.app")
+        newer = self.app(info={"RecallRevision": "c" * 40, "CFBundleShortVersionString": "0.3.0", "CFBundleVersion": "0.3.0"})
+        self.second = self.root / "second"
+        code, _, err = self.main("release", "--app", str(newer), "--revision", "c" * 40, "--notary-profile", "recall-notary",
+                                 "--out", str(self.second), "--resign", "--previous", str(self.first))
+        self.assertEqual(code, 0, err)
+        self.tools.calls.clear()
+
+    def test_checks_a_release_folder_offline_against_its_predecessor(self):
+        code, out, err = self.main("sequence", str(self.second), "--previous", str(self.first / "release.json"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Recall 0.3.0 (build 0.3.0, schema 10) follows the previous release", out)
+        code, out, err = self.main("sequence", str(self.first), "--first-release")
+        self.assertEqual(code, 0, err)
+        self.assertIn("is the first signed release", out)
+        self.refused("continuity", "sequence", str(self.first), "--previous", str(self.second / "release.json"))
+        self.refused("continuity", "sequence", str(self.first), "--previous", str(self.first / "release.json"))
+        self.refused("usage", "sequence", str(self.second))
+        self.refused("manifest", "sequence", str(self.second), "--previous", str(self.root))
+        self.assertEqual(self.tools.calls, [])
+
+    def test_refuses_a_changed_folder_or_another_schema(self):
+        zipped = self.second / "updates" / "Recall-0.3.0.zip"
+        zipped.write_text(zipped.read_text() + " ")
+        self.refused("checksums", "sequence", str(self.second), "--previous", str(self.first / "release.json"))
+        manifest = json.loads((self.first / "release.json").read_text())
+        manifest["schema"] = 11
+        (self.first / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        self.refused("manifest", "sequence", str(self.first), "--first-release")
 
 
 class Verify(Base):
@@ -631,6 +713,13 @@ class Verify(Base):
         manifest["sparkle"] = False
         (self.out / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
         self.refused("manifest", "verify", str(self.out))
+
+    def test_refuses_a_manifest_on_another_schema(self):
+        manifest = json.loads((self.out / "release.json").read_text())
+        for schema in (9, 11, True, "10"):
+            manifest["schema"] = schema
+            (self.out / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            self.refused("manifest", "verify", str(self.out))
 
     def test_refuses_a_disk_image_and_update_zip_that_differ(self):
         data = json.loads((self.out / "updates" / "Recall-0.2.0.zip").read_text())

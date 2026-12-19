@@ -9,6 +9,7 @@ export const SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sp
 export const DEFAULT_REPOSITORY = "Harsha0912/recall";
 export const BUNDLE_IDENTIFIER = "io.github.harsha0912.recall";
 export const MINIMUM_SYSTEM_VERSION = [14, 0, 0];
+export const UPDATE_SCHEMA = 10;
 
 const MAX_FEED_BYTES = 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 2 ** 31;
@@ -305,8 +306,12 @@ export function checkAppInfo(info, item, { publicKey: encodedKey, feedURL: expec
     ["SUPublicEDKey", encodedKey],
     ["SUVerifyUpdateBeforeExtraction", true],
     ["SURequireSignedFeed", true],
+    ["SUEnableAutomaticChecks", false],
+    ["SUAutomaticallyUpdate", false],
     ["SUSignedFeedFailureExpirationInterval", 0],
+    ["RecallSchemaVersion", UPDATE_SCHEMA],
   ];
+  if (info && "SUEnableJavaScript" in info) expected.push(["SUEnableJavaScript", false]);
   for (const [field, value] of expected) {
     if (info?.[field] !== value) fail(`the app's ${field} does not match the appcast`);
   }
