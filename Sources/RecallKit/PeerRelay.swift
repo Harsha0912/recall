@@ -7,13 +7,53 @@ package enum PeerRelayEnd: Equatable, Sendable {
     case refused(PeerFailure)
 }
 
+package final class PeerRelayCancel: Sendable {
+    private struct State {
+        var fd: Int32?
+        var cancelled = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    package init() {}
+
+    package var isCancelled: Bool {
+        state.withLock { $0.cancelled }
+    }
+
+    package func cancel() {
+        state.withLock { state in
+            guard !state.cancelled else { return }
+            state.cancelled = true
+            if let fd = state.fd { shutdown(fd, SHUT_RDWR) }
+        }
+    }
+
+    package func cancel(after grace: TimeInterval, queue: DispatchQueue = .global(qos: .utility)) {
+        queue.asyncAfter(deadline: .now() + max(grace, 0)) { [self] in cancel() }
+    }
+
+    func attach(_ fd: Int32) -> Bool {
+        state.withLock { state in
+            guard !state.cancelled else { return false }
+            state.fd = fd
+            return true
+        }
+    }
+
+    func detach() {
+        state.withLock { $0.fd = nil }
+    }
+}
+
 package enum PeerRelay {
     package static func run(
         dataDirectory: URL,
         registration: UUID?,
         policy: PeerPolicy,
         input: Int32 = STDIN_FILENO,
-        output: Int32 = STDOUT_FILENO
+        output: Int32 = STDOUT_FILENO,
+        cancel: PeerRelayCancel? = nil
     ) -> PeerRelayEnd {
         let fd: Int32
         do {
@@ -30,7 +70,12 @@ package enum PeerRelay {
             return .refused(.refused)
         }
         PeerSocket.timeout(fd, SO_RCVTIMEO, seconds: 0)
+        guard cancel?.attach(fd) ?? true else {
+            close(fd)
+            return .recallClosed
+        }
         guard PeerSocket.send(output, lines.buffer) else {
+            cancel?.detach()
             close(fd)
             return .clientClosed
         }
@@ -59,6 +104,7 @@ package enum PeerRelay {
             }
         }
         first.wait()
+        cancel?.detach()
         shutdown(fd, SHUT_RDWR)
         _ = toClient.wait(timeout: .now() + 2)
         both.notify(queue: .global()) { close(fd) }

@@ -39,7 +39,7 @@ enum AppRequests {
 struct QuitCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "quit",
-        abstract: "Quit Recall.app, like Quit Recall in the menu."
+        abstract: "Quit Recall.app and close its AI connections."
     )
 
     @OptionGroup var data: DataOptions
@@ -47,7 +47,12 @@ struct QuitCommand: ParsableCommand {
     @Option(help: "Seconds to wait for the app to finish saving and exit.")
     var wait: Double = 20
 
+    @Flag(help: "Quit only the app and leave AI connections open, like Quit Recall in the menu.")
+    var appOnly = false
+
     func run() throws {
+        let sessions = appOnly ? nil : closeSessions()
+        defer { if let sessions { report(sessions) } }
         guard let app = AppRequests.runningApp(in: data.directory) else {
             print("Recall.app is not running with this data folder.")
             return
@@ -66,5 +71,25 @@ struct QuitCommand: ParsableCommand {
                 + "\(Int(wait)) seconds. It may still be saving; run `recall status` to check."
         )
         throw ExitCode.failure
+    }
+
+    private func closeSessions() -> Int? {
+        guard FileManager.default.fileExists(atPath: data.directory.path) else { return nil }
+        let open = RecallSessions.live(in: data.directory).count
+        do {
+            try RecallSessions.requestStop(.quit, hold: SessionStop.quitHold, in: data.directory)
+        } catch {
+            print("Could not ask AI connections to close (\(error)).")
+            return nil
+        }
+        return open
+    }
+
+    private func report(_ before: Int) {
+        let drain = RecallSessions.waitForDrain(
+            in: data.directory,
+            timeout: min(wait, SessionStop.closeLimit)
+        )
+        if let line = SessionLines.drained(drain, before: before) { print(line) }
     }
 }

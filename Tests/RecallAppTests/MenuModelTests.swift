@@ -75,10 +75,14 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
             "Search Recall…", "Replay Last 30 Seconds", "Pin This Window", "Pause Recording",
             "Pause For", "Delete Recent",
             "Settings…",
-            "Quit Recall",
+            "Quit & Close AI Connections", "Quit Recall",
         ]
     )
-    #expect(buttons(entries).map(\.action).suffix(2) == [.settings(.general), .quit])
+    #expect(
+        buttons(entries).map(\.action).suffix(3) == [
+            .settings(.general), .quitClosingConnections, .quit,
+        ]
+    )
 }
 
 @Test func todaysSummaryReplacesTheMomentCount() {

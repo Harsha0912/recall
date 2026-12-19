@@ -18,6 +18,11 @@ struct MCPVisualCommand: ParsableCommand {
         guard registration == nil || selector != nil else {
             throw ValidationError("--registration must be a UUID.")
         }
+        if let stop = RecallSessions.activeStop(in: data.directory) {
+            SessionLines.say("mcp-visual", SessionLines.refused(stop))
+            Thread.sleep(forTimeInterval: 1)
+            throw ExitCode(EX_TEMPFAIL)
+        }
         signal(SIGPIPE, SIG_IGN)
         let policy: PeerPolicy
         do {
@@ -25,11 +30,37 @@ struct MCPVisualCommand: ParsableCommand {
         } catch {
             throw failure("this copy of Recall is not signed, so it cannot share screen images.")
         }
-        switch PeerRelay.run(dataDirectory: data.directory, registration: selector, policy: policy)
-        {
+        let lease: SessionLease?
+        do {
+            lease = try RecallSessions.register(.visualRelay, in: data.directory)
+        } catch {
+            SessionLines.say("mcp-visual", SessionLines.unregistered(error))
+            lease = nil
+        }
+        defer { lease?.end() }
+        let cancel = PeerRelayCancel()
+        lease?.onStop { stop in
+            SessionLines.say("mcp-visual", SessionLines.closing(stop))
+            cancel.cancel(after: SessionStop.grace)
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + SessionStop.closeLimit
+            ) {
+                lease?.end()
+                _exit(0)
+            }
+        }
+        switch PeerRelay.run(
+            dataDirectory: data.directory,
+            registration: selector,
+            policy: policy,
+            cancel: cancel
+        ) {
         case .clientClosed:
             return
         case .recallClosed:
+            if cancel.isCancelled || RecallSessions.activeStop(in: data.directory) != nil {
+                return
+            }
             throw failure("Recall ended this connection.")
         case .refused(.unavailable):
             throw failure("screen sharing is off, or Recall is not running.")

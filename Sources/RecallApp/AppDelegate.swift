@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
     var handledUpdateStop: Date?
+    var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
 
@@ -81,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        allowSessionsAfterQuit()
         watchControlFile()
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
@@ -116,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         housekeeping?.invalidate()
+        if closesConnectionsOnQuit { askSessionsToClose() }
         visualSharing.quit()
         lifecycleCoordinator.detach()
         controlObservation?.cancel()

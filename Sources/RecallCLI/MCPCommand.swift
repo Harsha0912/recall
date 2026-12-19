@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallKit
 import RecallServer
 
 struct MCPCommand: AsyncParsableCommand {
@@ -13,6 +14,11 @@ struct MCPCommand: AsyncParsableCommand {
     @Option(help: .hidden) var registration: String?
 
     func run() async throws {
+        if let stop = RecallSessions.activeStop(in: data.directory) {
+            SessionLines.say("mcp", SessionLines.refused(stop))
+            try? await Task.sleep(for: .seconds(1))
+            throw ExitCode(EX_TEMPFAIL)
+        }
         let queries: RecallQueries?
         do {
             queries = try ServerSetup.recordedQueries(dataDirectory: data.directory)
@@ -26,10 +32,29 @@ struct MCPCommand: AsyncParsableCommand {
             dataDirectory: data.directory,
             registration: registration.flatMap(UUID.init(uuidString:))
         )
+        let lease: SessionLease?
+        do {
+            lease = try RecallSessions.register(.mcp, in: data.directory)
+        } catch {
+            SessionLines.say("mcp", SessionLines.unregistered(error))
+            lease = nil
+        }
+        defer { lease?.end() }
+        let drain = MCPDrain {
+            lease?.end()
+            _exit(0)
+        }
+        lease?.onStop { stop in
+            SessionLines.say("mcp", SessionLines.closing(stop))
+            drain.stop(grace: SessionStop.grace)
+        }
         guard let queries else {
-            await MCPStdio.run(MCPServer(nothingRecordedIn: data.directory, activity: activity))
+            await MCPStdio.run(
+                MCPServer(nothingRecordedIn: data.directory, activity: activity),
+                drain: drain
+            )
             return
         }
-        await MCPStdio.run(MCPServer(queries: queries, activity: activity))
+        await MCPStdio.run(MCPServer(queries: queries, activity: activity), drain: drain)
     }
 }

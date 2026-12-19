@@ -78,6 +78,9 @@ extension AppDelegate {
             start()
         case .quit:
             NSApp.terminate(nil)
+        case .quitClosingConnections:
+            closesConnectionsOnQuit = true
+            NSApp.terminate(nil)
         }
     }
 
