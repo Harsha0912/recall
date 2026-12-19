@@ -46,6 +46,18 @@ def check(server, data, client):
     if (result["isError"] is not True or item["type"] != "text"
             or not item["text"].startswith(f'Recall had not recorded anything in "{data}"')):
         sys.exit("Expected an empty history in the temporary data folder")
+    sessions = data / "sessions"
+    if sessions.is_symlink() or not sessions.is_dir() or sessions.stat().st_mode & 0o077:
+        sys.exit("Expected a private session directory")
+    records = list(sessions.iterdir())
+    if len(records) != 1 or records[0].suffix != ".session" or records[0].is_symlink():
+        sys.exit("Expected one session record")
+    record = records[0]
+    if not record.is_file() or record.stat().st_mode & 0o077:
+        sys.exit("Expected a private session file")
+    lease = json.loads(record.read_text())
+    if lease["pid"] != server.pid or lease["kind"] != "mcp" or UUID(lease["id"]) != UUID(record.stem):
+        sys.exit("The session record belongs to a different process")
     server.stdin.close()
     if server.stdout.read() or server.wait() != 0:
         sys.exit("Unexpected MCP output or exit status")
@@ -65,7 +77,7 @@ def run(executable, use_flag, registration=None):
         if use_flag:
             command += ["--data-dir", data]
         client = "recall-smoke"
-        expected = {"claude-status.json"}
+        expected = {"claude-status.json", "sessions"}
         if registration:
             app, client, current = registration
             owner = data / f"mcp-{app}.json"
@@ -101,6 +113,8 @@ def run(executable, use_flag, registration=None):
                 if UUID(json.loads(receipt.read_text())["id"]) != active:
                     sys.exit("Expected initialization from the current registration")
                 expected.add(receipt.name)
+        if any((data / "sessions").iterdir()):
+            sys.exit("A session record remained after the helper quit")
         if any(fallback.iterdir()) or {p.name for p in data.iterdir()} != expected:
             sys.exit("Unexpected data or credential files")
         status = json.loads((data / "claude-status.json").read_text())
