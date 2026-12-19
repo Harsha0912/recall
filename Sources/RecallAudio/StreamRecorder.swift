@@ -44,6 +44,7 @@ actor StreamRecorder {
     private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
+    private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private var retryTask: Task<Void, Never>?
 
     init(
@@ -97,6 +98,7 @@ actor StreamRecorder {
         if !keep {
             discardOnStop = true
             discards += 1
+            if stream == .system { chunker.discard() }
         }
         retryTask?.cancel()
         retryTask = nil
@@ -105,6 +107,9 @@ actor StreamRecorder {
             await tryStart()
         } else {
             phase = .off
+            if keep, stream == .system, busy, !starting {
+                await withCheckedContinuation { stopWaiters.append($0) }
+            }
         }
     }
 
@@ -263,7 +268,11 @@ actor StreamRecorder {
     private func stopInput(keepingOpenChunk keep: Bool) async {
         guard running, !busy else { return }
         busy = true
-        defer { busy = false }
+        defer {
+            busy = false
+            for waiter in stopWaiters { waiter.resume() }
+            stopWaiters.removeAll()
+        }
         running = false
         await input.stop()
         samplesIn?.finish()

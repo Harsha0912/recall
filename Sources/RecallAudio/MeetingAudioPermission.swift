@@ -13,11 +13,16 @@ final class MeetingAudioPermission: @unchecked Sendable {
         self.now = now
     }
 
-    func renew(_ app: ListedApp) {
+    @discardableResult
+    func renew(_ app: ListedApp, continuing: Bool = false) -> Bool {
         lock.withLock {
-            if !manual, self.app != app || until.map({ now() >= $0 }) ?? true { revision += 1 }
+            let instant = now()
+            let current = self.app == app && until.map({ instant < $0 }) == true
+            if continuing && (manual || !current) { return false }
+            if !manual && !current { revision += 1 }
             self.app = app
-            until = now() + Self.lifetime
+            until = instant + Self.lifetime
+            return true
         }
     }
 
@@ -59,19 +64,23 @@ final class MeetingAudioPermission: @unchecked Sendable {
         validating: () -> Bool,
         _ body: () throws -> Void
     ) rethrows {
+        guard allows(generation) else { return }
+        guard validating() else {
+            end(generation: generation)
+            return
+        }
         try lock.withLock {
-            guard generation == revision,
-                manual || (app != nil && until.map { now() < $0 } == true),
-                validating()
-            else { return }
+            guard allowsLocked(generation) else { return }
             try body()
         }
     }
 
     func allows(_ generation: Int) -> Bool {
-        lock.withLock {
-            guard generation == revision else { return false }
-            return manual || (app != nil && until.map { now() < $0 } == true)
-        }
+        lock.withLock { allowsLocked(generation) }
+    }
+
+    private func allowsLocked(_ generation: Int) -> Bool {
+        guard generation == revision else { return false }
+        return manual || (app != nil && until.map { now() < $0 } == true)
     }
 }

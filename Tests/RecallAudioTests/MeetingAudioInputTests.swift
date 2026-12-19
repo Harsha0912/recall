@@ -48,6 +48,22 @@ struct MeetingAudioInputTests {
         }
     }
 
+    @Test func parentExclusionBlocksTheApprovedChildButAllowsItsSibling() async throws {
+        let child = ListedApp(processID: 11, bundleID: "com.example.Meeting.helper")
+        let sibling = ListedApp(processID: 12, bundleID: "com.example.meetingKit")
+        let rig = try SystemAudioRig(silence: AudioSilence(bundleIDs: [app.bundleID]))
+        rig.source.setApps([child, sibling])
+        rig.input.meeting.renew(child)
+        try await rig.recorder.start()
+        #expect(rig.source.filters.isEmpty)
+        #expect(rig.input.meeting.approvedApp == nil)
+
+        rig.input.meeting.renew(sibling)
+        await rig.recorder.apply(RecordingState())
+        #expect(rig.source.filters == [.only(sibling)])
+        _ = await rig.finish()
+    }
+
     @Test func interruptionRevokesBeforeRetry() async throws {
         let source = FakeSystemAudioSource(apps: [app])
         let input = SystemAudioInput(
@@ -119,17 +135,26 @@ extension MeetingAudioInputTests {
 private final class BlockedMeetingSource: SystemAudioSource, @unchecked Sendable {
     private let lock = NSLock()
     let base: FakeSystemAudioSource
+    let listingTimer: TestTimer?
     let startTimer = TestTimer()
     let stopTimer = TestTimer()
     private var starting = false
     private var stopping = false
 
-    init(app: ListedApp) { base = FakeSystemAudioSource(apps: [app]) }
+    init(app: ListedApp, listingTimer: TestTimer? = nil, clock: TestClock = TestClock(Date())) {
+        self.listingTimer = listingTimer
+        base = FakeSystemAudioSource(apps: [app], heard: { clock.heard(at: $0) })
+    }
 
     var hasStarted: Bool { lock.withLock { starting } }
     var hasStopped: Bool { lock.withLock { stopping } }
-    func permission() -> AudioPermission { .granted }
-    func listedApps(session: Int) async throws -> [ListedApp] { base.listed }
+    func permission() -> AudioPermission { base.permission() }
+
+    func listedApps(session: Int) async throws -> [ListedApp] {
+        let apps = try await base.listedApps(session: session)
+        await listingTimer?.wait()
+        return apps
+    }
 
     func start(
         session: Int,
@@ -156,6 +181,45 @@ private final class BlockedMeetingSource: SystemAudioSource, @unchecked Sendable
 }
 
 extension MeetingAudioInputTests {
+    @Test(arguments: [false, true])
+    func revocationDuringListingSkipsPrivacyQuery(denied: Bool) async throws {
+        let timer = TestTimer()
+        let source = BlockedMeetingSource(app: app, listingTimer: timer)
+        source.startTimer.setFiresAtOnce(true)
+        source.stopTimer.setFiresAtOnce(true)
+        let clock = TestClock(Date())
+        let input = SystemAudioInput(
+            silencedApps: {
+                Issue.record("Queried privacy after revocation")
+                return AudioSilence(bundleIDs: [])
+            },
+            source: source,
+            runningApps: { source.base.listed },
+            now: { clock.instant },
+            refreshInterval: nil
+        )
+        input.meeting.useManual(false)
+        input.meeting.renew(app)
+        let start = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
+        #expect(await eventually(within: 5) { source.base.listingCount == 1 })
+        if denied {
+            source.base.setPermission(.missing("Screen Recording"))
+        } else {
+            input.meeting.end()
+            source.base.onNextPermissionCheck {
+                Issue.record("Checked permission after revocation")
+            }
+        }
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        do {
+            try await start.value
+            Issue.record("Started after revocation")
+        } catch is CancellationError {}
+        #expect(!source.hasStarted)
+        #expect(input.meeting.approvedApp == nil)
+    }
+
     @Test func revocationRemainsClosedWhileStartAndStopAreBlocked() async throws {
         let source = BlockedMeetingSource(app: app)
         let input = SystemAudioInput(
@@ -224,6 +288,61 @@ extension MeetingAudioInputTests {
         await pause.value
         #expect(!source.base.isRunning)
         await recorder.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func interruptedManualTailDrainsOnceOrIsDiscardedOnPause(pause: Bool) async throws {
+        let clock = TestClock(Date())
+        let source = BlockedMeetingSource(app: app, clock: clock)
+        source.startTimer.setFiresAtOnce(true)
+        let input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: source,
+            runningApps: { source.base.listed },
+            now: { clock.instant },
+            refreshInterval: nil
+        )
+        let handler = CollectingHandler()
+        let recorder = AudioRecorder(
+            context: try makeTestContext(),
+            chunkHandler: handler,
+            inputs: [.system: input],
+            options: AudioRecorderOptions(streams: [.system], keepsSilence: true),
+            watchesSleep: false,
+            now: { clock.instant }
+        )
+        await recorder.apply(RecordingState(callMode: true))
+        try await recorder.start()
+        let tail = TestAudio.tone(seconds: 2)
+        source.base.push(tail, startingAt: clock.now)
+        clock.set(clock.wall(at: 3))
+        await input.refreshFilter()
+        try #require(await eventually(within: 5) { await recorder.isHoldingAudio() })
+        source.base.interrupt()
+        #expect(await eventually(within: 5) { source.hasStopped })
+        let disable = Task { await recorder.apply(RecordingState()) }
+        #expect(await eventually(within: 5) { await recorder.statusLine().contains("system off") })
+        #expect(input.meeting.isManual)
+        var pausing: Task<Void, Never>?
+        if pause {
+            input.meeting.renew(app)
+            pausing = Task { await recorder.apply(RecordingState(paused: true)) }
+            #expect(await eventually(within: 5) { await !recorder.isHoldingAudio() })
+            #expect(input.meeting.approvedApp == nil)
+        }
+        source.stopTimer.setFiresAtOnce(true)
+        source.stopTimer.releaseAll()
+        await disable.value
+        await pausing?.value
+        #expect(!input.meeting.isManual)
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        if pause {
+            #expect(handler.chunks.isEmpty)
+        } else {
+            #expect(handler.chunks.count == 1)
+            #expect(handler.chunks.first?.samples == tail)
+        }
     }
 
     @Test func manualTailDrainsOnceAndRevokedAutomaticTailIsDiscarded() async throws {

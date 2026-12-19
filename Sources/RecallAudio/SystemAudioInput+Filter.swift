@@ -240,8 +240,6 @@ extension SystemAudioInput {
                 apps = try await source.listedApps(session: current)
             }
             try Task.checkCancellation()
-            guard lock.withLock({ session == current }) else { throw CancellationError() }
-            ledger.surveys.phase("privacy check")
             return try await filter(for: apps, surveyedAt: surveyedAt, session: current)
         }
         if case .timedOut = outcome { lock.withLock { listingCalls.passDeadline(listing) } }
@@ -283,6 +281,11 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async throws -> (SystemAudioFilter, SurveyNote) {
+        let generation = lock.withLock { session == current ? captureGeneration : nil }
+        guard let generation, allowsMeetingAudio(generation: generation),
+            lock.withLock({ session == current })
+        else { throw CancellationError() }
+        ledger.surveys.phase("privacy check")
         countSurvey(session: current) { $0.privacy.attempts += 1 }
         let start = reportsSurveyCounts ? now() : nil
         let silence = await silencedApps()
@@ -291,8 +294,9 @@ extension SystemAudioInput {
             countSurvey(session: current) { $0.privacy.finish(elapsed) }
         }
         try Task.checkCancellation()
-        let generation = lock.withLock { session == current ? captureGeneration : nil }
-        guard let generation, meeting.allows(generation) else { throw CancellationError() }
+        guard lock.withLock({ session == current }), meeting.allows(generation) else {
+            throw CancellationError()
+        }
         if silence.everything {
             meeting.end(generation: generation)
             let text = "silenced: \(silence.reason ?? "privacy")"
@@ -310,9 +314,10 @@ extension SystemAudioInput {
             guard allowsMeetingAudio(generation: generation),
                 let app = meeting.approvedApp,
                 apps.filter({ $0.processID == app.processID }) == [app],
-                !silence.bundleIDs.contains(where: { $0.lowercased() == app.bundleID.lowercased() }
-                ),
-                !silence.whilePlaying.contains(where: { $0.bundleID == app.bundleID })
+                SystemAudioExclusions.processIDs(
+                    running: [(app.processID, app.bundleID)],
+                    silenced: silence.bundleIDs.union(silence.whilePlaying.map(\.bundleID))
+                ).isEmpty
             else {
                 meeting.end(generation: generation)
                 return (

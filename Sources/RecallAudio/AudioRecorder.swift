@@ -94,15 +94,26 @@ public actor AudioRecorder: CaptureSource {
         }
     }
 
-    package nonisolated func updateMeetingAudio(bundleID: String, pid: Int32) {
-        guard pid > 0, !bundleID.isEmpty else {
+    @discardableResult
+    package nonisolated func updateMeetingAudio(
+        bundleID: String,
+        pid: Int32,
+        continuing: Bool = false
+    ) -> Bool {
+        guard pid > 0, !bundleID.isEmpty, let input = systemInput, !input.meeting.isManual else {
             endMeetingAudio()
-            return
+            return false
         }
-        let previous = systemInput?.meeting.generation
-        systemInput?.meeting.renew(ListedApp(processID: pid, bundleID: bundleID))
-        if previous != systemInput?.meeting.generation { systemInput?.discardHeld() }
+        let previous = input.meeting.generation
+        guard
+            input.meeting.renew(
+                ListedApp(processID: pid, bundleID: bundleID),
+                continuing: continuing
+            )
+        else { return false }
+        if previous != input.meeting.generation { input.discardHeld() }
         Task { await self.reconcileMeetingAudio() }
+        return true
     }
 
     package nonisolated func endMeetingAudio() {
@@ -183,7 +194,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
-        if state.isStopped { systemInput?.meeting.end() }
+        if state.isStopped || state.callMode { systemInput?.meeting.end() }
         await update()
     }
 
