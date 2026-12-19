@@ -50,6 +50,19 @@ enum ContextRangeMenu: Equatable {
 }
 
 struct ContextRangeState {
+    struct MarkedRange {
+        let bounds: ClosedRange<Date>
+
+        var command: String {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            let start = formatter.string(from: bounds.lowerBound)
+            let end = formatter.string(from: bounds.upperBound)
+            return "$recall-context from \(start) to \(end)"
+        }
+    }
+
     enum Phase: Equatable {
         case disabled
         case idle
@@ -72,7 +85,7 @@ struct ContextRangeState {
     }
 
     mutating func receive(_ input: ContextRangeGesture.Input, at date: Date, available: Bool)
-        -> String?
+        -> MarkedRange?
     {
         guard phase != .disabled else { return nil }
         guard available else { cancel(); return nil }
@@ -80,7 +93,7 @@ struct ContextRangeState {
         return toggle(at: date, available: available)
     }
 
-    mutating func toggle(at date: Date, available: Bool) -> String? {
+    mutating func toggle(at date: Date, available: Bool) -> MarkedRange? {
         gesture.reset()
         guard phase != .disabled else { return nil }
         guard available else { cancel(); return nil }
@@ -90,11 +103,7 @@ struct ContextRangeState {
         case .marking(let start):
             phase = .idle
             guard date > start else { return nil }
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            return
-                "$recall-context from \(formatter.string(from: start)) to \(formatter.string(from: date))"
+            return MarkedRange(bounds: start...date)
         }
         return nil
     }

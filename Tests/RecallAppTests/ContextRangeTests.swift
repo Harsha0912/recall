@@ -45,7 +45,7 @@ import Testing
     #expect(state.toggle(at: start, available: true) == nil)
     #expect(state.phase == .marking(start))
     #expect(
-        state.toggle(at: end, available: true)
+        state.toggle(at: end, available: true)?.command
             == "$recall-context from 2026-12-19T23:59:50.000Z to 2026-12-20T00:00:20.000Z"
     )
     #expect(state.phase == .idle)
@@ -241,6 +241,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
 
 @MainActor
 @Test func contextRangeUsesTheFinalReleaseEvenWhenBothEventsArriveLate() {
+    var frames: [ClosedRange<Date>] = []
     let input = ContextRangeTestInput()
     var elapsed = 0.0
     var commands: [String] = []
@@ -253,10 +254,12 @@ private final class ContextRangeTestInput: ContextRangeInput {
             commands.append($0); return true
         }
     )
+    controller.requestFrames = { bounds, _ in frames.append(bounds) }
     controller.setEnabled(true)
     elapsed = 20
     input.doubleTap(at: 1.6)
     input.doubleTap(at: 9.6)
+    #expect(frames == [Date(timeIntervalSince1970: 102)...Date(timeIntervalSince1970: 110)])
     #expect(
         commands == ["$recall-context from 1970-01-01T00:01:42.000Z to 1970-01-01T00:01:50.000Z"]
     )
@@ -296,4 +299,151 @@ private final class ContextRangeTestInput: ContextRangeInput {
     #expect(controller.active)
     controller.suspend()
     #expect(input.deliver == nil)
+}
+
+@MainActor
+@Test func contextRangeRequestsFramesAfterManualCopyAndRechecksPendingWork() async throws {
+    var date = Date(timeIntervalSince1970: 100.125)
+    var commands: [String] = []
+    var available = true
+    var sharing = VisualSharingState.on
+    var recordingEvidence = true
+    var requests: [ClosedRange<Date>] = []
+    var wanted: (@Sendable () async -> Bool)?
+    let controller = ContextRangeController(
+        input: ContextRangeTestInput(),
+        availability: { available },
+        now: { date },
+        copy: {
+            commands.append($0); return true
+        }
+    )
+    controller.requestFrames = { bounds, current in
+        ContextRangeFrames.request(
+            bounds,
+            sharing: { sharing },
+            recordingEvidence: { recordingEvidence },
+            isCurrent: current
+        ) {
+            ranges,
+            isWanted in
+            #expect(commands.count == 1)
+            requests += ranges
+            wanted = isWanted
+        }
+    }
+    controller.setEnabled(true)
+    controller.toggle()
+    #expect(requests.isEmpty)
+    date = Date(timeIntervalSince1970: 106.875)
+    controller.toggle()
+    #expect(
+        commands == ["$recall-context from 1970-01-01T00:01:40.125Z to 1970-01-01T00:01:46.875Z"]
+    )
+    #expect(requests == [Date(timeIntervalSince1970: 100.125)...date])
+    let check = try #require(wanted)
+    #expect(await check())
+    controller.toggle()
+    controller.cancelMarking()
+    #expect(await check())
+    recordingEvidence = false
+    #expect(await check() == false)
+    recordingEvidence = true
+    sharing = .off
+    #expect(await check() == false)
+    sharing = .on
+    available = false
+    #expect(await check() == false)
+    controller.refreshAvailability()
+    available = true
+    controller.refreshAvailability()
+    #expect(await check() == false)
+}
+
+@MainActor
+@Test func contextRangeDiscardCancelsPendingSavesEvenIfAnotherMarkIsOpen() throws {
+    var date = Date(timeIntervalSince1970: 100)
+    let controller = ContextRangeController(
+        input: ContextRangeTestInput(),
+        availability: { true },
+        now: { date },
+        copy: { _ in true }
+    )
+    var wanted: (@MainActor () -> Bool)?
+    controller.requestFrames = { _, current in wanted = current }
+    controller.setEnabled(true)
+    controller.toggle()
+    date = date.addingTimeInterval(2)
+    controller.toggle()
+    let check = try #require(wanted)
+    controller.toggle()
+    #expect(check())
+    controller.cancel()
+    #expect(!check())
+    #expect(!controller.active)
+}
+
+@MainActor
+@Test func contextRangeSkipsFrameRequestsWhenSharingIsOffOrCopyFails() {
+    var date = Date(timeIntervalSince1970: 100)
+    var sharing = VisualSharingState.off
+    var copies = 0
+    var requests: [Int] = []
+    let controller = ContextRangeController(
+        input: ContextRangeTestInput(),
+        availability: { true },
+        now: { date },
+        copy: { _ in
+            copies += 1; return copies != 3
+        }
+    )
+    controller.requestFrames = { bounds, current in
+        ContextRangeFrames.request(
+            bounds,
+            sharing: { sharing },
+            recordingEvidence: { copies != 5 },
+            isCurrent: current
+        ) { _, _ in
+            requests.append(copies)
+        }
+    }
+    controller.setEnabled(true)
+    for state in [VisualSharingState.off, .unavailable("Synthetic"), .on, .on, .on] {
+        sharing = state
+        controller.toggle()
+        date = date.addingTimeInterval(1)
+        controller.toggle()
+    }
+    #expect(copies == 5)
+    #expect(requests == [4])
+}
+
+@MainActor
+@Test func contextRangeDropsCompletionIfSuspendedDuringCopy() {
+    var date = Date(timeIntervalSince1970: 100)
+    var suspend: () -> Void = {}
+    var copied = false
+    let controller = ContextRangeController(
+        input: ContextRangeTestInput(),
+        availability: { true },
+        now: { date },
+        copy: { _ in
+            copied = true
+            suspend()
+            return true
+        }
+    )
+    suspend = { [weak controller] in
+        controller?.suspend()
+        controller?.refreshAvailability()
+    }
+    controller.onCopied = { Issue.record("Stale copy flashed") }
+    controller.requestFrames = { _, _ in Issue.record("Stale copy requested frames") }
+    controller.setEnabled(true)
+    controller.toggle()
+    date = date.addingTimeInterval(1)
+    controller.toggle()
+    #expect(copied)
+    #expect(controller.result == nil)
+    #expect(controller.menu == .ready)
 }

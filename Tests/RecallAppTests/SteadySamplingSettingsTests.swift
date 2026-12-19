@@ -12,7 +12,7 @@ private let browserLine =
     "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
 
 private let notesLine =
-    "With either trial on, Recall can keep the time and reason a picture was skipped, such as a blocked app. These notes stay encrypted on this Mac and leave out names and addresses."
+    "With either trial on, Recall can save encrypted lists of app identifiers, including background apps, to check whether images can be shared. It can also save when and why a picture was skipped."
 
 private func temporaryFolder() -> URL {
     FileManager.default.temporaryDirectory

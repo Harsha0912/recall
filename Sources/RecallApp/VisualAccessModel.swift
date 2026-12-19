@@ -26,11 +26,13 @@ struct VisualSession: Equatable, Identifiable {
 @Observable
 final class VisualAccessModel {
     private let connections: () -> [VisualRecipient]
+    private let lookupIssues: () -> [UUID: VisualLookupIssue]
     private let permissionChanged: (UUID) -> Void
     private let registrations: VisualRegistrations
     private let recall: URL
     private let endSession: (UUID) -> Void
     private(set) var sessions: [VisualSession] = []
+    private(set) var imageHints: [UUID: String] = [:]
     private(set) var registered: [VisualClientKind: VisualRegistration] = [:]
     private(set) var setup: (kind: VisualClientKind, text: String)?
     private(set) var message: String?
@@ -40,9 +42,11 @@ final class VisualAccessModel {
         registrations: VisualRegistrations,
         recall: URL,
         permissionChanged: @escaping (UUID) -> Void,
-        endSession: @escaping (UUID) -> Void
+        endSession: @escaping (UUID) -> Void,
+        lookupIssues: @escaping () -> [UUID: VisualLookupIssue] = { [:] }
     ) {
         self.connections = connections
+        self.lookupIssues = lookupIssues
         self.permissionChanged = permissionChanged
         self.registrations = registrations
         self.recall = recall
@@ -58,6 +62,23 @@ final class VisualAccessModel {
         sessions = connections().compactMap(VisualSession.init)
             .filter { found[$0.kind]?.id == $0.registration }
             .sorted { $0.id.uuidString < $1.id.uuidString }
+        let active = Set(sessions.map(\.id))
+        imageHints = lookupIssues().filter { active.contains($0.key) }.mapValues(Self.hint)
+    }
+
+    nonisolated private static func hint(_ issue: VisualLookupIssue) -> String {
+        switch issue {
+        case .noMatch:
+            "No matching image was available. If you just finished marking, wait a few seconds and try the same interval."
+        case .unverified:
+            "Recall couldn’t verify these frames for sharing. Check Hidden Apps. For new recordings, turn on Save Screen Video and Steady Video Sampling."
+        case .foreground:
+            "Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
+        case .otherDisplay:
+            "Another display was recorded within an hour of this time. Recall can’t verify the active display."
+        case .withheld:
+            "No image passed all the recording and privacy checks. Try a different time."
+        }
     }
 
     func allowFullAccess(_ session: VisualSession) {

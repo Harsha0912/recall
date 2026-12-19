@@ -159,7 +159,7 @@ Expected: the assistant that last started `recall mcp`, when, and today's count 
 
 ### Review a test with your coding agent
 
-**Optional prototype.** In **Settings… > Advanced**, enable the double-Fn time marker. Double-tap Fn before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. It resets at quit.
+**Optional prototype.** In **Settings… > Advanced**, enable the double-Fn time marker. Double-tap Fn before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. With image sharing and a video trial on, it can save an overlapping video segment early, including frames before and after the marked interval. Pausing leaves saved segments intact. The marker resets at quit.
 
 Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
 

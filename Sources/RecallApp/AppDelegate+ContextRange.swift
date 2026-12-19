@@ -1,4 +1,22 @@
 import AppKit
+import RecallKit
+
+@MainActor
+enum ContextRangeFrames {
+    static func request(
+        _ bounds: ClosedRange<Date>,
+        sharing: @escaping @MainActor () -> VisualSharingState,
+        recordingEvidence: @escaping @MainActor () -> Bool,
+        isCurrent: @escaping @MainActor () -> Bool,
+        save: ([ClosedRange<Date>], @escaping @Sendable () async -> Bool) -> Void
+    ) {
+        let wanted: @MainActor () -> Bool = {
+            sharing() == .on && recordingEvidence() && isCurrent()
+        }
+        guard wanted() else { return }
+        save([bounds]) { await MainActor.run { wanted() } }
+    }
+}
 
 extension AppDelegate {
     func makeContextRangeController() -> ContextRangeController {
@@ -23,6 +41,33 @@ extension AppDelegate {
         )
         marker.onChange = { [weak self] in self?.statusItem.updateMarker($0) }
         marker.onCopied = { [weak self] in self?.statusItem.flash() }
+        marker.requestFrames = { [weak self] bounds, current in
+            guard let self, let sources = self.sources, let context = self.context,
+                let access = self.visualSharing.access
+            else { return }
+            let discard = self.controller.state.control.discardBuffersRequestedAt
+            ContextRangeFrames.request(
+                bounds,
+                sharing: { [weak self] in self?.visualSharing.state ?? .off },
+                recordingEvidence: { [weak self] in
+                    guard let self else { return false }
+                    return self.controller.state.control.visualTrial != .off
+                },
+                isCurrent: { [weak self] in
+                    guard let self, current(), self.sources === sources,
+                        self.visualSharing.access === access, self.canAccess(context),
+                        self.controller.state.control.discardBuffersRequestedAt == discard,
+                        self.databaseWatch?.isStillThere() == true
+                    else { return false }
+                    return RecentCapture(
+                        self.controller.state,
+                        visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
+                    ) == .recording
+                }
+            ) { ranges, isWanted in
+                Task { await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted) }
+            }
+        }
         return marker
     }
 }

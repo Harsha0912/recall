@@ -511,3 +511,265 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
         #expect(evidence.apps == apps)
     }
 }
+
+private func sampledPlan(
+    identities: [String],
+    windowShown: Bool,
+    sampling: Bool = true
+) -> CaptureFilterPlan {
+    let helpers = identities.map { ScreenApp(processID: mailApp.processID, bundleID: $0) }
+    return CaptureFilterPlan.make(
+        apps: [ScreenApp(processID: notesApp.processID, bundleID: notesApp.bundleID)] + helpers,
+        windows: [
+            ScreenWindow(
+                windowID: notesApp.windowID,
+                processID: notesApp.processID,
+                title: notesApp.window.title,
+                frame: notesApp.frame
+            ),
+            ScreenWindow(
+                windowID: mailApp.windowID,
+                processID: mailApp.processID,
+                title: mailApp.window.title,
+                frame: mailApp.frame,
+                isOnScreen: windowShown
+            ),
+        ],
+        exclusions: .defaults,
+        ownProcessID: 99,
+        recordingEvidence: sampling
+    )
+}
+
+@Test func anonymousBackgroundProcessesAreRemovedOnlyFromSampledCapture() async throws {
+    let plain = sampledPlan(identities: [""], windowShown: false, sampling: false)
+    #expect(plain.streamProcessIDs == [notesApp.processID, mailApp.processID])
+    for ids in [
+        [""], [" "], [String(repeating: "x", count: 256)],
+        ["org.example.mail", "org.example.other"],
+    ] {
+        let sampled = sampledPlan(identities: ids, windowShown: false)
+        #expect(sampled.streamProcessIDs == [notesApp.processID])
+        #expect(sampled.includedProcessIDs.contains(mailApp.processID))
+        #expect(sampled.streamChange(from: plain) == .refreshesEvidence)
+        let active = sampledPlan(identities: ids, windowShown: true)
+        #expect(active.streamProcessIDs == plain.streamProcessIDs)
+        let scene = Scene([notesApp.window])
+        let frames = flow(scene)
+        await frames.started(plan: sampled, displays: [1])
+        arrive(frames, at: 0)
+        arrive(frames, at: 1)
+        scene.open(mailApp.window)
+        arrive(frames, at: 2)
+        scene.close(mailApp.windowID)
+        arrive(frames, at: 3)
+        arrive(frames, at: 4)
+        let out = await released(frames, plan: sampled, at: 5, scene: scene)
+        try #require(out.count == 4)
+        #expect(frames.ledger.snapshot.drops[.unjudgedWindow] == 1)
+        #expect(out[0].shareApps == nil)
+        #expect(out[1].shareApps?.bundleIDs == [notesApp.bundleID])
+        #expect(out[2].shareApps == nil)
+        #expect(out[3].shareApps?.bundleIDs == [notesApp.bundleID])
+        scene.open(mailApp.window)
+        _ = await released(frames, plan: active, at: 6, scene: scene)
+        arrive(frames, at: 7)
+        arrive(frames, at: 8)
+        let anonymous = await released(frames, plan: active, at: 9, scene: scene)
+        #expect(anonymous.count == 2)
+        #expect(anonymous.allSatisfy { $0.shareApps == nil })
+        scene.close(mailApp.windowID)
+        arrive(frames, at: 9.5)
+        let pending = await released(frames, plan: sampled, at: 10, scene: scene)
+        #expect(pending.count == 1 && pending.first?.shareApps == nil)
+        for time in [10.5, 11.5, 12, 13] { arrive(frames, at: time) }
+        let clear = await released(frames, plan: sampled, at: 14, scene: scene)
+        try #require(clear.count == 4)
+        #expect(clear.prefix(2).allSatisfy { $0.shareApps == nil })
+        #expect(clear.suffix(2).allSatisfy { $0.shareApps?.bundleIDs == [notesApp.bundleID] })
+    }
+}
+
+@Test func namedBackgroundProcessesRemainInTheSampledScreenFilter() {
+    let plan = sampledPlan(identities: [mailApp.bundleID], windowShown: false)
+    #expect(plan.streamProcessIDs == [notesApp.processID, mailApp.processID])
+    #expect(plan.unnamedBackgroundProcesses.isEmpty)
+}
+
+@Test func aFailedUpdateCannotCertifyAnUnnamedProcessAsGone() async {
+    let visible = sampledPlan(identities: [""], windowShown: true)
+    let hidden = sampledPlan(identities: [""], windowShown: false)
+    let scene = Scene([notesApp.window])
+    let frames = flow(scene)
+    await frames.started(plan: visible, displays: [1])
+    arrive(frames, at: 1)
+    arrive(frames, at: 2)
+    scene.set(3)
+    let refused = await frames.surveyed(startedAt: shareAt(3), plan: hidden, displays: [1]) { _ in
+        false
+    }
+    #expect(refused.retryIn != nil)
+    #expect(refused.released.count == 2)
+    #expect(refused.released.allSatisfy { $0.shareApps == nil })
+    arrive(frames, at: 4)
+    #expect(frames.held.count == 1)
+    let retried = await released(frames, plan: hidden, at: 5, scene: scene)
+    #expect(retried.count == 1 && retried.first?.shareApps == nil)
+    arrive(frames, at: 7)
+    arrive(frames, at: 8)
+    let resumed = await released(frames, plan: hidden, at: 9, scene: scene)
+    #expect(resumed.last?.shareApps?.bundleIDs == [notesApp.bundleID])
+}
+
+@Test(arguments: [false, true])
+func aFailedAdditionIsRemovedOnEachDisplayEvenIfThePlanReverts(brieflyNamed: Bool) async throws {
+    let visible = sampledPlan(
+        identities: [brieflyNamed ? mailApp.bundleID : ""],
+        windowShown: !brieflyNamed
+    )
+    let hidden = sampledPlan(identities: [""], windowShown: false)
+    let scene = Scene([notesApp.window])
+    let frames = flow(scene)
+    await frames.started(plan: hidden, displays: [1, 2])
+    scene.set(1)
+    let added = await frames.surveyed(startedAt: shareAt(1), plan: visible, displays: [1, 2]) {
+        $0 == 1
+    }
+    #expect(added.retryIn != nil)
+    for id: UInt32 in [1, 2] {
+        arrive(frames, at: 1.5, displayID: id)
+        arrive(frames, at: 2, displayID: id)
+    }
+    scene.set(3)
+    let removed = await frames.surveyed(startedAt: shareAt(3), plan: hidden, displays: [1, 2]) {
+        $0 == 1
+    }
+    #expect(removed.retryIn != nil)
+    try #require(removed.released.count == 4)
+    for id: UInt32 in [1, 2] {
+        let frames = removed.released.filter { $0.displayID == id }
+        #expect(frames.first?.shareApps == nil)
+        if brieflyNamed {
+            #expect(frames.last?.shareApps?.bundleIDs == [mailApp.bundleID, notesApp.bundleID])
+        } else {
+            #expect(frames.last?.shareApps == nil)
+        }
+    }
+    for id: UInt32 in [1, 2] {
+        for time in [4, 4.5, 5.5] { arrive(frames, at: time, displayID: id) }
+    }
+    scene.set(6)
+    let retried = await frames.surveyed(startedAt: shareAt(6), plan: hidden, displays: [1, 2]) {
+        id in
+        #expect(id == 2)
+        return true
+    }
+    try #require(retried.released.count == 6)
+    #expect(
+        retried.released.filter { $0.displayID == 1 }.last?.shareApps?.bundleIDs == [
+            notesApp.bundleID
+        ]
+    )
+    #expect(retried.released.filter { $0.displayID == 2 }.allSatisfy { $0.shareApps == nil })
+    for time in [7, 7.5, 8.5] { arrive(frames, at: time, displayID: 2) }
+    scene.set(9)
+    let recovered = await frames.surveyed(startedAt: shareAt(9), plan: hidden, displays: [1, 2]) {
+        _ in false
+    }
+    try #require(recovered.released.count == 3)
+    #expect(recovered.released.prefix(2).allSatisfy { $0.shareApps == nil })
+    #expect(recovered.released.last?.shareApps?.bundleIDs == [notesApp.bundleID])
+}
+
+@Test func aPreviouslyOmittedHelperCanAcquireAVerifiedIdentity() async throws {
+    let hidden = sampledPlan(identities: [""], windowShown: false)
+    let named = sampledPlan(identities: [mailApp.bundleID], windowShown: false)
+    let scene = Scene([notesApp.window])
+    let frames = flow(scene)
+    await frames.started(plan: hidden, displays: [1])
+    _ = await released(frames, plan: named, at: 1, scene: scene)
+    arrive(frames, at: 4)
+    arrive(frames, at: 5)
+    let result = await released(frames, plan: named, at: 6, scene: scene)
+    try #require(result.count == 2)
+    #expect(result[1].shareApps?.bundleIDs == [mailApp.bundleID, notesApp.bundleID])
+}
+
+@Test(arguments: [true, false])
+func restoringAnExclusionWaitsForEveryUncertainDisplayAndThenSettles(firstApplied: Bool)
+    async throws
+{
+    let scene = Scene([notesApp.window])
+    let frames = flow(scene)
+    let wider = sampledPlan(identities: [mailApp.bundleID], windowShown: false)
+    var protected = wider
+    protected.exceptedWindowIDs.insert(mailApp.windowID)
+    await frames.started(plan: protected, displays: [1, 2])
+    scene.set(1)
+    let wide = await frames.surveyed(startedAt: shareAt(1), plan: wider, displays: [1, 2]) {
+        firstApplied && $0 == 1
+    }
+    #expect(wide.retryIn != nil)
+    arrive(frames, at: 1.5)
+    arrive(frames, at: 1.5, displayID: 2)
+    scene.set(2)
+    let restoring = await frames.surveyed(startedAt: shareAt(2), plan: protected, displays: [1, 2])
+    {
+        #expect(!frames.gate.allowsFrame(onDisplayAt: shareDisplay))
+        return $0 == 1
+    }
+    #expect(restoring.retryIn != nil && restoring.released.isEmpty)
+    #expect(!frames.gate.allowsFrame(onDisplayAt: shareDisplay))
+    arrive(frames, at: 2.5)
+    scene.set(4)
+    let restored = await frames.surveyed(startedAt: shareAt(4), plan: protected, displays: [1, 2]) {
+        id in
+        #expect(id == 2)
+        #expect(!frames.gate.allowsFrame(onDisplayAt: shareDisplay))
+        return true
+    }
+    #expect(restored.retryIn == nil && restored.released.isEmpty)
+    #expect(frames.gate.allowsFrame(onDisplayAt: shareDisplay))
+    arrive(frames, at: 4.5)
+    arrive(frames, at: 5.5, displayID: 2)
+    #expect(frames.held.count == 0)
+    arrive(frames, at: 6)
+    arrive(frames, at: 6, displayID: 2)
+    let safe = await released(frames, plan: protected, at: 7, scene: scene)
+    #expect(safe.count == 2)
+    #expect(safe.allSatisfy { $0.heldAt == shareAt(6) })
+}
+
+@Test(arguments: [false, true])
+func anUnconfirmedFilterRemembersEveryPotentialExposure(localOnly: Bool) async {
+    let scene = Scene([notesApp.window])
+    let frames = flow(scene)
+    let first = sampledPlan(identities: [mailApp.bundleID], windowShown: false)
+    var showing = first
+    showing.includedProcessIDs.insert(drawApp.processID)
+    showing.bundleIDs[drawApp.processID] = drawApp.bundleID
+    var restricted = first
+    if localOnly {
+        restricted.localOnlyBrowserWindows[mailApp.windowID] = "Test"
+    } else {
+        restricted.leftOutProcessIDs.insert(drawApp.processID)
+    }
+    await frames.started(plan: first, displays: [1])
+    for second in [1.0, 2] {
+        scene.set(second)
+        let change = await frames.surveyed(
+            startedAt: shareAt(second),
+            plan: second == 1 ? showing : first,
+            displays: [1]
+        ) { _ in false }
+        #expect(change.retryIn != nil)
+    }
+    scene.set(4)
+    let change = await frames.surveyed(startedAt: shareAt(4), plan: restricted, displays: [1]) {
+        _ in
+        #expect(!frames.gate.allowsFrame(onDisplayAt: shareDisplay))
+        return true
+    }
+    #expect(change.filterChanged && change.retryIn == nil)
+    #expect(change.released.isEmpty)
+}

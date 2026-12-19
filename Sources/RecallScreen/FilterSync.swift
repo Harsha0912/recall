@@ -14,7 +14,34 @@ struct FilterSync: Sendable {
         case waiting(tightened: Bool)
     }
 
+    private struct Unconfirmed: Sendable {
+        var processes: Set<Int32>
+        var excluded: Set<UInt32>
+        var restricted: Set<UInt32>
+        var waitingForPrivacy: Bool
+
+        init(_ plan: CaptureFilterPlan, tightening: Bool, previous: Unconfirmed?) {
+            processes = plan.streamProcessIDs
+            excluded = plan.exceptedWindowIDs
+            restricted = excluded.union(plan.localOnlyBrowserWindows.keys)
+            waitingForPrivacy = tightening
+            if let previous {
+                processes.formUnion(previous.processes)
+                excluded.formIntersection(previous.excluded)
+                restricted.formIntersection(previous.restricted)
+                waitingForPrivacy = waitingForPrivacy || previous.waitingForPrivacy
+            }
+        }
+
+        func requiresHold(for plan: CaptureFilterPlan) -> Bool {
+            waitingForPrivacy || !plan.leftOutProcessIDs.isDisjoint(with: processes)
+                || !plan.exceptedWindowIDs.isSubset(of: excluded)
+                || !restricted.isSuperset(of: plan.localOnlyBrowserWindows.keys)
+        }
+    }
+
     private(set) var onDisplay: [UInt32: CaptureFilterPlan] = [:]
+    private var unconfirmed: [UInt32: Unconfirmed] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -25,6 +52,7 @@ struct FilterSync: Sendable {
 
     mutating func started(on displays: [UInt32], plan: CaptureFilterPlan) {
         onDisplay = Dictionary(uniqueKeysWithValues: displays.map { ($0, plan) })
+        unconfirmed = [:]
         agreed = plan
         failures = 0
         retryAt = nil
@@ -41,7 +69,11 @@ struct FilterSync: Sendable {
     private func change(to target: CaptureFilterPlan, on display: UInt32)
         -> CaptureFilterPlan.StreamChange
     {
-        onDisplay[display].map { target.streamChange(from: $0) } ?? .tightens
+        guard let shown = onDisplay[display] else { return .tightens }
+        let change = target.streamChange(from: shown)
+        guard let pending = unconfirmed[display] else { return change }
+        if pending.requiresHold(for: target) { return .tightens }
+        return change == .none ? .refreshesEvidence : change
     }
 
     mutating func sync(
@@ -75,7 +107,16 @@ struct FilterSync: Sendable {
             agreed = target
         }
         for display in behind {
-            if await apply(display) { onDisplay[display] = target }
+            if await apply(display) {
+                onDisplay[display] = target
+                unconfirmed[display] = nil
+            } else if target.recordingEvidence {
+                unconfirmed[display] = Unconfirmed(
+                    target,
+                    tightening: tightening,
+                    previous: unconfirmed[display]
+                )
+            }
         }
         guard self.behind(target, displays: displays).isEmpty else {
             let delay = Self.retryDelays[min(failures, Self.retryDelays.count - 1)]

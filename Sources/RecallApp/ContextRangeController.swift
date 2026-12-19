@@ -17,12 +17,14 @@ final class ContextRangeController {
     private(set) var result: String?
     var onChange: (ContextRangeMenu) -> Void = { _ in }
     var onCopied: () -> Void = {}
+    var requestFrames: ((ClosedRange<Date>, @escaping @MainActor () -> Bool) -> Void)?
     private let input: any ContextRangeInput
     private let availability: () -> Bool
     private let now: () -> Date
     private let uptime: () -> TimeInterval
     private var listeningSince: TimeInterval?
     private var epoch = UUID()
+    private var saveEpoch = UUID()
     private let copy: (String) -> Bool
 
     init(
@@ -107,6 +109,11 @@ final class ContextRangeController {
     }
 
     func cancel() {
+        saveEpoch = UUID()
+        cancelMarking()
+    }
+
+    func cancelMarking() {
         state.cancel()
         result = nil
         onChange(menu)
@@ -114,13 +121,20 @@ final class ContextRangeController {
 
     func shutdown() { setEnabled(false) }
 
-    private func finish(_ command: String?) {
+    private func finish(_ range: ContextRangeState.MarkedRange?) {
+        let token = saveEpoch
         onChange(menu)
         if active { result = nil }
-        guard let command else { return }
-        if copy(command) {
+        guard let range, saveEpoch == token else { return }
+        let copied = copy(range.command)
+        guard saveEpoch == token else { return }
+        if copied {
             result = "Context command copied. Paste it into your chat."
             onCopied()
+            requestFrames?(range.bounds) { [weak self] in
+                guard let self, saveEpoch == token, enabled, available else { return false }
+                return availability()
+            }
         } else {
             result = "Could not copy. Mark the interval again to retry."
         }
@@ -190,6 +204,10 @@ struct ContextRangeSettings: View {
             )
             .foregroundStyle(.secondary)
             if controller.enabled {
+                Text(
+                    "With screen image sharing and a video trial on, copying can save the current video segment early. This can include frames before and after the marked interval. Pausing later keeps saved video."
+                )
+                .foregroundStyle(.secondary)
                 Text(controller.inputStatus).foregroundStyle(.secondary)
                 if controller.active {
                     Label("Marking context interval", systemImage: "smallcircle.filled.circle")
@@ -200,7 +218,7 @@ struct ContextRangeSettings: View {
                     }
                     .disabled(!controller.available)
                     if controller.active {
-                        Button("Cancel", role: .cancel) { controller.cancel() }
+                        Button("Cancel", role: .cancel) { controller.cancelMarking() }
                     }
                 }
                 if !controller.available {

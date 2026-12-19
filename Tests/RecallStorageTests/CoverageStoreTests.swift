@@ -184,8 +184,10 @@ private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleAp
             return
         }
         #expect(unproven.apps == nil)
-        let hidesLast = rig.reader(hiding: ShareFilter(bundleIDs: [full.bundleIDs[127]]))
-        #expect(try hidesLast.shareVerdict(for: frames[0]) == .refused(.hidden))
+        for id in [full.bundleIDs[127], try #require(full.bundleIDs.last)] {
+            let hidden = rig.reader(hiding: ShareFilter(bundleIDs: [id]))
+            #expect(try hidden.shareVerdict(for: frames[0]) == .refused(.hidden))
+        }
         let hidesOther = rig.reader(hiding: ShareFilter(bundleIDs: ["com.other"]))
         if case .refused = try hidesOther.shareVerdict(for: frames[0]) {
             Issue.record("an unrelated hide rule must not refuse")
@@ -314,7 +316,7 @@ private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleAp
         #expect(partly.slots.dropFirst(fits).allSatisfy { $0.apps == nil })
         #expect(try size(changing.witness) <= CoverageLimits.maxPageBytes)
 
-        let long = (0..<15).map { appList(CoverageLimits.maxVisibleApps, length: 255, salt: $0) }
+        let long = (0..<15).map { appList(128, length: 255, salt: $0) }
         let crowded = try page(
             (0..<3_600).map { index in
                 CoverageSlot(

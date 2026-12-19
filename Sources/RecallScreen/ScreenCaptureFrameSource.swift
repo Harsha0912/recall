@@ -12,6 +12,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var streams: [DisplayStream] = []
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
+    private var recordingEvidence = false
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -60,6 +61,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
+        recordingEvidence = settings.trial != .off
         deliver = onFrame
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
@@ -181,6 +183,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         try await CaptureSurvey(
             exclusions: exclusions,
             unreadAddress: unreadAddress,
+            recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
             records: records
@@ -282,7 +285,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let leftOut = plan.exceptedWindowIDs.count
         Logger(subsystem: "io.github.harsha0912.recall", category: "visual").log(
             """
-            visual filter: \(plan.includedProcessIDs.count) apps, \(leftOut) windows \
+            visual filter: \(plan.streamProcessIDs.count) apps, \(leftOut) windows \
             left out, \(plan.clearedBrowserWindows.count) browser windows cleared
             """
         )

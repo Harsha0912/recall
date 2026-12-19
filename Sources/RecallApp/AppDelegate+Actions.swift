@@ -63,7 +63,7 @@ extension AppDelegate {
         case .copyContextRange:
             if contextRange.active { contextRange.toggle() }
         case .cancelContextRange:
-            contextRange.cancel()
+            contextRange.cancelMarking()
         case .pinFrontWindow:
             pinFrontWindow()
         case .setAppHide(let app, let duration):
