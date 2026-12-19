@@ -58,7 +58,7 @@ final class ContextRangeController {
             return "Recording is paused. Choose Resume Recording in the Recall menu."
         case .needsAccessibility:
             return
-                "Time marking needs Accessibility. Choose Review Permissions in the Recall menu. Audio can still be recording."
+                "Time marking needs Accessibility. Open Settings → Permissions. Audio can still be recording."
         case .recordingUnavailable:
             return "Time marking is unavailable. Check the Recall menu for details."
         case .sessionUnavailable:
