@@ -38,7 +38,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let addresses = BrowserWindowAddresses()
-    private let records = WindowRecords()
+    private var records = WindowRecords()
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow? {
         didSet { surveyFailed = false }
@@ -189,7 +189,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         surveyPace = SurveyPace()
         windowEvents?.stop()
         windowEvents = nil
-        records.forget()
+        records = WindowRecords()
         let task = Task {
             await previous?.stopped()
             await withTaskGroup(of: Void.self) { group in
@@ -207,9 +207,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         await refresher?.request()
     }
 
-    private func periodicRefresh(resting: Bool) async {
+    func periodicRefresh(for flow: FrameFlow, resting: Bool) async {
+        guard self.flow === flow, !Task.isCancelled else { return }
         await restStreams(resting)
-        guard let flow else { return }
+        guard self.flow === flow, !Task.isCancelled else { return }
         let denied = streams.map { $0.takeTicketDenial() }.contains(true)
         let due = surveyPace.due(
             resting: resting,
@@ -225,7 +226,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func restStreams(_ resting: Bool) async {
-        guard resting != streamsResting else { return }
+        guard !Task.isCancelled, flow != nil, resting != streamsResting else { return }
         streamsResting = resting
         let current = flow
         for reference in streams.map(DisplayReference.init) {
@@ -245,14 +246,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func survey(
         watch: SurveyWatch? = nil
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
-        try await CaptureSurvey(
+        try await captureSurvey().take { watch?.phase($0) }
+    }
+
+    func captureSurvey() -> CaptureSurvey {
+        CaptureSurvey(
             exclusions: exclusions,
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
             records: records
-        ).take { watch?.phase($0) }
+        )
     }
 
     func repeatSurvey<Snapshot>(
@@ -274,7 +279,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func refreshOnce() async {
-        guard !streams.isEmpty, let flow, await flow.maySurvey else { return }
+        guard !Task.isCancelled, !streams.isEmpty, let flow, await flow.maySurvey,
+            self.flow === flow, !Task.isCancelled
+        else { return }
         let startedAt = ContinuousClock.now
         lastSurveyAt = startedAt
         let watch = flow.ledger.surveys
@@ -388,8 +395,13 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: Self.refreshInterval)
-                await self?.periodicRefresh(resting: UserInput.isResting())
+                do {
+                    try await Task.sleep(for: Self.refreshInterval)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                await self?.periodicRefresh(for: flow, resting: UserInput.isResting())
             }
         }
     }

@@ -4,4 +4,6 @@ A display can fail to start after its output has registered. A second display ca
 
 Shutdown first disconnects delivery, cancels timers and removes observers. It then requests output removal and capture stop independently for each display. A stalled stop still holds the replacement barrier. Cleanup errors produce a generic system log without recording window or application information.
 
+Every capture uses a fresh window cache. A survey that finishes after shutdown can update only the old cache. An idle refresh checks its capture identity before changing the frame rate.
+
 A pending filter update holds weak references to the other displays. A late result cannot deliver to the next capture. Removing outputs does not guarantee when macOS releases its resources. An isolated hardware check is still needed to measure that.

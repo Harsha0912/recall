@@ -1,5 +1,6 @@
 import Foundation
 import ScreenCaptureKit
+import RecallCore
 import Testing
 import os
 
@@ -13,6 +14,7 @@ private final class TestDisplayStream: CapturedDisplay {
         var retirements = 0
         var stops = 0
         var completions = 0
+        var rests = 0
     }
 
     let displayID: UInt32
@@ -50,7 +52,7 @@ private final class TestDisplayStream: CapturedDisplay {
     func resumeStart() { finishStart.continuation.finish() }
     func resumeStop() { finishStop.continuation.finish() }
 
-    func rest(_ resting: Bool) async {}
+    func rest(_ resting: Bool) async { counter.withLock { $0.rests += 1 } }
     func update(_ filter: SCContentFilter) async -> Bool { false }
     func takeTicketDenial() -> Bool { false }
     func steadyCounts() -> SteadyCounts? { nil }
@@ -63,7 +65,6 @@ private final class TestDisplayStream: CapturedDisplay {
         let failed = TestDisplayStream(2, fails: true)
         try await source.startDisplay(running)
         await #expect(throws: CaptureFailure.startup) { try await source.startDisplay(failed) }
-        await source.stop()
         for display in [running, failed] {
             #expect(
                 display.counts
@@ -117,5 +118,53 @@ private final class TestDisplayStream: CapturedDisplay {
         #expect(replacement.counts.retirements == 0)
         await source.stop()
         #expect(replacement.counts.retirements == 1)
+    }
+
+    @Test func retiringSurveyCannotPopulateTheNextCapture() async throws {
+        let source = ScreenCaptureFrameSource()
+        let retired = await source.captureSurvey()
+        let stalled = TestDisplayStream(1, holdStop: true)
+        defer { stalled.resumeStop() }
+        try await source.startDisplay(stalled)
+        let closing = Task { await source.stop() }
+        try await waitUntil(within: 5) { stalled.counts.stops == 1 }
+        let replacement = await source.captureSurvey()
+        #expect(retired.records !== replacement.records)
+        stalled.resumeStop()
+        await closing.value
+        let next = await source.captureSurvey()
+        #expect(next.records !== retired.records)
+        #expect(next.records === replacement.records)
+    }
+
+    @Test func staleAndCancelledRefreshCannotRestTheNextCapture() async throws {
+        let source = ScreenCaptureFrameSource()
+        func makeFlow() -> FrameFlow {
+            FrameFlow(
+                maxFramesPerSecond: 1,
+                displays: 1,
+                exclusions: .defaults,
+                ledger: FrameLedger(),
+                listWindows: { [] }
+            )
+        }
+        let old = makeFlow()
+        let current = makeFlow()
+        let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
+        await source.beginFlow(old, plan: plan, displays: [1])
+        await source.stop()
+        await source.beginFlow(current, plan: plan, displays: [1])
+        let display = TestDisplayStream(1)
+        try await source.startDisplay(display)
+        await source.periodicRefresh(for: old, resting: true)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await source.periodicRefresh(for: current, resting: true)
+        }
+        await cancelled.value
+        #expect(display.counts.rests == 0)
+        await source.periodicRefresh(for: current, resting: true)
+        #expect(display.counts.rests == 1)
+        await source.stop()
     }
 }
