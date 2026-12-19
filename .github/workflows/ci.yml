@@ -36,6 +36,14 @@ jobs:
       - name: No comments self-test
         run: scripts/check-no-comments.sh --self-test
 
+      - name: Check the image verifier without launching the app or Codex
+        run: |
+          /usr/bin/python3 -IB scripts/test_verify_screen_images.py
+          swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
+          xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"
+          "$RUNNER_TEMP/pattern" check
+          xcrun swiftc -swift-version 6 -j 6 -typecheck scripts/visual_loop/Cleanup.swift
+
       - name: Test resource measurement math
         run: /usr/bin/python3 scripts/test_measure_resources.py
 

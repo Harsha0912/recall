@@ -23,6 +23,10 @@ The [synthetic workday](synthetic-workday.md) is the first check. It runs on a l
 
 Stop on an unexpected permission prompt, wrong identity, missing positive control, exclusion leak, unplanned capture or insufficient space. A stopped or skipped check cannot pass. Close only the test process and retain the counts and failure reason. Start with a new fixture after a failure.
 
+## Check screen images in a connected client
+
+Use the [screen image verifier](visual-verification.md) to test discovery, recorded frames, refusal and replay through a local Codex session. Start with generated video. The separate desktop check requires a person at the test Mac.
+
 ## Check simulated lock and wake
 
 Run `python3 -B scripts/test_sleep_cycle.py` to check the directory, row counts and shutdown logic with fakes. This check never launches the app.
