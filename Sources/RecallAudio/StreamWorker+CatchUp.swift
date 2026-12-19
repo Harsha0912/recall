@@ -9,6 +9,7 @@ extension StreamWorker {
 
     func catchUpOneSegment() async -> Bool {
         guard let storedAudio else { return false }
+        var attempted: AudioSegment.Identity?
         do {
             let pending = try saver.database.transcripts.pendingAudioSegments(
                 stream: stream,
@@ -17,6 +18,7 @@ extension StreamWorker {
             )
             guard let segment = pending.first, let identity = segment.identity else { return false }
             let wasDeferred = deferredSegments.remove(identity) != nil
+            attempted = identity
             segmentInProgress = identity
             defer { segmentInProgress = nil }
             let samples: [Float]
@@ -37,6 +39,7 @@ extension StreamWorker {
                 )
             } catch TranscriptionError.noTextForSound where wasDeferred {
                 skippedSegments.insert(identity)
+                recovered(identity)
                 return true
             } catch TranscriptionError.noTextForSound {
                 try saver.save(
@@ -46,14 +49,16 @@ extension StreamWorker {
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt
                 )
+                recovered(identity)
                 return true
             }
             counts.caughtUp += 1
+            recovered(identity)
             return true
         } catch is TranscriptSaver.SourceChanged {
             return true
         } catch {
-            record(failure: error.localizedDescription)
+            record(failure: error.localizedDescription, segment: attempted)
             return false
         }
     }
