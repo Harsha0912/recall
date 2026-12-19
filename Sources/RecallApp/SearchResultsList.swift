@@ -74,6 +74,7 @@ struct SearchResultsList: NSViewRepresentable {
     let query: String
     let cursor: Int
     let completed: SearchRequest?
+    var canInteract: @MainActor () -> Bool = { true }
     let open: @MainActor (Int) -> Void
     var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
@@ -85,6 +86,7 @@ struct SearchResultsList: NSViewRepresentable {
     }
 
     func updateNSView(_ view: SearchResultsScrollView, context: Context) {
+        view.rows.canInteract = canInteract
         view.rows.open = open
         view.rows.focus = focus
         view.rows.reachedRow = reachedRow
@@ -123,6 +125,16 @@ final class SearchResultsScrollView: NSScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { return nil }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard rows.canInteract() else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard rows.canInteract() else { return }
+        super.scrollWheel(with: event)
+    }
+
     override func tile() {
         super.tile()
         rows.viewportChanged()
@@ -136,6 +148,8 @@ final class SearchResultsScrollView: NSScrollView {
 @MainActor
 final class SearchRowsView: NSView {
     let marks: SearchSelectionModel
+    var canInteract: @MainActor () -> Bool = { true }
+    private var lastInteractive = true
     var open: @MainActor (Int) -> Void = { _ in }
     var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
@@ -187,7 +201,7 @@ final class SearchRowsView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let superview, !isHidden else { return nil }
+        guard canInteract(), let superview, !isHidden else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         if let trailerHost, trailerHost.frame.contains(local) { return super.hitTest(point) }
@@ -225,6 +239,12 @@ final class SearchRowsView: NSView {
         trailer: AnyView? = nil,
         trailerHeight: CGFloat = 0
     ) {
+        let interactive = canInteract()
+        if interactive != lastInteractive {
+            lastInteractive = interactive
+            if !interactive { endGesture() }
+            if let window { NSAccessibility.post(element: window, notification: .layoutChanged) }
+        }
         var completed = completed
         completed?.limit = 0
         let moved = cursor != self.cursor
@@ -233,6 +253,7 @@ final class SearchRowsView: NSView {
         self.cursor = cursor
         self.completed = completed
         place(trailer, height: trailerHeight)
+        trailerHost?.isHidden = !interactive
         arrange()
         if replaced, primed {
             revealing = false
@@ -258,7 +279,7 @@ final class SearchRowsView: NSView {
     }
 
     func tick() {
-        guard isAutoscrolling, marks.isDragging, let pointer,
+        guard canInteract(), isAutoscrolling, marks.isDragging, let pointer,
             let clip = enclosingScrollView?.contentView
         else { return }
         let now = clock()
@@ -290,6 +311,7 @@ final class SearchRowsView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard canInteract() else { return }
         let point = convert(event.locationInWindow, from: nil)
         var modifiers: SearchSelectionModel.Modifiers = []
         if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
@@ -305,6 +327,7 @@ final class SearchRowsView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard canInteract() else { interrupt(); return }
         guard marks.phase != .idle else { return }
         let location = event.locationInWindow
         pointer = location
@@ -316,6 +339,7 @@ final class SearchRowsView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard canInteract() else { interrupt(); return }
         let point = convert(event.locationInWindow, from: nil)
         let row =
             visibleRect.contains(point) ? layout.row(at: point.y, count: marks.rows.count) : nil
@@ -542,11 +566,12 @@ final class SearchRowsView: NSView {
     }
 
     fileprivate func extend(to index: Int) -> Bool {
+        guard canInteract(), marks.rows.ids.indices.contains(index) else { return false }
         marks.extend(from: cursor, to: index)
         return true
     }
 
-    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityElement() -> Bool { canInteract() }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .list }
 
@@ -557,12 +582,14 @@ final class SearchRowsView: NSView {
     override func accessibilityOrientation() -> NSAccessibilityOrientation { .vertical }
 
     override func accessibilityChildren() -> [Any]? {
+        guard canInteract() else { return [] }
         var children: [Any] = elements
         if let trailerHost { children.append(trailerHost) }
         return children
     }
 
     override func accessibilityVisibleChildren() -> [Any]? {
+        guard canInteract() else { return [] }
         var children: [Any] = visibleRows.compactMap {
             elements.indices.contains($0) ? elements[$0] : nil
         }
@@ -573,15 +600,18 @@ final class SearchRowsView: NSView {
     }
 
     override func accessibilitySelectedChildren() -> [Any]? {
-        elements.filter { isSelected($0.index) }
+        guard canInteract() else { return [] }
+        return elements.filter { isSelected($0.index) }
     }
 
     override func setAccessibilitySelectedChildren(_ children: [Any]?) {
+        guard canInteract() else { return }
         let wanted = Set((children ?? []).compactMap { ($0 as? SearchRowElement)?.index })
         for index in marks.rows.ids.indices { marks.setMarked(wanted.contains(index), at: index) }
     }
 
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard MainActor.assumeIsolated({ canInteract() }) else { return nil }
         if let row = MainActor.assumeIsolated({ element(atScreen: point) }) { return row }
         if let trailer = MainActor.assumeIsolated({ trailer(atScreen: point) }) { return trailer }
         return self
@@ -613,44 +643,55 @@ final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
         super.init()
     }
 
-    override func isAccessibilityElement() -> Bool { true }
+    private var availableList: SearchRowsView? {
+        MainActor.assumeIsolated { [list] in
+            guard let list, list.canInteract() else { return nil }
+            return list
+        }
+    }
 
-    override func accessibilityParent() -> Any? { list }
+    override func isAccessibilityElement() -> Bool { availableList != nil }
+
+    override func accessibilityParent() -> Any? { availableList }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
     override func accessibilityIdentifier() -> String { "recall.search.row.\(index)" }
 
     override func accessibilityLabel() -> String? {
-        MainActor.assumeIsolated { [list, index] in list?.label(index) }
+        MainActor.assumeIsolated { [list = availableList, index] in list?.label(index) }
     }
 
     override func accessibilityFrame() -> NSRect {
-        MainActor.assumeIsolated { [list, index] in list?.screenFrame(index) ?? .zero }
+        MainActor.assumeIsolated { [list = availableList, index] in
+            list?.screenFrame(index) ?? .zero
+        }
     }
 
     override func isAccessibilitySelected() -> Bool {
-        MainActor.assumeIsolated { [list, index] in list?.isSelected(index) ?? false }
+        MainActor.assumeIsolated { [list = availableList, index] in list?.isSelected(index) ?? false
+        }
     }
 
     override func setAccessibilitySelected(_ selected: Bool) {
-        MainActor.assumeIsolated { [list, index] in list?.marks.setMarked(selected, at: index) }
+        MainActor.assumeIsolated { [list = availableList, index] in
+            list?.marks.setMarked(selected, at: index)
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
-        MainActor.assumeIsolated { [list, index] in list?.press(index) ?? false }
+        MainActor.assumeIsolated { [list = availableList, index] in list?.press(index) ?? false }
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        let marked = MainActor.assumeIsolated { [list, index] in
-            list?.marks.isMarked(index) ?? false
-        }
+        guard let list = availableList else { return nil }
+        let marked = MainActor.assumeIsolated { [index] in list.marks.isMarked(index) }
         return [
             NSAccessibilityCustomAction(
                 name: marked ? "Remove from selection" : "Add to selection"
             ) { [weak list, index] in
                 MainActor.assumeIsolated {
-                    guard let list else { return false }
+                    guard let list, list.canInteract() else { return false }
                     list.marks.toggle(at: index)
                     return true
                 }
