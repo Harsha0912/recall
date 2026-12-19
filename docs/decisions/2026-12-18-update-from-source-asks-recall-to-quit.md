@@ -10,7 +10,7 @@ It builds the new app and runs every existing check before anything is stopped. 
 
 The installer asks only the Recall running from `<prefix>/Recall.app`, as the current user, to quit. It finds that process by its exact executable path, limited to the current user. For each pid it asks AppKit for that running application and sends the standard quit request only if the bundle identifier is Recall's and the executable resolves to this copy. That is the same graceful request as Quit Recall in the menu, so Recall saves before it exits. It sends no signal and never force-quits.
 
-It does not use `recall quit`. That command addresses whichever app serves the current data folder, which can be a copy in another folder. A copy running from another folder, another user's copy and any other program are never asked to quit. If another user runs Recall from the same folder, nothing changes and the message says so. If the bundle check fails, nothing changes.
+It does not use plain `recall quit`. That command addresses whichever app serves the current data folder, which can be a copy in another folder. When this copy's own command can address only that pid's launch, the installer asks through it first. See `2026-12-18-update-asks-the-running-copy-through-its-own-command.md`. A copy running from another folder, another user's copy and any other program are never asked to quit. If another user runs Recall from the same folder, nothing changes and the message says so. If the bundle check fails, nothing changes.
 
 If Recall is still running 60 seconds after the request, nothing changes and no second copy is opened. The message says Recall may still be saving and may quit by itself once it finishes, in which case the user opens it again.
 

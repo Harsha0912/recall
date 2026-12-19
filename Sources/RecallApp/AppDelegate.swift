@@ -270,7 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func followRequest(_ state: RecordingState) {
-        guard let request = requests.take(state.request, now: Date()) else { return }
+        guard
+            let request = requests.take(state.request, now: Date(), launch: UpdateLaunchID.current)
+        else { return }
         logger.log("request from the recall command: \(request.kind.rawValue, privacy: .public)")
         switch request.kind {
         case .serverOn: setLocalServer(enabled: true)

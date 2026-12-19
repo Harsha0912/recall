@@ -390,17 +390,26 @@ func installReopensDespiteCleanupFailure(stage: String, failLink: Bool) async th
 }
 
 private let askedToQuit = "terminate 999999901"
-private let quitWasAsked = "grep -q '^terminate' \"$FAKE_CALL_LOG\""
+private let checkedRecall = "check 999999901"
+private let askedThisCopy = "recall quit --app-only --app-pid 999999901"
+private let quitWasAsked = "grep -qE '^(terminate|recall quit)' \"$FAKE_CALL_LOG\""
 private let appRunsUntilAskedToQuit = "#!/bin/sh\n\(quitWasAsked) && exit 1\necho 999999901\n"
 private let appKeepsRunning = """
     #!/bin/sh
-    case "$*" in *MacOS/RecallApp*) echo 999999901 ;; *) exit 1 ;; esac
+    case "$*" in *RecallApp*) echo 999999901 ;; *) exit 1 ;; esac
+    """
+private let anotherRecallRuns = """
+    #!/bin/sh
+    \(quitWasAsked) && exit 1
+    case "$*" in *"-x RecallApp"*) echo 999999904 ;; esac
+    echo 999999901
     """
 private let terminatesRecall = """
     #!/bin/sh
-    echo "terminate $5" >> "$FAKE_CALL_LOG"
+    echo "${8:-terminate} $5" >> "$FAKE_CALL_LOG"
     case "$6" in */Recall.app/Contents/MacOS/RecallApp) ;; *) echo other; exit 0 ;; esac
-    [ "$7" = io.github.harsha0912.recall ] && echo asked || echo other
+    [ "$7" = io.github.harsha0912.recall ] || { echo other; exit 0; }
+    [ "$8" = check ] && echo ours || echo asked
     """
 
 private func stampSchema(_ app: URL) throws {
@@ -416,7 +425,8 @@ private func stampSchema(_ app: URL) throws {
     "running", "stopped", "refused", "notRecall", "otherUser", "unmatchedApp", "busyHelper",
     "helperCloses", "helperStuck", "uncertain", "sameSchemaHelper", "sameSchemaRunning",
     "unrelated", "missing", "foreignLink", "fileLink", "downgrade", "invalid", "force", "attended",
-    "forceRefused",
+    "forceRefused", "askedThisCopy", "olderCommand", "signedNotRecall", "linkedCommand",
+    "thisCopyKeepsRunning", "anotherRecallRuns",
 ])
 func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     scenario: String
@@ -433,6 +443,13 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     }
     if scenario.hasPrefix("sameSchema") {
         try stampSchema(sandbox.fakeApp)
+    }
+    let signedCopy = [
+        "askedThisCopy", "olderCommand", "signedNotRecall", "linkedCommand", "thisCopyKeepsRunning",
+        "anotherRecallRuns",
+    ]
+    if signedCopy.contains(scenario) {
+        try "Signature=adhoc".write(to: signature, atomically: true, encoding: .utf8)
     }
     let marker = sandbox.installedApp.appendingPathComponent("original")
     if scenario != "missing" {
@@ -457,12 +474,32 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     switch scenario {
     case "running": try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
     case "refused", "forceRefused": try sandbox.addFakeTool("pgrep", appKeepsRunning)
-    case "notRecall":
+    case "notRecall", "signedNotRecall":
         try sandbox.addFakeTool("pgrep", appKeepsRunning)
         try sandbox.addFakeTool(
             "osascript",
-            "#!/bin/sh\necho \"terminate $5\" >> \"$FAKE_CALL_LOG\"\necho other\n"
+            "#!/bin/sh\necho \"${8:-terminate} $5\" >> \"$FAKE_CALL_LOG\"\necho other\n"
         )
+    case "askedThisCopy": try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
+    case "thisCopyKeepsRunning": try sandbox.addFakeTool("pgrep", appKeepsRunning)
+    case "anotherRecallRuns": try sandbox.addFakeTool("pgrep", anotherRecallRuns)
+    case "olderCommand", "linkedCommand":
+        try sandbox.addFakeTool("pgrep", appRunsUntilAskedToQuit)
+        let command = sandbox.installedApp.appendingPathComponent("Contents/MacOS/recall")
+        try FileManager.default.removeItem(at: command)
+        if scenario == "olderCommand" {
+            try "#!/bin/sh\necho \"recall $*\" >> \"$FAKE_CALL_LOG\"\nexit 64\n"
+                .write(to: command, atomically: false, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o755],
+                ofItemAtPath: command.path
+            )
+        } else {
+            try FileManager.default.createSymbolicLink(
+                at: command,
+                withDestinationURL: sandbox.fakeApp.appendingPathComponent("Contents/MacOS/recall")
+            )
+        }
     case "otherUser":
         try sandbox.addFakeTool(
             "pgrep",
@@ -518,7 +555,11 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     }
     let result = try await sandbox.install(options)
     let calls = Array(sandbox.calls().dropFirst(first.count))
-    #expect(!calls.contains { $0.hasPrefix("kill") || $0.hasPrefix("recall quit") })
+    #expect(
+        !calls.contains {
+            $0.hasPrefix("kill") || ($0.hasPrefix("recall quit") && $0 != askedThisCopy)
+        }
+    )
     let opened = "open replacement \(sandbox.installedApp.path)"
     let succeeds: [String: [String]] = [
         "running": [askedToQuit, opened, "recall permissions"],
@@ -527,6 +568,10 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         "sameSchemaHelper": ["recall permissions"],
         "sameSchemaRunning": [askedToQuit, opened, "recall permissions"],
         "unrelated": ["recall permissions"],
+        "askedThisCopy": [checkedRecall, askedThisCopy, opened, "recall permissions"],
+        "olderCommand": [checkedRecall, askedThisCopy, askedToQuit, opened, "recall permissions"],
+        "linkedCommand": [askedToQuit, opened, "recall permissions"],
+        "anotherRecallRuns": [askedToQuit, opened, "recall permissions"],
     ]
     if let expected = succeeds[scenario] {
         #expect(result.status == 0, "\(result.output)")
@@ -545,6 +590,10 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
         "refused": ([askedToQuit], "may quit by itself"),
         "forceRefused": ([askedToQuit], "nothing was changed"),
         "notRecall": ([askedToQuit], "could not confirm that pid 999999901 is Recall"),
+        "signedNotRecall": (
+            [checkedRecall, askedToQuit], "could not confirm that pid 999999901 is Recall"
+        ),
+        "thisCopyKeepsRunning": ([checkedRecall, askedThisCopy], "may quit by itself"),
         "otherUser": ([], "another user"),
         "unmatchedApp": ([], "could not confirm that Recall"),
         "busyHelper": ([], "pid 999999902"),
