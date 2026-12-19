@@ -17,7 +17,13 @@ public final class CapturePipeline {
     private var lastSecrets: WindowSecrets?
     private var pendingSecrets: WindowSecrets?
 
-    private typealias WindowSecrets = (window: [String?], secrets: [Redactor.Secret])
+    private struct Window: Equatable {
+        let app: String
+        let title: String
+        let url: String?
+    }
+
+    private typealias WindowSecrets = (window: Window, secrets: [Redactor.Secret])
 
     private typealias LastSaved = (
         moment: Moment, snapshot: ScreenSnapshot, screen: String, onlyNewLines: Bool
@@ -212,28 +218,38 @@ public final class CapturePipeline {
     private func carriedSecrets(in snapshot: ScreenSnapshot) -> [Redactor.Secret] {
         let window = Self.window(of: snapshot)
         var carried: [Redactor.Secret] = []
-        if let lastSecrets, lastSecrets.window == window {
-            carried = lastSecrets.secrets
-        }
-        if let pendingSecrets, pendingSecrets.window == window {
-            for secret in pendingSecrets.secrets where !carried.contains(secret) {
-                carried.append(secret)
+        var passwords = PasswordLines()
+        for case let prior? in [lastSecrets, pendingSecrets] {
+            let sameWindow = prior.window == window
+            guard
+                sameWindow
+                    || (!window.app.isEmpty && prior.window.app == window.app
+                        && prior.window.url == window.url)
+            else { continue }
+            for secret in prior.secrets {
+                passwords.remember(secret, sameTitle: sameWindow)
+                if sameWindow && secret.text.count >= 8 && snapshot.text.contains(secret.text)
+                    && !carried.contains(secret)
+                {
+                    carried.append(secret)
+                }
             }
         }
-        return carried.filter { snapshot.text.contains($0.text) }
+        for secret in passwords.additionalMasks(in: snapshot.text) where !carried.contains(secret) {
+            carried.append(secret)
+        }
+        return carried
     }
 
-    private static func window(of snapshot: ScreenSnapshot) -> [String?] {
-        [snapshot.bundleID, snapshot.windowTitle, snapshot.url]
+    private static func window(of snapshot: ScreenSnapshot) -> Window {
+        Window(app: snapshot.bundleID, title: snapshot.windowTitle, url: snapshot.url)
     }
 
     private static func lines(of secret: Redactor.Secret) -> [Redactor.Secret] {
         secret.text.split(whereSeparator: \.isNewline)
-            .filter { $0.count >= minimumCarriedLength }
+            .filter { PasswordLines.keep($0, mask: secret.mask) }
             .map { Redactor.Secret(text: native(String($0)), mask: secret.mask) }
     }
-
-    private static let minimumCarriedLength = 8
 
     public func forgetLastSaved() {
         lastSecrets = nil
