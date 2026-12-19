@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
     private var lastSourceRefresh: ContinuousClock.Instant?
+    private weak var pendingFallbackRefresh: LiveSources?
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
         -> Bool
@@ -238,8 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let sources else { return }
         let now = ContinuousClock.now
         if let lastSourceRefresh, now - lastSourceRefresh < minimum { return }
+        let fallback = minimum > .zero
+        if fallback {
+            guard pendingFallbackRefresh !== sources else { return }
+            pendingFallbackRefresh = sources
+        }
         Task {
             let lines = await sources.statusLines()
+            if fallback, pendingFallbackRefresh === sources { pendingFallbackRefresh = nil }
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
