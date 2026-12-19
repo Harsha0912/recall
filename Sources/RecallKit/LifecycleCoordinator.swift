@@ -73,11 +73,35 @@ public final class LifecycleCoordinator {
         )
     }
 
-    package var confirmedSession: Bool {
-        guard !asleep, !gate.isAway, !gate.stopsAudio, systemSource != nil else { return false }
-        let current = probe()
-        return current.showsDisplayAwake && lockCheck.readsUnlocked(current)
+    package enum SessionEvidence: Equatable {
+        case unavailable
+        case needsCalibration
+        case confirmed
+
+        @MainActor
+        init(_ current: SessionProbe, lockCheck: LockCheck) {
+            guard current.showsDisplayAwake else {
+                self = .unavailable
+                return
+            }
+            if lockCheck.readsUnlocked(current) {
+                self = .confirmed
+            } else if current.screenLocked == nil, current.onConsole == true {
+                self = .needsCalibration
+            } else {
+                self = .unavailable
+            }
+        }
     }
+
+    package var sessionEvidence: SessionEvidence {
+        guard !asleep, !gate.isAway, !gate.stopsAudio, systemSource != nil else {
+            return .unavailable
+        }
+        return SessionEvidence(probe(), lockCheck: lockCheck)
+    }
+
+    package var confirmedSession: Bool { sessionEvidence == .confirmed }
 
     public func attach(_ source: any SystemStateSource) {
         systemSource = source

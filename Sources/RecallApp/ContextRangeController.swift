@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 protocol ContextRangeInput: AnyObject {
-    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> String
+    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool
     func stop()
 }
 
@@ -12,14 +12,13 @@ protocol ContextRangeInput: AnyObject {
 @Observable
 final class ContextRangeController {
     private(set) var state = ContextRangeState()
-    private(set) var available = false
-    private(set) var inputStatus = "Double-Fn is off."
+    private var readiness = ContextRangeAvailability.sessionUnavailable
     private(set) var result: String?
     var onChange: (ContextRangeMenu) -> Void = { _ in }
     var onCopied: () -> Void = {}
     var requestFrames: ((ClosedRange<Date>, @escaping @MainActor () -> Bool) -> Void)?
     private let input: any ContextRangeInput
-    private let availability: () -> Bool
+    private let availability: () -> ContextRangeAvailability
     private let now: () -> Date
     private let uptime: () -> TimeInterval
     private var listeningSince: TimeInterval?
@@ -29,7 +28,7 @@ final class ContextRangeController {
 
     init(
         input: any ContextRangeInput,
-        availability: @escaping () -> Bool,
+        availability: @escaping () -> ContextRangeAvailability,
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         copy: @escaping (String) -> Bool
@@ -47,8 +46,44 @@ final class ContextRangeController {
         return false
     }
 
+    var available: Bool { enabled && readiness == .ready }
+    var canRetry: Bool { available && !active && listeningSince == nil }
+
+    var guidance: String {
+        guard enabled else { return "Time marker is off." }
+        switch readiness {
+        case .starting:
+            return "Recall is starting. Wait for recording to begin."
+        case .paused:
+            return "Recording is paused. Choose Resume Recording in the Recall menu."
+        case .needsAccessibility:
+            return
+                "Time marking needs Accessibility. Open Settings → Permissions. Audio can still be recording."
+        case .recordingUnavailable:
+            return "Time marking is unavailable. Check the Recall menu for details."
+        case .sessionUnavailable:
+            return "Recall can’t verify this session. "
+                + "Try again when your Mac is awake and unlocked."
+        case .needsCalibration:
+            return "Recording is on. Recall needs to confirm this Mac is unlocked. "
+                + "Leave Recall open. It checks again after your next normal lock and unlock."
+        case .ready:
+            if active {
+                return listeningSince == nil
+                    ? "Marking now. Choose Stop and Copy to finish."
+                    : "Marking now. Double-tap Fn or choose Stop and Copy to finish."
+            }
+            if canRetry {
+                return "Recall couldn’t monitor Fn. No permission was requested. "
+                    + "Choose Start Marking to mark manually."
+            }
+            return
+                "Double-tap Fn to start. Look for Marking in the menu bar. If nothing happens, choose Start Marking."
+        }
+    }
+
     var menu: ContextRangeMenu {
-        guard enabled && available else { return .off }
+        guard available else { return .off }
         return active ? .marking : .ready
     }
 
@@ -59,34 +94,54 @@ final class ContextRangeController {
     }
 
     func refreshAvailability() {
-        guard enabled, availability() else {
+        guard enabled else { return }
+        let next = availability()
+        guard next == .ready else {
             if available { suspend() }
-            inputStatus = enabled ? "Double-Fn is paused." : "Double-Fn is off."
-            onChange(.off)
+            if readiness != next { readiness = next }
             return
         }
         guard !available else { return }
-        available = true
-        listeningSince = uptime()
+        readiness = .ready
+        startListening()
+        onChange(menu)
+    }
+
+    func retryDoubleFn() {
+        guard canRetry else { return }
+        refreshAvailability()
+        guard canRetry else { return }
+        result = nil
+        startListening()
+    }
+
+    private func startListening() {
         let token = UUID()
         epoch = token
-        inputStatus = input.start { [weak self] event in
+        let start = uptime()
+        let installed = input.start { [weak self] event in
             guard let self, epoch == token else { return }
             receive(event)
         }
-        onChange(menu)
+        guard epoch == token else { return }
+        if installed {
+            listeningSince = start
+        } else {
+            epoch = UUID()
+            input.stop()
+        }
     }
 
     func suspend() {
         epoch = UUID()
         if listeningSince != nil { input.stop() }
         listeningSince = nil
-        available = false
+        readiness = .sessionUnavailable
         cancel()
     }
 
     func receive(_ event: ContextRangeGesture.Input) {
-        guard enabled, available, let listeningSince else { return }
+        guard available, let listeningSince else { return }
         let timestamp: TimeInterval
         switch event {
         case .interrupted:
@@ -129,11 +184,12 @@ final class ContextRangeController {
         let copied = copy(range.command)
         guard saveEpoch == token else { return }
         if copied {
-            result = "Context command copied. Paste it into your chat."
+            result =
+                "Copied the $recall-context command. Paste with Command-V, then review and send it in chat."
             onCopied()
             requestFrames?(range.bounds) { [weak self] in
-                guard let self, saveEpoch == token, enabled, available else { return false }
-                return availability()
+                guard let self, saveEpoch == token, available else { return false }
+                return availability() == .ready
             }
         } else {
             result = "Could not copy. Mark the interval again to retry."
@@ -146,12 +202,9 @@ final class ContextRangeMacInput: ContextRangeInput {
     private var local: Any?
     private var global: Any?
 
-    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> String {
+    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool {
         stop()
-        guard AXIsProcessTrusted() else {
-            return
-                "Double-Fn is unavailable without existing event access. Use the manual controls below. No permission is requested."
-        }
+        guard AXIsProcessTrusted() else { return false }
         let mask: NSEvent.EventTypeMask = [
             .flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown,
         ]
@@ -162,12 +215,7 @@ final class ContextRangeMacInput: ContextRangeInput {
         global = NSEvent.addGlobalMonitorForEvents(matching: mask) { event in
             MainActor.assumeIsolated { deliver(Self.input(event)) }
         }
-        guard local != nil, global != nil else {
-            stop()
-            return "Double-Fn event access is unavailable. Use the manual controls below."
-        }
-        return
-            "Double-tap Fn to mark the start. Double-tap again to copy the range. If macOS uses Fn for another shortcut, use the controls below."
+        return local != nil && global != nil
     }
 
     func stop() {
@@ -200,18 +248,13 @@ struct ContextRangeSettings: View {
                 )
             )
             Text(
-                "Mark part of an existing recording. Stop copies only a $recall-context command with the start and end times. Nothing is sent. This setting resets when you quit."
+                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. This setting turns off when Recall quits."
             )
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             if controller.enabled {
-                Text(
-                    "With screen image sharing and a video trial on, copying can save the current video segment early. This can include frames before and after the marked interval. Pausing later keeps saved video."
-                )
-                .foregroundStyle(.secondary)
-                Text(controller.inputStatus).foregroundStyle(.secondary)
-                if controller.active {
-                    Label("Marking context interval", systemImage: "smallcircle.filled.circle")
-                }
+                Text(controller.result ?? controller.guidance)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button(controller.active ? "Stop and Copy" : "Start Marking") {
                         controller.toggle()
@@ -219,14 +262,15 @@ struct ContextRangeSettings: View {
                     .disabled(!controller.available)
                     if controller.active {
                         Button("Cancel", role: .cancel) { controller.cancelMarking() }
+                    } else if controller.canRetry {
+                        Button("Retry Double-Fn") { controller.retryDoubleFn() }
                     }
                 }
-                if !controller.available {
-                    Text(
-                        "Requires active recording and a confirmed unlocked session. On some Macs this becomes available after the first normal lock and unlock while Recall is running."
-                    )
-                }
-                if let result = controller.result { Text(result).foregroundStyle(.secondary) }
+                Text(
+                    "With screen image sharing and a video trial on, copying may save overlapping video segments early, including frames outside the marked time. Pausing later keeps saved video."
+                )
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { controller.refreshAvailability() }

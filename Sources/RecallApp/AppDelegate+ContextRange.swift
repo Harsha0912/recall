@@ -18,20 +18,54 @@ enum ContextRangeFrames {
     }
 }
 
+enum ContextRangeAvailability: Equatable {
+    case starting
+    case paused
+    case needsAccessibility
+    case recordingUnavailable
+    case sessionUnavailable
+    case needsCalibration
+    case ready
+
+    static func evaluate(
+        _ state: MenuState,
+        running: Bool,
+        away: Bool,
+        session: LifecycleCoordinator.SessionEvidence
+    ) -> Self {
+        switch state.phase {
+        case .starting, .upgrading: return .starting
+        case .paused: return .paused
+        case .needsPermission: return .needsAccessibility
+        case .error: return .recordingUnavailable
+        case .away, .asleep: return .sessionUnavailable
+        case .recording: break
+        }
+        guard !away, !state.isAway, !state.isAsleep else { return .sessionUnavailable }
+        guard !state.control.paused else { return .paused }
+        guard running, state.isDatabaseOpen else { return .starting }
+        switch session {
+        case .unavailable: return .sessionUnavailable
+        case .needsCalibration: return .needsCalibration
+        case .confirmed: return .ready
+        }
+    }
+}
+
 extension AppDelegate {
     func makeContextRangeController() -> ContextRangeController {
         let marker = ContextRangeController(
             input: ContextRangeMacInput(),
             availability: { [weak self] in
-                guard let self else { return false }
-                guard self.lifecycleCoordinator.confirmedSession,
-                    self.controller.state.phase == .recording
-                else { return false }
-                return self.context != nil && self.sources != nil
-                    && self.lifecycleCoordinator.running
-                    && self.controller.state.isDatabaseOpen && !self.controller.state.control.paused
-                    && !self.awayGate.isAway && !self.awayGate.stopsAudio
-                    && !self.controller.state.isAway && !self.controller.state.isAsleep
+                guard let self else { return .recordingUnavailable }
+                let session = self.lifecycleCoordinator.sessionEvidence
+                return .evaluate(
+                    self.controller.state,
+                    running: self.context != nil && self.sources != nil
+                        && self.lifecycleCoordinator.running,
+                    away: self.awayGate.isAway || self.awayGate.stopsAudio,
+                    session: session
+                )
             },
             copy: { command in
                 let pasteboard = NSPasteboard.general
