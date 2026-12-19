@@ -53,6 +53,32 @@ public enum SecretChecks {
         return hasLetter && hasDigit && entropyBitsPerCharacter(candidate) >= 3.5
     }
 
+    public static func looksLikeStrongPassword(_ candidate: String) -> Bool {
+        var lowercase = 0
+        var uppercase = 0
+        var digits = 0
+        var symbols = 0
+        for character in candidate {
+            if character.isLowercase {
+                lowercase += 1
+            } else if character.isUppercase {
+                uppercase += 1
+            } else if character.isNumber {
+                digits += 1
+            } else if character.unicodeScalars.contains(where: {
+                $0.properties.generalCategory != .format
+            }) {
+                symbols += 1
+            }
+        }
+        let kinds = [lowercase, uppercase, digits, symbols]
+        guard kinds.reduce(0, +) >= 12, entropyBitsPerCharacter(candidate) >= 3 else {
+            return false
+        }
+        let mixesThreeKinds = digits > 0 && kinds.filter { $0 > 0 }.count >= 3
+        return mixesThreeKinds || [lowercase, uppercase, digits].filter { $0 >= 3 }.count >= 2
+    }
+
     public static func entropyBitsPerCharacter(_ text: String) -> Double {
         guard !text.isEmpty else { return 0 }
         var counts: [Character: Int] = [:]

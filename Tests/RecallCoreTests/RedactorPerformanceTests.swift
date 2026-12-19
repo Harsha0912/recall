@@ -36,6 +36,10 @@ private let hostileUnits = [
     "PIN is：1 ",
     "pin：1 ",
     "：",
+    "password:\n",
+    "password:\n\u{200B}",
+    "password:\nxQ7vTb2KmZ9rPd4w ",
+    "password:\nxQ7",
 ]
 
 @Test(arguments: hostileUnits)

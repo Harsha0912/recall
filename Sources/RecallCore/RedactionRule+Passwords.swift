@@ -50,10 +50,31 @@ extension RedactionRule {
         label: "password",
         regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
             + #"[\t\p{Zs}\p{Cf}]{0,40}"#
-            + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
+            + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63}"#
+            + "|" + strongValueOnTheNextLine + ")",
         caseInsensitive: true,
-        secretGroup: 1
+        secretGroup: 1,
+        secretParts: assignedPasswordParts
     ).requiringAssignmentSeparator()
+
+    private static let strongValueOnTheNextLine =
+        #"\r?\n[\t\p{Zs}\p{Cf}]{0,40}(?![A-Za-z0-9_.-]{1,40}"# + assignmentSign + ")"
+        + #"[^\s\p{Cf}"'<\[]\S{11,63}[\t\p{Zs}]{0,40}(?=\r?\n|\z)"#
+
+    private static func assignedPasswordParts(_ candidate: String) -> [Range<String.Index>] {
+        let scalars = candidate.unicodeScalars
+        guard let first = scalars.first, first == "\r" || first == "\n" else {
+            return [candidate.startIndex..<candidate.endIndex]
+        }
+        let isPadding: (Unicode.Scalar) -> Bool = {
+            $0.properties.isWhitespace || $0.properties.generalCategory == .format
+        }
+        guard let start = scalars.firstIndex(where: { !isPadding($0) }),
+            let last = scalars.lastIndex(where: { !$0.properties.isWhitespace })
+        else { return [] }
+        let value = start..<scalars.index(after: last)
+        return SecretChecks.looksLikeStrongPassword(String(candidate[value])) ? [value] : []
+    }
 
     public static let passwordSentence = RedactionRule(
         name: "Password in a sentence",
