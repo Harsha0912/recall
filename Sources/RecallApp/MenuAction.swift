@@ -23,6 +23,9 @@ enum MenuAction: Equatable {
     case openSearchPage
     case openRecentReplay
     case copyContext
+    case replyToMeeting(MeetingOffer, Bool)
+    case stopMeeting(UUID)
+    case reviewMeeting(MeetingReview)
     case beginContextRange
     case copyContextRange
     case cancelContextRange

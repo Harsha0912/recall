@@ -45,6 +45,7 @@ struct MenuState: Equatable {
     var replayHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
     var contextRange: ContextRangeMenu = .off
+    var meeting = MeetingStatus()
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false
@@ -76,7 +77,9 @@ struct MenuState: Equatable {
     }
 
     var audioIssue: AudioIssue? {
-        guard control.recordsSystemAudio, phase == .recording || phase == .needsPermission,
+        let autoAudio = meeting.active.map { $0.app != .zoom } == true
+        guard control.recordsSystemAudio || autoAudio,
+            phase == .recording || phase == .needsPermission,
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
         else { return nil }
         let system = systemStatus

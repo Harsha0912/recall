@@ -1,0 +1,106 @@
+import AppKit
+import AVFoundation
+import RecallAudio
+import RecallCore
+import RecallKit
+import RecallStorage
+
+extension AppDelegate {
+    private var meetingSessionOpen: Bool {
+        guard !awayGate.isAway, !awayGate.stopsAudio, !controller.state.isAway,
+            !controller.state.isAsleep, controller.state.openFailure == nil,
+            controller.state.isDatabaseOpen, databaseWatch?.isStillThere() == true
+        else { return false }
+        return lifecycleCoordinator.confirmedSession
+    }
+
+    static func usesMeetingPreferences(verification: Bool, hooks: Bool) -> Bool {
+        !verification && !hooks
+    }
+
+    var meetingPreferencesEnabled: Bool {
+        Self.usesMeetingPreferences(
+            verification: VerificationLaunch.marked,
+            hooks: ProcessInfo.processInfo.environment[TestHooks.environmentKey] == "1"
+        )
+    }
+
+    private var meetingDetectionAvailable: Bool {
+        guard #available(macOS 14.2, *), meetingPreferencesEnabled,
+            controller.state.phase == .recording, !controller.state.control.paused,
+            !controller.state.control.callMode, lifecycleCoordinator.running,
+            statusItem.audio != nil, context != nil
+        else { return false }
+        return meetingSessionOpen
+    }
+
+    func makeMeetingController() -> MeetingController {
+        let defaults = meetingPreferencesEnabled ? UserDefaults.standard : nil
+        let prefix = "meetingNotesPreference."
+        var preferences: [MeetingApp: MeetingPreference] = [:]
+        if let defaults {
+            for app in MeetingApp.allCases {
+                if let saved = defaults.string(forKey: prefix + app.rawValue) {
+                    preferences[app] = MeetingPreference(rawValue: saved)
+                }
+            }
+        }
+        let monitor = MeetingController(
+            preferences: preferences,
+            eligible: { [weak self] in self?.meetingDetectionAvailable == true },
+            micAvailable: { [weak self] in
+                guard let self, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                else { return false }
+                return AudioCapture(controller.state).recording.contains(.mic)
+            },
+            save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            renew: { [weak self] endpoint, continuing in
+                guard let self, let context, let audio = statusItem.audio,
+                    meetingDetectionAvailable,
+                    endpoint.app != .zoom, CGPreflightScreenCaptureAccess(),
+                    SystemAudioExclusions.processIDs(
+                        running: [(processID: endpoint.pid, bundleID: endpoint.app.bundleID)],
+                        silenced: context.config.exclusions.effectiveBundleIDs
+                    ).isEmpty
+                else { return false }
+                return audio.updateMeetingAudio(
+                    bundleID: endpoint.app.bundleID,
+                    pid: endpoint.pid,
+                    continuing: continuing
+                )
+            },
+            endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() }
+        )
+        monitor.onStatus = { [weak self, weak monitor] status in
+            guard let self else { return }
+            statusItem.updateMeeting(status)
+            meetingPrompt.show(status.offer) { [weak monitor] offer, accept in
+                monitor?.respond(to: offer, accept: accept)
+            }
+        }
+        return monitor
+    }
+
+    func interruptMeetings(forget: Bool = false) {
+        meetings.suspend(forget: forget)
+        meetingPrompt.dismiss()
+        meetingNotes.close()
+    }
+
+    func reviewMeeting(_ review: MeetingReview) {
+        guard let context, meetings.status.previous == review,
+            meetingSessionOpen, canAccess(context),
+            let original = try? TimelineLocalScreen.hidden(in: context)
+        else { return }
+        meetingNotes.show(
+            context: context,
+            start: review.start,
+            end: review.end,
+            app: review.app,
+            canAccess: { [weak self] in
+                guard let self, meetingSessionOpen, canAccess(context) else { return false }
+                return (try? TimelineLocalScreen.hidden(in: context)) == original
+            }
+        )
+    }
+}

@@ -68,6 +68,53 @@ enum MenuModel {
                 )
             }
         }
+        if !state.isAway, !state.isAsleep, state.isDatabaseOpen, state.openFailure == nil {
+            if state.phase == .recording, !state.control.callMode {
+                if let offer = state.meeting.offer {
+                    entries.append(
+                        .submenu(
+                            "Notes for \(offer.endpoint.app.displayName)?",
+                            [
+                                .button(
+                                    MenuButton(
+                                        title: offer.endpoint.app == .zoom
+                                            ? "Mark Microphone Notes"
+                                            : "Allow This App’s Audio During Call",
+                                        action: .replyToMeeting(offer, true)
+                                    )
+                                ),
+                                .button(
+                                    MenuButton(
+                                        title: "Skip This Meeting",
+                                        action: .replyToMeeting(offer, false)
+                                    )
+                                ),
+                            ]
+                        )
+                    )
+                }
+                if state.meeting.episode == nil, let notice = state.meeting.notice {
+                    entries.append(
+                        .button(MenuButton(title: notice.menuTitle, action: .settings(.recording)))
+                    )
+                }
+                if let episode = state.meeting.episode {
+                    if let caption = state.meeting.caption { entries.append(.info(caption)) }
+                    entries.append(
+                        .button(
+                            MenuButton(title: "Stop Meeting Notes", action: .stopMeeting(episode))
+                        )
+                    )
+                }
+            }
+            if let review = state.meeting.previous {
+                entries.append(
+                    .button(
+                        MenuButton(title: "Review Last Meeting…", action: .reviewMeeting(review))
+                    )
+                )
+            }
+        }
         if let app = state.frontApp, !state.isAway, !state.isAsleep {
             var options = AppHideDuration.allCases.map { duration in
                 MenuEntry.button(

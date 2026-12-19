@@ -10,6 +10,7 @@ extension AppDelegate {
     }
 
     private func lifecycleChanged(_ status: LifecycleStatus) {
+        if status.asleep || awayGate.isAway || awayGate.stopsAudio { interruptMeetings() }
         if contextRange.enabled {
             if status.asleep || awayGate.isAway || awayGate.stopsAudio {
                 contextRange.suspend()
@@ -56,6 +57,7 @@ extension AppDelegate {
         noteMenuBarItem()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
+        meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }
         do {
             try controller.resumeIfTimedPauseEnded()
@@ -162,6 +164,7 @@ extension AppDelegate {
 
     private func stopIfDatabaseIsGone() {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
+        interruptMeetings(forget: true)
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
         queueLifecycle {

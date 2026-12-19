@@ -95,6 +95,8 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <!-- The text macOS shows when Recall first asks for the microphone. -->
     <key>NSMicrophoneUsageDescription</key>
     <string>Recall records your microphone so you can search what was said. The audio and its transcript stay encrypted on this Mac.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>When you choose Calendar suggestions, Recall checks events during a meeting for its title and invited names. You can enter them yourself instead.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT License</string>
 </dict>

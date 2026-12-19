@@ -1,0 +1,329 @@
+import AppKit
+import RecallStorage
+import SwiftUI
+
+@MainActor
+final class MeetingNotesWindow: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private var bounds: MeetingNotesRange?
+
+    private func revealIfOpen(_ range: MeetingNotesRange, app: MeetingApp) -> Bool {
+        guard let window, let model, model.checkAccess() else { return false }
+        if bounds != range || model.app != app {
+            guard model.keepOpenForEdits() else { return false }
+        }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    private var model: MeetingNotesModel?
+    private var accessTimer: Timer?
+
+    func show(
+        context: CaptureContext,
+        start: Date,
+        end: Date,
+        app: MeetingApp,
+        canAccess: @escaping @MainActor () -> Bool
+    ) {
+        guard canAccess(), let range = MeetingNotesRange(start: start, end: end) else { return }
+        if revealIfOpen(range, app: app) { return }
+        close()
+        bounds = range
+        let model = MeetingNotesModel(
+            context: context,
+            range: range,
+            app: app,
+            canAccess: canAccess
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 720),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isRestorable = false
+        window.title = "Recall meeting notes"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.contentView = NSHostingView(rootView: MeetingNotesView(model: model))
+        window.contentMinSize = NSSize(width: 580, height: 480)
+        self.model = model
+        self.window = window
+        model.accessLost = { [weak self] in self?.close() }
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.model?.checkAccess() }
+        }
+        window.center()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        model.refresh()
+    }
+
+    func close() {
+        bounds = nil
+        accessTimer?.invalidate()
+        accessTimer = nil
+        model?.clear()
+        model = nil
+        window?.delegate = nil
+        window?.contentView = nil
+        let previous = window
+        window = nil
+        previous?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        closing.contentView = nil
+        window = nil
+        close()
+    }
+}
+
+@MainActor
+final class MeetingNotesModel: ObservableObject {
+    let range: MeetingNotesRange
+    let app: MeetingApp
+    @Published var draft = MeetingNotesDraft()
+    private var edited = false
+
+    func editNotes(_ text: String) {
+        edited = true
+        draft.notes = text
+    }
+
+    @Published private(set) var feedback = ""
+    @Published private(set) var matching = false
+    private let reader = MeetingInviteReader()
+    private var lookup: Task<Void, Never>?
+    @Published private(set) var lines: [MeetingNotesLine] = []
+    @Published private(set) var status = ""
+    @Published private(set) var loading = false
+    var accessLost: (() -> Void)?
+    private var context: CaptureContext?
+    private var canAccess: (@MainActor () -> Bool)?
+    private var task: Task<Void, Never>?
+    private var generation = UUID()
+
+    init(
+        context: CaptureContext,
+        range: MeetingNotesRange,
+        app: MeetingApp,
+        canAccess: @escaping @MainActor () -> Bool
+    ) {
+        self.context = context
+        self.range = range
+        self.app = app
+        self.canAccess = canAccess
+    }
+
+    @discardableResult
+    func checkAccess() -> Bool {
+        guard canAccess?() == true, !draft.usedInvite || reader.authorized else {
+            let lost = accessLost
+            clear()
+            lost?()
+            return false
+        }
+        return true
+    }
+
+    func refresh() {
+        guard checkAccess(), let context else { return }
+        task?.cancel()
+        generation = UUID()
+        let token = generation
+        let previous = Set(lines.compactMap(\.recordID))
+        lines = []
+        if !edited { draft.notes = "" }
+        loading = true
+        status = "Loading permitted transcript…"
+        task = Task { [weak self, range, app] in
+            do {
+                let preview = try await MeetingNotesPreview.load(
+                    context: context,
+                    range: range,
+                    app: app
+                )
+                guard let self, !Task.isCancelled, token == generation, checkAccess() else {
+                    return
+                }
+                lines = preview.lines
+                if edited && !previous.isSubset(of: Set(lines.compactMap(\.recordID))) {
+                    feedback =
+                        "Some quotes are no longer available. Review your edited draft before copying."
+                }
+                if !edited {
+                    draft.notes = MeetingHighlights.draft(
+                        lines: preview.lines,
+                        partial: preview.partial
+                    )
+                }
+                loading = false
+                status =
+                    (preview.partial
+                        ? "Partial preview of the first \(MeetingNotesPreview.limit) segments. "
+                        : "")
+                    + (lines.isEmpty
+                        ? "No permitted transcript found in this preview. Speech may be missing or processing."
+                        : "Hidden and boundary-crossing speech is withheld. Refresh for late transcripts.")
+            } catch {
+                guard let self, !Task.isCancelled, token == generation, checkAccess() else {
+                    return
+                }
+                lines = []
+                loading = false
+                status = "Transcript unavailable. Refresh to try again."
+            }
+        }
+    }
+
+    func useSuggestions() {
+        guard checkAccess(), !matching else { return }
+        matching = true
+        let requested = draft.edits
+        feedback = "Checking Calendar…"
+        lookup = Task { [weak self, reader, range, app] in
+            guard self?.checkAccess() == true, !Task.isCancelled else { return }
+            let allowed = await reader.authorizeFromButton()
+            guard !Task.isCancelled, self?.checkAccess() == true else { return }
+            guard allowed else {
+                self?.matching = false
+                self?.feedback = "Calendar access is off. You can add a title and names yourself."
+                return
+            }
+            let invite = await reader.match(app: app, start: range.start, end: range.end)
+            guard let self, !Task.isCancelled, checkAccess() else { return }
+            matching = false
+            guard reader.authorized, let invite else {
+                feedback = "No unique usable invitation available."
+                return
+            }
+            let previous = draft
+            draft.accept(invite, requestedAt: requested)
+            feedback =
+                draft == previous
+                ? "No suggestions for the empty fields."
+                : "Check the unverified invitation details before copying."
+        }
+    }
+
+    func copy(notes: Bool) {
+        guard checkAccess() else { return }
+        let text = notes ? draft.export : draft.context(range: range, app: app)
+        guard !text.isEmpty else {
+            feedback = "Enter a title, labels or notes before copying."
+            return
+        }
+        let board = NSPasteboard.general
+        board.clearContents()
+        guard board.setString(text, forType: .string) else {
+            feedback = "Could not write to the clipboard. Try copying again."
+            return
+        }
+        feedback =
+            notes ? "Copied notes and edited fields." : "Copied interval, request and any labels."
+    }
+
+    func keepOpenForEdits() -> Bool {
+        guard edited || !draft.title.isEmpty || !draft.participants.isEmpty else { return false }
+        feedback =
+            "Another meeting is ready. Copy your edits and close this draft before opening the next one."
+        return true
+    }
+
+    func clear() {
+        task?.cancel()
+        task = nil
+        lookup?.cancel()
+        lookup = nil
+        matching = false
+        feedback = ""
+        generation = UUID()
+        context = nil
+        canAccess = nil
+        accessLost = nil
+        draft = MeetingNotesDraft()
+        edited = false
+        lines = []
+        status = ""
+        loading = false
+    }
+}
+
+private struct MeetingNotesView: View {
+    @ObservedObject var model: MeetingNotesModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Meeting notes").font(.title2)
+                Text(model.app.displayName).font(.headline)
+                Text(
+                    "\(MeetingNotesRange.stamp(model.range.start)) to \(MeetingNotesRange.stamp(model.range.end))"
+                )
+                .font(.caption).textSelection(.enabled)
+                Text(
+                    "Closing, locking or changing hidden apps discards edits. Copy Notes to keep them."
+                )
+                HStack {
+                    Button("Use Calendar Suggestions…") { model.useSuggestions() }.disabled(
+                        model.matching
+                    )
+                    Text(
+                        "macOS may ask for full Calendar access. Recall reads matching events to fill empty fields. Invitees are not confirmed attendees or speakers."
+                    ).font(.caption)
+                }
+                TextField("Title", text: $model.draft.title)
+                TextField("Names or tags", text: $model.draft.participants)
+                if model.draft.usedInvite {
+                    Text("Unverified Calendar suggestions included. Review before copying.").font(
+                        .caption
+                    )
+                }
+                Text("Draft notes")
+                Text(
+                    "Recall selects quotes for review. Refresh updates an untouched draft. Your edits take priority."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: Binding(get: { model.draft.notes }, set: { model.editNotes($0) }))
+                    .frame(minHeight: 100, maxHeight: 180)
+                    .border(.secondary.opacity(0.3))
+                Text("Transcript preview").font(.headline)
+                Text(
+                    model.app == .zoom
+                        ? "Microphone only. May include unrelated speech."
+                        : "Microphone and system audio may include unrelated speech."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(model.lines) { line in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(MeetingNotesRange.stamp(line.time)) · \(line.stream)")
+                                    .font(.caption.monospacedDigit())
+                                    .textSelection(.enabled)
+                                    .foregroundStyle(.secondary)
+                                Text(line.quote).textSelection(.enabled)
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 188)
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Refresh") { model.refresh() }.disabled(model.loading)
+                    Spacer()
+                    Button("Copy Notes") { model.copy(notes: true) }.disabled(model.loading)
+                    Button("Copy Meeting Context") { model.copy(notes: false) }
+                }
+                Text(model.feedback).font(.caption)
+                Text(
+                    "Copy Meeting Context copies only the interval, labels and instructions. Nothing is sent automatically."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
