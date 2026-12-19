@@ -15,7 +15,9 @@ struct VisualImageGrantTests {
         let entry = try cli.register(.codex, now: .now)
         let grant = VisualImageGrant(team: "TEAMID1234", identifier: "codex")
         do {
-            let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+            let physical = try #require(realpath(directory.path, nil))
+            defer { free(physical) }
+            let fd = open(physical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
             try #require(fd >= 0)
             defer { close(fd) }
             try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
