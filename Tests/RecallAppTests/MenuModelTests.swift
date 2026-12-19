@@ -97,11 +97,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func theMenuOpensNativeSearch() {
     var state = MenuState()
     state.isDatabaseOpen = true
-    state.searchHotKey = HotKeyCombo(parsing: "ctrl+opt+cmd+F")
+    state.searchHotKey = HotKeySettings().searchCombo
     let search = buttons(MenuModel.entries(for: state)).first { $0.title == "Search Recall…" }
     #expect(search?.action == .openSearchPage)
     #expect(search?.isEnabled == true)
-    #expect(search?.shortcut?.symbols == "⌃⌥⌘F")
+    #expect(search?.shortcut?.symbols == "⌥F")
 }
 
 @Test func settingsCopyContextForClaudeOnceTheDatabaseIsOpen() {

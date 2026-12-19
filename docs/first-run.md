@@ -42,9 +42,9 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Choose **Search Recall…** or press Control-Option-Command-F, type `purple harbor`, and press Return on the TextEdit result.
+Choose **Search Recall…** or press Option-F, type `purple harbor`, and press Return on the TextEdit result.
 
-For a shorter shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Option-F. Esc cancels.
+To change the shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
 

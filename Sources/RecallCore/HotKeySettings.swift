@@ -1,6 +1,6 @@
 public struct HotKeySettings: Equatable, Codable, Sendable {
     public static let defaultPause = "ctrl+opt+cmd+R"
-    public static let defaultSearch = "ctrl+opt+cmd+F"
+    public static let defaultSearch = "opt+F"
 
     public var pause: String?
     public var callMode: String?
@@ -34,7 +34,12 @@ public struct HotKeySettings: Equatable, Codable, Sendable {
     }
 
     public var searchCombo: HotKeyCombo? {
-        Self.combo(search, default: Self.defaultSearch)
+        if let search { return HotKeyCombo(parsing: search) }
+        let preferred = HotKeyCombo(parsing: Self.defaultSearch)
+        if [pauseCombo, callModeCombo, contextCombo, pinCombo, replayCombo].contains(preferred) {
+            return HotKeyCombo(parsing: "ctrl+opt+cmd+F")
+        }
+        return preferred
     }
 
     public var contextCombo: HotKeyCombo? {

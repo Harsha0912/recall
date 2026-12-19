@@ -24,13 +24,35 @@ import Testing
     let defaults = HotKeySettings()
     #expect(defaults.pauseCombo?.text == "ctrl+opt+cmd+R")
     #expect(defaults.callModeCombo == nil)
-    #expect(defaults.searchCombo?.text == "ctrl+opt+cmd+F")
+    #expect(defaults.searchCombo?.text == "opt+F")
     #expect(defaults.contextCombo == nil)
     #expect(defaults.pinCombo == nil)
     #expect(defaults.replayCombo == nil)
     let off = HotKeySettings(pause: "", callMode: "ctrl+shift+K")
     #expect(off.pauseCombo == nil)
     #expect(off.callModeCombo?.symbols == "⌃⇧K")
+}
+
+@Test func anExistingOptionFBindingKeepsThePreviousSearchDefault() throws {
+    for key in ["pause", "callMode", "context", "pin", "replay"] {
+        let data = Data(#"{"hotKeys": {"\#(key)": " Option + f "}}"#.utf8)
+        let keys = try UserSettings.decode(from: data).applied(to: RecallConfig()).hotKeys
+        #expect(keys.searchCombo?.text == "ctrl+opt+cmd+F")
+        let bindings = [
+            "pause": keys.pauseCombo, "callMode": keys.callModeCombo, "context": keys.contextCombo,
+            "pin": keys.pinCombo, "replay": keys.replayCombo,
+        ]
+        #expect(bindings[key]??.text == "opt+F")
+    }
+}
+
+@Test func explicitSearchChoicesTakePriorityWhenOptionFIsTaken() throws {
+    for choice in ["", "ctrl+K"] {
+        let data = Data(#"{"hotKeys": {"search": "\#(choice)", "pin": "opt+F"}}"#.utf8)
+        let keys = try UserSettings.decode(from: data).applied(to: RecallConfig()).hotKeys
+        #expect(keys.searchCombo?.text == (choice.isEmpty ? nil : choice))
+        #expect(keys.pinCombo?.text == "opt+F")
+    }
 }
 
 @Test func configFileHotKeysAreCheckedLikeOtherSettings() throws {
@@ -71,9 +93,9 @@ import Testing
         try UserSettings.decode(from: searchClash).applied(to: RecallConfig())
     }
 
-    let contextClash = Data(#"{"hotKeys": {"context": "ctrl+opt+cmd+F"}}"#.utf8)
+    let contextClash = Data(#"{"hotKeys": {"search": "opt+F", "context": "opt+F"}}"#.utf8)
     #expect(
-        throws: UserSettingsError.invalidHotKey(key: "hotKeys.context", value: "ctrl+opt+cmd+F")
+        throws: UserSettingsError.invalidHotKey(key: "hotKeys.context", value: "opt+F")
     ) {
         try UserSettings.decode(from: contextClash).applied(to: RecallConfig())
     }
@@ -156,10 +178,10 @@ import Testing
     #expect(HotKeySettings(pin: "ctrl+opt+cmd+T", replay: "").replayCombo == nil)
 }
 
-@Test func anExplicitReplayOnAnyDefaultShortcutNamesReplay() {
+@Test func replayConflictsWithDefaultPauseOrExplicitSearch() {
     let defaults = [HotKeySettings.defaultPause, HotKeySettings.defaultSearch]
     for combo in defaults {
-        let config = Data(#"{"hotKeys": {"replay": "\#(combo)"}}"#.utf8)
+        let config = Data(#"{"hotKeys": {"search": "opt+F", "replay": "\#(combo)"}}"#.utf8)
         #expect(throws: UserSettingsError.invalidHotKey(key: "hotKeys.replay", value: combo)) {
             try UserSettings.decode(from: config).applied(to: RecallConfig())
         }
