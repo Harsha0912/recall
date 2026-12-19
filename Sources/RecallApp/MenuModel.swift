@@ -185,6 +185,7 @@ extension MenuState {
     }
 
     var menuStatus: String {
+        if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
         if let problem = permissionProblem(compact: true) { return problem }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
