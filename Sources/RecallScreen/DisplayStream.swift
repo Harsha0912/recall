@@ -2,8 +2,9 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
+import OSLog
 
-final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
+final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked Sendable {
     let displayID: UInt32
     private let stream: SCStream
     private let streamConfiguration: SCStreamConfiguration
@@ -11,14 +12,14 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     private let maxFramesPerSecond: Double
     private let steady: Bool
     private let stopWatcher: StreamStopWatcher
-    private let onFrame: @Sendable (ScreenFrame) -> Void
+    private var onFrame: (@Sendable (ScreenFrame) -> Void)?
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.frames")
     private let lock = NSLock()
     private var filter: SCContentFilter
     private var filterGeneration = 0
     private var cadence: SteadyCadence?
     private var timer: DispatchSourceTimer?
-    private let fillTicket: @Sendable (UInt32) -> FillTicket?
+    private var fillTicket: (@Sendable (UInt32) -> FillTicket?)?
 
     init(
         display: SCDisplay,
@@ -51,15 +52,29 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
     func start() async throws {
         try await stream.startCapture()
+        guard lock.withLock({ onFrame != nil }) else {
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
         if steady { startSteady() }
     }
 
     func stop() async {
-        stopSteady()
-        try? await stream.stopCapture()
+        let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "visual")
+        do {
+            try stream.removeStreamOutput(self, type: .screen)
+        } catch {
+            logger.error("Could not detach the display output")
+        }
+        do {
+            try await stream.stopCapture()
+        } catch {
+            logger.error("Could not confirm the display stream stopped")
+        }
     }
 
     func rest(_ resting: Bool) async {
+        guard lock.withLock({ onFrame != nil }) else { return }
         streamConfiguration.minimumFrameInterval = CMTime(
             seconds: Self.frameInterval(
                 maxFramesPerSecond: maxFramesPerSecond,
@@ -83,7 +98,13 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
     }
 
     func update(_ filter: SCContentFilter) async -> Bool {
-        lock.withLock { filterGeneration += 1 }
+        guard
+            lock.withLock({
+                guard onFrame != nil else { return false }
+                filterGeneration += 1
+                return true
+            })
+        else { return false }
         do {
             try await stream.updateContentFilter(filter)
             lock.withLock {
@@ -117,8 +138,8 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             let reported = pixelBuffer == nil ? Self.steadyStatus(status) : .fresh
             lock.withLock { cadence?.streamReported(reported, at: heldAt) }
         }
-        guard let pixelBuffer else { return }
-        onFrame(
+        guard let pixelBuffer, let send = lock.withLock({ onFrame }) else { return }
+        send(
             ScreenFrame(
                 pixelBuffer: pixelBuffer,
                 capturedAt: Date(),
@@ -135,13 +156,19 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
         timer.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
         timer.resume()
         lock.withLock {
+            guard onFrame != nil else {
+                timer.cancel()
+                return
+            }
             self.cadence = cadence
             self.timer = timer
         }
     }
 
-    private func stopSteady() {
+    func retire() {
         lock.withLock {
+            onFrame = nil
+            fillTicket = nil
             cadence = nil
             timer?.cancel()
             timer = nil
@@ -158,7 +185,7 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             self.cadence = cadence
             timer?.schedule(deadline: Self.deadline(cadence.due), leeway: .milliseconds(20))
             guard let token else { return }
-            guard let ticket = fillTicket(displayID) else {
+            guard let ticket = fillTicket?(displayID) else {
                 cadence.withdraw(token)
                 self.cadence = cadence
                 return
@@ -212,8 +239,8 @@ final class DisplayStream: NSObject, SCStreamOutput, @unchecked Sendable {
             self.cadence = cadence
             return delivered
         }
-        guard delivered, let frame else { return }
-        onFrame(frame)
+        guard delivered, let frame, let send = lock.withLock({ onFrame }) else { return }
+        send(frame)
     }
 
     static func snapshotFailure(_ frame: ScreenFrame?) -> SteadyCounts.Failure? {

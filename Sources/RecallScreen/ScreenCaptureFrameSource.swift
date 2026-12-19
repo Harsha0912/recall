@@ -4,12 +4,33 @@ import OSLog
 import RecallCore
 import ScreenCaptureKit
 
+protocol CapturedDisplay: AnyObject, Sendable {
+    var displayID: UInt32 { get }
+    func start() async throws
+    func retire()
+    func stop() async
+    func rest(_ resting: Bool) async
+    func update(_ filter: SCContentFilter) async -> Bool
+    func takeTicketDenial() -> Bool
+    func steadyCounts() -> SteadyCounts?
+}
+
+private final class DisplayReference: @unchecked Sendable {
+    weak var display: (any CapturedDisplay)?
+
+    init(_ display: any CapturedDisplay) {
+        self.display = display
+    }
+}
+
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
     static let displaysChanged = "the displays changed"
 
-    private var streams: [DisplayStream] = []
+    private var streams: [any CapturedDisplay] = []
+    private var opening: UUID?
+    private var shutdown: Task<Void, Never>?
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
@@ -59,14 +80,22 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard CGPreflightScreenCaptureAccess() else {
             throw FrameSourceError.permissionMissing
         }
+        guard opening == nil, shutdown == nil, flow == nil, streams.isEmpty else {
+            throw CancellationError()
+        }
+        let token = UUID()
+        opening = token
+        defer { if opening == token { opening = nil } }
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
-        deliver = onFrame
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let (content, plan) = try await survey()
+        try Task.checkCancellation()
+        guard opening == token else { throw CancellationError() }
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        deliver = onFrame
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
@@ -83,6 +112,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         Self.log(plan)
         do {
             for display in content.displays {
+                try Task.checkCancellation()
+                guard opening == token else { throw CancellationError() }
                 let filter = content.filter(for: display, plan: plan)
                 settings.ledger.countSurvey { $0.startupFilters += 1 }
                 let displayFrame = display.frame
@@ -94,14 +125,31 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     onFrame: gated(flow: flow, displayFrame: displayFrame),
                     onStop: onStop
                 )
-                try await stream.start()
-                streams.append(stream)
+                try await startDisplay(stream)
             }
+            guard opening == token else { throw CancellationError() }
+            watchForChanges(flow: flow, onStop: onStop)
         } catch {
-            await stop()
+            if opening == token { await stop() }
             throw error
         }
-        watchForChanges(flow: flow, onStop: onStop)
+    }
+
+    func startDisplay(_ display: any CapturedDisplay) async throws {
+        guard shutdown == nil else {
+            display.retire()
+            await display.stop()
+            throw CancellationError()
+        }
+        streams.append(display)
+        do {
+            try await display.start()
+            try Task.checkCancellation()
+            guard streams.contains(where: { $0 === display }) else { throw CancellationError() }
+        } catch {
+            if streams.contains(where: { $0 === display }) { await stop() }
+            throw error
+        }
     }
 
     func beginFlow(
@@ -116,6 +164,17 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     public func stop() async {
+        if let shutdown {
+            await shutdown.value
+            return
+        }
+        opening = nil
+        let closing = streams
+        streams = []
+        let previous = flow
+        flow = nil
+        deliver = nil
+        for stream in closing { stream.retire() }
         refreshTask?.cancel()
         refreshTask = nil
         retryTask?.cancel()
@@ -126,18 +185,22 @@ public actor ScreenCaptureFrameSource: FrameSource {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
-        for stream in streams {
-            await stream.stop()
-        }
-        streams = []
         streamsResting = false
         surveyPace = SurveyPace()
         windowEvents?.stop()
         windowEvents = nil
-        await flow?.stopped()
         records.forget()
-        flow = nil
-        deliver = nil
+        let task = Task {
+            await previous?.stopped()
+            await withTaskGroup(of: Void.self) { group in
+                for stream in closing {
+                    group.addTask { await stream.stop() }
+                }
+            }
+        }
+        shutdown = task
+        await task.value
+        shutdown = nil
     }
 
     func refresh() async {
@@ -164,8 +227,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private func restStreams(_ resting: Bool) async {
         guard resting != streamsResting else { return }
         streamsResting = resting
-        for stream in streams {
-            await stream.rest(resting)
+        let current = flow
+        for reference in streams.map(DisplayReference.init) {
+            guard flow === current, !Task.isCancelled else { return }
+            await reference.display?.rest(resting)
         }
     }
 
@@ -225,6 +290,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
+        let targets = streams.map(DisplayReference.init)
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
@@ -236,8 +302,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 }
                 return snapshot.filter(for: display, plan: plan)
             },
-            update: { [streams] id, filter in
-                guard let stream = streams.first(where: { $0.displayID == id }) else {
+            update: { id, filter in
+                guard !Task.isCancelled,
+                    let stream = targets.first(where: { $0.display?.displayID == id })?.display
+                else {
                     return false
                 }
                 return await stream.update(filter)

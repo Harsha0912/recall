@@ -1,0 +1,121 @@
+import Foundation
+import ScreenCaptureKit
+import Testing
+import os
+
+@testable import RecallScreen
+
+private enum CaptureFailure: Error { case startup }
+
+private final class TestDisplayStream: CapturedDisplay {
+    struct Counts: Equatable {
+        var starts = 0
+        var retirements = 0
+        var stops = 0
+        var completions = 0
+    }
+
+    let displayID: UInt32
+    private let counter = OSAllocatedUnfairLock(initialState: Counts())
+    private let finishStart = AsyncStream<Void>.makeStream()
+    private let finishStop = AsyncStream<Void>.makeStream()
+    private let fails: Bool
+
+    init(_ id: UInt32, fails: Bool = false, holdStart: Bool = false, holdStop: Bool = false) {
+        displayID = id
+        self.fails = fails
+        if !holdStart { resumeStart() }
+        if !holdStop { resumeStop() }
+    }
+
+    var counts: Counts { counter.withLock { $0 } }
+
+    func start() async throws {
+        counter.withLock { $0.starts += 1 }
+        for await _ in finishStart.stream {}
+        if fails { throw CaptureFailure.startup }
+    }
+
+    func retire() { counter.withLock { $0.retirements += 1 } }
+
+    func stop() async {
+        counter.withLock {
+            if $0.retirements != 1 { Issue.record("A display was still delivering during stop") }
+            $0.stops += 1
+        }
+        for await _ in finishStop.stream {}
+        counter.withLock { $0.completions += 1 }
+    }
+
+    func resumeStart() { finishStart.continuation.finish() }
+    func resumeStop() { finishStop.continuation.finish() }
+
+    func rest(_ resting: Bool) async {}
+    func update(_ filter: SCContentFilter) async -> Bool { false }
+    func takeTicketDenial() -> Bool { false }
+    func steadyCounts() -> SteadyCounts? { nil }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct DisplayTeardownTests {
+    @Test func failedDisplayStartupRetiresEveryRegisteredOutput() async throws {
+        let source = ScreenCaptureFrameSource()
+        let running = TestDisplayStream(1)
+        let failed = TestDisplayStream(2, fails: true)
+        try await source.startDisplay(running)
+        await #expect(throws: CaptureFailure.startup) { try await source.startDisplay(failed) }
+        await source.stop()
+        for display in [running, failed] {
+            #expect(
+                display.counts
+                    == TestDisplayStream.Counts(starts: 1, retirements: 1, stops: 1, completions: 1)
+            )
+        }
+    }
+
+    @Test func stalledDisplayCannotDelayTheOthersOrStartAReplacement() async throws {
+        let source = ScreenCaptureFrameSource()
+        let stalled = TestDisplayStream(1, holdStop: true)
+        let other = TestDisplayStream(2)
+        defer { stalled.resumeStop() }
+        try await source.startDisplay(stalled)
+        try await source.startDisplay(other)
+        let stopping = Task { await source.stop() }
+        try await waitUntil(within: 5) {
+            stalled.counts.stops == 1 && other.counts.completions == 1
+        }
+        #expect(stalled.counts.retirements == 1)
+        #expect(other.counts.retirements == 1)
+        #expect(stalled.counts.completions == 0)
+        let tooSoon = TestDisplayStream(3)
+        await #expect(throws: CancellationError.self) { try await source.startDisplay(tooSoon) }
+        #expect(tooSoon.counts.starts == 0)
+        #expect(tooSoon.counts.retirements == 1)
+        let repeatStop = Task { await source.stop() }
+        stalled.resumeStop()
+        await stopping.value
+        await repeatStop.value
+        #expect(stalled.counts.stops == 1)
+        #expect(other.counts.stops == 1)
+        let fresh = TestDisplayStream(1)
+        try await source.startDisplay(fresh)
+        await source.stop()
+        #expect(fresh.counts.completions == 1)
+    }
+
+    @Test func lateDisplayStartupCannotStopItsReplacement() async throws {
+        let source = ScreenCaptureFrameSource()
+        let old = TestDisplayStream(1, holdStart: true)
+        defer { old.resumeStart() }
+        let starting = Task { try await source.startDisplay(old) }
+        try await waitUntil(within: 5) { old.counts.starts == 1 }
+        await source.stop()
+        let replacement = TestDisplayStream(1)
+        try await source.startDisplay(replacement)
+        old.resumeStart()
+        await #expect(throws: CancellationError.self) { try await starting.value }
+        #expect(old.counts.retirements == 1)
+        #expect(replacement.counts.retirements == 0)
+        await source.stop()
+        #expect(replacement.counts.retirements == 1)
+    }
+}
