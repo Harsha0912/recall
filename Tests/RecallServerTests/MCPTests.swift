@@ -705,7 +705,7 @@ private func toolText(_ reply: [String: Any]) -> String {
 
 @Test func instructionsPointToRecallUIAt() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("`recall ui --at <time>`"))
+    #expect(instructions.contains("tell the user to run `recall ui --at <time>`"))
     #expect(instructions.contains("startedAt"))
     #expect(!instructions.contains("at= in the link"))
 }
