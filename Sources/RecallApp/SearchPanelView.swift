@@ -151,21 +151,20 @@ struct SearchPanelView: View {
     }
 
     private var handle: some View {
-        HStack(spacing: 4) {
-            Color.clear.frame(width: 26, height: 18).accessibilityHidden(true)
+        ZStack(alignment: .top) {
             PanelGrip(moved: moved)
-                .frame(width: 72, height: 18)
-                .overlay {
-                    Capsule()
-                        .fill(.secondary.opacity(0.5))
-                        .frame(width: 36, height: 5)
-                        .allowsHitTesting(false)
-                }
-                .help("Drag to move")
+                .frame(maxWidth: .infinity)
+                .frame(height: 12)
+            Capsule()
+                .fill(.secondary.opacity(0.5))
+                .frame(width: 36, height: 5)
+                .frame(height: 18)
+                .allowsHitTesting(false)
             KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
                 .frame(width: 26, height: 18)
+                .offset(x: 54)
         }
-        .padding(.top, 1)
+        .frame(height: 18)
     }
 
     private var periodMenu: some View {
@@ -274,6 +273,7 @@ struct SearchPanelView: View {
             .background(Color.accentColor.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
+        .help("Remove \(name) filter")
     }
 
     @ViewBuilder private var content: some View {
@@ -434,6 +434,7 @@ struct SearchPanelView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(marking ? "Clear selection" : "Close search")
+            .help(marking ? "Clear selection (Escape)" : "Close Quick Search (Escape)")
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -494,6 +495,7 @@ struct PanelGrip: NSViewRepresentable {
     func makeNSView(context: Context) -> Handle {
         let view = Handle()
         view.moved = moved
+        view.toolTip = "Drag to move Quick Search"
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.handle)
         view.setAccessibilityLabel("Move Quick Search")
@@ -545,7 +547,6 @@ struct KeepOpenToggle: NSViewRepresentable {
         }
         view.target = view
         view.action = #selector(Toggle.toggled)
-        view.setAccessibilityLabel("Keep open")
         view.setAccessibilityIdentifier("recall.search.keepOpen")
         update(view)
         return view
@@ -560,14 +561,17 @@ struct KeepOpenToggle: NSViewRepresentable {
         view.flip = flip
         view.state = on ? .on : .off
         view.image = NSImage(
-            systemSymbolName: on ? "rectangle.fill.on.rectangle.fill" : "rectangle.on.rectangle",
+            systemSymbolName: on ? "pin.fill" : "pin.slash",
             accessibilityDescription: nil
         )?
         .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
         view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
+        view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
         view.toolTip =
             on
-            ? "Kept open. Click to let it close when you click elsewhere."
-            : "Keep open while you work in other apps. This does not save a moment."
+            ? "Pinned. Click to unpin so Quick Search closes when you click elsewhere. This does not save a recording."
+            : "Unpinned. Click to pin so Quick Search stays open when you click elsewhere. This does not save a recording."
+        view.setAccessibilityHelp(view.toolTip)
     }
 }
