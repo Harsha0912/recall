@@ -1,0 +1,290 @@
+import Foundation
+import ScreenCaptureKit
+import Testing
+
+@testable import RecallAudio
+
+private enum Failure: Error, Hashable {
+    case registration
+    case start
+    case removal
+    case stop
+}
+
+private struct Gate: Sendable {
+    private let pair = AsyncStream<Void>.makeStream()
+
+    func open() {
+        pair.continuation.finish()
+    }
+
+    func wait() async {
+        for await _ in pair.stream {}
+    }
+}
+
+private final class Capture: @unchecked Sendable {
+    let entered = Gate()
+    let resume = Gate()
+    let removed = Gate()
+    let failures: Set<Failure>
+    let cancelAfterRegistration: Bool
+    private let lock = NSLock()
+    private var additions: [SCStreamOutputType] = []
+    private var removals: [SCStreamOutputType] = []
+    private var starts = 0
+    private var stops = 0
+    private var reports: [String] = []
+
+    init(
+        failures: Set<Failure> = [],
+        paused: Bool = false,
+        cancelAfterRegistration: Bool = false
+    ) {
+        self.failures = failures
+        self.cancelAfterRegistration = cancelAfterRegistration
+        if !paused { resume.open() }
+    }
+
+    func add(_ type: SCStreamOutputType) throws {
+        lock.withLock { additions.append(type) }
+        if type == .screen {
+            if failures.contains(.registration) { throw Failure.registration }
+            if cancelAfterRegistration { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }
+
+    func remove(_ type: SCStreamOutputType) throws {
+        lock.withLock { removals.append(type) }
+        if type == .audio, failures.contains(.removal) { throw Failure.removal }
+        if type == .screen { removed.open() }
+    }
+
+    func start() async throws {
+        lock.withLock { starts += 1 }
+        entered.open()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Task {
+                await resume.wait()
+                continuation.resume()
+            }
+        }
+        if failures.contains(.start) { throw Failure.start }
+    }
+
+    func stop() throws {
+        lock.withLock { stops += 1 }
+        if failures.contains(.stop) { throw Failure.stop }
+    }
+
+    func report(_ reason: String) {
+        lock.withLock { reports.append(reason) }
+    }
+
+    func check(
+        removed: [SCStreamOutputType] = [.audio, .screen],
+        starts: Int = 1,
+        stops: Int = 0,
+        reports: [String] = [],
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        let snapshot = lock.withLock {
+            (additions, removals, self.starts, self.stops, self.reports)
+        }
+        #expect(snapshot.0 == [.audio, .screen], sourceLocation: sourceLocation)
+        #expect(snapshot.1 == removed, sourceLocation: sourceLocation)
+        #expect(snapshot.2 == starts, sourceLocation: sourceLocation)
+        #expect(snapshot.3 == stops, sourceLocation: sourceLocation)
+        #expect(snapshot.4 == reports, sourceLocation: sourceLocation)
+    }
+}
+
+private final class Driver: AudioStreamDriver {
+    typealias Stream = Capture
+
+    let lifecycle = AudioStreamLifecycle<Driver, Int>()
+
+    func add(_ type: SCStreamOutputType, to stream: Capture) throws {
+        try stream.add(type)
+    }
+
+    func remove(_ type: SCStreamOutputType, from stream: Capture) throws {
+        try stream.remove(type)
+    }
+
+    func startCapture(_ stream: Capture) async throws {
+        try await stream.start()
+    }
+
+    func stopCapture(_ stream: Capture) async throws {
+        try stream.stop()
+    }
+
+    func start(_ stream: Capture, session: Int = 0) async throws {
+        try await lifecycle.start(
+            stream,
+            driver: self,
+            session: session,
+            excluded: [10: "app-\(session)"],
+            onSamples: { _ in },
+            onStop: { stream.report($0) }
+        )
+    }
+
+    func stop(_ session: Int) async {
+        await lifecycle.stop(session: session, driver: self)
+    }
+
+    func fail(_ stream: Capture) {
+        lifecycle.didStop(stream, driver: self, reason: "failed")
+    }
+
+    var cleared: Bool {
+        lifecycle.withLock {
+            $0.callbacks.stream == nil && $0.callbacks.onSamples == nil
+                && $0.callbacks.onStop == nil && $0.callbacks.resampler == nil
+                && $0.leftOut.isEmpty
+        }
+    }
+
+    func active(_ stream: Capture, session: Int) -> Bool {
+        lifecycle.withLock {
+            $0.callbacks.stream === stream && $0.callbacks.onSamples != nil
+                && $0.callbacks.onStop != nil && $0.leftOut == [10: "app-\(session)"]
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct AudioStreamLifecycleTests {
+    @Test func failedScreenRegistrationRollsBackAudio() async {
+        let driver = Driver()
+        let stream = Capture(failures: [.registration, .removal])
+        await #expect(throws: Failure.registration) { try await driver.start(stream) }
+        await driver.stop(1)
+        #expect(driver.cleared)
+        stream.check(removed: [.audio], starts: 0)
+    }
+
+    @Test func cancelledRegistrationRemovesBothOutputsBeforeStart() async {
+        let driver = Driver()
+        let stream = Capture(cancelAfterRegistration: true)
+        let work = Task { try await driver.start(stream) }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(driver.cleared)
+        stream.check(starts: 0)
+    }
+
+    @Test func staleRegistrationCannotClearCurrentExclusions() async throws {
+        let driver = Driver()
+        await driver.stop(1)
+        let active = Capture()
+        try await driver.start(active, session: 1)
+        let stale = Capture()
+        await #expect(throws: CancellationError.self) { try await driver.start(stale) }
+        stale.check(starts: 0)
+        #expect(driver.active(active, session: 1))
+        active.check(removed: [])
+        await driver.stop(2)
+        active.check(stops: 1)
+    }
+
+    @Test func failedStartClearsCallbacksAndPreservesTheError() async {
+        let driver = Driver()
+        let stream = Capture(failures: [.start, .removal])
+        await #expect(throws: Failure.start) { try await driver.start(stream) }
+        #expect(driver.cleared)
+        driver.fail(stream)
+        await driver.stop(1)
+        stream.check()
+    }
+
+    @Test(arguments: [true, false])
+    func repeatedStopRemovesBothOutputsOnce(stopFails: Bool) async throws {
+        let driver = Driver()
+        let stream = Capture(failures: stopFails ? [.stop, .removal] : [])
+        try await driver.start(stream)
+        #expect(driver.active(stream, session: 0))
+        await driver.stop(1)
+        #expect(driver.cleared)
+        await driver.stop(1)
+        await driver.stop(2)
+        driver.fail(stream)
+        stream.check(stops: 1)
+    }
+
+    @Test func delegateFailureClearsExclusionsAndReportsOnce() async throws {
+        let driver = Driver()
+        let stream = Capture(failures: [.removal])
+        try await driver.start(stream)
+        #expect(driver.active(stream, session: 0))
+        driver.fail(stream)
+        #expect(driver.cleared)
+        driver.fail(stream)
+        await driver.stop(1)
+        stream.check(reports: ["failed"])
+    }
+
+    @Test func cancellationDetachesBeforeLateSuccess() async {
+        let driver = Driver()
+        let stream = Capture(paused: true)
+        let work = Task { try await driver.start(stream) }
+        await stream.entered.wait()
+        work.cancel()
+        await stream.removed.wait()
+        #expect(driver.cleared)
+        stream.check()
+        await driver.stop(1)
+        stream.resume.open()
+        await #expect(throws: CancellationError.self) { try await work.value }
+        stream.check(stops: 1)
+    }
+
+    @Test func delegateFailureDuringStartCannotClearSameSessionReplacement() async throws {
+        let driver = Driver()
+        let old = Capture(paused: true)
+        let work = Task { try await driver.start(old) }
+        await old.entered.wait()
+        defer { old.resume.open() }
+        driver.fail(old)
+        #expect(driver.cleared)
+        old.check(reports: ["failed"])
+        let replacement = Capture()
+        try await driver.start(replacement)
+        work.cancel()
+        old.resume.open()
+        await #expect(throws: CancellationError.self) { try await work.value }
+        old.check(stops: 1, reports: ["failed"])
+        #expect(driver.active(replacement, session: 0))
+        replacement.check(removed: [])
+        await driver.stop(1)
+        replacement.check(stops: 1)
+    }
+
+    @Test(arguments: [true, false])
+    func lateStartCannotDisturbReplacement(fails: Bool) async throws {
+        let driver = Driver()
+        let old = Capture(failures: fails ? [.start] : [], paused: true)
+        let work = Task { try await driver.start(old) }
+        await old.entered.wait()
+        defer { old.resume.open() }
+        await driver.stop(1)
+        #expect(driver.cleared)
+        old.check()
+        let replacement = Capture()
+        try await driver.start(replacement, session: 1)
+        await driver.stop(1)
+        driver.fail(old)
+        old.resume.open()
+        if fails {
+            await #expect(throws: Failure.start) { try await work.value }
+        } else {
+            await #expect(throws: CancellationError.self) { try await work.value }
+        }
+        old.check(stops: fails ? 0 : 1)
+        #expect(driver.active(replacement, session: 1))
+        replacement.check(removed: [])
+        await driver.stop(2)
+        replacement.check(stops: 1)
+    }
+}
