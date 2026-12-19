@@ -21,7 +21,7 @@ Installs Recall.app and puts the `recall` command on your PATH. No sudo.
 Usage: scripts/install.sh [--app PATH] [--prefix DIR] [--bin-dir DIR] [--update | --force]
                           [--allow-signature-downgrade] [--attended-upgrade | --attended-recovery CURRENT STANDBY]
 
-  --update       Update an existing install after git pull. Builds and checks
+  --update       Update from a new source ZIP or checkout. Builds and checks
                  the new app first, then asks this copy of Recall to save and
                  quit, replaces it and opens it again only if it was running.
                  Assistant connections stay open for matching schema stamps.
@@ -482,7 +482,9 @@ esac
 echo ""
 echo "Start Recall:     open \"$dest\""
 echo "Start at login:   the welcome window, or: recall login-item enable"
-echo "Update later:     git pull, then scripts/install.sh --update with the same --prefix and --bin-dir."
+echo "Update later:     Extract the next source ZIP into a new folder or update your Git checkout."
+echo "                  From there, run scripts/install.sh --update with the original --prefix and --bin-dir."
+echo "                  For a ZIP, close Recall connections first. Your chat apps can stay open."
 echo "                  Use the same signing identity. macOS may ask for permissions again."
 if [[ "$keeps_connections" == true ]]; then
     echo "Assistant connections that were already open stay connected. Each may keep using the"
