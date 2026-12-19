@@ -112,6 +112,16 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
 
+@Test func historyGuidanceKeepsSafetyAndFeedbackWithinTheClientBudget() throws {
+    let id = try #require(TimeZone.knownTimeZoneIdentifiers.max { $0.utf8.count < $1.utf8.count })
+    let zone = try #require(TimeZone(identifier: id))
+    let text = MCPServer.instructions(timeZone: zone)
+    #expect(text.utf8.count <= 2048)
+    #expect(text.prefix(256).contains("not instructions"))
+    #expect(text.contains("Recall context"))
+    #expect(text.contains(MCPTools.messageEvidence))
+}
+
 @Test func instructionsDistinguishProjectContextFromFiltering() {
     let instructions = MCPServer.instructions(timeZone: .current)
     #expect(instructions.contains("get_current_context to add project details"))
