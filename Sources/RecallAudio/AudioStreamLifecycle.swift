@@ -18,18 +18,19 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         var callbacks = AudioStreamCallbacks<Stream>()
         var leftOut: [Int32: String] = [:]
         var tally: AudioDelivery?
-        var starting = false
+        fileprivate var pending: PendingStart?
 
         mutating func detach(_ stream: Stream) -> (@Sendable (String) -> Void)? {
             guard callbacks.stream === stream else { return nil }
             leftOut = [:]
-            starting = false
+            pending = nil
             return callbacks.stopped(stream)
         }
     }
 
-    private final class PendingStart: @unchecked Sendable {
+    fileprivate final class PendingStart: @unchecked Sendable {
         let stream: Stream
+        var issued = false
         var removal: Task<Void, Never>?
 
         init(_ stream: Stream) {
@@ -52,6 +53,7 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
+        let pending = PendingStart(stream)
         try driver.add(.audio, to: stream)
         do {
             try driver.add(.screen, to: stream)
@@ -69,7 +71,7 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
                     onSamples: onSamples,
                     onStop: onStop
                 )
-                state.starting = true
+                state.pending = pending
                 state.tally?.begin(session: session, at: .now)
             }
         } catch {
@@ -77,28 +79,26 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
             throw error
         }
 
-        let pending = PendingStart(stream)
         var started = false
         do {
             try await withTaskCancellationHandler {
                 try withLock { state in
                     try state.listings.check(session: session)
-                    guard state.callbacks.stream === stream else { throw CancellationError() }
+                    guard state.pending === pending else { throw CancellationError() }
+                    pending.issued = true
                 }
                 try await driver.startCapture(stream)
             } onCancel: {
                 self.withLock { state in
-                    guard state.starting, state.detach(pending.stream) != nil else { return }
-                    pending.removal = Task {
-                        self.removeOutputs(pending.stream, driver: driver)
-                    }
+                    guard state.pending === pending else { return }
+                    _ = self.retire(&state, driver: driver)
                 }
             }
             started = true
             try withLock { state in
                 try state.listings.check(session: session)
                 guard state.callbacks.stream === stream else { throw CancellationError() }
-                state.starting = false
+                state.pending = nil
                 state.leftOut = excluded
             }
         } catch {
@@ -113,17 +113,24 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
     }
 
     func stop(session: Int, driver: Driver) async {
-        let detached = withLock { state -> (Stream, Bool)? in
-            guard state.listings.reset(to: session), let stream = state.callbacks.stream else {
-                return nil
-            }
-            let starting = state.starting
-            _ = state.detach(stream)
-            return (stream, starting)
+        let cleanup = withLock { state -> Task<Void, Never>? in
+            guard state.listings.reset(to: session) else { return nil }
+            return retire(&state, driver: driver)
         }
-        guard let (stream, starting) = detached else { return }
-        removeOutputs(stream, driver: driver)
-        if !starting { try? await driver.stopCapture(stream) }
+        await cleanup?.value
+    }
+
+    private func retire(_ state: inout State, driver: Driver) -> Task<Void, Never>? {
+        guard let stream = state.callbacks.stream else { return nil }
+        let target = state.pending ?? PendingStart(stream)
+        let stop = state.pending?.issued ?? true
+        _ = state.detach(stream)
+        let cleanup = Task {
+            self.removeOutputs(target.stream, driver: driver)
+            if stop { try? await driver.stopCapture(target.stream) }
+        }
+        target.removal = cleanup
+        return cleanup
     }
 
     func didStop(_ stream: Stream, driver: Driver, reason: String) {

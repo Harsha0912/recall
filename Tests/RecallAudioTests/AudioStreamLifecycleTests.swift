@@ -26,7 +26,8 @@ private struct Gate: Sendable {
 private final class Capture: @unchecked Sendable {
     let entered = Gate()
     let resume = Gate()
-    let removed = Gate()
+    let stopReleasesStart: Bool
+    var sawStop: Bool { lock.withLock { stops > 0 } }
     let failures: Set<Failure>
     let cancelAfterRegistration: Bool
     private let lock = NSLock()
@@ -39,9 +40,11 @@ private final class Capture: @unchecked Sendable {
     init(
         failures: Set<Failure> = [],
         paused: Bool = false,
+        stopReleasesStart: Bool = false,
         cancelAfterRegistration: Bool = false
     ) {
         self.failures = failures
+        self.stopReleasesStart = stopReleasesStart
         self.cancelAfterRegistration = cancelAfterRegistration
         if !paused { resume.open() }
     }
@@ -57,7 +60,6 @@ private final class Capture: @unchecked Sendable {
     func remove(_ type: SCStreamOutputType) throws {
         lock.withLock { removals.append(type) }
         if type == .audio, failures.contains(.removal) { throw Failure.removal }
-        if type == .screen { removed.open() }
     }
 
     func start() async throws {
@@ -74,6 +76,7 @@ private final class Capture: @unchecked Sendable {
 
     func stop() throws {
         lock.withLock { stops += 1 }
+        if stopReleasesStart { resume.open() }
         if failures.contains(.stop) { throw Failure.stop }
     }
 
@@ -231,13 +234,37 @@ struct AudioStreamLifecycleTests {
         let work = Task { try await driver.start(stream) }
         await stream.entered.wait()
         work.cancel()
-        await stream.removed.wait()
+        #expect(await eventually(within: 5) { stream.sawStop })
         #expect(driver.cleared)
-        stream.check()
+        stream.check(stops: 1)
         await driver.stop(1)
         stream.resume.open()
         await #expect(throws: CancellationError.self) { try await work.value }
+        stream.check(stops: 2)
+    }
+
+    @Test(arguments: [true, false])
+    func pendingStartupCanDependOnAnExplicitStop(cancel: Bool) async throws {
+        let driver = Driver()
+        let stream = Capture(failures: [.start], paused: true, stopReleasesStart: true)
+        let work = Task { try await driver.start(stream) }
+        await stream.entered.wait()
+        defer { stream.resume.open() }
+        if cancel {
+            work.cancel()
+        } else {
+            await driver.stop(1)
+        }
+        try #require(await eventually(within: 5) { stream.sawStop })
+        await #expect(throws: Failure.start) { try await work.value }
         stream.check(stops: 1)
+        #expect(driver.cleared)
+        await driver.stop(1)
+        let replacement = Capture()
+        try await driver.start(replacement, session: 1)
+        #expect(driver.active(replacement, session: 1))
+        await driver.stop(2)
+        replacement.check(stops: 1)
     }
 
     @Test func delegateFailureDuringStartCannotClearSameSessionReplacement() async throws {
@@ -270,7 +297,7 @@ struct AudioStreamLifecycleTests {
         defer { old.resume.open() }
         await driver.stop(1)
         #expect(driver.cleared)
-        old.check()
+        old.check(stops: 1)
         let replacement = Capture()
         try await driver.start(replacement, session: 1)
         await driver.stop(1)
@@ -281,7 +308,7 @@ struct AudioStreamLifecycleTests {
         } else {
             await #expect(throws: CancellationError.self) { try await work.value }
         }
-        old.check(stops: fails ? 0 : 1)
+        old.check(stops: fails ? 1 : 2)
         #expect(driver.active(replacement, session: 1))
         replacement.check(removed: [])
         await driver.stop(2)
