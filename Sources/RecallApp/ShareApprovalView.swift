@@ -84,15 +84,10 @@ struct ShareApprovalView: View {
         guard let material = shown?.material else { return nil }
         let recipient = material.recipient
         let parts: [String?] = [
-            recipient.launcher.map { _ in
-                recipient.readableLauncher.map { "Started by \($0)" }
-                    ?? "Started by an app Recall can’t name"
-            },
-            recipient.readablePairing.map { "Paired \($0)" }
-                ?? (recipient.pairing == nil ? "Not paired" : "Pairing code unreadable"),
-            recipient.readableCode.map { "Request \($0)" }
-                ?? (recipient.code == nil ? "No request code" : "Request code unreadable"),
-            "Connection \(recipient.registration.uuidString.prefix(8))",
+            recipient.readableLauncher.map { "Started by \($0)" }
+                ?? "Started by an app Recall can’t name",
+            "Session \(recipient.session.uuidString.prefix(8))",
+            "Request \(recipient.request.uuidString.prefix(8))",
             material.displayID.map { "Display \($0)" },
         ]
         return parts.compactMap(\.self).joined(separator: "\n")

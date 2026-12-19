@@ -35,6 +35,14 @@ final class VisualTestGate: VisualGating, @unchecked Sendable {
         emit(.changed(attempt: attempt, status: status, at: clock))
     }
 
+    func canReview(_ pending: VisualPending) -> Bool {
+        status(pending.attempt) == .awaiting && pending.permission == .review
+    }
+
+    func previewUnavailable(_ id: UUID) {
+        if status(id) == .awaiting { change(id, .failed) }
+    }
+
     func status(_ attempt: UUID) -> VisualAttemptStatus? {
         lock.withLock { attempts[attempt]?.status }
     }
@@ -194,8 +202,6 @@ private final class Shown {
     var dismissed = 0
 }
 
-private let pairingShown = "K7QF-M2PX"
-
 @MainActor
 private final class Bench {
     let gate = VisualTestGate()
@@ -214,7 +220,6 @@ private final class Bench {
             preview: { [previews] in await previews.preview($0, $1) },
             present: { [shown] _ in shown.presented += 1 },
             dismiss: { [shown] in shown.dismissed += 1 },
-            pairingCode: { _ in pairingShown },
             regionSheet: regionSheet ?? { _, _, _, _, _ in nil },
             model: {
                 ShareApprovalModel(
@@ -277,7 +282,6 @@ private final class Bench {
         let launcher = VisualCodeIdentity(team: "TEAMID1234", identifier: "com.example.client")
         return VisualPending(
             attempt: UUID(),
-            code: "K7QF",
             recipient: VisualRecipient(
                 client: VisualClient(kind: kind, launcher: launcher),
                 registration: registration,
@@ -379,7 +383,7 @@ struct VisualShareCoordinatorTests {
             case .screen(let shown) = material.frames.first
         else { Issue.record("not reviewing: \(bench.state)"); return }
         #expect(shown.jpeg == still.image)
-        #expect(material.recipient.code == "K7QF")
+        #expect(material.recipient.request == pending.attempt)
         #expect(material.recipient.name == "\(client.displayName) session")
         #expect(material.recipient.launcher == "com.example.client (TEAMID1234)")
         #expect(bench.presented == 1)
@@ -465,7 +469,7 @@ struct VisualShareCoordinatorTests {
         bench.coordinator.stop()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRegionLapsesUnseenUntilTheSheetCanShowItsContext()
+    @Test(.timeLimit(.minutes(1))) func aRegionFailsPromptlyWhenTheSheetCannotShowItsContext()
         async throws
     {
         let bench = Bench()
@@ -478,7 +482,7 @@ struct VisualShareCoordinatorTests {
         )
         #expect(bench.presented == 0)
         #expect(bench.gate.declines.isEmpty)
-        #expect(bench.gate.status(pending.attempt) == .awaiting)
+        #expect(bench.gate.status(pending.attempt) == .failed)
         #expect(bench.previews.regions == [region, nil])
         bench.coordinator.stop()
     }
@@ -544,8 +548,9 @@ struct VisualShareCoordinatorTests {
         let stranger = ShareRecipient(
             name: "T3 Code session",
             registration: UUID(),
-            pairing: "AAAA-BBBB",
-            code: "CDEF"
+            launcher: "com.example.client (TEAMID1234)",
+            session: UUID(),
+            request: UUID()
         )
         let moved = try #require(VisualCrop(region: other, frameWidth: 1920, frameHeight: 1280))
         let swapped = try #require(
@@ -671,8 +676,9 @@ struct VisualShareCoordinatorTests {
         let recipient = ShareRecipient(
             name: "T3 Code session",
             registration: UUID(),
-            pairing: "AAAA-BBBB",
-            code: "CDEF"
+            launcher: "com.example.client (TEAMID1234)",
+            session: UUID(),
+            request: UUID()
         )
         func shown(_ still: VisualStill) throws -> ShareStill {
             try #require(
@@ -838,7 +844,7 @@ struct VisualShareCoordinatorTests {
         bench.coordinator.stop()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aSetWithAnyWithheldOrSubstitutedFrameLapsesUnseen()
+    @Test(.timeLimit(.minutes(1))) func aSetWithAnyWithheldOrSubstitutedFrameFailsPromptly()
         async throws
     {
         let whole = Bench()
@@ -859,7 +865,7 @@ struct VisualShareCoordinatorTests {
             await settle()
             #expect(bench.presented == 0)
             #expect(bench.gate.declines.isEmpty)
-            #expect(bench.gate.status(pending.attempt) == .awaiting)
+            #expect(bench.gate.status(pending.attempt) == .failed)
             #expect(bench.gate.approved.isEmpty)
             bench.coordinator.stop()
         }
@@ -877,7 +883,7 @@ struct VisualShareCoordinatorTests {
         empty.gate.request(nothing)
         await settle()
         #expect(empty.gate.declines.isEmpty)
-        #expect(empty.gate.status(nothing.attempt) == .awaiting)
+        #expect(empty.gate.status(nothing.attempt) == .failed)
         #expect(empty.presented == 0)
         #expect(empty.gate.approved.isEmpty)
         empty.coordinator.stop()
@@ -931,6 +937,27 @@ struct VisualShareCoordinatorTests {
         bench.coordinator.stop()
     }
 
+    @Test(.timeLimit(.minutes(1))) func permissionChangeDuringDecodeNeverPresentsAStaleSheet()
+        async throws
+    {
+        for ending in [VisualAttemptStatus.revoked, .disconnected, .cancelled, .expired] {
+            let bench = Bench()
+            let still = try bench.still(142, seed: 45, offset: 0)
+            bench.previews.results[142] = .success(still)
+            bench.previews.holding = true
+            let pending = bench.pending([still])
+            bench.gate.request(pending)
+            await settle()
+            #expect(bench.previews.calls == [142])
+            bench.gate.change(pending.attempt, ending)
+            bench.previews.release()
+            await settle()
+            #expect(bench.presented == 0)
+            #expect(bench.gate.status(pending.attempt) == ending)
+            bench.coordinator.stop()
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func revokedOrDeclinedDuringReviewClosesTheSheet() async throws {
         for status in [VisualAttemptStatus.revoked, .declined] {
             let bench = Bench()
@@ -949,18 +976,16 @@ struct VisualShareCoordinatorTests {
         let still = try bench.still(171, seed: 43, offset: 0)
         for kind in VisualClientKind.allCases {
             let pending = bench.pending([still], kind: kind.rawValue)
-            let named = VisualShareCoordinator.recipient(pending, pairing: pairingShown)
+            let named = VisualShareCoordinator.recipient(pending)
             let recipient = try #require(named)
             #expect(recipient.readableName == "\(kind.displayName) session")
-            #expect(recipient.pairing == pairingShown)
+            #expect(recipient.session == pending.recipient.session)
             #expect(recipient.isReadable)
             #expect(recipient.readableLauncher == "com.example.client (TEAMID1234)")
         }
         for id in [UUID(), UUID(), UUID()] {
-            let code = VisualGate.code(id)
             let pending = VisualPending(
                 attempt: id,
-                code: code,
                 recipient: bench.pending([still]).recipient,
                 ask: .instant(bench.base),
                 display: nil,
@@ -969,8 +994,7 @@ struct VisualShareCoordinatorTests {
                 region: nil
             )
             #expect(
-                VisualShareCoordinator.recipient(pending, pairing: pairingShown)?.readableCode
-                    == code
+                VisualShareCoordinator.recipient(pending)?.request == id
             )
         }
         bench.coordinator.stop()
@@ -1092,7 +1116,7 @@ struct VisualShareCoordinatorTests {
     {
         let bench = Bench()
         let still = try bench.still(170, seed: 42, offset: 2)
-        _ = await bench.offer([still])
+        let pending = await bench.offer([still])
         guard case .reviewing(let material) = bench.state,
             case .screen(let shown) = material.frames.first
         else {
@@ -1107,7 +1131,7 @@ struct VisualShareCoordinatorTests {
         #expect(shown.jpeg == still.image)
         #expect(shown.width == still.width)
         #expect(shown.height == still.height)
-        #expect(material.recipient.code == "K7QF")
+        #expect(material.recipient.request == pending.attempt)
         bench.coordinator.stop()
     }
 
@@ -1124,7 +1148,7 @@ struct VisualShareCoordinatorTests {
         await settle()
         #expect(bench.presented == 0)
         #expect(bench.gate.declines.isEmpty)
-        #expect(bench.gate.status(pending.attempt) == .awaiting)
+        #expect(bench.gate.status(pending.attempt) == .failed)
         bench.coordinator.stop()
     }
 
@@ -1167,7 +1191,7 @@ struct VisualShareCoordinatorTests {
         bench.coordinator.stop()
     }
 
-    @Test(.timeLimit(.minutes(1))) func unnamedClientsLapseUnseenAndStopEndsEverything()
+    @Test(.timeLimit(.minutes(1))) func unnamedClientsFailWithoutWaitingAndStopEndsEverything()
         async throws
     {
         let bench = Bench()
@@ -1177,7 +1201,7 @@ struct VisualShareCoordinatorTests {
         bench.gate.request(stranger)
         await settle()
         #expect(bench.gate.declines.isEmpty)
-        #expect(bench.gate.status(stranger.attempt) == .awaiting)
+        #expect(bench.gate.status(stranger.attempt) == .failed)
         #expect(bench.presented == 0)
         #expect(bench.previews.calls.isEmpty)
         let pending = await bench.offer([still])

@@ -10,29 +10,18 @@ struct ShareRecipient: Hashable, Sendable {
 
     let name: String
     let registration: UUID
-    var launcher: String?
-    var pairing: String?
-    var code: String?
+    let launcher: String
+    let session: UUID
+    let request: UUID
 
     var readableName: String? { Self.readable(name) }
-    var readableLauncher: String? { launcher.flatMap(Self.signed) }
-    var readablePairing: String? {
-        pairing.flatMap { Self.code($0, shape: "XXXX-XXXX", from: Self.pairingCharacters) }
-    }
-    var readableCode: String? {
-        code.flatMap { Self.code($0, shape: "XXXX", from: Self.requestCharacters) }
-    }
-
-    var isReadable: Bool {
-        readableName != nil && readablePairing != nil && readableCode != nil
-    }
+    var readableLauncher: String? { Self.signed(launcher) }
+    var isReadable: Bool { readableName != nil && readableLauncher != nil }
 
     private static let letters = Set(
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars
     )
     private static let marks = Set(" -_()'&+".unicodeScalars)
-    private static let pairingCharacters = Set("ABCDEFGHJKMNPQRSTVWXYZ23456789".unicodeScalars)
-    private static let requestCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".unicodeScalars)
     private static let teamCharacters = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
 
     private static func readable(_ label: String) -> String? {
@@ -45,20 +34,7 @@ struct ShareRecipient: Hashable, Sendable {
         return label
     }
 
-    private static func code(
-        _ value: String,
-        shape: String,
-        from characters: Set<Unicode.Scalar>
-    ) -> String? {
-        let scalars = Array(value.unicodeScalars)
-        let pattern = Array(shape.unicodeScalars)
-        guard scalars.count == pattern.count,
-            zip(scalars, pattern).allSatisfy({ $1 == "X" ? characters.contains($0) : $0 == $1 })
-        else { return nil }
-        return value
-    }
-
-    private static func signed(_ label: String) -> String? {
+    static func signed(_ label: String) -> String? {
         let scalars = Array(label.unicodeScalars)
         let tail = scalars.suffix(13)
         guard scalars.count > 13, tail.first == " ", tail.dropFirst().first == "(",
@@ -431,14 +407,13 @@ struct ShareMaterial: Hashable, Sendable {
             add(still.capturedAt)
             add(still.jpeg)
         }
-        add(Data("recall.share.v5".utf8))
+        add(Data("recall.share.v6".utf8))
         add(time)
         add(Data(recipient.name.utf8))
         add(recipient.registration)
-        for label in [recipient.launcher, recipient.pairing, recipient.code] {
-            add(UInt64(label == nil ? 0 : 1))
-            add(Data((label ?? "").utf8))
-        }
+        add(Data(recipient.launcher.utf8))
+        add(recipient.session)
+        add(recipient.request)
         add(UInt64(frames.count))
         for frame in frames {
             switch frame {
@@ -517,10 +492,10 @@ enum ShareEnding: Hashable, Sendable {
     var message: String {
         switch self {
         case .released(let time):
-            "Released once to the paired session at \(Self.clock(time)). "
+            "Released once to the requesting session at \(Self.clock(time)). "
                 + "Recall can’t confirm it arrived or was read. Revoking can’t take it back."
         case .uncertain(let time):
-            "Recall was releasing it to the paired session at \(Self.clock(time)) "
+            "Recall was releasing it to the requesting session at \(Self.clock(time)) "
                 + "and can’t tell how much left. Treat it as sent. "
                 + "This approval is used up and won’t be retried."
         case .unreleased:

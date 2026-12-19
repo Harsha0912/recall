@@ -70,20 +70,20 @@ private struct GateRig {
     func advance(_ duration: Duration) { now.update { $0 = $0 + duration } }
 
     func request(on connection: VisualConnection) throws -> VisualPending {
-        try #require(gate.reserve(on: connection))
+        let reservation = try #require(gate.reserve(on: connection))
         return try #require(
             gate.request(
                 .instant(asked),
                 display: nil,
                 candidates: [7],
-                on: connection
+                reservation: reservation
             )
         )
     }
 
     func reask(on connection: VisualConnection) -> VisualPending? {
-        guard gate.reserve(on: connection) else { return nil }
-        return gate.request(.instant(asked), display: nil, candidates: [], on: connection)
+        guard let reservation = gate.reserve(on: connection) else { return nil }
+        return gate.request(.instant(asked), display: nil, candidates: [], reservation: reservation)
     }
 
     func still(_ frameID: Int64 = 7, at time: Date? = nil) -> VisualApprovedStill {
@@ -223,12 +223,12 @@ struct MCPVisualGateTests {
             )
             #expect(outcome == .outsideLimits, "\(stills)")
         }
-        let stranger = try rig.request(on: other)
+        #expect(rig.reask(on: other) == nil)
         #expect(
             rig.gate.approve(
                 attempt: pending.attempt,
                 submission: UUID(),
-                recipient: stranger.recipient,
+                recipient: other.recipient,
                 stills: [good]
             ) == .unavailable
         )
@@ -240,6 +240,7 @@ struct MCPVisualGateTests {
             return
         }
         #expect(rig.approve(pending) == .alreadyDecided)
+        let stranger = try rig.request(on: other)
         #expect(rig.approve(stranger, submission: submission) == .alreadyDecided)
         #expect(rig.gate.consume(pending.attempt, on: other) == nil)
         let claim = try #require(rig.gate.consume(pending.attempt, on: connection))
@@ -314,7 +315,7 @@ struct MCPVisualGateTests {
         #expect(rig.status(second) == .disconnected)
         #expect(rig.gate.consume(second.attempt, on: connection) == nil)
         #expect(rig.reask(on: connection) == nil)
-        #expect(rig.trust.ended.value == [connection.recipient.session])
+        #expect(rig.gate.sessions.isEmpty)
 
         let live = try rig.connect()
         let locked = try rig.request(on: live)
@@ -332,7 +333,8 @@ struct MCPVisualGateTests {
         let all = try rig.request(on: live)
         rig.gate.revokeAll()
         #expect(rig.status(all) == .revoked)
-        #expect(rig.trust.ended.value == [connection.recipient.session, live.recipient.session])
+        #expect(rig.gate.sessions.isEmpty)
+        #expect(rig.reask(on: live) == nil)
         let declined = try rig.request(on: try rig.connect())
         rig.gate.decline(attempt: declined.attempt)
         #expect(rig.status(declined) == .declined)
@@ -344,12 +346,8 @@ struct MCPVisualGateTests {
         rig.gate.disconnect(cut)
         #expect(rig.status(session) == .revoked)
         #expect(rig.reask(on: cut) == nil)
-        #expect(rig.gate.pairing(on: cut) == .refused)
-        #expect(
-            rig.trust.ended.value == [
-                connection.recipient.session, live.recipient.session, cut.recipient.session,
-            ]
-        )
+        #expect(!rig.gate.isRegistered(cut))
+        #expect(!rig.gate.sessions.contains(cut.recipient))
     }
 
     @Test func aConnectionMayAskSixTimesAMinute() throws {
@@ -363,7 +361,13 @@ struct MCPVisualGateTests {
 
         #expect(rig.reask(on: connection) == nil)
         #expect(rig.status(kept) == .awaiting)
-        #expect(rig.reask(on: try rig.connect()) != nil)
+        let other = try rig.connect()
+        #expect(rig.gate.reserve(on: other) != nil)
+        #expect(rig.reask(on: other) == nil)
+        #expect(rig.status(kept) == .awaiting)
+        #expect(rig.gate.decline(attempt: kept.attempt) == .declined)
+        let another = try rig.request(on: other)
+        #expect(rig.gate.decline(attempt: another.attempt) == .declined)
         rig.advance(.seconds(60))
         #expect(rig.reask(on: connection) != nil)
     }
@@ -436,24 +440,20 @@ struct MCPVisualGateTests {
         #expect(rig.approve(try rig.request(on: connection), submission: early) == .alreadyDecided)
     }
 
-    @Test func pairingAndRegistrationAreRequiredAtEveryStep() throws {
+    @Test func permissionAndRegistrationAreRequiredAtEveryStep() throws {
         let rig = GateRig()
         let connection = try rig.connect()
-        rig.trust.pairedSessions.update { $0 = [] }
-        guard case .pending = rig.gate.pairing(on: connection) else {
-            Issue.record("expected a pairing code")
-            return
-        }
+        rig.trust.access.update { $0 = nil }
         #expect(rig.reask(on: connection) == nil)
-        rig.trust.pairedSessions.update { $0 = [connection.recipient.session] }
-        #expect(rig.gate.pairing(on: connection) == .paired)
+        rig.trust.access.update { $0 = .review }
+        #expect(rig.gate.sessions == [connection.recipient])
         let pending = try rig.request(on: connection)
         rig.trust.owners.update { $0[rig.registration] = "claude-code" }
-        #expect(rig.gate.pairing(on: connection) == .refused)
+        #expect(!rig.gate.isRegistered(connection))
         #expect(rig.approve(pending) == .unavailable)
         rig.trust.owners.update { $0[rig.registration] = "t3" }
         _ = rig.approve(pending)
-        rig.trust.pairedSessions.update { $0 = [] }
+        rig.trust.access.update { $0 = nil }
         #expect(rig.gate.consume(pending.attempt, on: connection) == nil)
         #expect(rig.status(pending) == .revoked)
     }
@@ -666,7 +666,87 @@ struct MCPVisualGateTests {
         )
         let last = VisualEvent.changed(attempt: second.attempt, status: .delivered, at: released)
         #expect(rig.events.value.last == last)
-        #expect(first.code.count == 4)
-        #expect(first.code.allSatisfy { "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".contains($0) })
+        #expect(first.attempt != second.attempt)
     }
+
+    @Test func directDeliveryCannotBeClaimedByASecondConnectionOrAChangedGrant() throws {
+        let rig = GateRig()
+        let grant = UUID()
+        rig.trust.access.update { $0 = .full(grant) }
+        let asking = try rig.connect()
+        let other = try rig.connect()
+        let pending = try rig.request(on: asking)
+        let still = rig.still()
+        #expect(rig.gate.directClaim(pending.attempt, on: other, stills: [still]) == nil)
+        #expect(rig.approve(pending) == .unavailable)
+        let claim = try #require(rig.gate.directClaim(pending.attempt, on: asking, stills: [still]))
+        #expect(rig.gate.commit(claim, on: asking, digests: [still.sha256]))
+        #expect(rig.gate.permitsRelease(of: pending.attempt, on: asking))
+        #expect(!rig.gate.permitsRelease(of: pending.attempt, on: other))
+        rig.trust.access.update { $0 = .full(UUID()) }
+        #expect(!rig.gate.permitsRelease(of: pending.attempt, on: asking))
+        #expect(rig.settle(pending, .nothing, on: asking) == .failed)
+    }
+
+    @Test func aGrantChangeInvalidatesPendingReviewAndAStaleFailureCannotUndoApproval() throws {
+        let rig = GateRig()
+        let asking = try rig.connect()
+        let pending = try rig.request(on: asking)
+        #expect(rig.gate.canReview(pending))
+        rig.trust.access.update { $0 = .full(UUID()) }
+        #expect(!rig.gate.canReview(pending))
+        rig.gate.permissionChanged(registration: rig.registration)
+        #expect(rig.status(pending) == .revoked)
+        rig.trust.access.update { $0 = .review }
+        let next = try rig.request(on: asking)
+        _ = rig.approve(next)
+        rig.gate.previewUnavailable(next.attempt)
+        #expect(rig.status(next) == .approved)
+    }
+
+    @Test func directGrantIsCheckedAtCommitEvenAfterClaim() throws {
+        let rig = GateRig()
+        rig.trust.access.update { $0 = .full(UUID()) }
+        let asking = try rig.connect()
+        let pending = try rig.request(on: asking)
+        let still = rig.still()
+        let claim = try #require(rig.gate.directClaim(pending.attempt, on: asking, stills: [still]))
+        rig.trust.access.update { $0 = .review }
+        #expect(!rig.gate.commit(claim, on: asking, digests: [still.sha256]))
+        #expect(rig.status(pending) == .revoked)
+        #expect(!rig.gate.permitsRelease(of: pending.attempt, on: asking))
+    }
+
+    @Test func cancellingADirectClaimCannotCreateAResumableImage() throws {
+        let rig = GateRig()
+        rig.trust.access.update { $0 = .full(UUID()) }
+        let asking = try rig.connect()
+        let attempt = try rig.request(on: asking)
+        let claim = try #require(
+            rig.gate.directClaim(attempt.attempt, on: asking, stills: [rig.still()])
+        )
+        rig.gate.release(claim)
+        #expect(rig.status(attempt) == .cancelled)
+        #expect(rig.gate.consume(attempt.attempt, on: asking) == nil)
+    }
+}
+
+@Test func screenSelectionCannotAcquireAChangedGrantOrReuseItsReservation() throws {
+    let rig = GateRig()
+    let client = try rig.connect()
+    let review = try #require(rig.gate.reserve(on: client))
+    rig.trust.access.update { $0 = .full(UUID()) }
+    func select(_ ticket: VisualReservation) -> VisualPending? {
+        rig.gate.request(.instant(rig.asked), display: nil, candidates: [7], reservation: ticket)
+    }
+    #expect(select(review) == nil)
+    let direct = try #require(rig.gate.reserve(on: client))
+    rig.trust.access.update { $0 = .full(UUID()) }
+    #expect(select(direct) == nil)
+    let changed = try #require(rig.gate.reserve(on: client))
+    rig.gate.permissionChanged(registration: rig.registration)
+    #expect(select(changed) == nil)
+    let current = try #require(rig.gate.reserve(on: client))
+    #expect(select(current) != nil)
+    #expect(select(current) == nil)
 }

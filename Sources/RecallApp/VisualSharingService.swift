@@ -5,9 +5,7 @@ import RecallServer
 struct VisualSharingParts {
     let gate: any VisualGating
     let preview: VisualPreviewing
-    let pairings: any VisualSessionEnding
     let listener: any VisualListening
-    let pairingCode: @Sendable (UUID) -> String?
     var access: VisualAccessModel?
 }
 
@@ -70,7 +68,7 @@ final class VisualSharingService {
         queries: @escaping @MainActor () -> RecallQueries?,
         origin: (any VisualOrigin)?,
         relayShipped: Bool,
-        pairingChanged: @escaping @Sendable () -> Void,
+        sessionsChanged: @escaping @Sendable () -> Void,
         endSession: @escaping (UUID) -> Void
     ) -> Make {
         { locked, onEvent in
@@ -85,25 +83,22 @@ final class VisualSharingService {
                 throw VisualSharingUnavailable.unsigned
             }
             let registrations = VisualRegistrations(dataDirectory: dataDirectory)
-            let pairings = VisualPairings(registrations: registrations, onChange: pairingChanged)
             let trust = VisualRegisteredTrust(
                 relay: policy.identity.map {
                     VisualCodeIdentity(team: $0.team, identifier: $0.identifier)
                 },
-                registrations: registrations,
-                pairings: pairings,
-                isLocked: isLocked
+                registrations: registrations
             )
             let gate = VisualGate(
                 trust: trust,
                 origin: origin,
                 locked: isLocked,
                 limits: Self.limits,
+                sessionsChanged: sessionsChanged,
                 onEvent: onEvent
             )
             let glue = VisualPeerGlue(
                 gate: gate,
-                pairings: pairings,
                 serve: { MCPServer(queries: queries, visual: $0) },
                 connected: { _ = registrations.recordConnection(registration: $0, at: Date()) },
                 isLocked: isLocked
@@ -122,13 +117,12 @@ final class VisualSharingService {
             return VisualSharingParts(
                 gate: gate,
                 preview: { await queries.visualPreview(frameID: $0, region: $1, origin: origin) },
-                pairings: pairings,
                 listener: glue,
-                pairingCode: { [trust] in trust.pairingCode(of: $0) },
                 access: VisualAccessModel(
-                    pairings: pairings,
+                    connections: { gate.sessions },
                     registrations: registrations,
                     recall: recall,
+                    permissionChanged: { gate.permissionChanged(registration: $0) },
                     endSession: endSession
                 )
             )
@@ -185,7 +179,6 @@ final class VisualSharingService {
                 preview: parts.preview,
                 present: present,
                 dismiss: dismiss,
-                pairingCode: parts.pairingCode,
                 regionSheet: VisualShareCoordinator.part,
                 deliveries: deliveries
             )
@@ -220,14 +213,12 @@ final class VisualSharingService {
         guard let running else { return }
         running.coordinator.sessionChanged(locked: locked)
         guard locked else { return }
-        running.parts.pairings.endAll()
         running.parts.listener.closeAll()
     }
 
     func endSession(_ session: UUID) {
         guard let running else { return }
         running.parts.gate.revoke(session: session)
-        running.parts.pairings.end(session: session)
         running.parts.listener.close(session: session)
     }
 
@@ -240,7 +231,6 @@ final class VisualSharingService {
         guard let running else { return }
         self.running = nil
         running.coordinator.stop()
-        running.parts.pairings.endAll()
         running.parts.listener.stop()
         draining = (draining + [running.parts.listener]).filter { $0.hasActiveRequests }
     }

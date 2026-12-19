@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum VisualClientKind: String, CaseIterable, Codable, Sendable {
@@ -14,10 +15,23 @@ public enum VisualClientKind: String, CaseIterable, Codable, Sendable {
     }
 }
 
+package struct VisualImageGrant: Codable, Equatable, Sendable {
+    package let id: UUID
+    package let team: String
+    package let identifier: String
+
+    package init(team: String, identifier: String) {
+        self.id = UUID()
+        self.team = team
+        self.identifier = identifier
+    }
+}
+
 public struct VisualRegistration: Codable, Equatable, Sendable {
     public let kind: VisualClientKind
     public let id: UUID
     public let created: Date
+    package var fullAccess: VisualImageGrant? = nil
 }
 
 public struct VisualRegistrations: Sendable {
@@ -37,20 +51,35 @@ public struct VisualRegistrations: Sendable {
     }
 
     public func register(_ kind: VisualClientKind, now: Date) throws -> VisualRegistration {
-        if let saved = try registration(for: kind) { return saved }
-        let made = VisualRegistration(kind: kind, id: UUID(), created: now)
-        do {
-            try guarded { try file(kind).replace(nil, with: Self.encode(made)) }
-        } catch AISetupError.changed {
-            guard let saved = try registration(for: kind) else { throw AISetupError.changed }
-            return saved
+        try withMutationLock(creatingDirectory: true) {
+            if let saved = try registration(for: kind) { return saved }
+            let made = VisualRegistration(kind: kind, id: UUID(), created: now)
+            do {
+                try file(kind).replace(nil, with: Self.encode(made))
+            } catch AISetupError.changed {
+                guard let saved = try registration(for: kind) else { throw AISetupError.changed }
+                return saved
+            }
+            return made
         }
-        return made
+    }
+
+    package func setFullAccess(_ grant: VisualImageGrant?, for expected: VisualRegistration) throws
+    {
+        try withMutationLock {
+            let profile = file(expected.kind)
+            guard let bytes = try profile.read(),
+                var current = try? JSONDecoder().decode(VisualRegistration.self, from: bytes),
+                current == expected
+            else { throw AISetupError.changed }
+            current.fullAccess = grant
+            try profile.replace(bytes, with: Self.encode(current))
+        }
     }
 
     @discardableResult
     public func revoke(_ kind: VisualClientKind) throws -> VisualRegistration? {
-        try guarded {
+        try withMutationLock(ifMissing: { nil }) {
             let owner = file(kind)
             guard let bytes = try owner.read() else { return nil }
             try owner.replace(bytes, with: nil)
@@ -67,12 +96,13 @@ public struct VisualRegistrations: Sendable {
 
     @discardableResult
     public func recordConnection(registration id: UUID, at date: Date) -> VisualClientKind? {
-        guard let kind = owner(of: id) else { return nil }
-        let receipt = receiptFile(kind)
-        guard let data = try? Self.encode(VisualReceipt(id: id, date: date)),
-            (try? receipt.replace(receipt.read(), with: data)) != nil
-        else { return nil }
-        return kind
+        try? withMutationLock { () throws -> VisualClientKind? in
+            guard let kind = owner(of: id) else { return nil }
+            let receipt = receiptFile(kind)
+            let data = try Self.encode(VisualReceipt(id: id, date: date))
+            try receipt.replace(receipt.read(), with: data)
+            return kind
+        }
     }
 
     public func lastConnection(for kind: VisualClientKind) -> Date? {
@@ -98,6 +128,34 @@ public struct VisualRegistrations: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(value)
+    }
+
+    private func withMutationLock<T>(
+        creatingDirectory: Bool = false,
+        ifMissing: () throws -> T = { throw AISetupError.changed },
+        _ work: () throws -> T
+    ) throws -> T {
+        try guarded {
+            let folder = ProfileFile(url: dataDirectory).url
+            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
+            var fd = open(folder.path, flags)
+            if fd < 0, errno == ENOENT {
+                guard creatingDirectory else { return try ifMissing() }
+                try FileManager.default.createDirectory(
+                    at: folder,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                fd = open(folder.path, flags)
+            }
+            guard fd >= 0 else { throw AISetupError.unsafe }
+            defer { close(fd) }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+                throw errno == EWOULDBLOCK ? AISetupError.changed : AISetupError.unsafe
+            }
+            defer { flock(fd, LOCK_UN) }
+            return try work()
+        }
     }
 
     private func guarded<T>(_ work: () throws -> T) throws -> T {

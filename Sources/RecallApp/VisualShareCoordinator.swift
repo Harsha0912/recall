@@ -21,7 +21,6 @@ final class VisualShareCoordinator {
     private let preview: VisualPreviewing
     private let present: @MainActor (ShareApprovalModel) -> Void
     private let dismiss: @MainActor () -> Void
-    private let pairingCode: @Sendable (UUID) -> String?
     private let regionSheet: VisualRegionSheet
     private var events: Task<Void, Never>?
     private var reviewing: UUID?
@@ -33,7 +32,6 @@ final class VisualShareCoordinator {
         preview: @escaping VisualPreviewing,
         present: @escaping @MainActor (ShareApprovalModel) -> Void,
         dismiss: @escaping @MainActor () -> Void,
-        pairingCode: @escaping @Sendable (UUID) -> String?,
         regionSheet: @escaping VisualRegionSheet = { _, _, _, _, _ in nil },
         deliveries: VisualDeliveries = VisualDeliveries(),
         model: (any ShareApprovalSink) -> ShareApprovalModel = { ShareApprovalModel(sink: $0) }
@@ -42,7 +40,6 @@ final class VisualShareCoordinator {
         self.preview = preview
         self.present = present
         self.dismiss = dismiss
-        self.pairingCode = pairingCode
         self.regionSheet = regionSheet
         self.deliveries = deliveries
         link = VisualShareLink(gate: gate, preview: preview, deliveries: deliveries)
@@ -93,13 +90,12 @@ final class VisualShareCoordinator {
 
     private func review(_ pending: VisualPending) async {
         let started = generation
-        var open: Bool { !locked && generation == started }
-        guard open,
-            let recipient = Self.recipient(
-                pending,
-                pairing: pairingCode(pending.recipient.session)
-            ),
-            (1...ShareMaterial.frameLimit).contains(pending.candidates.count)
+        var open: Bool { !locked && generation == started && !Task.isCancelled }
+        guard open, pending.permission == .review else { return }
+        var shown = false
+        defer { if !shown && open { gate.previewUnavailable(pending.attempt) } }
+        guard gate.canReview(pending), let recipient = Self.recipient(pending),
+            recipient.isReadable, (1...ShareMaterial.frameLimit).contains(pending.candidates.count)
         else { return }
         let material: ShareMaterial
         var crop: VisualCrop?
@@ -125,7 +121,7 @@ final class VisualShareCoordinator {
             else { return }
             material = built
         }
-        guard open else { return }
+        guard open, gate.canReview(pending) else { return }
         if let earlier = reviewing { link.withdrawOffers(for: earlier) }
         link.offer(
             material,
@@ -135,10 +131,11 @@ final class VisualShareCoordinator {
         )
         reviewing = pending.attempt
         model.review(material)
+        shown = true
         present(model)
     }
 
-    static func recipient(_ pending: VisualPending, pairing: String?) -> ShareRecipient? {
+    static func recipient(_ pending: VisualPending) -> ShareRecipient? {
         guard let kind = VisualClientKind(rawValue: pending.recipient.client.kind) else {
             return nil
         }
@@ -147,8 +144,8 @@ final class VisualShareCoordinator {
             name: "\(kind.displayName) session",
             registration: pending.recipient.registration,
             launcher: "\(launcher.identifier) (\(launcher.team))",
-            pairing: pairing,
-            code: pending.code
+            session: pending.recipient.session,
+            request: pending.attempt
         )
     }
 

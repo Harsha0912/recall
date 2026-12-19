@@ -27,8 +27,8 @@ extension AppDelegate {
             queries: { [weak self] in self?.screenImageQueries() },
             origin: Self.screenImageOrigin,
             relayShipped: Self.screenImageRelayShipped,
-            pairingChanged: { [weak self] in
-                Task { @MainActor in self?.screenImagePairingChanged() }
+            sessionsChanged: { [weak self] in
+                Task { @MainActor in self?.visualSharing.access?.refresh() }
             },
             endSession: { [weak self] in self?.visualSharing.endSession($0) }
         )
@@ -62,8 +62,6 @@ extension AppDelegate {
         if visualAIApps?.access !== visualSharing.access {
             visualAIApps?.window.close()
             visualAIApps = nil
-            knownPairings = []
-            announcedPairings = []
         }
     }
 
@@ -89,38 +87,5 @@ extension AppDelegate {
             dataDirectory: context.dataDirectory,
             mediaFiles: context.mediaFiles
         )
-    }
-
-    private func screenImagePairingChanged() {
-        guard let access = visualSharing.access else { return }
-        access.refresh()
-        let current = Set(access.sessions.filter { !$0.isWaiting }.map(\.id))
-        let vanished = knownPairings.subtracting(current)
-        knownPairings = current
-        vanished.forEach(visualSharing.endSession)
-        let waiting = access.sessions.filter(\.isWaiting)
-        announcedPairings.formIntersection(waiting.map(\.id))
-        guard let waiting = waiting.first(where: { !announcedPairings.contains($0.id) }) else {
-            return
-        }
-        announcedPairings.insert(waiting.id)
-        showAIApps()
-        NSAccessibility.post(
-            element: NSApp as Any,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement:
-                    "A \(waiting.kind.displayName) session is waiting. "
-                    + "Type the pairing code shown in its chat into Recall.",
-                .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ]
-        )
-    }
-}
-
-extension VisualSession {
-    var isWaiting: Bool {
-        if case .pending = state { return true }
-        return false
     }
 }

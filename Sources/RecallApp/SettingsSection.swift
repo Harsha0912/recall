@@ -13,8 +13,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case diagnostics = "Diagnostics"
 
     static let screenImagesSetup =
-        "When on, a paired AI app can ask for recorded screens, or a close-up of part of one, "
-        + "which can show small text. You review each request before any image is sent. For new "
+        "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
+        + "image access without prompts. Otherwise you review each request. For new "
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
@@ -107,7 +107,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             )
             if state.screenImagesOffered {
                 button(
-                    "Screen Images for Paired Sessions",
+                    "Screen Images for AI Apps",
                     .toggleScreenImages,
                     checked: state.screenImages == .on
                 )
@@ -314,7 +314,7 @@ extension AppUpdateMenuState {
             return "Recall checks once a day and asks before installing."
         case .automatic:
             return allowsAutomatic
-                ? "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Pair again to share screen images."
+                ? "Recall checks once a day and installs updates when you take a short break. Your other apps stay open. Open text connections can keep using the previous version. Screen image connections may need to reconnect."
                 : "Recall checks once a day and asks before installing."
         }
     }

@@ -3,10 +3,27 @@ import RecallKit
 import Testing
 
 @testable import RecallApp
+@testable import RecallServer
 
 @MainActor
 private final class Ended {
     var ids: [UUID] = []
+    var changed: [UUID] = []
+    var connections: [VisualRecipient] = []
+
+    @discardableResult
+    func connect(_ registration: VisualRegistration, host: String = "com.example.host") -> UUID {
+        let id = UUID()
+        let launcher = VisualCodeIdentity(team: "TEAMID1234", identifier: host)
+        connections.append(
+            VisualRecipient(
+                client: VisualClient(kind: registration.kind.rawValue, launcher: launcher),
+                registration: registration.id,
+                session: id
+            )
+        )
+        return id
+    }
 }
 
 @MainActor
@@ -14,26 +31,29 @@ private func makeModel(
     _ ended: Ended,
     recall: URL = URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall")
 ) throws -> (
-    VisualAccessModel, VisualPairings, VisualRegistrations, URL
+    VisualAccessModel, VisualRegistrations, URL
 ) {
     let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
         .appendingPathComponent("recall-access-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     let store = VisualRegistrations(dataDirectory: root)
-    let pairings = VisualPairings(registrations: store)
     let model = VisualAccessModel(
-        pairings: pairings,
+        connections: { ended.connections },
         registrations: store,
         recall: recall,
-        endSession: { ended.ids.append($0) }
+        permissionChanged: { ended.changed.append($0) },
+        endSession: { id in
+            ended.ids.append(id)
+            ended.connections.removeAll { $0.session == id }
+        }
     )
-    return (model, pairings, store, root)
+    return (model, store, root)
 }
 
 @MainActor
 @Test func visualSetupShowsTheEntryAndRemovalEndsSessions() throws {
     let ended = Ended()
-    let (model, pairings, store, root) = try makeModel(ended)
+    let (model, store, root) = try makeModel(ended)
     defer { try? FileManager.default.removeItem(at: root) }
     model.refresh()
     #expect(model.registered.isEmpty)
@@ -44,35 +64,14 @@ private func makeModel(
     #expect(model.setup?.text.contains(registration.id.uuidString) == true)
     #expect(model.setup?.text.contains("mcp-visual") == true)
 
-    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
-    let session = UUID()
-    guard
-        case .pending(let code, _) = pairings.request(
-            session: session,
-            kind: .t3,
-            registration: registration.id,
-            host: host
-        )
-    else {
-        Issue.record("expected a code")
-        return
-    }
-    #expect(model.sessions.isEmpty)
-    model.code = code.lowercased()
-    model.pair()
-    #expect(
-        pairings.isPaired(session: session, kind: .t3, registration: registration.id, host: host)
-    )
+    let id = ended.connect(registration)
     model.refresh()
-    #expect(model.sessions.map(\.id) == [session])
-    #expect(!model.sessions[0].hostLabel.contains(code))
-    #expect(!model.sessions[0].stateLabel.contains(code))
-
-    #expect(model.code.isEmpty)
-    #expect(model.message == "Paired this T3 Code session only.")
+    #expect(model.sessions.map(\.id) == [id])
+    #expect(model.sessions.first?.hostLabel == "com.example.host (TEAMID1234)")
+    #expect(model.registered[.t3]?.fullAccess == nil)
 
     model.remove(.t3)
-    #expect(ended.ids == [session])
+    #expect(ended.ids == [id])
     #expect(model.registered[.t3] == nil)
     #expect(model.setup == nil)
     #expect(model.sessions.isEmpty)
@@ -82,7 +81,7 @@ private func makeModel(
 @MainActor
 @Test func codexSetupShowsTheQuotedConnectCommandWithoutRegistering() throws {
     let ended = Ended()
-    let (model, _, _, root) = try makeModel(ended)
+    let (model, _, root) = try makeModel(ended)
     defer { try? FileManager.default.removeItem(at: root) }
 
     model.showSetup(.codex)
@@ -101,7 +100,7 @@ private func makeModel(
     #expect(heading.contains("Codex"))
     #expect(heading.contains("text tools"))
     #expect(heading.contains("transcripts"))
-    #expect(heading.contains("approve every image"))
+    #expect(heading.contains("full image access"))
     #expect(!heading.contains("Claude"))
     #expect(heading != VisualAccessModel.setupHeading(.claudeCode))
 
@@ -116,7 +115,7 @@ private func makeModel(
 @Test func codexSetupQuotesAnAwkwardRecallPath() throws {
     let ended = Ended()
     let recall = URL(fileURLWithPath: "/Apps/It's Recall.app/Contents/MacOS/recall")
-    let (model, _, _, root) = try makeModel(ended, recall: recall)
+    let (model, _, root) = try makeModel(ended, recall: recall)
     defer { try? FileManager.default.removeItem(at: root) }
 
     model.showSetup(.codex)
@@ -127,81 +126,65 @@ private func makeModel(
 }
 
 @MainActor
-@Test func aCodexSessionPairsOnlyThroughItsOwnRegistration() throws {
+@Test func fullAccessAppliesToOnlyTheChosenRegistrationAndLauncher() throws {
     let ended = Ended()
-    let (model, pairings, store, root) = try makeModel(ended)
+    let (model, store, root) = try makeModel(ended)
     defer { try? FileManager.default.removeItem(at: root) }
     let codex = try store.register(.codex, now: Date())
     let t3 = try store.register(.t3, now: Date())
+    let id = ended.connect(codex, host: "codex")
+    ended.connect(t3)
     model.refresh()
-    #expect(model.registered[.codex] == codex)
-
-    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
-    let session = UUID()
-    #expect(
-        pairings.request(session: UUID(), kind: .codex, registration: t3.id, host: host)
-            == .refused
-    )
-    guard
-        case .pending(let code, _) = pairings.request(
-            session: session,
-            kind: .codex,
-            registration: codex.id,
-            host: host
-        )
-    else {
-        Issue.record("expected a code")
-        return
-    }
-    model.code = code
-    model.pair()
-    #expect(model.message == "Paired this Codex session only.")
-    #expect(
-        pairings.isPaired(session: session, kind: .codex, registration: codex.id, host: host)
-    )
-    #expect(!pairings.isPaired(session: session, kind: .t3, registration: codex.id, host: host))
-
+    let connected = try #require(model.sessions.first(where: { $0.id == id }))
+    model.allowFullAccess(connected)
+    let saved = try #require(try store.registration(for: .codex))
+    #expect(saved.fullAccess?.identifier == "codex")
+    #expect(saved.fullAccess?.team == "TEAMID1234")
+    #expect(model.registered[.codex] == saved)
+    #expect(ended.changed == [codex.id])
+    #expect(try store.registration(for: .t3) == t3)
     model.remove(.codex)
-    #expect(ended.ids == [session])
+    #expect(ended.ids == [id])
     #expect(model.message?.contains("codex mcp remove recall-visual") == true)
     #expect(store.owner(of: codex.id) == nil)
     #expect(store.owner(of: t3.id) == .t3)
-    #expect(
-        !pairings.isPaired(session: session, kind: .codex, registration: codex.id, host: host)
-    )
+    #expect(try store.register(.codex, now: Date()).fullAccess == nil)
 }
 
 @MainActor
-@Test func visualPairingRefusesAWrongOrIncompleteCode() throws {
+@Test func aDisconnectedOrUnreadableSessionCannotGrantFutureAccess() throws {
     let ended = Ended()
-    let (model, pairings, store, root) = try makeModel(ended)
+    let (model, store, root) = try makeModel(ended)
     defer { try? FileManager.default.removeItem(at: root) }
-    let registration = try store.register(.claudeCode, now: Date())
-    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
-    let session = UUID()
-    _ = pairings.request(
-        session: session,
-        kind: .claudeCode,
-        registration: registration.id,
-        host: host
-    )
+    let registration = try store.register(.claudeCode, now: .now)
+    let id = ended.connect(registration)
     model.refresh()
-
-    model.code = "ABCD"
-    #expect(!model.canPair)
-    model.code = "ZZZZ-ZZZZ"
-    model.pair()
-    #expect(model.message?.hasPrefix("No waiting session") == true)
-    #expect(
-        !pairings.isPaired(
-            session: session,
-            kind: .claudeCode,
-            registration: registration.id,
-            host: host
-        )
-    )
-
-    model.end(model.sessions[0])
+    let old = try #require(model.sessions.first)
+    model.end(old)
+    model.allowFullAccess(old)
+    #expect(ended.ids == [id])
     #expect(model.sessions.isEmpty)
-    #expect(ended.ids == [session])
+    ended.connect(registration, host: "bad\nlabel")
+    model.refresh()
+    model.allowFullAccess(try #require(model.sessions.first))
+    #expect(try store.registration(for: .claudeCode)?.fullAccess == nil)
+    #expect(ended.changed.isEmpty)
+}
+
+@MainActor
+@Test func fullAccessCanBeRemovedWhileDisconnected() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.codex, now: .now)
+    ended.connect(entry, host: "codex")
+    model.refresh()
+    let session = try #require(model.sessions.first)
+    model.allowFullAccess(session)
+    model.end(session)
+    let saved = try #require(model.registered[.codex])
+    #expect(saved.fullAccess != nil)
+    model.stopFullAccess(saved)
+    #expect(try store.registration(for: .codex)?.fullAccess == nil)
+    #expect(ended.changed == [entry.id, entry.id])
 }

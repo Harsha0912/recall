@@ -132,44 +132,15 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     #expect(!launch.t3Entry.contains("RECALL_"))
 }
 
-@Test func aNewSetupIsUnpairedSoItsSessionsGetACodeNotPixels() throws {
+@Test func aNewSetupDoesNotGrantAutomaticImages() throws {
     let root = try visualFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     try ConnectCommand.parse(["--client", "t3", "--visual", "--data-dir", root.path])
         .runVisual(.t3, recall: shippedRecall, relay: true)
     let store = VisualRegistrations(dataDirectory: root)
     let registration = try #require(try store.registration(for: .t3))
-    let host = try #require(VisualHost(team: "TEAMID1234", identifier: "com.example.host"))
-    let pairings = VisualPairings(registrations: store)
-    let session = UUID()
-
-    #expect(
-        !pairings.isPaired(
-            session: session,
-            kind: .t3,
-            registration: registration.id,
-            host: host
-        )
-    )
-    guard
-        case .pending = pairings.request(
-            session: session,
-            kind: .t3,
-            registration: registration.id,
-            host: host
-        )
-    else {
-        Issue.record("expected a pairing code")
-        return
-    }
-    #expect(
-        !pairings.isPaired(
-            session: session,
-            kind: .t3,
-            registration: registration.id,
-            host: host
-        )
-    )
+    #expect(registration.fullAccess == nil)
+    #expect(store.owner(of: registration.id) == .t3)
 }
 
 @Test func standardMCPStillListsOnlyItsNineTextTools() async throws {
@@ -190,8 +161,8 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
 @Test func connectVisualNotesStayTruthful() {
     let note = ConnectCommand.visualNote(.t3)
     #expect(note.contains("T3 Code"))
-    #expect(note.contains("pair that session only"))
-    #expect(note.contains("approve every image"))
+    #expect(!note.contains("pair"))
+    #expect(note.contains("Allow Full Image Access"))
     #expect(ConnectCommand.revokeNote(.t3, removed: true).contains("recall-visual"))
     #expect(
         ConnectCommand.revokeNote(.claudeCode, removed: false).contains("No screen image setup")

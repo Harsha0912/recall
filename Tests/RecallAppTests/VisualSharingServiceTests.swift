@@ -6,15 +6,11 @@ import Testing
 @testable import RecallApp
 @testable import RecallServer
 
-private final class Ends: VisualSessionEnding, VisualListening {
-    var ended: [UUID] = []
-    var endAllCount = 0
+private final class Ends: VisualListening {
     var closed: [UUID] = []
     var closeAllCount = 0
     var stopCount = 0
 
-    func end(session: UUID) { ended.append(session) }
-    func endAll() { endAllCount += 1 }
     func close(session: UUID) { closed.append(session) }
     func closeAll() { closeAllCount += 1 }
     func stop() { stopCount += 1 }
@@ -53,9 +49,7 @@ private final class Rig {
                         previewed.append(frame)
                         return .failure(.deleted)
                     },
-                    pairings: ends,
-                    listener: ends,
-                    pairingCode: { _ in nil }
+                    listener: ends
                 )
             },
             away: { [away] in away.isAway },
@@ -147,7 +141,6 @@ struct VisualSharingServiceTests {
         service.apply(enabled: true)
         #expect(service.state == .unavailable(VisualSharingUnavailable.notInThisBuild.description))
         service.sessionChanged(locked: true)
-        #expect(rig.ends.endAllCount == 0)
         #expect(rig.ends.closeAllCount == 0)
         service.apply(enabled: false)
         #expect(service.state == .off)
@@ -160,7 +153,7 @@ struct VisualSharingServiceTests {
         #expect(shipped.state == .unavailable(VisualSharingUnavailable.notInThisBuild.description))
     }
 
-    @Test func lockEndsPairingsApprovalsAndConnectionsAndUnlockRestoresNothing() throws {
+    @Test func lockEndsApprovalsAndConnectionsAndUnlockRestoresNothing() throws {
         let rig = Rig()
         let service = try #require(rig.service)
         service.apply(enabled: true)
@@ -169,7 +162,6 @@ struct VisualSharingServiceTests {
         service.sessionChanged(locked: true)
         #expect(isLocked())
         #expect(rig.gate.revokeAllCount == 1)
-        #expect(rig.ends.endAllCount == 1)
         #expect(rig.ends.closeAllCount == 1)
         #expect(rig.dismissed == 1)
         service.sessionChanged(locked: false)
@@ -177,7 +169,6 @@ struct VisualSharingServiceTests {
         rig.away.isAway = true
         #expect(isLocked())
         rig.away.isAway = false
-        #expect(rig.ends.endAllCount == 1)
         #expect(rig.made == 1)
         service.quit()
     }
@@ -189,7 +180,6 @@ struct VisualSharingServiceTests {
         service.apply(enabled: false)
         #expect(service.state == .off)
         #expect(rig.gate.revokeAllCount == 1)
-        #expect(rig.ends.endAllCount == 1)
         #expect(rig.ends.stopCount == 1)
         service.quit()
         #expect(rig.ends.stopCount == 1)
@@ -206,7 +196,6 @@ struct VisualSharingServiceTests {
             rig.gate.request(
                 VisualPending(
                     attempt: UUID(),
-                    code: "K7QF",
                     recipient: VisualRecipient(
                         client: VisualClient(
                             kind: VisualClientKind.t3.rawValue,
@@ -248,7 +237,7 @@ struct VisualSharingServiceTests {
             queries: { nil },
             origin: nil,
             relayShipped: true,
-            pairingChanged: {},
+            sessionsChanged: {},
             endSession: { _ in }
         )
         #expect(throws: VisualSharingUnavailable.notInThisBuild) {
@@ -260,7 +249,7 @@ struct VisualSharingServiceTests {
             queries: { nil },
             origin: VisualUnprovenOrigin(),
             relayShipped: true,
-            pairingChanged: {},
+            sessionsChanged: {},
             endSession: { _ in }
         )
         #expect(throws: VisualSharingUnavailable.stillOpening) {
@@ -272,7 +261,7 @@ struct VisualSharingServiceTests {
             queries: { nil },
             origin: VisualUnprovenOrigin(),
             relayShipped: false,
-            pairingChanged: {},
+            sessionsChanged: {},
             endSession: { _ in }
         )
         #expect(throws: VisualSharingUnavailable.notInThisBuild) {
@@ -350,10 +339,10 @@ struct VisualSharingServiceTests {
         let service = try #require(rig.service)
         let session = UUID()
         service.endSession(session)
-        #expect(rig.ends.ended.isEmpty)
+        #expect(rig.ends.closed.isEmpty)
+        #expect(rig.gate.sessionRevokes.isEmpty)
         service.apply(enabled: true)
         service.endSession(session)
-        #expect(rig.ends.ended.count == 1)
         #expect(rig.ends.closed == [session])
         #expect(rig.gate.sessionRevokes == [session])
         service.quit()

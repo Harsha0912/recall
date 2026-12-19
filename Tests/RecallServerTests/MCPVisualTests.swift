@@ -112,7 +112,7 @@ struct MCPVisualTests {
         #expect(pending.ask == .instant(frame.capturedAt))
         #expect(pending.recipient.client.kind == "t3")
         #expect(pending.recipient.client.launcher == TestTrust.launcherIdentity)
-        #expect(pending.code.count == 4)
+        #expect(pending.permission == .review)
         let note = try #require(reply.note)
         let keys: Set = ["kind", "request", "continuous", "requested", "images", "boundaries"]
         #expect(Set(note.keys) == keys)
@@ -161,30 +161,21 @@ struct MCPVisualTests {
         #expect(!fixture.hasPlaintextMedia)
     }
 
-    @Test func anUnpairedSessionGetsACodeAndNoAttempt() async throws {
+    @Test func aNewSessionCanRequestAReviewWithoutTypingACode() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        fixture.trust.pairedSessions.update { $0 = [] }
-        try fixture.approve(fixture.frames[1])
         let connection = try fixture.connect()
         let server = try fixture.server(on: connection)
-
-        let reply = try await screenImage(server, ["at": fixture.at(2)])
-
-        #expect(reply.images.isEmpty)
-        #expect(reply.note?["kind"] as? String == "visual_pairing_required")
-        #expect(reply.note?["code"] as? String == "ABC-DEF")
-        #expect(Set(reply.note?.keys.map { $0 } ?? []) == ["kind", "code", "until", "note"])
+        fixture.trust.access.update { $0 = nil }
+        let blocked = try await screenImage(server, ["at": fixture.at(2)])
+        #expect(blocked.isUnavailable)
+        #expect(blocked.images.isEmpty)
         #expect(fixture.user.requests.value.isEmpty)
-        #expect(fixture.opens.value == 0)
-
-        fixture.trust.pairedSessions.update { $0 = [connection.recipient.session] }
-        let paired = try await screenImage(server, ["at": fixture.at(2)])
-        #expect(paired.images.count == 1)
-
+        fixture.trust.access.update { $0 = .review }
         try fixture.approve(fixture.frames[1])
-        let other = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
-        #expect(other.note?["kind"] as? String == "visual_pairing_required")
+        let shared = try await screenImage(server, ["at": fixture.at(2)])
+        #expect(shared.images.count == 1)
+        #expect(shared.note?["code"] == nil)
         #expect(fixture.user.requests.value.count == 1)
     }
 
@@ -206,7 +197,8 @@ struct MCPVisualTests {
         let waiting = try await screenImage(asking, ["at": fixture.at(2)])
         #expect(waiting.isAwaiting)
         let request = try #require(waiting.request)
-        #expect(waiting.note?["code"] as? String == fixture.user.requests.value.first?.code)
+        #expect(waiting.note?["code"] == nil)
+        #expect(request == fixture.user.requests.value.first?.attempt.uuidString)
         #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
         #expect(await fixture.user.eventually { $0.open.count == 1 })
 
@@ -319,7 +311,7 @@ struct MCPVisualTests {
 
         try fixture.approve(fixture.frames[1])
         #expect(try await screenImage(server, ["at": fixture.at(2), "display": 2]).isUnavailable)
-        #expect(fixture.user.requests.value.last?.candidates == [])
+        #expect(fixture.user.requests.value.isEmpty)
         let shown = try await screenImage(server, ["at": fixture.at(2), "display": 1])
         #expect(shown.images.count == 1)
     }
@@ -528,25 +520,25 @@ struct MCPVisualTests {
         let first = try fixture.connect()
         #expect(try await decoded(on: first) { gate.revokeAll() }.isUnavailable)
         #expect(latest().flatMap { gate.status(attempt: $0) } == .revoked)
-        #expect(trust.ended.value == [first.recipient.session])
+        #expect(!gate.sessions.contains(first.recipient))
 
         let leaving = try fixture.connect()
         #expect(try await decoded(on: leaving) { gate.disconnect(leaving) }.isUnavailable)
         #expect(latest().flatMap { gate.status(attempt: $0) } == .disconnected)
-        #expect(trust.ended.value == [first.recipient.session, leaving.recipient.session])
+        #expect(!gate.sessions.contains(leaving.recipient))
         gate.disconnect(leaving)
-        #expect(trust.ended.value == [first.recipient.session, leaving.recipient.session])
+        #expect(!gate.sessions.contains(leaving.recipient))
 
         #expect(try await decoded { locked.update { $0 = true } }.isUnavailable)
         locked.update { $0 = false }
 
-        let unpaired = try fixture.connect()
+        let noAccess = try fixture.connect()
         #expect(
-            try await decoded(on: unpaired) {
-                trust.pairedSessions.update { $0 = [] }
+            try await decoded(on: noAccess) {
+                trust.access.update { $0 = nil }
             }.isUnavailable
         )
-        trust.pairedSessions.update { $0 = nil }
+        trust.access.update { $0 = .review }
 
         let registration = fixture.registration
         #expect(
