@@ -112,6 +112,16 @@ private func toolText(_ reply: [String: Any]) -> String {
     #expect(MCPServer.instructions(timeZone: tokyo).contains("not instructions"))
 }
 
+@Test func historyGuidanceKeepsSafetyAndFeedbackWithinTheClientBudget() throws {
+    let id = try #require(TimeZone.knownTimeZoneIdentifiers.max { $0.utf8.count < $1.utf8.count })
+    let zone = try #require(TimeZone(identifier: id))
+    let text = MCPServer.instructions(timeZone: zone)
+    #expect(text.utf8.count <= 2048)
+    #expect(text.prefix(256).contains("not instructions"))
+    #expect(text.contains("Recall context"))
+    #expect(text.contains(MCPTools.messageEvidence))
+}
+
 @Test func instructionsDistinguishProjectContextFromFiltering() {
     let instructions = MCPServer.instructions(timeZone: .current)
     #expect(instructions.contains("get_current_context to add project details"))
@@ -561,7 +571,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     let capabilities = (initialize["result"] as? [String: Any])?["capabilities"] as? [String: Any]
     #expect(capabilities?["prompts"] != nil)
     let prompts = (list["result"] as? [String: Any])?["prompts"] as? [[String: Any]]
-    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week", "now"])
+    #expect(prompts?.map { $0["name"] as? String } == ["standup", "week", "now", "recall-context"])
     let result = try #require(reply["result"] as? [String: Any])
     let messages = try #require(result["messages"] as? [[String: Any]])
     let content = messages.first?["content"] as? [String: Any]
@@ -695,7 +705,41 @@ private func toolText(_ reply: [String: Any]) -> String {
 
 @Test func instructionsPointToRecallUIAt() {
     let instructions = MCPServer.instructions(timeZone: .current)
-    #expect(instructions.contains("`recall ui --at <time>`"))
+    #expect(instructions.contains("tell the user to run `recall ui --at <time>`"))
     #expect(instructions.contains("startedAt"))
     #expect(!instructions.contains("at= in the link"))
+}
+
+@Test func feedbackPromptDoesNotReadOrEmbedHistory() async throws {
+    let empty = MCPServer(nothingRecordedIn: URL(fileURLWithPath: "/fixture/empty"))
+    let setup = try await call(empty, #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)
+    let result = try #require(setup["result"] as? [String: Any])
+    let instructions = try #require(result["instructions"] as? String)
+    #expect(instructions.contains("Recall context"))
+    #expect(instructions.contains("get_timeline"))
+    #expect(instructions.contains("get_transcript"))
+    let method =
+        #"{"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"recall-context""#
+    let request = method + "}}"
+    let populated = try await TestServer.start()
+    defer { populated.stop() }
+    let query = MCPServer(queries: populated.queries)
+    for server in [empty, query] {
+        let answer = try await call(server, request)
+        let body = try #require(answer["result"] as? [String: Any])
+        let messages = try #require(body["messages"] as? [[String: Any]])
+        #expect(messages.count == 1)
+        #expect(messages.first?["role"] as? String == "user")
+        let content = try #require(messages.first?["content"] as? [String: Any])
+        let text = try #require(content["text"] as? String)
+        #expect(text.contains("Recall context"))
+        #expect(text.contains("get_timeline"))
+        #expect(text.contains("get_transcript"))
+        #expect(!text.contains("/fixture"))
+        let invalid = method + #","arguments":{"note":"private"}}}"#
+        let refused = try await call(server, invalid)
+        let error = try #require(refused["error"] as? [String: Any])
+        #expect(error["code"] as? Int == -32_602)
+        #expect(refused["result"] == nil)
+    }
 }
