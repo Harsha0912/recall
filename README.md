@@ -49,18 +49,34 @@ The script builds Recall.app, copies it to `~/Applications` and links the `recal
 - `--prefix /Applications` installs for every user of the Mac, if you can write there.
 - `--app path/to/Recall.app` installs a build you already have instead of building.
 - `--bin-dir DIR` puts the `recall` link somewhere else.
-- `--force` quits a running copy, replaces it and opens it again.
+- `--update` checks an existing install, asks that copy of Recall to save and quit, and reopens it if it was running.
+- `--force` also requests a normal quit. It can replace an existing command file. Prefer `--update` for upgrades.
 - `--allow-signature-downgrade` lets an ad hoc or unsigned build replace a certificate-signed copy. Use this only if you accept possible permission and Keychain prompts.
 
 Then run `open ~/Applications/Recall.app`. An icon appears in the menu bar, and on the first launch a welcome window walks through the three permissions.
 
 ### Upgrade
 
-For a Git checkout, switch back to your update branch if you pinned a revision, then pull and run `scripts/install.sh` again. For a ZIP, extract the new version to a separate folder and run the installer from there. If Recall is running from the install folder, the script stops and asks you to quit it. With `--force` it quits Recall the same way its Quit menu item does, replaces it and opens it again.
+Source builds do not check for updates in the background. Choose the next version you want to build. Use the same signing identity, install folder and command folder as before. If you signed with a certificate, stick with your original source format. Switching between Git and an archive can leave the installer unable to compare database versions.
 
-Quit Recall, and any `recall` command that is still running, before you start a new build. Some upgrades change the database layout. The first new Recall program to open the database does that change, and it will not start while an older program still has the file open: it stops with "another process still has it open" and changes nothing. The menu shows **Database Unavailable** and offers **Retry**.
+- **Source ZIP.** Extract the new archive into a fresh folder and open Terminal there.
+- **Git.** For the development branch, switch to `main` in a clean checkout and run `git pull --ff-only`. For a particular release, check out the revision named on the release page instead.
 
-Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, and `recall status` shows the backups until then. To go back, quit Recall, put an older build back, and rename the backup to `recall.db` (delete `recall.db-wal` and `recall.db-shm` first).
+From that folder run the following command, adding the same `--prefix` and `--bin-dir` if you used them the first time.
+
+```sh
+scripts/install.sh --update
+```
+
+The installer builds and checks the replacement first. If the installed app is running, the installer asks that copy to save and quit. If it cannot confirm the app has stopped, it leaves the installed files in place. A slow quit can finish later. Open Recall yourself if it closes after the installer has stopped.
+
+**With matching database versions recorded in both builds**, text connections can stay open while you update. An existing connection can keep using the old version. Reconnect the Recall server in your chat app to pick up new tools and instructions. Screen image sessions end with the app. Pair again to request images.
+
+**For a source ZIP**, close the Recall connections in your chat apps first. The apps can stay open. ZIP builds lack the Git revision and database layout stamps. If either build lacks those stamps, a running helper can block replacement. You can also choose **Quit & Close AI Connections** in Recall. If a client reconnects while the update builds, turn off that connection until the update finishes. Wait for running commands to finish and retry the update. If you quit manually, open Recall again yourself. A client using an older helper may need to turn its connection off and back on.
+
+A change to the database layout needs extra care. Follow the instructions for that release and close every older reader before opening the new library. Signed installs with different layout stamps require a separately reviewed upgrade. If the menu says **Database Unavailable** because another process still has the database open, close the old reader and choose **Retry**.
+
+Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, and `recall status` shows the backups until then. Restoring an older backup discards everything recorded since that backup. Before restoring, stop Recall and every command using the data folder and keep a separate copy of the current data. Put the older build back without launching it. Remove `recall.db-wal` and `recall.db-shm` if present before restoring the backup as `recall.db`.
 
 While the upgrade runs, the menu shows a percentage. Recording starts when it finishes. `recall status` shows upgrade progress, and other `recall` commands wait for the upgrade and say so. On this Mac the upgrade to shared text blocks took 30 seconds for 100,000 made-up moments of about 3,000 characters each (a 1.2 GB database, so a 1.2 GB backup), measured with a debug build; a release build is faster.
 
@@ -149,7 +165,7 @@ The menu shows recording status, whether private windows are included and an act
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
 - **Settings…** opens a window with the controls below.
-- **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Each finishes the request it is answering and exits within 12 seconds. For the next 30 seconds a new connection is turned away. To use Recall in that AI app again, reconnect its Recall server or start a new session.
+- **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Helpers get a short time to finish a reply. A blocked reply can be interrupted. New connections pause for up to 30 seconds, or until you reopen Recall. Older helpers and a separate `recall server run` are outside this action. To use Recall in that AI app again, reconnect its Recall server or start a new session.
 - **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect and pair again to request more images.
 
 | Settings section | What you can do |
