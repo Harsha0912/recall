@@ -5,13 +5,9 @@ struct PasswordLines {
     private var exact = Set<String>()
     private var editable: [String: [String]] = [:]
 
-    static func keep(_ value: Substring, mask: String) -> Bool {
-        value.count >= 8 || (mask == RedactionRule.passwordAssignment.mask && value.count >= 4)
-    }
-
     mutating func remember(_ secret: Redactor.Secret, sameTitle: Bool) {
         guard secret.mask == RedactionRule.passwordAssignment.mask,
-            let value = Self.comparison(secret.text)
+            let value = Self.comparison(secret.text.trimmingCharacters(in: .whitespaces))
         else { return }
         exact.insert(value)
         if sameTitle && value.count >= 8 {
@@ -31,6 +27,23 @@ struct PasswordLines {
             masks.append(Redactor.Secret(text: token, mask: RedactionRule.passwordAssignment.mask))
         }
         return masks
+    }
+
+    static func maskStandalone(_ secrets: [Redactor.Secret], in text: String) -> String {
+        let values = Set(secrets.map(\.text))
+        var output = ""
+        var start = text.startIndex
+        for line in text.split(whereSeparator: \.isNewline) {
+            let token = line.trimmingCharacters(in: .whitespaces)
+            guard values.contains(token), let range = line.range(of: token, options: .literal)
+            else { continue }
+            output += text[start..<range.lowerBound]
+            output += RedactionRule.passwordAssignment.mask
+            start = range.upperBound
+        }
+        guard start != text.startIndex else { return text }
+        output += text[start...]
+        return output
     }
 
     private func matches(_ value: String) -> Bool {

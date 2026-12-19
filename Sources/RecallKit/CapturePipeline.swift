@@ -17,6 +17,8 @@ public final class CapturePipeline {
     private var lastSecrets: WindowSecrets?
     private var pendingSecrets: WindowSecrets?
 
+    private static let minimumCarriedLength = 8
+
     private struct Window: Equatable {
         let app: String
         let title: String
@@ -89,13 +91,18 @@ public final class CapturePipeline {
         }
 
         let carried = carriedSecrets(in: snapshot)
-        let redacted = redactor.redactCollectingSecrets(snapshot.text, carrying: carried)
-        let moment = redactedMoment(
+        let shared = carried.filter { $0.text.count >= Self.minimumCarriedLength }
+        let redacted = redactor.redactCollectingSecrets(snapshot.text, carrying: shared)
+        var moment = redactedMoment(
             from: snapshot,
             source: source,
             redacted: redacted.text,
-            carrying: carried
+            carrying: shared
         )
+        if carried.count != shared.count {
+            let short = carried.filter { $0.text.count < Self.minimumCarriedLength }
+            moment.text = PasswordLines.maskStandalone(short, in: moment.text)
+        }
         let found = redacted.secrets.flatMap(Self.lines(of:))
         pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
         guard let last = lastSaved, last.moment.source == source,
@@ -228,7 +235,8 @@ public final class CapturePipeline {
             else { continue }
             for secret in prior.secrets {
                 passwords.remember(secret, sameTitle: sameWindow)
-                if sameWindow && secret.text.count >= 8 && snapshot.text.contains(secret.text)
+                if sameWindow && secret.text.count >= Self.minimumCarriedLength
+                    && snapshot.text.contains(secret.text)
                     && !carried.contains(secret)
                 {
                     carried.append(secret)
@@ -247,7 +255,10 @@ public final class CapturePipeline {
 
     private static func lines(of secret: Redactor.Secret) -> [Redactor.Secret] {
         secret.text.split(whereSeparator: \.isNewline)
-            .filter { PasswordLines.keep($0, mask: secret.mask) }
+            .filter {
+                $0.count >= minimumCarriedLength
+                    || ($0.count >= 4 && secret.mask == RedactionRule.passwordAssignment.mask)
+            }
             .map { Redactor.Secret(text: native(String($0)), mask: secret.mask) }
     }
 

@@ -1,5 +1,4 @@
 import Foundation
-import RecallCore
 import RecallKit
 import RecallStorage
 import Testing
@@ -73,4 +72,27 @@ func keepingPasswordsMaskedLeavesUnrelatedTextAlone(scenario: String) throws {
     let result = try #require(savedText(try capture.captureOnce()))
     #expect(result.contains(after))
     #expect(result.contains("こんにちは"))
+}
+
+@Test(arguments: ["test", "word", "pass"])
+func aShortPasswordDoesNotRewriteLargerWordsOrMasks(value: String) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let db = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let capture = CapturePipeline(
+        provider: FakeSnapshotProvider([
+            makeSnapshot("password: \(value) \nForm"),
+            makeSnapshot(
+                "  \(value)  \r\npytest keyword compass\npassword: sample\nSave",
+                at: 1_800_000_010
+            ),
+        ]),
+        store: db.moments,
+        exclusions: .defaults
+    )
+    _ = try capture.captureOnce()
+    let text = try #require(savedText(try capture.captureOnce()))
+    #expect(text.contains("  [REDACTED:password]  \r\npytest keyword compass"))
+    #expect(text.contains("password: [REDACTED:password]"))
+    #expect(!text.contains("[REDACTED:[REDACTED:"))
 }
