@@ -82,7 +82,7 @@ enum VisualTool {
         var direct: VisualClaim?
         switch call {
         case .ask(let ask, let display):
-            guard ask.end <= Date(), gate.reserve(on: connection),
+            guard ask.end <= Date(), let reservation = gate.reserve(on: connection),
                 let found = try? queries.visualCandidates(
                     ask,
                     display: display,
@@ -94,7 +94,7 @@ enum VisualTool {
                     display: display,
                     candidates: found,
                     region: region,
-                    on: connection
+                    reservation: reservation
                 )
             else { return status(nil, unavailable) }
             attempt = pending.attempt

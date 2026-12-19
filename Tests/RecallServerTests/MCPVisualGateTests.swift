@@ -70,20 +70,20 @@ private struct GateRig {
     func advance(_ duration: Duration) { now.update { $0 = $0 + duration } }
 
     func request(on connection: VisualConnection) throws -> VisualPending {
-        try #require(gate.reserve(on: connection))
+        let reservation = try #require(gate.reserve(on: connection))
         return try #require(
             gate.request(
                 .instant(asked),
                 display: nil,
                 candidates: [7],
-                on: connection
+                reservation: reservation
             )
         )
     }
 
     func reask(on connection: VisualConnection) -> VisualPending? {
-        guard gate.reserve(on: connection) else { return nil }
-        return gate.request(.instant(asked), display: nil, candidates: [], on: connection)
+        guard let reservation = gate.reserve(on: connection) else { return nil }
+        return gate.request(.instant(asked), display: nil, candidates: [], reservation: reservation)
     }
 
     func still(_ frameID: Int64 = 7, at time: Date? = nil) -> VisualApprovedStill {
@@ -362,7 +362,7 @@ struct MCPVisualGateTests {
         #expect(rig.reask(on: connection) == nil)
         #expect(rig.status(kept) == .awaiting)
         let other = try rig.connect()
-        #expect(rig.gate.reserve(on: other))
+        #expect(rig.gate.reserve(on: other) != nil)
         #expect(rig.reask(on: other) == nil)
         #expect(rig.status(kept) == .awaiting)
         #expect(rig.gate.decline(attempt: kept.attempt) == .declined)
@@ -729,4 +729,24 @@ struct MCPVisualGateTests {
         #expect(rig.status(attempt) == .cancelled)
         #expect(rig.gate.consume(attempt.attempt, on: asking) == nil)
     }
+}
+
+@Test func screenSelectionCannotAcquireAChangedGrantOrReuseItsReservation() throws {
+    let rig = GateRig()
+    let client = try rig.connect()
+    let review = try #require(rig.gate.reserve(on: client))
+    rig.trust.access.update { $0 = .full(UUID()) }
+    func select(_ ticket: VisualReservation) -> VisualPending? {
+        rig.gate.request(.instant(rig.asked), display: nil, candidates: [7], reservation: ticket)
+    }
+    #expect(select(review) == nil)
+    let direct = try #require(rig.gate.reserve(on: client))
+    rig.trust.access.update { $0 = .full(UUID()) }
+    #expect(select(direct) == nil)
+    let changed = try #require(rig.gate.reserve(on: client))
+    rig.gate.permissionChanged(registration: rig.registration)
+    #expect(select(changed) == nil)
+    let current = try #require(rig.gate.reserve(on: client))
+    #expect(select(current) != nil)
+    #expect(select(current) == nil)
 }

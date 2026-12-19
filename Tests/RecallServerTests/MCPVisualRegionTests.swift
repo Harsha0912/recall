@@ -174,7 +174,7 @@ struct MCPVisualRegionTests {
             display: 1,
             candidates: board.frames.compactMap(\.id),
             region: region,
-            on: board.connection
+            reservation: board.gate.reserve(on: board.connection)
         )
         #expect(direct == nil)
 
@@ -262,14 +262,14 @@ struct MCPVisualRegionTests {
             display: 1,
             candidates: frames,
             region: parsed,
-            on: board.connection
+            reservation: board.gate.reserve(on: board.connection)
         )
         let onAnyDisplay = board.gate.request(
             .instant(board.start.addingTimeInterval(2)),
             display: nil,
             candidates: frames,
             region: parsed,
-            on: board.connection
+            reservation: board.gate.reserve(on: board.connection)
         )
         #expect(overInterval == nil && onAnyDisplay == nil)
 
@@ -574,7 +574,7 @@ struct MCPVisualRegionTests {
                 display: 2,
                 candidates: [part.frameID],
                 region: region,
-                on: board.connection
+                reservation: board.gate.reserve(on: board.connection)
             )
         )
         #expect(board.approve(otherDisplay, VisualApprovedStill(part)) == .outsideLimits)
@@ -584,7 +584,7 @@ struct MCPVisualRegionTests {
                 display: 1,
                 candidates: [part.frameID],
                 region: region,
-                on: board.connection
+                reservation: board.gate.reserve(on: board.connection)
             )
         )
         #expect(recorded(board.approve(sameDisplay, VisualApprovedStill(part))))

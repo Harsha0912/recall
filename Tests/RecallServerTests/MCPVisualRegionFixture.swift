@@ -302,7 +302,7 @@ struct RegionBoard {
                 display: display,
                 candidates: [],
                 region: region,
-                on: connection
+                reservation: gate.reserve(on: connection)
             )
         )
     }

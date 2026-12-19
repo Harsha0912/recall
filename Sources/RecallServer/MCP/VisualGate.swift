@@ -6,6 +6,12 @@ package struct VisualConnection: Hashable, Sendable {
     package let recipient: VisualRecipient
 }
 
+struct VisualReservation: Sendable {
+    fileprivate let id = UUID()
+    fileprivate let connection: VisualConnection
+    fileprivate let permission: VisualPermission
+}
+
 package struct VisualChannel: Sendable {
     package let gate: VisualGate
     package let connection: VisualConnection
@@ -170,6 +176,7 @@ package final class VisualGate: Sendable {
     package func disconnect(_ connection: VisualConnection) {
         let closed = update { state, now in
             guard state.connections.removeValue(forKey: connection.id) != nil else { return false }
+            state.reservations[connection.id] = nil
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 state.end(id, .disconnected, now: now)
             }
@@ -185,6 +192,7 @@ package final class VisualGate: Sendable {
             }
             let open = state.connections.count
             state.connections = state.connections.filter { $0.value.session != session }
+            state.reservations = state.reservations.filter { state.connections[$0.key] != nil }
             return state.connections.count < open
         }
         if closed { sessionsChanged() }
@@ -192,6 +200,9 @@ package final class VisualGate: Sendable {
 
     package func permissionChanged(registration: UUID) {
         update { state, now in
+            for (id, recipient) in state.connections where recipient.registration == registration {
+                state.reservations[id] = nil
+            }
             for (id, attempt) in state.attempts where attempt.recipient.registration == registration
             {
                 state.end(id, .revoked, now: now)
@@ -204,6 +215,7 @@ package final class VisualGate: Sendable {
             for id in state.attempts.keys { state.end(id, .revoked, now: now) }
             let hadSessions = !state.connections.isEmpty
             state.connections.removeAll()
+            state.reservations.removeAll()
             return hadSessions
         }
         if closed { sessionsChanged() }
@@ -327,18 +339,18 @@ package final class VisualGate: Sendable {
         return isOpen(connection) && standing(recipient)
     }
 
-    func reserve(on connection: VisualConnection) -> Bool {
-        let refused =
-            locked() || !standing(connection.recipient)
-            || trust.permission(for: connection.recipient) == nil
+    func reserve(on connection: VisualConnection) -> VisualReservation? {
+        guard !locked(), standing(connection.recipient),
+            let permission = trust.permission(for: connection.recipient)
+        else { return nil }
         return update { state, now in
-            guard !refused, state.connections[connection.id] == connection.recipient else {
-                return false
-            }
+            guard state.connections[connection.id] == connection.recipient else { return nil }
             let recent = state.asked[connection.id, default: []]
-            guard recent.count < limits.requests else { return false }
+            guard recent.count < limits.requests else { return nil }
             state.asked[connection.id] = recent + [now]
-            return true
+            let ticket = VisualReservation(connection: connection, permission: permission)
+            state.reservations[connection.id] = ticket.id
+            return ticket
         }
     }
 
@@ -347,13 +359,18 @@ package final class VisualGate: Sendable {
         display: UInt32?,
         candidates: [Int64],
         region: VisualRegion? = nil,
-        on connection: VisualConnection
+        reservation: VisualReservation?
     ) -> VisualPending? {
-        guard !locked(), standing(connection.recipient),
-            let permission = trust.permission(for: connection.recipient)
-        else { return nil }
+        guard let reservation else { return nil }
+        let connection = reservation.connection
+        let permission = reservation.permission
+        let eligible =
+            !locked() && standing(connection.recipient)
+            && trust.permission(for: connection.recipient) == permission
         return update { state, now in
-            guard
+            guard state.reservations[connection.id] == reservation.id else { return nil }
+            state.reservations[connection.id] = nil
+            guard eligible,
                 region == nil || (limits.regions && ask.instant != nil && display != nil),
                 let recipient = state.connections[connection.id],
                 recipient == connection.recipient,
@@ -672,6 +689,7 @@ package final class VisualGate: Sendable {
     struct State: Sendable {
         var nonces: [Data: ContinuousClock.Instant] = [:]
         var connections: [UUID: VisualRecipient] = [:]
+        var reservations: [UUID: UUID] = [:]
         var attempts: [UUID: Attempt] = [:]
         var asked: [UUID: [ContinuousClock.Instant]] = [:]
         var submissions: [UUID: Use] = [:]

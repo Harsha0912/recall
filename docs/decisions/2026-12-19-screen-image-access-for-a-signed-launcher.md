@@ -22,3 +22,7 @@ The setup name comes from the existing registration. It does not establish the t
 The signed relay, launcher validation, original recording policy, screen exclusions, evidence checks and existing limits still apply. Requests use one time, one close-up, or up to three stills within a minute. There is no raw video stream. No microphone access or recording setting is changed by this permission.
 
 The server verifies the image source and the grant again during delivery. The relay checks the release against that same connection before returning bytes. Nothing can recall data already delivered. The in-app tests use fake signed identities and the server tests use generated recordings. A real signed launcher and its actual model connection need separate verification.
+
+Before looking up frames, the relay reserves the current connection and permission. A changed grant, revocation, disconnect or replacement request invalidates the reservation. An older request cannot inherit a later grant.
+
+Setup, grants and revocation use the same nonblocking directory lock across processes. A competing edit can ask the user to retry. Stale approvals cannot recreate a removed registration. A connection receipt may be omitted during a competing edit. A response already handed to the socket cannot be recalled.
