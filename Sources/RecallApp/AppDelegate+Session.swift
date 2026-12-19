@@ -10,6 +10,13 @@ extension AppDelegate {
     }
 
     private func lifecycleChanged(_ status: LifecycleStatus) {
+        if contextRange.enabled {
+            if status.asleep || awayGate.isAway || awayGate.stopsAudio {
+                contextRange.suspend()
+            } else {
+                contextRange.refreshAvailability()
+            }
+        }
         if status.asleep || awayGate.isAway { searchPanel.dismiss() }
         visualSharing.sessionChanged(locked: status.asleep || awayGate.isAway)
         let previous = statusWriter.lifecycle
@@ -49,6 +56,7 @@ extension AppDelegate {
         noteMenuBarItem()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
+        if contextRange.enabled { contextRange.refreshAvailability() }
         do {
             try controller.resumeIfTimedPauseEnded()
         } catch {

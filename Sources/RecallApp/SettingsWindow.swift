@@ -16,6 +16,7 @@ final class SettingsModel {
     private let dataDirectory: URL
     var hotKeys: [String] = []
     var quickSearchShortcut: QuickSearchShortcut?
+    var contextRange: ContextRangeController?
     var presentation = UUID()
     private let check: () -> PermissionReport
     private let login: LoginItem
@@ -212,6 +213,9 @@ private struct SettingsView: View {
                     if model.section == .general { login }
                     if model.section == .advanced, let shortcut = model.quickSearchShortcut {
                         QuickSearchShortcutRow(shortcut: shortcut)
+                    }
+                    if model.section == .advanced, let marker = model.contextRange {
+                        ContextRangeSettings(controller: marker)
                     }
                     if model.section == .permissions { permissionRows }
                     if model.section == .storage { StorageSummary(measure: model.storage) }

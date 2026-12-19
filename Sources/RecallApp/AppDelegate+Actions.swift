@@ -40,6 +40,7 @@ extension AppDelegate {
             }
             settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
             settingsWindow?.model.quickSearchShortcut = hotKeys.quickSearchShortcut
+            settingsWindow?.model.contextRange = contextRange
             if section == .general { checkLocalUpdate() }
             settingsWindow?.show(section, state: controller.state)
         case .openDataFolder:
@@ -50,6 +51,12 @@ extension AppDelegate {
             openRecentReplay()
         case .copyContext:
             copyContext()
+        case .beginContextRange:
+            if !contextRange.active { contextRange.toggle() }
+        case .copyContextRange:
+            if contextRange.active { contextRange.toggle() }
+        case .cancelContextRange:
+            contextRange.cancel()
         case .pinFrontWindow:
             pinFrontWindow()
         case .setAppHide(let app, let duration):

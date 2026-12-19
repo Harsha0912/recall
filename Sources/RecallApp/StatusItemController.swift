@@ -62,6 +62,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.setAccessibilityLabel(icon.tooltip)
     }
 
+    private var marker: ContextRangeMenu = .off
+
+    func updateMarker(_ newValue: ContextRangeMenu) {
+        guard marker != newValue else { return }
+        marker = newValue
+        item.button?.title = marker == .marking ? " Marking" : ""
+        item.button?.setAccessibilityValue(marker == .marking ? "Marking context" : "")
+    }
+
     func flash() {
         item.button?.highlight(true)
         Task { [weak self] in
@@ -85,6 +94,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         var shown = state
+        shown.contextRange = marker
         shown.frontApp = Self.frontApp()
         shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
         renderer.populate(menu, state: shown)

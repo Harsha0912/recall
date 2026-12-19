@@ -50,6 +50,24 @@ enum MenuModel {
                 )
             ),
         ]
+        if !state.isAway, !state.isAsleep, state.phase == .recording {
+            switch state.contextRange {
+            case .off: break
+            case .ready:
+                entries.append(
+                    .button(MenuButton(title: "Mark Context Start", action: .beginContextRange))
+                )
+            case .marking:
+                entries.append(
+                    .button(
+                        MenuButton(title: "Stop and Copy Time Range", action: .copyContextRange)
+                    )
+                )
+                entries.append(
+                    .button(MenuButton(title: "Cancel Context Marker", action: .cancelContextRange))
+                )
+            }
+        }
         if let app = state.frontApp, !state.isAway, !state.isAsleep {
             var options = AppHideDuration.allCases.map { duration in
                 MenuEntry.button(

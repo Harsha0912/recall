@@ -73,6 +73,12 @@ public final class LifecycleCoordinator {
         )
     }
 
+    package var confirmedSession: Bool {
+        guard !asleep, !gate.isAway, !gate.stopsAudio, systemSource != nil else { return false }
+        let current = probe()
+        return current.showsDisplayAwake && lockCheck.readsUnlocked(current)
+    }
+
     public func attach(_ source: any SystemStateSource) {
         systemSource = source
         probe = { [weak source] in source?.probe() ?? .unknown }
