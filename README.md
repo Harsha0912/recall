@@ -586,7 +586,7 @@ The MCP server has nine tools: `get_current_context`, `search`, `get_timeline`, 
 
 ### Review a change with your agent
 
-For a precise test interval, turn on **Settings… > Advanced > Enable double-Fn time marker** for this launch. Double-tap Fn at the start of the test. When the menu bar says **Marking**, try the change and describe what you see. Double-tap Fn again. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording, saves no clip and sends nothing.
+For a precise test interval, turn on **Settings… > Advanced > Enable double-Fn time marker** for this launch. Double-tap Fn at the start of the test. When the menu bar says **Marking**, try the change and describe what you see. Double-tap Fn again. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording and sends nothing. With screen image sharing and a video trial on, copying the command can save the current video segment early. The saved segment may include frames before and after the marked interval. Pausing later leaves saved video in your history.
 
 If macOS uses Fn for another shortcut or keyboard monitoring is unavailable, use **Mark Context Start** and **Stop and Copy Time Range** in Recall’s menu. The prototype requires an active recording and a confirmed unlocked session. Pause, sleep or lock discards an unfinished range. Existing recording exclusions and image permissions still apply.
 
