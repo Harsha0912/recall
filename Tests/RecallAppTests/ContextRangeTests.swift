@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -79,14 +80,17 @@ import Testing
 
 @MainActor
 private final class ContextRangeTestInput: ContextRangeInput {
+    var installs = true
     var starts = 0
     var stops = 0
     var deliver: (@MainActor (ContextRangeGesture.Input) -> Void)?
+    var lastAttempt: (@MainActor (ContextRangeGesture.Input) -> Void)?
 
-    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> String {
+    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool {
         starts += 1
         self.deliver = deliver
-        return "Synthetic input"
+        lastAttempt = deliver
+        return installs
     }
 
     func stop() {
@@ -111,7 +115,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var commands: [String] = []
     let controller = ContextRangeController(
         input: input,
-        availability: { eligible },
+        availability: { eligible ? .ready : .sessionUnavailable },
         now: { date },
         uptime: { elapsed },
         copy: {
@@ -126,6 +130,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     elapsed = 1.4
     input.doubleTap(at: 1)
     #expect(controller.active)
+    #expect(controller.guidance.contains("Stop and Copy"))
     #expect(commands.isEmpty)
     date = date.addingTimeInterval(10)
     elapsed = 11.4
@@ -134,8 +139,10 @@ private final class ContextRangeTestInput: ContextRangeInput {
     #expect(
         commands == ["$recall-context from 1970-01-01T00:01:40.000Z to 1970-01-01T00:01:50.000Z"]
     )
+    #expect(controller.result?.contains("Copied the $recall-context command") == true)
     controller.toggle()
     #expect(controller.active)
+    #expect(controller.result == nil)
     eligible = false
     controller.refreshAvailability()
     #expect(!controller.active)
@@ -149,15 +156,25 @@ private final class ContextRangeTestInput: ContextRangeInput {
 @MainActor
 @Test func contextRangeManualFallbackAndClipboardFailureAreVisible() {
     let input = ContextRangeTestInput()
+    input.installs = false
     var date = Date(timeIntervalSince1970: 100)
     let controller = ContextRangeController(
         input: input,
-        availability: { true },
+        availability: { .ready },
         now: { date },
+        uptime: { 0 },
         copy: { _ in false }
     )
     controller.setEnabled(true)
+    #expect(controller.menu == .ready)
+    #expect(controller.canRetry)
+    #expect(controller.guidance.contains("Start Marking"))
     controller.toggle()
+    #expect(controller.menu == .marking)
+    #expect(!controller.canRetry)
+    #expect(controller.guidance.contains("Stop and Copy"))
+    controller.retryDoubleFn()
+    #expect(input.starts == 1)
     date = date.addingTimeInterval(1)
     controller.toggle()
     #expect(controller.result?.contains("Could not copy") == true)
@@ -177,8 +194,9 @@ private final class ContextRangeTestInput: ContextRangeInput {
     let controller = ContextRangeController(
         input: input,
         availability: {
-            probes += 1; return true
+            probes += 1; return .ready
         },
+        now: { Date(timeIntervalSince1970: 100) },
         uptime: { elapsed },
         copy: { _ in
             copies += 1; return true
@@ -219,7 +237,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     state.lastTick = .recording
     state.isDatabaseOpen = true
     func actions(_ state: MenuState) -> [MenuAction] {
-        MenuModel.entries(for: state).compactMap { entry in
+        MenuModel.entries(for: state, now: Date(timeIntervalSince1970: 100)).compactMap { entry in
             guard case .button(let button) = entry else { return nil }
             switch button.action {
             case .beginContextRange, .copyContextRange, .cancelContextRange: return button.action
@@ -247,7 +265,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var commands: [String] = []
     let controller = ContextRangeController(
         input: input,
-        availability: { true },
+        availability: { .ready },
         now: { Date(timeIntervalSince1970: 120) },
         uptime: { elapsed },
         copy: {
@@ -272,7 +290,8 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var elapsed = 0.0
     let controller = ContextRangeController(
         input: input,
-        availability: { eligible },
+        availability: { eligible ? .ready : .sessionUnavailable },
+        now: { Date(timeIntervalSince1970: 100) },
         uptime: { elapsed },
         copy: { _ in false }
     )
@@ -312,8 +331,9 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var wanted: (@Sendable () async -> Bool)?
     let controller = ContextRangeController(
         input: ContextRangeTestInput(),
-        availability: { available },
+        availability: { available ? .ready : .sessionUnavailable },
         now: { date },
+        uptime: { 0 },
         copy: {
             commands.append($0); return true
         }
@@ -365,8 +385,9 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var date = Date(timeIntervalSince1970: 100)
     let controller = ContextRangeController(
         input: ContextRangeTestInput(),
-        availability: { true },
+        availability: { .ready },
         now: { date },
+        uptime: { 0 },
         copy: { _ in true }
     )
     var wanted: (@MainActor () -> Bool)?
@@ -391,8 +412,9 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var requests: [Int] = []
     let controller = ContextRangeController(
         input: ContextRangeTestInput(),
-        availability: { true },
+        availability: { .ready },
         now: { date },
+        uptime: { 0 },
         copy: { _ in
             copies += 1; return copies != 3
         }
@@ -425,8 +447,9 @@ private final class ContextRangeTestInput: ContextRangeInput {
     var copied = false
     let controller = ContextRangeController(
         input: ContextRangeTestInput(),
-        availability: { true },
+        availability: { .ready },
         now: { date },
+        uptime: { 0 },
         copy: { _ in
             copied = true
             suspend()
@@ -446,4 +469,128 @@ private final class ContextRangeTestInput: ContextRangeInput {
     #expect(copied)
     #expect(controller.result == nil)
     #expect(controller.menu == .ready)
+}
+
+@MainActor
+@Test func contextRangeExplainsWhyMarkingIsUnavailableBeforeInstallingInput() {
+    let input = ContextRangeTestInput()
+    var state = MenuState()
+    var session = LifecycleCoordinator.SessionEvidence.needsCalibration
+    var running = true
+    var away = false
+    let controller = ContextRangeController(
+        input: input,
+        availability: {
+            .evaluate(state, running: running, away: away, session: session)
+        },
+        now: { Date(timeIntervalSince1970: 100) },
+        uptime: { 0 },
+        copy: { _ in
+            Issue.record("Unexpected copy")
+            return false
+        }
+    )
+    controller.setEnabled(true)
+    #expect(controller.guidance.contains("starting"))
+    state.control.paused = true
+    controller.refreshAvailability()
+    #expect(controller.guidance.contains("Resume Recording"))
+    state.control.paused = false
+    state.lastTick = .needsPermission
+    controller.refreshAvailability()
+    #expect(controller.guidance.contains("Recording is unavailable"))
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    controller.refreshAvailability()
+    #expect(controller.guidance.contains("next normal lock and unlock"))
+    #expect(controller.menu == .off)
+    session = .unavailable
+    controller.toggle()
+    #expect(controller.guidance.contains("verify this session"))
+    #expect(!controller.canRetry)
+    session = .confirmed
+    away = true
+    controller.toggle()
+    away = false
+    state.isAsleep = true
+    controller.toggle()
+    state.isAsleep = false
+    state.isAway = true
+    controller.toggle()
+    state.isAway = false
+    running = false
+    controller.toggle()
+    running = true
+    state.isDatabaseOpen = false
+    controller.toggle()
+    #expect(input.starts == 0)
+    state.isDatabaseOpen = true
+    controller.refreshAvailability()
+    #expect(controller.menu == .ready)
+    #expect(controller.guidance.contains("Double-tap Fn"))
+    controller.toggle()
+    #expect(controller.active)
+    session = .needsCalibration
+    controller.toggle()
+    #expect(controller.menu == .off)
+    #expect(!controller.active)
+    #expect(input.deliver == nil)
+}
+
+@MainActor
+@Test func contextRangeRetryRechecksEligibilityAndRejectsFailedCallbacks() throws {
+    let input = ContextRangeTestInput()
+    input.installs = false
+    var readiness = ContextRangeAvailability.ready
+    var elapsed = 0.0
+    var commands: [String] = []
+    let controller = ContextRangeController(
+        input: input,
+        availability: { readiness },
+        now: { Date(timeIntervalSince1970: 100 + elapsed) },
+        uptime: { elapsed },
+        copy: {
+            commands.append($0)
+            return true
+        }
+    )
+    controller.retryDoubleFn()
+    #expect(input.starts == 0)
+    controller.setEnabled(true)
+    let stale = try #require(input.lastAttempt)
+    #expect(input.deliver == nil)
+    #expect(controller.canRetry)
+    controller.refreshAvailability()
+    #expect(input.starts == 1)
+    controller.toggle()
+    elapsed = 1
+    controller.toggle()
+    #expect(
+        commands == ["$recall-context from 1970-01-01T00:01:40.000Z to 1970-01-01T00:01:41.000Z"]
+    )
+    controller.retryDoubleFn()
+    #expect(controller.canRetry)
+    #expect(controller.result == nil)
+    input.installs = true
+    elapsed = 5
+    controller.retryDoubleFn()
+    controller.retryDoubleFn()
+    #expect(input.starts == 3)
+    #expect(!controller.canRetry)
+    elapsed = 8
+    stale(.fnDown(6)); stale(.fnUp(6.1)); stale(.fnDown(6.3)); stale(.fnUp(6.4))
+    input.doubleTap(at: 4)
+    #expect(!controller.active)
+    input.doubleTap(at: 7)
+    #expect(controller.active)
+    #expect(commands.count == 1)
+    controller.suspend()
+    input.installs = false
+    controller.refreshAvailability()
+    #expect(controller.canRetry)
+    readiness = .paused
+    controller.retryDoubleFn()
+    #expect(controller.menu == .off)
+    #expect(!controller.canRetry)
+    #expect(input.starts == 4)
 }
