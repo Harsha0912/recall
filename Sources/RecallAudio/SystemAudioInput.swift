@@ -10,6 +10,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var streamEpoch = 0
     private let manualAudioEnabled: @Sendable () -> Bool
     private var manualEpoch: Int?
+    private var sessionAway: @Sendable () -> Bool = { true }
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
     let runningApps: @Sendable () -> [ListedApp]
@@ -200,6 +201,26 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { manualEpoch = epoch }
     }
 
+    func inspectionGeneration(session current: Int) -> Int? {
+        let (generation, epoch, away) = lock.withLock {
+            (session == current ? captureGeneration : nil, streamEpoch, sessionAway)
+        }
+        guard let generation, !Task.isCancelled, !away(), audioEpoch() == epoch,
+            meeting.allows(generation)
+        else { return nil }
+        if meeting.isManual {
+            guard lock.withLock({ manualEpoch == epoch }), manualAudioEnabled() else { return nil }
+        }
+        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true),
+            !Task.isCancelled, !away(), audioEpoch() == epoch,
+            lock.withLock({
+                session == current && (!sourceStarted || filter != nil)
+                    && (!meeting.isManual || manualEpoch == epoch)
+            }), meeting.allows(generation)
+        else { return nil }
+        return generation
+    }
+
     func permission() -> AudioPermission {
         source.permission()
     }
@@ -228,14 +249,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let requested = source.delivery.map { _ in now() }
         guard let current = await resetSession() else { throw CancellationError() }
         try lock.withLock {
-            guard session == current, audioEpoch() == epoch, !isAway(),
-                allowsMeetingAudio(generation: generation, checkingManualPermission: true)
-            else {
-                throw CancellationError()
-            }
+            guard session == current else { throw CancellationError() }
             guard !sourceCalls.anyOverdue else { throw SystemAudioNotResponding() }
             captureGeneration = generation
             streamEpoch = epoch
+            sessionAway = isAway
+        }
+        guard inspectionGeneration(session: current) == generation else {
+            throw CancellationError()
         }
         startWatchingOutput(session: current)
         let surveyedAt = now()
@@ -290,15 +311,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self?.reportStop($0, session: current)
         }
         let authorized: @Sendable () -> Bool = { [weak self] in
-            guard let self,
-                self.allowsMeetingAudio(generation: generation, checkingManualPermission: true),
-                self.lock.withLock({
-                    self.session == current && self.filter != nil
-                        && (!self.meeting.isManual || self.manualEpoch == epoch)
-                })
-            else { return false }
-            if self.meeting.isManual, !self.manualAudioEnabled() { return false }
-            return !isAway() && self.audioEpoch() == epoch && self.meeting.allows(generation)
+            guard let self, self.inspectionGeneration(session: current) == generation else {
+                return false
+            }
+            return self.lock.withLock { self.session == current && self.filter != nil }
         }
         let started = await withinSourceDeadline { [source] in
             guard authorized() else { throw CancellationError() }
@@ -365,6 +381,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             session += 1
             if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
+                sessionAway = { true }
                 onSamples = nil
                 onStop = nil
                 filter = nil

@@ -34,8 +34,22 @@ private actor RestartSource: SystemAudioSource {
 
     nonisolated func permission() -> AudioPermission { base.permission() }
 
+    private var afterListing: (@Sendable () -> Void)?
+    private var afterStop: (@Sendable () -> Void)?
+
+    func onNextListing(_ action: @escaping @Sendable () -> Void) {
+        afterListing = action
+    }
+
+    func onNextStop(_ action: @escaping @Sendable () -> Void) {
+        afterStop = action
+    }
+
     func listedApps(session: Int) async throws -> [ListedApp] {
-        try await base.listedApps(session: session)
+        let apps = try await base.listedApps(session: session)
+        afterListing?()
+        afterListing = nil
+        return apps
     }
 
     func start(
@@ -51,7 +65,10 @@ private actor RestartSource: SystemAudioSource {
         stops.append(onStop)
     }
 
-    func stop(session: Int) async {}
+    func stop(session: Int) async {
+        afterStop?()
+        afterStop = nil
+    }
 
     func update(session: Int, filter: SystemAudioFilter) async throws {
         active += 1
@@ -301,6 +318,57 @@ private struct RestartRig: Sendable {
         await busy.value
         try await rig.checkRecovery()
         #expect(rig.source.base.listingCount == listings + 3)
+    }
+
+    enum InspectionStage: CaseIterable, Sendable {
+        case reset, outputSetup, listing
+    }
+
+    enum Revocation: CaseIterable, Sendable {
+        case callMode, away, rapidUnlock
+    }
+
+    @Test(arguments: InspectionStage.allCases, Revocation.allCases)
+    func revokedManualRestartSkipsFurtherInspection(stage: InspectionStage, reason: Revocation)
+        async throws
+    {
+        let rig = RestartRig(failFirst: false)
+        try await rig.start()
+        let listings = rig.source.base.listingCount
+        let away = OSAllocatedUnfairLock(initialState: false)
+        let revoke: @Sendable () -> Void = {
+            switch reason {
+            case .callMode: rig.manualEnabled.withLock { $0 = false }
+            case .away: away.withLock { $0 = true }
+            case .rapidUnlock: rig.epoch.withLock { $0 = 1 }
+            }
+        }
+        switch stage {
+        case .reset: await rig.source.onNextStop(revoke)
+        case .outputSetup: rig.watch.onNextStart(revoke)
+        case .listing: await rig.source.onNextListing(revoke)
+        }
+        let inspections = OSAllocatedUnfairLock(initialState: 0)
+        rig.survey.onNextAnswer { inspections.withLock { $0 += 1 } }
+        await #expect(throws: CancellationError.self) {
+            try await rig.input.start(
+                generation: rig.input.bufferedGeneration,
+                isAway: { away.withLock { $0 } },
+                onSamples: { _ in Issue.record("Delivered revoked audio") },
+                onStop: { _ in }
+            )
+        }
+        #expect(rig.source.base.listingCount == listings + (stage == .listing ? 1 : 0))
+        #expect(inspections.withLock { $0 } == 0)
+        #expect(await rig.source.starts.count == 1)
+        #expect(!rig.watch.isWatching)
+        rig.manualEnabled.withLock { $0 = true }
+        away.withLock { $0 = false }
+        rig.input.applyManualMode(true)
+        try await rig.start()
+        #expect(inspections.withLock { $0 } == 1)
+        #expect(await rig.source.starts.count == 2)
+        await rig.input.stop()
     }
 
     @Test(arguments: [false, true])

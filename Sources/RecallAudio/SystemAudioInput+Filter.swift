@@ -310,7 +310,7 @@ extension SystemAudioInput {
         }
         let outcome = await deadline.run { [self] in
             try Task.checkCancellation()
-            guard lock.withLock({ session == current && meeting.allows(captureGeneration) }) else {
+            guard inspectionGeneration(session: current) != nil else {
                 throw CancellationError()
             }
             ledger.surveys.phase("window list")
@@ -352,7 +352,9 @@ extension SystemAudioInput {
     }
 
     private func failClosed(because error: any Error, session current: Int) {
-        if !meeting.isManual { reportStop("privacy check failed", session: current) }
+        if !meeting.isManual || error is CancellationError {
+            reportStop("privacy check failed", session: current, discardHeld: true)
+        }
         let refused = error is ListingStillRunning
         let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
         lock.withLock {
@@ -370,10 +372,9 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async throws -> (SystemAudioFilter, SurveyNote) {
-        let generation = lock.withLock { session == current ? captureGeneration : nil }
-        guard let generation, allowsMeetingAudio(generation: generation),
-            lock.withLock({ session == current })
-        else { throw CancellationError() }
+        guard let generation = inspectionGeneration(session: current) else {
+            throw CancellationError()
+        }
         ledger.surveys.phase("privacy check")
         countSurvey(session: current) { $0.privacy.attempts += 1 }
         let start = reportsSurveyCounts ? now() : nil
@@ -383,7 +384,7 @@ extension SystemAudioInput {
             countSurvey(session: current) { $0.privacy.finish(elapsed) }
         }
         try Task.checkCancellation()
-        guard lock.withLock({ session == current }), meeting.allows(generation) else {
+        guard inspectionGeneration(session: current) == generation else {
             throw CancellationError()
         }
         if silence.everything {
@@ -400,8 +401,7 @@ extension SystemAudioInput {
             )
         }
         if !meeting.isManual {
-            guard allowsMeetingAudio(generation: generation),
-                let app = meeting.approvedApp,
+            guard let app = meeting.approvedApp,
                 apps.filter({ $0.processID == app.processID }) == [app],
                 SystemAudioExclusions.processIDs(
                     running: [(app.processID, app.bundleID)],
