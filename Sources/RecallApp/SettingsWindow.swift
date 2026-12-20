@@ -226,6 +226,7 @@ private struct SettingsView: View {
                         )
                     }
                     if model.section == .permissions { permissionRows }
+                    if model.section == .aiApps { firstSearch }
                     if model.section == .storage { StorageSummary(measure: model.storage) }
                     ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                         switch row {
@@ -256,6 +257,19 @@ private struct SettingsView: View {
             }
         }
         .onChange(of: model.section) { model.refresh() }
+    }
+
+    private var firstSearch: some View {
+        let check = FirstSearchCheck(model.state)
+        return DisclosureGroup(FirstSearchCheck.title) {
+            Text(check.local).fixedSize(horizontal: false, vertical: true)
+            if let search = check.search { control(search) }
+            if let client = check.client {
+                Text(client)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder private var login: some View {

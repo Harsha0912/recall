@@ -74,8 +74,8 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)").font(.headline)
                 Text(
-                    "Lets Claude Code ask Recall about your recent work. "
-                        + "Claude sees only the answers to what it asks."
+                    "Search works without Claude Code. If connected, Claude Code can send "
+                        + "Recall results to its model provider."
                 )
                 if connected == false {
                     Text(
@@ -90,13 +90,11 @@ struct OnboardingView: View {
                 if let connected {
                     Text(
                         connected
-                            ? "Added to Claude Code. Ask in a new session: "
-                                + "\"What have I been working on?\""
-                            : "Then ask in a new Claude Code session: "
-                                + "\"What have I been working on?\""
+                            ? "Added to Claude Code. No answer checked yet."
+                            : "If the command succeeds, start a new Claude Code session."
                     )
                     .foregroundStyle(.secondary)
-                    Text("Choose Allow when Claude asks to use Recall.")
+                    Text("After setup, go to \(FirstSearchCheck.location).")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -166,8 +164,12 @@ struct OnboardingDoneView: View {
             if let shortcut {
                 Text("Press \(shortcut) in any app to search.").font(.headline)
             }
-            Text("Pause or delete recent history any time from the Recall menu.")
-                .foregroundStyle(.secondary)
+            Text(
+                "Search works without AI. Check the app and time beside a match. "
+                    + "Pause or delete recent history from the Recall menu."
+            )
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Done", action: onDone)
