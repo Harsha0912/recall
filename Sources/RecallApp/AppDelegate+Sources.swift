@@ -35,7 +35,7 @@ extension AppDelegate {
             screenText: screenText,
             isAway: isAway,
             audioAway: gate.audioCheck,
-            audioCutoff: { gate.audioCutoff },
+            audioEpoch: { gate.audioEpoch },
             frames: frames,
             liveCoverage: coverage
         ).map { source -> any StatusSource in

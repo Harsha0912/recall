@@ -8,12 +8,17 @@ import Testing
     let rig = try LifecycleRig()
     await rig.started()
 
-    await rig.send(.sleep)
+    let previous = try #require(rig.gate.audioEpoch)
+    rig.system.send(.sleep)
+    #expect(rig.gate.audioEpoch == nil)
+    await rig.coordinator.idle()
     #expect(await rig.source.count("stop") == 1)
     #expect(rig.coordinator.status.subsystems.capture == "asleep")
     #expect(rig.coordinator.status.subsystems.indexer == "asleep")
 
     await rig.send(.wake)
+    let resumed = try #require(rig.gate.audioEpoch)
+    #expect(resumed != previous)
     #expect(await rig.source.count("start") == 2)
     #expect(rig.coordinator.status.subsystems.capture == "recording")
     #expect(rig.coordinator.status.lastTransition == "wake")

@@ -223,11 +223,11 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         of type: SCStreamOutputType
     ) {
         guard type == .audio else { return }
-        let arrival = ContinuousClock.now
+        let arrival: ContinuousClock.Instant? = reportsDelivery ? .now : nil
         var input: Double?
         var output: Int?
         defer {
-            if reportsDelivery {
+            if let arrival {
                 let pts = sampleBuffer.presentationTimeStamp.seconds
                 lifecycle.withLock {
                     guard $0.callbacks.stream === stream else { return }
@@ -250,7 +250,7 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
                 AudioSamples(
                     samples: samples,
                     startedAt: Date() - duration,
-                    heardAt: arrival - .seconds(duration)
+                    heardAt: .now - .seconds(duration)
                 )
             )
         }

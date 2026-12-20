@@ -99,7 +99,7 @@ private struct RestartRig: Sendable {
     let survey: FakeSurvey
     let source: RestartSource
     let watch = FakeOutputWatch()
-    let cutoff = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    let epoch = OSAllocatedUnfairLock<Int?>(initialState: 0)
     let input: SystemAudioInput
     let output = OSAllocatedUnfairLock(initialState: [Float]())
     let stops = OSAllocatedUnfairLock(initialState: 0)
@@ -114,7 +114,7 @@ private struct RestartRig: Sendable {
         input = SystemAudioInput(
             silencedApps: { await survey.answer() },
             source: source,
-            audioCutoff: { [cutoff] in cutoff.withLock { $0 } },
+            audioEpoch: { [epoch] in epoch.withLock { $0 } },
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
@@ -830,19 +830,25 @@ private struct BlockedRecorder: Sendable {
         await rig.emit(-1)
         try #require(rig.input.heldSeconds > 0)
         test.away.withLock { $0 = true }
+        rig.epoch.withLock { $0 = nil }
         rig.at(1)
         if packetWhileLocked {
             await rig.emit(-2)
             #expect(rig.input.heldSeconds == 0)
         }
         rig.at(2)
-        rig.cutoff.withLock { $0 = rig.clock.instant }
+        rig.epoch.withLock { $0 = 1 }
         test.away.withLock { $0 = false }
+        rig.at(2.1)
+        await rig.emit(-3, heardAt: rig.clock.wall(at: 2.08))
+        #expect(rig.input.heldSeconds == 0)
         await rig.input.refreshFilter()
-        #expect(rig.input.heldSeconds == 0)
-        await rig.emit(-3, heardAt: rig.clock.wall(at: 1))
-        #expect(rig.input.heldSeconds == 0)
+        try #require(await eventually(within: 3) { test.retries.requested == [1] })
+        try await test.restart()
+        #expect(await rig.source.starts.count == 2)
         rig.at(3)
+        await rig.emit(-4, stale: true)
+        #expect(rig.input.heldSeconds == 0)
         await rig.emit(0.25)
         try #require(rig.input.heldSeconds > 0)
         rig.at(4)

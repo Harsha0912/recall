@@ -56,11 +56,16 @@ extension SystemAudioInput {
 
     private func surveyOnce(session current: Int) async {
         let surveyedAt = now()
-        let (generation, resuming) = lock.withLock {
-            (session == current ? captureGeneration : nil, needsFilterSurvey && !updateInFlight)
+        let (generation, resuming, epoch) = lock.withLock {
+            (
+                session == current ? captureGeneration : nil, needsFilterSurvey && !updateInFlight,
+                streamEpoch
+            )
         }
         guard let generation else { return }
-        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true) else {
+        guard audioEpoch() == epoch,
+            allowsMeetingAudio(generation: generation, checkingManualPermission: true)
+        else {
             reportStop("meeting permission unavailable", session: current, discardHeld: true)
             return
         }
@@ -77,7 +82,9 @@ extension SystemAudioInput {
             return
         }
         guard lock.withLock({ session == current }) else { return }
-        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true) else {
+        guard audioEpoch() == epoch,
+            allowsMeetingAudio(generation: generation, checkingManualPermission: true)
+        else {
             reportStop("meeting permission unavailable", session: current, discardHeld: true)
             return
         }
@@ -126,9 +133,6 @@ extension SystemAudioInput {
             guard filter != .hearingNothing || silencedForPlayback else {
                 ledger.dropped(silencedBy, held.dropAll())
                 return ([], nil)
-            }
-            if let cutoff = audioCutoff() {
-                ledger.dropped(.away, held.drop(heardBefore: cutoff))
             }
             let suspectFrom = windowEventTimes.filter { $0 <= surveyedAt }.min()
             windowEventTimes.removeAll { $0 <= surveyedAt }
@@ -196,7 +200,10 @@ extension SystemAudioInput {
     }
 
     private func canUpdateFilter(session current: Int) -> Bool {
-        lock.withLock { session == current && filter != nil && meeting.allows(captureGeneration) }
+        lock.withLock {
+            session == current && filter != nil && audioEpoch() == streamEpoch
+                && meeting.allows(captureGeneration)
+        }
     }
 
     private func updateFilter(_ target: SystemAudioFilter, session current: Int) async
