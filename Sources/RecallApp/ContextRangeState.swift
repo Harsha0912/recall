@@ -1,38 +1,66 @@
 import Foundation
 
 struct ContextRangeGesture {
+    enum Mode: String {
+        case singleTap
+        case doubleTap
+    }
+
     enum Input {
         case fnDown(TimeInterval)
         case fnUp(TimeInterval)
+        case modifiedFn(pressed: Bool)
         case interrupted
     }
 
+    var mode: Mode {
+        didSet { interrupt() }
+    }
     private var down: TimeInterval?
+    private var ignoreUntilRelease = false
     private var firstRelease: TimeInterval?
+
+    init(mode: Mode = .doubleTap) {
+        self.mode = mode
+    }
 
     var pending: Bool { down != nil || firstRelease != nil }
 
+    private mutating func interrupt() {
+        if down != nil { ignoreUntilRelease = true }
+        down = nil
+        firstRelease = nil
+    }
+
     mutating func reset() {
         down = nil
+        ignoreUntilRelease = false
         firstRelease = nil
     }
 
     mutating func receive(_ input: Input) -> Bool {
         switch input {
-        case .interrupted:
+        case .modifiedFn(let pressed):
             reset()
+            ignoreUntilRelease = pressed
+        case .interrupted:
+            interrupt()
         case .fnDown(let time):
-            guard down == nil else { reset(); return false }
+            guard down == nil, !ignoreUntilRelease else {
+                ignoreUntilRelease = true
+                return false
+            }
             if let firstRelease, !(0.08...0.45).contains(time - firstRelease) {
                 self.firstRelease = nil
             }
             down = time
         case .fnUp(let time):
-            guard let down, (0.02...0.35).contains(time - down) else {
+            guard !ignoreUntilRelease, let down, (0.02...0.35).contains(time - down) else {
                 reset()
                 return false
             }
             self.down = nil
+            if mode == .singleTap { return true }
             if let firstRelease, (0.1...0.8).contains(time - firstRelease) {
                 reset()
                 return true
@@ -73,6 +101,10 @@ struct ContextRangeState {
     private var gesture = ContextRangeGesture()
 
     var pending: Bool { gesture.pending }
+    var mode: ContextRangeGesture.Mode {
+        get { gesture.mode }
+        set { gesture.mode = newValue }
+    }
 
     mutating func setEnabled(_ enabled: Bool) {
         gesture.reset()

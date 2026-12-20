@@ -586,11 +586,13 @@ The MCP server has nine tools: `get_current_context`, `search`, `get_timeline`, 
 
 ### Review a change with your agent
 
-For a precise test interval, turn on **Settings… > Advanced > Enable double-Fn time marker** for this launch. Double-tap Fn at the start of the test. When the menu bar says **Marking**, try the change and describe what you see. Double-tap Fn again. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording and sends nothing. With screen image sharing and a video trial on, copying the command can save the current video segment early. The saved segment may include frames before and after the marked interval. Pausing later leaves saved video in your history.
+Open **Settings → Advanced → Context time marker** and turn on **Enable time marker for this launch**. Choose **Single Tap** to mark with one quick press and release of Fn, or keep the **Double Tap** default. Recall remembers the gesture. Enable the marker again each time you launch Recall.
+
+Use your Fn gesture to start. When the menu bar says **Marking**, try the change and describe what you see. Repeat the gesture to stop and copy. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording and sends nothing. With screen image sharing and a video trial on, copying the command can save the current video segment early. The saved segment may include frames before and after the marked interval. Pausing later leaves saved video in your history.
 
 If marking is unavailable, **Settings… > Advanced** explains why. Recording can be on while Recall waits for macOS to confirm the session is unlocked. If you see that message, leave Recall open through your next normal lock and unlock. It checks again automatically.
 
-If macOS uses Fn for another shortcut, choose **Start Marking** and **Stop and Copy** in Settings, or **Mark Context Start** and **Stop and Copy Time Range** in the menu. If keyboard monitoring failed, **Retry Double-Fn** checks access again. Pause, sleep or lock discards an unfinished range. Existing recording exclusions and image permissions still apply.
+If macOS uses Fn/Globe for another shortcut, choose **Start Marking** and **Stop and Copy** in Settings, or **Mark Context Start** and **Stop and Copy Time Range** in the menu. If keyboard monitoring failed, use the retry button for your selected gesture. Pause, sleep or lock discards an unfinished range. Existing recording exclusions and image permissions still apply.
 
 Once Recall is recording with everyone's permission and microphone transcription is enabled, you can talk through a change as you try it. You do not need to start a separate recording for each test.
 

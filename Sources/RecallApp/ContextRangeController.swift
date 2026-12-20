@@ -18,6 +18,7 @@ final class ContextRangeController {
     var onCopied: () -> Void = {}
     var requestFrames: ((ClosedRange<Date>, @escaping @MainActor () -> Bool) -> Void)?
     private let input: any ContextRangeInput
+    private let saveMode: (String) -> Void
     private let availability: () -> ContextRangeAvailability
     private let now: () -> Date
     private let uptime: () -> TimeInterval
@@ -28,16 +29,22 @@ final class ContextRangeController {
 
     init(
         input: any ContextRangeInput,
+        savedMode: String? = nil,
+        saveMode: @escaping (String) -> Void = { _ in },
         availability: @escaping () -> ContextRangeAvailability,
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         copy: @escaping (String) -> Bool
     ) {
         self.input = input
+        self.saveMode = saveMode
         self.availability = availability
         self.now = now
         self.uptime = uptime
         self.copy = copy
+        if let savedMode, let mode = ContextRangeGesture.Mode(rawValue: savedMode) {
+            state.mode = mode
+        }
     }
 
     var enabled: Bool { state.phase != .disabled }
@@ -48,6 +55,9 @@ final class ContextRangeController {
 
     var available: Bool { enabled && readiness == .ready }
     var canRetry: Bool { available && !active && listeningSince == nil }
+    var retryTitle: String {
+        state.mode == .singleTap ? "Retry Single-Tap Fn" : "Retry Double-Tap Fn"
+    }
 
     var guidance: String {
         guard enabled else { return "Time marker is off." }
@@ -68,17 +78,18 @@ final class ContextRangeController {
             return "Recording is on. Recall needs to confirm this Mac is unlocked. "
                 + "Leave Recall open. It checks again after your next normal lock and unlock."
         case .ready:
+            let action = state.mode == .singleTap ? "Tap Fn once" : "Double-tap Fn"
             if active {
                 return listeningSince == nil
                     ? "Marking now. Choose Stop and Copy to finish."
-                    : "Marking now. Double-tap Fn or choose Stop and Copy to finish."
+                    : "Marking now. \(action) or choose Stop and Copy to finish."
             }
             if canRetry {
                 return "Recall couldn’t monitor Fn. No permission was requested. "
                     + "Choose Start Marking to mark manually."
             }
             return
-                "Double-tap Fn to start. Look for Marking in the menu bar. If nothing happens, choose Start Marking."
+                "\(action) to start. Look for Marking in the menu bar. If nothing happens, choose Start Marking."
         }
     }
 
@@ -107,7 +118,17 @@ final class ContextRangeController {
         onChange(menu)
     }
 
-    func retryDoubleFn() {
+    func setMode(_ mode: ContextRangeGesture.Mode) {
+        guard !active, state.mode != mode else { return }
+        state.mode = mode
+        saveMode(mode.rawValue)
+        if listeningSince != nil {
+            stopListening()
+            retryMonitoring()
+        }
+    }
+
+    func retryMonitoring() {
         guard canRetry else { return }
         refreshAvailability()
         guard canRetry else { return }
@@ -132,10 +153,14 @@ final class ContextRangeController {
         }
     }
 
-    func suspend() {
+    private func stopListening() {
         epoch = UUID()
         if listeningSince != nil { input.stop() }
         listeningSince = nil
+    }
+
+    func suspend() {
+        stopListening()
         readiness = .sessionUnavailable
         cancel()
     }
@@ -146,6 +171,9 @@ final class ContextRangeController {
         switch event {
         case .interrupted:
             if state.pending { _ = state.receive(event, at: now(), available: available) }
+            return
+        case .modifiedFn:
+            _ = state.receive(event, at: now(), available: available)
             return
         case .fnDown(let time), .fnUp(let time):
             timestamp = time
@@ -227,11 +255,12 @@ final class ContextRangeMacInput: ContextRangeInput {
 
     private static func input(_ event: NSEvent) -> ContextRangeGesture.Input {
         let forbidden: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-        guard event.type == .flagsChanged, event.keyCode == 63,
-            event.modifierFlags.intersection(forbidden).isEmpty
-        else { return .interrupted }
-        return event.modifierFlags.contains(.function)
-            ? .fnDown(event.timestamp) : .fnUp(event.timestamp)
+        guard event.type == .flagsChanged, event.keyCode == 63 else { return .interrupted }
+        let pressed = event.modifierFlags.contains(.function)
+        guard event.modifierFlags.intersection(forbidden).isEmpty else {
+            return .modifiedFn(pressed: pressed)
+        }
+        return pressed ? .fnDown(event.timestamp) : .fnUp(event.timestamp)
     }
 }
 
@@ -241,14 +270,26 @@ struct ContextRangeSettings: View {
     var body: some View {
         Section("Context time marker") {
             Toggle(
-                "Enable double-Fn time marker",
+                "Enable time marker for this launch",
                 isOn: Binding(
                     get: { controller.enabled },
                     set: { controller.setEnabled($0) }
                 )
             )
+            Picker(
+                "Fn gesture",
+                selection: Binding(
+                    get: { controller.state.mode },
+                    set: { controller.setMode($0) }
+                )
+            ) {
+                Text("Single Tap").tag(ContextRangeGesture.Mode.singleTap)
+                Text("Double Tap").tag(ContextRangeGesture.Mode.doubleTap)
+            }
+            .pickerStyle(.segmented)
+            .disabled(controller.active)
             Text(
-                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. This setting turns off when Recall quits."
+                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. Recall remembers only your gesture choice."
             )
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -263,9 +304,15 @@ struct ContextRangeSettings: View {
                     if controller.active {
                         Button("Cancel", role: .cancel) { controller.cancelMarking() }
                     } else if controller.canRetry {
-                        Button("Retry Double-Fn") { controller.retryDoubleFn() }
+                        Button(controller.retryTitle) { controller.retryMonitoring() }
                     }
                 }
+                Text(
+                    "If Fn/Globe triggers a macOS shortcut, use the buttons above. Recall leaves system shortcuts unchanged."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Text(
                     "With screen image sharing and a video trial on, copying may save overlapping video segments early, including frames outside the marked time. Pausing later keeps saved video."
                 )

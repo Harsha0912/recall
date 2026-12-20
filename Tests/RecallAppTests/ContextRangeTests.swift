@@ -35,6 +35,28 @@ import Testing
     #expect(gesture.receive(.fnUp(4)) == false)
 }
 
+@Test func contextRangeSingleTapRequiresOneCleanPressAndRelease() {
+    let invalid: [[ContextRangeGesture.Input]] = [
+        [.fnUp(1)],
+        [.fnDown(1), .fnUp(1.01)],
+        [.fnDown(1), .fnUp(1.5)],
+        [.fnDown(1), .fnUp(0.9)],
+        [.fnDown(1), .interrupted, .fnUp(1.1)],
+        [.fnDown(1), .interrupted, .fnDown(1.1), .fnUp(1.2)],
+        [.modifiedFn(pressed: true), .interrupted, .fnDown(1.1), .fnUp(1.2)],
+        [.fnDown(1), .interrupted, .modifiedFn(pressed: false)],
+        [.fnDown(1), .fnDown(1.05), .fnDown(1.1), .fnUp(1.2)],
+    ]
+    for sequence in invalid {
+        var gesture = ContextRangeGesture(mode: .singleTap)
+        for event in sequence { #expect(gesture.receive(event) == false) }
+        #expect(!gesture.pending)
+        #expect(gesture.receive(.fnDown(2)) == false)
+        #expect(gesture.receive(.fnUp(2.1)) == true)
+        #expect(!gesture.pending)
+    }
+}
+
 @Test func contextRangeCopiesAbsoluteBoundsAcrossMidnight() throws {
     var state = ContextRangeState()
     let formatter = ISO8601DateFormatter()
@@ -107,6 +129,124 @@ private final class ContextRangeTestInput: ContextRangeInput {
 }
 
 @MainActor
+@Test func contextRangeRestoresOnlyTheGestureAndDefaultsToDoubleTap() {
+    let input = ContextRangeTestInput()
+    var saved: [String] = []
+    @MainActor func make(_ value: String?) -> ContextRangeController {
+        ContextRangeController(
+            input: input,
+            savedMode: value,
+            saveMode: { saved.append($0) },
+            availability: { .ready },
+            copy: { _ in false }
+        )
+    }
+    #expect(make("unknown").state.mode == .doubleTap)
+    let initial = make(nil)
+    #expect(initial.state.mode == .doubleTap)
+    initial.setMode(.singleTap)
+    #expect(input.starts == 0)
+    initial.setEnabled(true)
+    initial.toggle()
+    initial.shutdown()
+    #expect(saved == ["singleTap"])
+    let restored = make(saved.last)
+    #expect(restored.state.mode == .singleTap)
+    #expect(!restored.enabled)
+    #expect(input.starts == 1)
+    #expect(input.deliver == nil)
+    restored.setMode(.doubleTap)
+    #expect(saved == ["singleTap", "doubleTap"])
+}
+
+@MainActor
+@Test func contextRangeModeChangeRejectsPartialAndStaleInputAndKeepsActiveBounds() throws {
+    let input = ContextRangeTestInput()
+    var elapsed = 0.0
+    var saved: [String] = []
+    var commands: [String] = []
+    let controller = ContextRangeController(
+        input: input,
+        saveMode: { saved.append($0) },
+        availability: { .ready },
+        now: { Date(timeIntervalSince1970: 100 + elapsed) },
+        uptime: { elapsed },
+        copy: {
+            commands.append($0); return true
+        }
+    )
+    controller.setEnabled(true)
+    let stale = try #require(input.deliver)
+    elapsed = 1.35
+    stale(.fnDown(1))
+    stale(.fnUp(1.1))
+    stale(.fnDown(1.3))
+    controller.setMode(.singleTap)
+    #expect(!controller.state.pending)
+    #expect(controller.guidance.contains("Tap Fn once"))
+    elapsed = 5
+    input.deliver?(.fnDown(1.36))
+    input.deliver?(.fnUp(1.4))
+    #expect(!controller.active)
+    input.deliver?(.fnDown(1))
+    input.deliver?(.fnUp(1.1))
+    stale(.fnDown(2))
+    stale(.fnUp(2.1))
+    #expect(!controller.active)
+    #expect(commands.isEmpty)
+    input.deliver?(.fnDown(3))
+    #expect(!controller.active)
+    input.deliver?(.fnUp(3.125))
+    #expect(controller.active)
+    #expect(controller.guidance.contains("Tap Fn once"))
+    controller.setMode(.doubleTap)
+    #expect(controller.state.mode == .singleTap)
+    #expect(saved == ["singleTap"])
+    input.deliver?(.fnDown(4))
+    #expect(commands.isEmpty)
+    input.deliver?(.fnUp(4.125))
+    #expect(!controller.active)
+    #expect(
+        commands == ["$recall-context from 1970-01-01T00:01:43.125Z to 1970-01-01T00:01:44.125Z"]
+    )
+}
+
+@MainActor
+@Test func contextRangeSingleTapRetryAndReleaseRecheckAvailability() {
+    let input = ContextRangeTestInput()
+    input.installs = false
+    var readiness = ContextRangeAvailability.paused
+    var elapsed = 0.0
+    let controller = ContextRangeController(
+        input: input,
+        availability: { readiness },
+        uptime: { elapsed },
+        copy: { _ in
+            Issue.record("Unexpected copy"); return false
+        }
+    )
+    controller.setEnabled(true)
+    controller.setMode(.singleTap)
+    #expect(input.starts == 0)
+    readiness = .ready
+    controller.refreshAvailability()
+    #expect(controller.canRetry)
+    #expect(controller.retryTitle == "Retry Single-Tap Fn")
+    input.installs = true
+    controller.retryMonitoring()
+    elapsed = 3
+    input.deliver?(.fnDown(1))
+    input.deliver?(.fnUp(1.1))
+    #expect(controller.active)
+    input.deliver?(.fnDown(2))
+    readiness = .sessionUnavailable
+    input.deliver?(.fnUp(2.1))
+    #expect(controller.menu == .off)
+    #expect(!controller.active)
+    #expect(input.deliver == nil)
+}
+
+@MainActor
 @Test func contextRangeControllerIsInertUntilEnabledAndCopiesOnlyOnFinish() {
     let input = ContextRangeTestInput()
     var date = Date(timeIntervalSince1970: 100)
@@ -173,7 +313,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     #expect(controller.menu == .marking)
     #expect(!controller.canRetry)
     #expect(controller.guidance.contains("Stop and Copy"))
-    controller.retryDoubleFn()
+    controller.retryMonitoring()
     #expect(input.starts == 1)
     date = date.addingTimeInterval(1)
     controller.toggle()
@@ -558,7 +698,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
             return true
         }
     )
-    controller.retryDoubleFn()
+    controller.retryMonitoring()
     #expect(input.starts == 0)
     controller.setEnabled(true)
     let stale = try #require(input.lastAttempt)
@@ -572,13 +712,13 @@ private final class ContextRangeTestInput: ContextRangeInput {
     #expect(
         commands == ["$recall-context from 1970-01-01T00:01:40.000Z to 1970-01-01T00:01:41.000Z"]
     )
-    controller.retryDoubleFn()
+    controller.retryMonitoring()
     #expect(controller.canRetry)
     #expect(controller.result == nil)
     input.installs = true
     elapsed = 5
-    controller.retryDoubleFn()
-    controller.retryDoubleFn()
+    controller.retryMonitoring()
+    controller.retryMonitoring()
     #expect(input.starts == 3)
     #expect(!controller.canRetry)
     elapsed = 8
@@ -593,7 +733,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     controller.refreshAvailability()
     #expect(controller.canRetry)
     readiness = .paused
-    controller.retryDoubleFn()
+    controller.retryMonitoring()
     #expect(controller.menu == .off)
     #expect(!controller.canRetry)
     #expect(input.starts == 4)

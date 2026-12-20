@@ -59,11 +59,13 @@ Choose **Replay Last 30 Seconds** in the Recall menu. Sound starts muted and pla
 
 ### Try a time marker (optional)
 
-While recording, open **Settings → Advanced** and turn on **Enable double-Fn time marker**. The setting lasts until you quit. Read the message below the switch. If Recall needs to confirm this Mac is unlocked, leave it open through your next normal lock and unlock. It checks again automatically.
+While recording, open **Settings → Advanced → Context time marker**. Choose **Single Tap** or keep the **Double Tap** default. Recall remembers your choice. Turn on **Enable time marker for this launch** each time you want to use it after opening Recall.
 
-1. Double-tap Fn. Look for **Marking** in the menu bar. If nothing happens, choose **Start Marking** in Settings. If keyboard monitoring failed, **Retry Double-Fn** checks again.
+Read the message below the switch. If Recall needs to confirm this Mac is unlocked, leave it open through your next normal lock and unlock. It checks again automatically.
+
+1. Quickly press and release Fn by itself once for **Single Tap** or twice for **Double Tap**. Look for **Marking** in the menu bar. If nothing happens or macOS uses Fn/Globe for another shortcut, choose **Start Marking** in Settings. If monitoring failed, choose **Retry Single-Tap Fn** or **Retry Double-Tap Fn** to check again.
 2. In TextEdit, add a new line with a made-up phrase. Leave it visible for a few seconds. If microphone recording is on and you have consent, say a different phrase.
-3. Double-tap Fn again or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. With image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
+3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. With image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
 4. If you have a [connected agent](../README.md#connect-an-ai-app), paste with Command-V. Check the times before sending. Ask which words it read on screen and which it heard. A connected agent may send retrieved content to its model provider.
 
 A copied range proves only that you marked the time. If speech is still processing, retry the same range. A screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
