@@ -74,8 +74,8 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)").font(.headline)
                 Text(
-                    "Lets Claude Code ask Recall about your recent work. "
-                        + "Claude sees only the answers to what it asks."
+                    "Search works without Claude Code. If connected, Claude Code can send "
+                        + "Recall results to its model provider."
                 )
                 if connected == false {
                     Text(
@@ -90,13 +90,11 @@ struct OnboardingView: View {
                 if let connected {
                     Text(
                         connected
-                            ? "Added to Claude Code. Ask in a new session: "
-                                + "\"What have I been working on?\""
-                            : "Then ask in a new Claude Code session: "
-                                + "\"What have I been working on?\""
+                            ? "Added to Claude Code. No answer checked yet."
+                            : "If the command succeeds, start a new Claude Code session."
                     )
                     .foregroundStyle(.secondary)
-                    Text("Choose Allow when Claude asks to use Recall.")
+                    Text("After setup, go to \(FirstSearchCheck.location).")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -149,11 +147,11 @@ struct OnboardingDoneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Recall is recording", systemImage: "record.circle")
+            Label("Recording requested", systemImage: "record.circle")
                 .font(.title2).bold()
             Text(
-                "Work as usual. In a minute, search for something you just saw or said, "
-                    + "and Recall finds the moment."
+                "Check the Recall menu to see which sources are recording. "
+                    + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
             Label(

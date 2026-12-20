@@ -30,6 +30,7 @@ struct MenuState: Equatable {
     var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
+    private(set) var databaseLost = false
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
@@ -132,6 +133,38 @@ struct MenuState: Equatable {
         case .upgrading(let progress): progress.line
         case .error(let message): "Error: \(message)"
         }
+    }
+
+    static let preserveHistory =
+        "If the database is missing, trying again can create an empty one. "
+        + "Quit Recall and connected apps. Keep the original data folder intact and "
+        + "make a copy of the whole folder before attempting recovery."
+
+    static let databaseChanged =
+        "Recall stopped saving because it couldn’t verify the original database. "
+        + "It may have been deleted or replaced. " + preserveHistory
+
+    mutating func markDatabaseLost() {
+        databaseLost = true
+        isDatabaseOpen = false
+        openFailure = Self.databaseChanged
+        today = nil
+        lastScreenText = nil
+        momentCount = nil
+        sourceLines = []
+    }
+
+    var canRetryStartup: Bool { openFailure != nil && !databaseLost }
+
+    var historyUnavailable: String? {
+        if databaseLost { return Self.databaseChanged }
+        guard openFailure != nil else { return nil }
+        if initialPauseUnconfirmed {
+            return
+                "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording "
+                + "in the Recall menu. Then choose Retry."
+        }
+        return Self.preserveHistory
     }
 
     var isSetupPending: Bool {

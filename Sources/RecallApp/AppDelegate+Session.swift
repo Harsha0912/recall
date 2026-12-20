@@ -180,13 +180,6 @@ extension AppDelegate {
         stopScreenImages()
         context = nil
         todayReadAt = nil
-        controller.update {
-            $0.today = nil
-            $0.lastScreenText = nil
-            $0.isDatabaseOpen = false
-            $0.openFailure =
-                "recall.db was deleted or replaced while Recall was running, "
-                + "so nothing more is saved. Choose Retry to start a new database."
-        }
+        controller.update { $0.markDatabaseLost() }
     }
 }

@@ -277,12 +277,8 @@ struct SearchPanelView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if model.openFailed {
-            message(
-                "History unavailable",
-                "Choose Retry from the Recall menu below to open the database again.",
-                "lock"
-            )
+        if let guidance = model.historyUnavailable {
+            message("History unavailable", guidance, "lock")
         } else if model.search == nil && model.completed == nil {
             ProgressView("Opening history…").controlSize(.small)
         } else if model.loading {

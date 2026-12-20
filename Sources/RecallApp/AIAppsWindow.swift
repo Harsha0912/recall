@@ -88,7 +88,7 @@ extension AIApp {
         case .registered:
             "No recent verification. Access may still be active. \(restart) Approve if prompted, then click Check within five minutes."
         case .connected:
-            "At the last check, Recall verified a session started within the previous five minutes."
+            "Check verified a recent session only. Try \(FirstSearchCheck.location)."
         case .unmanaged:
             "You manage this Recall entry in \(displayName). Recall will leave it in place."
         case .conflict:

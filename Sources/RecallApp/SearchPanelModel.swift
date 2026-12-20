@@ -40,7 +40,8 @@ final class SearchPanelModel: ObservableObject {
         didSet { period.apply(to: &request) }
     }
     @Published private(set) var search: PanelSearch?
-    @Published private(set) var openFailed = false
+    @Published private(set) var historyUnavailable: String?
+    var openFailed: Bool { historyUnavailable != nil }
     @Published var paused = false
     @Published private(set) var systemAudioWarning: String?
     private(set) var audioCapture = AudioCapture.unknown
@@ -165,9 +166,10 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func update(_ state: MenuState, search: PanelSearch?) {
-        let failed = state.openFailure != nil
-        if openFailed != failed { openFailed = failed }
-        if !failed, state.isDatabaseOpen, self.search == nil, let search {
+        if historyUnavailable != state.historyUnavailable {
+            historyUnavailable = state.historyUnavailable
+        }
+        if !openFailed, state.isDatabaseOpen, self.search == nil, let search {
             self.search = search
         }
         if paused != state.control.paused { paused = state.control.paused }

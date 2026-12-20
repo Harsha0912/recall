@@ -40,7 +40,7 @@ The TextEdit exercise below requires Accessibility and an active recording. If y
 
 Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
-The window should say Recall is recording and name the last app and window it saw. The menu bar icon shows a dot.
+When you see **Recording requested**, check the Recall menu for the recording status. Before trying the TextEdit exercise, check **Settings → Diagnostics** to see whether screen text is recording.
 
 ## 4. Make a harmless moment
 
@@ -59,6 +59,14 @@ To change the shortcut, open **Settings… > Advanced**, click the Quick Search 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
 
 From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
+
+### Optional check with a connected app
+
+Local search works without AI. To check a connected app, open **Settings → AI Apps → Check your first answer**. A connected app may send results to its model provider.
+
+1. Type a unique made-up word followed by a different harmless word in TextEdit. Wait 10 seconds, then hide TextEdit.
+2. Search locally for the first word. Continue only if a TextEdit result shows both words at the expected time.
+3. Close search. In a new chat, give only the first word and ask the app to use Recall to find the next word, app and time. Check all three against the local result. Ignore matches from this guide or the chat.
 
 ### Optional Terminal check for source installs
 
