@@ -9,13 +9,9 @@ private actor PrivacyCheck {
     nonisolated let gate = TestTimer()
     private var stalled = false
     private var expired = 0
-    private var expires = true
     private(set) var pending = 0
 
-    func stall(expires: Bool = true) {
-        self.expires = expires
-        stalled = true
-    }
+    func stall() { stalled = true }
 
     func answer() async -> AudioSilence {
         if stalled {
@@ -34,7 +30,7 @@ private actor PrivacyCheck {
                 Issue.record("The synthetic privacy check did not settle")
                 return
             }
-            if expires, pending > expired {
+            if pending > expired {
                 expired += 1
                 return
             }
@@ -59,14 +55,18 @@ private struct StallRig {
         source = FakeSystemAudioSource(apps: [], heard: { [clock] in clock.heard(at: $0) })
     }
 
-    func makeInput() -> SystemAudioInput {
+    func makeInput(
+        survey: SilencedApps? = nil,
+        deadline: SurveyDeadline? = nil
+    ) -> SystemAudioInput {
         SystemAudioInput(
-            silencedApps: { [check] in await check.answer() },
+            silencedApps: survey ?? { [check] in await check.answer() },
             source: source,
             runningApps: { [source] in source.listed },
             now: { [clock] in clock.instant },
             refreshInterval: nil,
-            deadline: SurveyDeadline(sleep: { [check] _ in await check.expireWhenPending() }),
+            deadline: deadline
+                ?? SurveyDeadline(sleep: { [check] _ in await check.expireWhenPending() }),
             outputWatch: watch,
             ledger: AudioHoldLedger(now: { [clock] in clock.instant }, write: { _ in }),
             logSurvey: { _ in },
@@ -75,7 +75,7 @@ private struct StallRig {
         )
     }
 
-    func start(meeting: ListedApp? = nil, expires: Bool = true) async throws -> SystemAudioInput {
+    func start(meeting: ListedApp? = nil) async throws -> SystemAudioInput {
         let input = makeInput()
         if let meeting {
             source.setApps([meeting])
@@ -83,7 +83,7 @@ private struct StallRig {
             input.meeting.renew(meeting)
         }
         try await connect(input)
-        await check.stall(expires: expires)
+        await check.stall()
         return input
     }
 
@@ -168,16 +168,55 @@ private struct StallRig {
         await input.stop()
     }
 
-    @Test(arguments: [true, false])
-    func approvedReplacementWaitsForAnOrdinaryCheck(revoke: Bool) async throws {
+    enum Overlap: CaseIterable, Sendable {
+        case renew, revoke, cancel, overdue
+    }
+
+    @Test(arguments: Overlap.allCases)
+    func replacementGetsItsOwnDeadline(_ action: Overlap) async throws {
         let rig = StallRig()
-        defer { rig.check.release() }
+        let clock = rig.clock
+        let origin = clock.instant
+        let deadlines = OSAllocatedUnfairLock(initialState: [ContinuousClock.Instant]())
+        let first = FakeSurvey(AudioSilence(bundleIDs: []))
+        let second = FakeSurvey(AudioSilence(bundleIDs: []))
+        let active = OSAllocatedUnfairLock(initialState: first)
+        defer {
+            first.stopHanging()
+            second.stopHanging()
+        }
+        let input = rig.makeInput(
+            survey: { await active.withLock { $0 }.answer() },
+            deadline: SurveyDeadline { duration in
+                let due = clock.instant + duration
+                deadlines.withLock { $0.append(due) }
+                let limit = ContinuousClock.now + .seconds(5)
+                while !Task.isCancelled, clock.instant < due {
+                    guard ContinuousClock.now < limit else {
+                        Issue.record("The synthetic survey deadline did not settle")
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+        )
         let prior = ListedApp(processID: 1, bundleID: "test.prior")
         let app = ListedApp(processID: 2, bundleID: "test.approved")
-        let input = try await rig.start(meeting: prior, expires: false)
+        rig.source.setApps([prior])
+        input.meeting.useManual(false)
+        input.meeting.renew(prior)
+        try await rig.connect(input)
+        first.hang()
         let old = Task { await input.refreshFilter() }
-        try #require(await eventually(within: 2) { await rig.check.pending == 1 })
+        try #require(
+            await eventually(within: 2) {
+                first.isWaiting && deadlines.withLock { $0.count == 2 }
+            }
+        )
+        clock.set(clock.wall(at: 1))
         await input.stop()
+        second.hang()
+        active.withLock { $0 = second }
         rig.source.setApps([app])
         input.meeting.renew(app)
         let next = Task { try await rig.connect(input) }
@@ -186,20 +225,51 @@ private struct StallRig {
                 input.lock.withLock { input.surveyWaiter != nil }
             }
         )
-        #expect(input.meeting.renew(app, continuing: true))
+        for second in 2...4 {
+            clock.set(clock.wall(at: Double(second)))
+            #expect(input.meeting.renew(app, continuing: true))
+        }
         #expect(!rig.source.isRunning)
         #expect(rig.source.listingCount == 2)
-        if revoke { input.meeting.end() }
-        rig.check.release()
-        await old.value
-        if revoke {
-            await #expect(throws: CancellationError.self) { try await next.value }
+        #expect(deadlines.withLock { $0.count } == 2)
+        switch action {
+        case .cancel:
+            next.cancel()
+        case .overdue:
+            clock.set(clock.wall(at: 5))
+        case .revoke:
+            input.meeting.end()
+            first.stopHanging()
+        case .renew:
+            first.stopHanging()
+        }
+        if action != .renew {
+            if action == .overdue {
+                await #expect(throws: SurveyStillRunning.self) { try await next.value }
+            } else {
+                await #expect(throws: CancellationError.self) { try await next.value }
+            }
+            #expect(input.lock.withLock { input.surveyWaiter == nil })
             #expect(rig.source.listingCount == 2)
             #expect(!rig.source.isRunning)
             #expect(!rig.watch.isWatching)
+            first.stopHanging()
+            await old.value
             await input.stop()
             return
         }
+        await old.value
+        try #require(
+            await eventually(within: 2) {
+                second.isWaiting && deadlines.withLock { $0.count == 3 }
+            }
+        )
+        #expect(deadlines.withLock { $0.last } == origin + .seconds(9))
+        for second in 5...7 {
+            clock.set(clock.wall(at: Double(second)))
+            #expect(input.meeting.renew(app, continuing: true))
+        }
+        second.stopHanging()
         try await next.value
         #expect(rig.source.listingCount == 3)
         #expect(rig.source.filters == [.only(prior), .only(app)])

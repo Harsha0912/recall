@@ -301,15 +301,18 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
-        let survey = lock.withLock { surveyCalls.anyOverdue ? nil : surveyCalls.next() }
-        guard let survey else {
+        let survey: Int
+        do {
+            survey = try await beginSurvey(session: current)
+        } catch {
             countSurvey(session: current) {
-                $0.record(SurveyOutcome<(SystemAudioFilter, SurveyNote)>.timedOut)
+                $0.record(
+                    error is SurveyStillRunning ? SurveyOutcome<Void>.timedOut : .failed(error)
+                )
             }
-            return .failure(SurveyStillRunning())
+            return .failure(error)
         }
         let outcome = await deadline.run { [weak self] in
-            try await self?.beginSurvey(survey, session: current)
             defer { self?.surveyEnded(survey, session: current) }
             try Task.checkCancellation()
             guard self?.inspectionGeneration(session: current) != nil else {
@@ -357,11 +360,10 @@ extension SystemAudioInput {
         if case .timedOut = outcome {
             lock.withLock {
                 surveyCalls.passDeadline(survey)
-                if surveyCalls.anyOverdue || session == current {
+                if surveyCalls.anyOverdue {
                     surveyWaiter?.finish()
                     surveyWaiter = nil
-                }
-                if !surveyCalls.anyOverdue, session == current, filter != nil {
+                } else if session == current, filter != nil {
                     ledger.dropped(.surveyFailed, held.drop(heardBefore: now()))
                     if refreshInterval != nil { surveyAgain = true }
                 }
@@ -375,7 +377,8 @@ extension SystemAudioInput {
         }
     }
 
-    private func beginSurvey(_ survey: Int, session current: Int) async throws {
+    private func beginSurvey(session current: Int) async throws -> Int {
+        let survey = lock.withLock { surveyCalls.next() }
         while true {
             let wait = try lock.withLock { () throws -> AsyncStream<Void>? in
                 guard session == current, !Task.isCancelled else { throw CancellationError() }
@@ -385,9 +388,15 @@ extension SystemAudioInput {
                 surveyWaiter = pair.continuation
                 return pair.stream
             }
-            guard let wait else { return }
+            guard let wait else { return survey }
             var iterator = wait.makeAsyncIterator()
             _ = await iterator.next()
+            if Task.isCancelled {
+                lock.withLock {
+                    if session == current { surveyWaiter = nil }
+                }
+                throw CancellationError()
+            }
         }
     }
 
