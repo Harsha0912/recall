@@ -198,7 +198,10 @@ final class ContextRangeController {
         guard available else { return }
         if heldKeys > 0 {
             _ = state.receive(.modifiedFn(pressed: pressed), at: boundary, available: true)
-            if !pressed, input.keyboardIsClear() { heldKeys = 0 }
+            if !pressed, input.keyboardIsClear() {
+                heldKeys = 0
+                rejectEarlierTaps()
+            }
             return
         }
         finish(state.receive(event, at: boundary, available: true))
@@ -206,17 +209,22 @@ final class ContextRangeController {
 
     func toggle() {
         let boundary = now()
+        rejectEarlierTaps()
         refreshAvailability()
         finish(state.toggle(at: boundary, available: available))
     }
 
+    private func rejectEarlierTaps() {
+        if let listeningSince { self.listeningSince = max(listeningSince, uptime()) }
+    }
+
     func cancel() {
         saveEpoch = UUID()
-        if let listeningSince { self.listeningSince = max(listeningSince, uptime()) }
         cancelMarking()
     }
 
     func cancelMarking() {
+        rejectEarlierTaps()
         state.cancel()
         result = nil
         onChange(menu)

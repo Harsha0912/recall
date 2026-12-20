@@ -252,7 +252,42 @@ private final class ContextRangeTestInput: ContextRangeInput {
 }
 
 @MainActor
-@Test func contextRangeDiscardRejectsDelayedTapsFromBeforeDeletion() {
+@Test func contextRangeMissedReleaseDoesNotAuthorizeQueuedTaps() {
+    let input = ContextRangeTestInput()
+    var clock = 0.0
+    var copies = 0
+    let marker = ContextRangeController(
+        input: input,
+        availability: { .ready },
+        now: { Date(timeIntervalSince1970: clock) },
+        uptime: { clock },
+        copy: { _ in
+            copies += 1; return true
+        }
+    )
+    marker.setMode(.singleTap)
+    marker.setEnabled(true)
+    marker.toggle()
+    input.deliver?(.otherKeyDown(repeating: false))
+    clock = 5
+    input.keysReleased = true
+    input.doubleTap(at: 3)
+    input.deliver?(.otherKeyUp)
+    #expect(marker.active && copies == 0 && input.releaseChecks == 1)
+    clock = 6
+    input.deliver?(.fnDown(5.9))
+    input.deliver?(.fnUp(6))
+    #expect(!marker.active && copies == 1)
+    clock = 8
+    marker.toggle()
+    input.deliver?(.fnDown(7.8))
+    input.deliver?(.fnUp(7.9))
+    #expect(marker.active && copies == 1)
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func contextRangeCancelRejectsDelayedTaps(discard: Bool) {
     let input = ContextRangeTestInput()
     var clock = 0.0
     var copies: [String] = []
@@ -274,7 +309,7 @@ private final class ContextRangeTestInput: ContextRangeInput {
     input.deliver?(.fnUp(2.1))
     #expect(marker.active)
     clock = 5
-    marker.cancel()
+    if discard { marker.cancel() } else { marker.cancelMarking() }
     input.deliver?(.fnDown(4))
     input.deliver?(.fnUp(4.1))
     input.deliver?(.fnDown(4.95))
