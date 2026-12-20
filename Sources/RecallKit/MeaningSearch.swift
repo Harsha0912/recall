@@ -20,38 +20,56 @@ struct MeaningSearch {
     }
 
     func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
-        var best: [Int64: Match] = [:]
+        var matches = TopMatches(limit: limit)
         try store.forEachMomentVector(model: model, filter: filter) { stored in
-            keepBest(stored, query: query, in: &best)
+            matches.consider(stored, query: query)
         }
-        return top(best, limit: limit)
+        return matches.top()
     }
 
     func nearestTranscripts(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
-        var best: [Int64: Match] = [:]
+        var matches = TopMatches(limit: limit)
         try store.forEachTranscriptVector(model: model, filter: filter) { stored in
-            keepBest(stored, query: query, in: &best)
+            matches.consider(stored, query: query)
         }
-        return top(best, limit: limit)
+        return matches.top()
     }
 
-    private func keepBest(_ stored: StoredVector, query: [Float], in best: inout [Int64: Match]) {
-        guard stored.vector.count == query.count else { return }
-        let similarity = VectorMath.dot(stored.vector, query)
-        if similarity > best[stored.ownerID]?.similarity ?? -.infinity {
-            best[stored.ownerID] = Match(
-                ownerID: stored.ownerID,
-                chunk: stored.chunk,
-                similarity: similarity
-            )
-        }
-    }
+    private struct TopMatches {
+        let limit: Int
+        private var best: [Int64: Match] = [:]
+        private var cutoff: Match?
 
-    private func top(_ best: [Int64: Match], limit: Int) -> [Match] {
-        let sorted = best.values.sorted { left, right in
+        init(limit: Int) {
+            self.limit = limit
+        }
+
+        mutating func consider(_ stored: StoredVector, query: [Float]) {
+            guard limit > 0, stored.vector.count == query.count else { return }
+            let similarity = VectorMath.dot(stored.vector, query)
+            let match = Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity)
+            if let cutoff, !Self.ranksBefore(match, cutoff) { return }
+            guard similarity > best[match.ownerID]?.similarity ?? -.infinity else { return }
+            best[match.ownerID] = match
+
+            if best.count / 2 >= limit {
+                let winners = top()
+                cutoff = winners.last
+                best.removeAll(keepingCapacity: true)
+                for winner in winners {
+                    best[winner.ownerID] = winner
+                }
+            }
+        }
+
+        private static func ranksBefore(_ left: Match, _ right: Match) -> Bool {
             left.similarity != right.similarity
                 ? left.similarity > right.similarity : left.ownerID > right.ownerID
         }
-        return Array(sorted.prefix(limit))
+
+        func top() -> [Match] {
+            let sorted = best.values.sorted(by: Self.ranksBefore)
+            return Array(sorted.prefix(limit))
+        }
     }
 }

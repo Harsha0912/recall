@@ -133,6 +133,21 @@ extension EmbeddingStore {
         }
     }
 
+    package func hasIndexedContent(model: String) throws -> Bool {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT 1 FROM moment_embeddings WHERE model = ?1
+                UNION ALL
+                SELECT 1 FROM transcript_embeddings WHERE model = ?1
+                LIMIT 1
+                """
+            )
+            try statement.bind(model, at: 1)
+            return try statement.step()
+        }
+    }
+
     public func counts(model: String) throws -> EmbeddingCounts {
         try database.locked {
             let statement = try database.prepare(

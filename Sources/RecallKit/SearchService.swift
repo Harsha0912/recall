@@ -38,9 +38,9 @@ public struct SearchService: Sendable {
             do {
                 var combined = lists
                 try await addMeaningResults(for: request, engine: engine, to: &combined)
-                let counts = try database.embeddings.counts(model: engine.modelID)
+                let indexed = try database.embeddings.hasIndexedContent(model: engine.modelID)
                 lists = combined
-                if counts.indexedMoments == 0, counts.indexedTranscripts == 0 {
+                if !indexed {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
                 }
             } catch let error where mode == .hybrid && !(error is CancellationError) {
