@@ -1,0 +1,11 @@
+# Bound the entire system audio privacy check
+
+System audio first lists the apps available to the capture source. It then checks which apps to silence. Both steps can ask the system for window information. The first step used to release its place as soon as the list arrived. If the second step stopped answering, each retry could leave another check waiting and keep a stopped input alive.
+
+Allow one survey per input across both steps, including across stop and restart. The existing five-second deadline still ends the wait for a decision. Cancellation cannot guarantee that the underlying call has ended. Keep its place until it returns, without holding the input alive across either asynchronous read. This limit is separate from the [filter update limit](2026-12-19-stalled-audio-filter.md).
+
+A replacement waits only until the previous survey returns or reaches its existing deadline. The input stays closed while waiting. Cancellation or a session change removes the waiter. After an ordinary completion, the replacement gets its own five seconds to check current authorization and request a fresh app list and privacy decision. This can take nearly ten seconds in total. An overdue survey blocks further attempts until the service returns.
+
+Drop samples while a survey is overdue. When the service returns, reject packets whose reported start time on the continuous clock falls before recovery. The native source estimates that time from callback arrival minus buffer duration. A delay before callback delivery can make older audio look newer. Synthetic timestamps cannot rule that out. A late answer cannot release held samples, start a stream or renew meeting consent. An active stream with periodic checks requests a fresh survey when overdue work ends. A stopped stream stays stopped. A new start can require a retry or fresh meeting approval. If the service never answers, system audio can stay unavailable. Microphone delivery and retry policy are unchanged.
+
+Run the synthetic cases with `swift test --filter SystemAudioPrivacyStallTests`. They measure outstanding reads, generated sample delivery, recorder retries, permission checks and input and driver lifetime. They cannot establish when macOS releases native resources.

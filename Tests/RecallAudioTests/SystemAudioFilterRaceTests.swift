@@ -448,10 +448,16 @@ private struct FilterRace {
         )
         defer { publish.send() }
         let replacement = Task { try await rig.start() }
-        await registered.wait()
+        try #require(
+            await eventually(within: 2) {
+                rig.input.lock.withLock { rig.input.surveyWaiter != nil }
+            }
+        )
+        #expect(await rig.source.current == nil)
         rig.survey.onNextAnswer { Issue.record("A stale list reached the new privacy check") }
         resume.send()
         await old.value
+        await registered.wait()
         rig.survey.onNextAnswer {}
         publish.send()
         try await replacement.value

@@ -296,6 +296,11 @@ private let perSecond = AudioChunk.transcriptionSampleRate
     #expect(await rig.recorder.statusLine().contains("the privacy check did not finish"))
 
     rig.survey.stopHanging()
+    try #require(
+        await eventually(within: 3) {
+            rig.input.lock.withLock { !rig.input.surveyCalls.anyOverdue }
+        }
+    )
     rig.timer.setFiresAtOnce(false)
     rig.source.setListingFails(true)
     rig.source.play([callApp.processID: callLevel], seconds: 2, from: rig.at(2))

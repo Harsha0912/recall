@@ -186,8 +186,8 @@ private func systemRecorder(
     )
 }
 
-private func listingIsOverdue(_ input: SystemAudioInput) -> Bool {
-    input.lock.withLock { input.listingCalls.anyOverdue }
+private func surveyIsOverdue(_ input: SystemAudioInput) -> Bool {
+    input.lock.withLock { input.surveyCalls.anyOverdue }
 }
 
 private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
@@ -221,7 +221,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         #expect(source.listingCount == 2)
 
         source.answerListings()
-        #expect(await eventually(within: 5) { !listingIsOverdue(input) })
+        #expect(await eventually(within: 5) { !surveyIsOverdue(input) })
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.listingCount == 3)
         #expect(input.statusNote() == nil)

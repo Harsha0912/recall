@@ -301,27 +301,31 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
-        let listing = lock.withLock { listingCalls.anyOverdue ? nil : listingCalls.next() }
-        guard let listing else {
+        let survey: Int
+        do {
+            survey = try await beginSurvey(session: current)
+        } catch {
             countSurvey(session: current) {
-                $0.record(SurveyOutcome<(SystemAudioFilter, SurveyNote)>.timedOut)
+                $0.record(
+                    error is SurveyStillRunning ? SurveyOutcome<Void>.timedOut : .failed(error)
+                )
             }
-            return .failure(ListingStillRunning())
+            return .failure(error)
         }
-        let outcome = await deadline.run { [self] in
+        let outcome = await deadline.run { [weak self] in
+            defer { self?.surveyEnded(survey, session: current) }
             try Task.checkCancellation()
-            guard inspectionGeneration(session: current) != nil else {
+            guard self?.inspectionGeneration(session: current) != nil else {
                 throw CancellationError()
             }
-            ledger.surveys.phase("window list")
+            self?.ledger.surveys.phase("window list")
             let apps: [ListedApp]
             do {
-                countSurvey(session: current) { $0.listing.attempts += 1 }
-                let start = reportsSurveyCounts ? now() : nil
-                lock.withLock { listingCalls.begin(listing) }
+                guard let source = self?.source else { throw CancellationError() }
+                self?.countSurvey(session: current) { $0.listing.attempts += 1 }
+                let start = self?.reportsSurveyCounts == true ? self?.now() : nil
                 defer {
-                    listingEnded(listing)
-                    if let start {
+                    if let start, let self {
                         let elapsed = now() - start
                         countSurvey(session: current) { $0.listing.finish(elapsed) }
                     }
@@ -329,9 +333,42 @@ extension SystemAudioInput {
                 apps = try await source.listedApps(session: current)
             }
             try Task.checkCancellation()
-            return try await filter(for: apps, surveyedAt: surveyedAt, session: current)
+            guard let generation = self?.inspectionGeneration(session: current),
+                let silencedApps = self?.silencedApps
+            else { throw CancellationError() }
+            self?.ledger.surveys.phase("privacy check")
+            self?.countSurvey(session: current) { $0.privacy.attempts += 1 }
+            let start = self?.reportsSurveyCounts == true ? self?.now() : nil
+            let silence = await silencedApps()
+            guard let self else { throw CancellationError() }
+            if let start {
+                let elapsed = now() - start
+                countSurvey(session: current) { $0.privacy.finish(elapsed) }
+            }
+            try Task.checkCancellation()
+            guard inspectionGeneration(session: current) == generation else {
+                throw CancellationError()
+            }
+            return try filter(
+                for: apps,
+                silence: silence,
+                generation: generation,
+                surveyedAt: surveyedAt,
+                session: current
+            )
         }
-        if case .timedOut = outcome { lock.withLock { listingCalls.passDeadline(listing) } }
+        if case .timedOut = outcome {
+            lock.withLock {
+                surveyCalls.passDeadline(survey)
+                if surveyCalls.anyOverdue {
+                    surveyWaiter?.finish()
+                    surveyWaiter = nil
+                } else if session == current, filter != nil {
+                    ledger.dropped(.surveyFailed, held.drop(heardBefore: now()))
+                    if refreshInterval != nil { surveyAgain = true }
+                }
+            }
+        }
         countSurvey(session: current) { $0.record(outcome) }
         return switch outcome {
         case .finished(let found): .success(found)
@@ -340,22 +377,45 @@ extension SystemAudioInput {
         }
     }
 
-    private func listingEnded(_ listing: Int) {
-        let resurvey = lock.withLock { () -> Int? in
-            guard listingCalls.end(listing), refreshInterval != nil, filter != nil else {
-                return nil
+    private func beginSurvey(session current: Int) async throws -> Int {
+        let survey = lock.withLock { surveyCalls.next() }
+        while true {
+            let wait = try lock.withLock { () throws -> AsyncStream<Void>? in
+                guard session == current, !Task.isCancelled else { throw CancellationError() }
+                guard !surveyCalls.anyOverdue else { throw SurveyStillRunning() }
+                if surveyCalls.beginIfIdle(survey) { return nil }
+                let pair = AsyncStream<Void>.makeStream()
+                surveyWaiter = pair.continuation
+                return pair.stream
             }
-            return session
+            guard let wait else { return survey }
+            var iterator = wait.makeAsyncIterator()
+            _ = await iterator.next()
+            if Task.isCancelled {
+                lock.withLock {
+                    if session == current { surveyWaiter = nil }
+                }
+                throw CancellationError()
+            }
         }
-        guard let resurvey else { return }
-        Task { [weak self] in await self?.refreshFilter(session: resurvey) }
+    }
+
+    private func surveyEnded(_ survey: Int, session current: Int) {
+        let resurvey = lock.withLock {
+            surveyWaiter?.finish()
+            surveyWaiter = nil
+            guard surveyCalls.end(survey), session == current, filter != nil else { return false }
+            ledger.dropped(.surveyFailed, held.drop(heardBefore: now()))
+            return refreshInterval != nil
+        }
+        if resurvey { Task { [weak self] in await self?.refreshFilter(session: current) } }
     }
 
     private func failClosed(because error: any Error, session current: Int) {
         if !meeting.isManual || error is CancellationError {
             reportStop("privacy check failed", session: current, discardHeld: true)
         }
-        let refused = error is ListingStillRunning
+        let refused = error is SurveyStillRunning
         let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
         lock.withLock {
             guard session == current else { return }
@@ -367,26 +427,13 @@ extension SystemAudioInput {
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
     }
 
-    func filter(
+    private func filter(
         for apps: [ListedApp],
+        silence: AudioSilence,
+        generation: Int,
         surveyedAt: ContinuousClock.Instant,
         session current: Int
-    ) async throws -> (SystemAudioFilter, SurveyNote) {
-        guard let generation = inspectionGeneration(session: current) else {
-            throw CancellationError()
-        }
-        ledger.surveys.phase("privacy check")
-        countSurvey(session: current) { $0.privacy.attempts += 1 }
-        let start = reportsSurveyCounts ? now() : nil
-        let silence = await silencedApps()
-        if let start {
-            let elapsed = now() - start
-            countSurvey(session: current) { $0.privacy.finish(elapsed) }
-        }
-        try Task.checkCancellation()
-        guard inspectionGeneration(session: current) == generation else {
-            throw CancellationError()
-        }
+    ) throws -> (SystemAudioFilter, SurveyNote) {
         if silence.everything {
             meeting.end(generation: generation)
             let text = "silenced: \(silence.reason ?? "privacy")"
@@ -486,7 +533,7 @@ extension SystemAudioInput {
     }
 }
 
-struct ListingStillRunning: Error, CustomStringConvertible {
+struct SurveyStillRunning: Error, CustomStringConvertible {
     var description: String { SurveyTimedOut().description }
 }
 
