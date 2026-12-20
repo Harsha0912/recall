@@ -463,7 +463,7 @@ actor StreamRecorder {
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
-            if permission.automatic && !permission.allows() {
+            if stream == .system && !permission.allows() {
                 if let identity = segment.identity { saver.delete(segments: [identity]) }
                 chunker.discard()
                 return
