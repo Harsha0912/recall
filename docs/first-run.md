@@ -4,6 +4,16 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 ## 1. Install
 
+### Free preview for a new Mac installation
+
+On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel. Keep your existing installation.
+
+When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the ring icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
+
+### Build from source
+
+If you already build Recall from source, follow the [upgrade instructions](../README.md#upgrade).
+
 Building from source requires an Apple Silicon Mac running macOS 15.6 or later with a compatible Xcode 26 or later. The compiled app targets macOS 14 and later.
 
 With a [source ZIP](https://github.com/Harsha0912/recall/releases), extract the archive to a new folder. Open Terminal there and run `scripts/install.sh`. Skip the clone below.
@@ -22,9 +32,9 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. Each row turns green when its switch is on. Screen Recording takes effect after macOS quits and reopens Recall.
+Use the welcome window to grant only the permissions you want. Each row turns green when its switch is on. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
 
-The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and screen video.
+The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 
 ## 3. Start recording
 
@@ -42,11 +52,15 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Choose **Search Recall…** or press Option-F, type `purple harbor`, and press Return on the TextEdit result.
+Click the ring icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
 
 To change the shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
+
+From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
+
+### Optional Terminal check for source installs
 
 To check the TextEdit screen text in Terminal, run the first command. If you also spoke the phrase, use the second for the transcript.
 
@@ -54,8 +68,6 @@ To check the TextEdit screen text in Terminal, run the first command. If you als
 recall search "purple harbor" --app TextEdit --since 30m
 recall search "purple harbor" --kind audio --since 30m
 ```
-
-Choose **Replay Last 30 Seconds** in the Recall menu. Sound starts muted and plays only after you choose **Play Sound**.
 
 ### Try a time marker (optional)
 
@@ -65,10 +77,10 @@ Read the message below the switch. If Recall needs to confirm this Mac is unlock
 
 1. Quickly press and release Fn by itself once for **Single Tap** or twice for **Double Tap**. Look for **Marking** in the menu bar. If nothing happens or macOS uses Fn/Globe for another shortcut, choose **Start Marking** in Settings. If monitoring failed, choose **Retry Single-Tap Fn** or **Retry Double-Tap Fn** to check again.
 2. In TextEdit, add a new line with a made-up phrase. Leave it visible for a few seconds. If microphone recording is on and you have consent, say a different phrase.
-3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. With image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
+3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. On eligible signed builds with image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
 4. If you have a [connected agent](../README.md#connect-an-ai-app), paste with Command-V. Check the times before sending. Ask which words it read on screen and which it heard. A connected agent may send retrieved content to its model provider.
 
-A copied range proves only that you marked the time. If speech is still processing, retry the same range. A screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
+A copied range proves only that you marked the time. If speech is still processing, retry the same range. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
 
 ## 6. Check the deletion scope
 
@@ -76,17 +88,22 @@ Close the TextEdit window first. Open **Delete Recent** in the menu and review t
 
 Deletion can also remove older database upgrade backups outside the chosen interval.
 
-Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
+Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
+
+On source installs, run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 
 ## 7. Pause and quit
 
 - **Pause Recording** stops all capture. **Resume Recording** starts it again.
 - **Quit Recall** saves work and quits the app. Standalone text connections can keep answering.
-- **Quit & Close AI Connections** also asks Recall’s registered helpers to stop. The chat apps stay open. Use `recall quit` in Terminal for this option.
-- Choosing **Quit Recall** or updating ends screen image sessions. Reconnect to request more images. A saved full image grant still applies to the same setup and signed launcher.
+- **Quit & Close AI Connections** also asks Recall’s registered helpers to stop. The chat apps stay open. On source installs, use `recall quit` in Terminal for this option.
+- On builds with image sharing, choosing **Quit Recall** or updating ends screen image sessions. Reconnect to request more images. A saved full image grant still applies to the same setup and signed launcher.
 
 ## Next
 
 - Connect an AI app: "AI apps and MCP" in [Features](FEATURES.md).
+
+### Source installs only
+
 - Start at login: `recall login-item enable`.
 - Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.
