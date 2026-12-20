@@ -226,7 +226,7 @@ Left behind: downloaded models, your assistant's MCP entry, and the macOS permis
 ## Not supported
 
 - Intel Macs, Windows and Linux.
-- A downloadable prebuilt app. Install from source.
+- Upgrading an existing installation with the [RC4 preview DMG](distribution.md#install-from-the-download). The preview is for fresh installs only.
 - Exporting the whole history in one step.
 - Masking secrets in video.
 - Telling which browser tab made a sound. macOS reports sound per app.

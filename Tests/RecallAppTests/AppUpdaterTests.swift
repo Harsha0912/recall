@@ -102,6 +102,84 @@ private enum UpdaterFixture {
     }
 }
 
+struct DownloadLaunchTests {
+    private static var preview: [String: Any] {
+        [
+            "CFBundleIdentifier": "io.github.harsha0912.recall",
+            "CFBundleExecutable": "RecallApp",
+        ]
+    }
+
+    private func location(
+        _ path: String,
+        readOnly: Bool = true,
+        link: String? = "/Applications",
+        info: [String: Any] = DownloadLaunchTests.preview
+    ) -> DownloadLaunch? {
+        let expectedLink = String(path.dropLast("Recall.app".count)) + "Applications"
+        return DownloadLaunch.location(
+            info: info,
+            bundle: URL(filePath: path, directoryHint: .isDirectory),
+            isReadOnly: { _ in readOnly },
+            linkDestination: { $0.path == expectedLink ? link : nil }
+        )
+    }
+
+    @Test func recognizesTheDiskImageWithOrWithoutAnUpdateFeed() {
+        let shipping = Self.preview.merging(UpdaterFixture.info) { _, new in new }
+        let duplicate = "/Volumes/Recall 1.0 2/Recall.app"
+        #expect(location("/Volumes/Recall/Recall.app") == .diskImage)
+        #expect(location("/Volumes/Recall 1.0.0-rc.4/Recall.app") == .diskImage)
+        #expect(location("/Volumes/Recall 1.0/Recall.app", info: shipping) == .diskImage)
+        #expect(location(duplicate) == .diskImage)
+        #expect(location(duplicate, link: nil) == nil)
+        #expect(location(duplicate, link: "/Volumes/External/Applications") == nil)
+        #expect(location(duplicate, readOnly: false) == nil)
+        #expect(DownloadLaunch.diskImage.directions.contains("eject"))
+        #expect(DownloadLaunch.diskImage.directions.contains("existing copy"))
+    }
+
+    @Test func installedCopiesStayUsableOnOtherVolumes() {
+        for path in [
+            "/Applications/Recall.app", "/Users/example/Applications/Recall.app",
+            "/workspace/build/Recall.app", "/Volumes/Recall Backup/build/Recall.app",
+            "/Volumes/External/Recall.app", "/Volumes/Managed/Applications/Recall.app",
+            "/Volumes/RecallBackup/Recall.app",
+            "/Volumes/Recall 1.0/Applications/Recall.app", "/Volumes/Recall 1.0/Other.app",
+            "/Applications/AppTranslocation/Test/d/Recall.app",
+        ] {
+            #expect(location(path) == nil)
+        }
+    }
+
+    @Test func aTranslocatedCopyDoesNotPresumeAMountedDisk() {
+        for root in ["/private/var/folders", "/var/folders"] {
+            let path = root + "/x/y/T/AppTranslocation/example/d/Recall.app"
+            #expect(location(path, readOnly: false, link: nil) == .translocated)
+        }
+        #expect(!DownloadLaunch.translocated.directions.contains("eject"))
+    }
+
+    @Test func requiresTheStandardAppAndExcludesVerificationAndAttendedBuilds() {
+        let verification = ["RecallVerificationOnly", "RecallVerificationRevision"]
+        for path in [
+            "/Volumes/Recall 1.0/Recall.app", "/var/folders/x/T/AppTranslocation/y/d/Recall.app",
+        ] {
+            #expect(location(path, info: [:]) == nil)
+            for key in ["CFBundleIdentifier", "CFBundleExecutable"] {
+                var info = Self.preview
+                info[key] = "other"
+                #expect(location(path, info: info) == nil)
+            }
+            for key in verification + UpdateAvailability.attendedKeys {
+                var info = Self.preview
+                info[key] = true
+                #expect(location(path, info: info) == nil)
+            }
+        }
+    }
+}
+
 struct UpdateConsentTests {
     @Test func readsSparkleAnswerAsConsent() {
         #expect(UpdateConsent(answer: nil, downloads: true) == .undecided)
