@@ -127,6 +127,9 @@ extension SystemAudioInput {
                 ledger.dropped(silencedBy, held.dropAll())
                 return ([], nil)
             }
+            if let cutoff = audioCutoff() {
+                ledger.dropped(.away, held.drop(heardBefore: cutoff))
+            }
             let suspectFrom = windowEventTimes.filter { $0 <= surveyedAt }.min()
             windowEventTimes.removeAll { $0 <= surveyedAt }
             let (released, dropped) = held.release(

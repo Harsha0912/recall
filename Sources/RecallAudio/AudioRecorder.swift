@@ -30,7 +30,8 @@ public actor AudioRecorder: CaptureSource {
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        audioCutoff: @escaping @Sendable () -> ContinuousClock.Instant? = { nil }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -42,6 +43,7 @@ public actor AudioRecorder: CaptureSource {
                 .system: SystemAudioInput(
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
+                    audioCutoff: audioCutoff,
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch(),
                     reportsSurveyCounts: reportsStreamCounts

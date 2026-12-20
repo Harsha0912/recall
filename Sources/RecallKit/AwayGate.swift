@@ -14,6 +14,7 @@ public enum AwayReason: String, CaseIterable, Sendable {
 
 public final class AwayGate: @unchecked Sendable {
     private let lock = NSLock()
+    private var resumedAudioAt: ContinuousClock.Instant?
     private var reasons: Set<AwayReason> = []
 
     public init() {}
@@ -28,13 +29,19 @@ public final class AwayGate: @unchecked Sendable {
         } else {
             reasons.remove(reason)
         }
-        return before != (Self.screenStops(reasons), Self.audioStops(reasons))
+        let after = (Self.screenStops(reasons), Self.audioStops(reasons))
+        if before.1 && !after.1 { resumedAudioAt = .now }
+        return before != after
     }
 
     public var stopsAudio: Bool {
         lock.lock()
         defer { lock.unlock() }
         return Self.audioStops(reasons)
+    }
+
+    public var audioCutoff: ContinuousClock.Instant? {
+        lock.withLock { Self.audioStops(reasons) ? .now : resumedAudioAt }
     }
 
     public var audioCheck: @Sendable () -> Bool {

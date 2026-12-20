@@ -41,6 +41,7 @@ private actor RestartSource: SystemAudioSource {
     func start(
         session: Int,
         filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
@@ -98,6 +99,7 @@ private struct RestartRig: Sendable {
     let survey: FakeSurvey
     let source: RestartSource
     let watch = FakeOutputWatch()
+    let cutoff = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
     let input: SystemAudioInput
     let output = OSAllocatedUnfairLock(initialState: [Float]())
     let stops = OSAllocatedUnfairLock(initialState: 0)
@@ -112,6 +114,7 @@ private struct RestartRig: Sendable {
         input = SystemAudioInput(
             silencedApps: { await survey.answer() },
             source: source,
+            audioCutoff: { [cutoff] in cutoff.withLock { $0 } },
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
@@ -813,6 +816,45 @@ private struct BlockedRecorder: Sendable {
         await test.recorder.stop()
         rig.source.release()
         await old.value
+    }
+
+    @Test(arguments: [false, true])
+    func rapidUnlockDropsHeldAndDelayedPacketsBeforeAnotherSurvey(packetWhileLocked: Bool)
+        async throws
+    {
+        let test = try BlockedRecorder()
+        defer { test.cleanUp() }
+        let rig = test.rig
+        await test.recorder.apply(RecordingState(callMode: true))
+        try await test.recorder.start()
+        await rig.emit(-1)
+        try #require(rig.input.heldSeconds > 0)
+        test.away.withLock { $0 = true }
+        rig.at(1)
+        if packetWhileLocked {
+            await rig.emit(-2)
+            #expect(rig.input.heldSeconds == 0)
+        }
+        rig.at(2)
+        rig.cutoff.withLock { $0 = rig.clock.instant }
+        test.away.withLock { $0 = false }
+        await rig.input.refreshFilter()
+        #expect(rig.input.heldSeconds == 0)
+        await rig.emit(-3, heardAt: rig.clock.wall(at: 1))
+        #expect(rig.input.heldSeconds == 0)
+        rig.at(3)
+        await rig.emit(0.25)
+        try #require(rig.input.heldSeconds > 0)
+        rig.at(4)
+        await rig.input.refreshFilter()
+        try #require(
+            await eventually(within: 3) {
+                await test.recorder.statusDetails().contains {
+                    $0.hasPrefix("system totals: processed samples 1,")
+                }
+            }
+        )
+        await test.recorder.stop()
     }
 
     @Test func lockBlocksNativeStartBeforeTheRecorderUpdateArrives() async throws {

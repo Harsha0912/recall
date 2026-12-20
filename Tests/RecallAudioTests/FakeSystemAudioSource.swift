@@ -210,6 +210,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     func start(
         session: Int,
         filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool = { true },
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {

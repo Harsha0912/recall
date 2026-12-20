@@ -6,6 +6,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let meeting: MeetingAudioPermission
     var captureGeneration = 0
     let lock = NSLock()
+    let audioCutoff: @Sendable () -> ContinuousClock.Instant?
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
     let runningApps: @Sendable () -> [ListedApp]
@@ -61,6 +62,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     init(
         silencedApps: @escaping SilencedApps,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
+        audioCutoff: @escaping @Sendable () -> ContinuousClock.Instant? = { nil },
         windowEvents: (any WindowEventWatch)? = nil,
         runningApps: @escaping @Sendable () -> [ListedApp] = {
             NSWorkspace.shared.runningApplications.compactMap { app in
@@ -91,6 +93,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.ownApp = ownApp
         self.previews = previews
         self.silencedApps = silencedApps
+        self.audioCutoff = audioCutoff
         self.source = source
         self.runningApps = runningApps
         self.now = now
@@ -239,7 +242,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             silencedBy = note.forPlayback ? .surveyLoud : .silenced
             ledger.restart()
             requestedAt = requested
-            self.onSamples = onSamples
+            self.onSamples = { [audioCutoff] piece in
+                guard !isAway(), audioCutoff().map({ piece.heardAt >= $0 }) ?? true else { return }
+                onSamples(piece)
+            }
             self.onStop = onStop
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
@@ -254,21 +260,24 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         }
         remember(note, session: current)
         let samples: @Sendable (AudioSamples) -> Void = { [weak self] in
-            self?.received($0, session: current)
+            self?.received($0, session: current, away: isAway())
         }
         let stopped: @Sendable (String) -> Void = { [weak self] in
             self?.reportStop($0, session: current)
         }
-        let started = await withinSourceDeadline { [weak self, source] in
-            guard
-                self?.allowsMeetingAudio(generation: generation, checkingManualPermission: true)
-                    == true, !isAway()
-            else {
-                throw CancellationError()
-            }
+        let authorized: @Sendable () -> Bool = { [weak self] in
+            guard let self,
+                self.allowsMeetingAudio(generation: generation, checkingManualPermission: true),
+                self.lock.withLock({ self.session == current && self.filter != nil })
+            else { return false }
+            return !isAway() && (self.audioCutoff().map { surveyedAt >= $0 } ?? true)
+        }
+        let started = await withinSourceDeadline { [source] in
+            guard authorized() else { throw CancellationError() }
             try await source.start(
                 session: current,
                 filter: effective,
+                authorized: authorized,
                 onSamples: samples,
                 onStop: stopped
             )
@@ -290,8 +299,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             abandonStart(session: current)
             throw SystemAudioNotResponding()
         }
-        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true), !isAway()
-        else {
+        guard authorized() else {
             _ = await resetSession(matching: current)
             throw CancellationError()
         }
@@ -435,7 +443,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    private func received(_ piece: AudioSamples, session current: Int) {
+    private func received(_ piece: AudioSamples, session current: Int, away: Bool) {
         var denied = false
         lock.withLock {
             guard current == session, let filter else { return }
@@ -444,6 +452,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 return
             }
             ledger.received(piece.seconds)
+            if away {
+                ledger.dropped(.away, held.dropAll() + piece.seconds)
+                return
+            }
+            if let cutoff = audioCutoff(), piece.heardAt < cutoff {
+                ledger.dropped(.away, piece.seconds + held.drop(heardBefore: cutoff))
+                return
+            }
             guard filter != .hearingNothing else {
                 ledger.dropped(silencedBy, piece.seconds)
                 return

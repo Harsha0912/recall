@@ -39,6 +39,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
     func start(
         session: Int,
         filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
@@ -53,6 +54,7 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
             driver: self,
             session: session,
             excluded: excluded,
+            authorized: authorized,
             onSamples: onSamples,
             onStop: onStop
         )
@@ -204,7 +206,8 @@ extension ScreenCaptureAudioSource: AudioStreamDriver {
         try stream.removeStreamOutput(self, type: type)
     }
 
-    func startCapture(_ stream: SCStream) async throws {
+    func startCapture(_ stream: SCStream, authorized: @Sendable () -> Bool) async throws {
+        guard !Task.isCancelled, authorized() else { throw CancellationError() }
         try await stream.startCapture()
     }
 
@@ -220,11 +223,11 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         of type: SCStreamOutputType
     ) {
         guard type == .audio else { return }
-        let arrival: ContinuousClock.Instant? = reportsDelivery ? .now : nil
+        let arrival = ContinuousClock.now
         var input: Double?
         var output: Int?
         defer {
-            if let arrival {
+            if reportsDelivery {
                 let pts = sampleBuffer.presentationTimeStamp.seconds
                 lifecycle.withLock {
                     guard $0.callbacks.stream === stream else { return }
@@ -247,7 +250,7 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
                 AudioSamples(
                     samples: samples,
                     startedAt: Date() - duration,
-                    heardAt: .now - .seconds(duration)
+                    heardAt: arrival - .seconds(duration)
                 )
             )
         }
