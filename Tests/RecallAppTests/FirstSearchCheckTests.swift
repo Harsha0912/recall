@@ -86,6 +86,7 @@ struct FirstSearchCheckTests {
         #expect(failed.local == "History unavailable. " + MenuState.preserveHistory)
         #expect(!failed.local.contains("Diagnostics"))
         #expect(!failed.local.contains("private failure"))
+        #expect(!failed.local.contains("Retry"))
         state.openFailure = nil
         state.isAway = true
         #expect(FirstSearchCheck(state).search == nil)
@@ -117,7 +118,8 @@ struct FirstSearchCheckTests {
         state.initialPauseUnconfirmed = true
         panel.update(state, search: nil)
         #expect(FirstSearchCheck(state).local.contains("first pause"))
-        #expect(panel.historyUnavailable?.contains("first pause") == true)
+        #expect(panel.historyUnavailable?.hasSuffix("Then choose Retry.") == true)
+        #expect(FirstSearchCheck(state).local.hasSuffix("Then choose Retry."))
         state.openFailure = nil
         panel.update(state, search: nil)
         #expect(panel.historyUnavailable == nil)

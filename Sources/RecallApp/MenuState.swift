@@ -161,7 +161,8 @@ struct MenuState: Equatable {
         guard openFailure != nil else { return nil }
         if initialPauseUnconfirmed {
             return
-                "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording in the Recall menu."
+                "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording "
+                + "in the Recall menu. Then choose Retry."
         }
         return Self.preserveHistory
     }
