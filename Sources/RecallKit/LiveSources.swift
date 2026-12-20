@@ -79,7 +79,7 @@ public actor LiveSources {
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
-        manualAudioEnabled: @escaping @Sendable () -> Bool = { true },
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         frames: RecentFrames? = nil,
         liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
@@ -111,7 +111,7 @@ public actor LiveSources {
                 reportsStreamCounts: VerificationLaunch.marked,
                 isAway: audioAway,
                 audioEpoch: audioEpoch,
-                manualAudioEnabled: manualAudioEnabled
+                savedControl: savedControl
             ),
             FrameRecorder(
                 context: context,

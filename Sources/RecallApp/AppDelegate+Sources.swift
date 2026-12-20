@@ -36,8 +36,8 @@ extension AppDelegate {
             isAway: isAway,
             audioAway: gate.audioCheck,
             audioEpoch: { gate.audioEpoch },
-            manualAudioEnabled: { [control = controller.control] in
-                control.currentOrPaused().recordsSystemAudio
+            savedControl: { [control = controller.control] in
+                control.currentOrPaused()
             },
             frames: frames,
             liveCoverage: coverage

@@ -32,7 +32,7 @@ public actor AudioRecorder: CaptureSource {
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
-        manualAudioEnabled: @escaping @Sendable () -> Bool = { true }
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -45,7 +45,7 @@ public actor AudioRecorder: CaptureSource {
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     audioEpoch: audioEpoch,
-                    manualAudioEnabled: manualAudioEnabled,
+                    savedControl: savedControl,
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch(),
                     reportsSurveyCounts: reportsStreamCounts

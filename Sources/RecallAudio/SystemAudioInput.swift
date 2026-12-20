@@ -8,7 +8,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let lock = NSLock()
     let audioEpoch: @Sendable () -> Int?
     var streamEpoch = 0
-    private let manualAudioEnabled: @Sendable () -> Bool
+    private let savedControl: @Sendable () -> RecordingState
     private var manualEpoch: Int?
     private var sessionAway: @Sendable () -> Bool = { true }
     let source: any SystemAudioSource
@@ -67,7 +67,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         silencedApps: @escaping SilencedApps,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
-        manualAudioEnabled: @escaping @Sendable () -> Bool = { true },
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         windowEvents: (any WindowEventWatch)? = nil,
         runningApps: @escaping @Sendable () -> [ListedApp] = {
             NSWorkspace.shared.runningApplications.compactMap { app in
@@ -99,7 +99,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.previews = previews
         self.silencedApps = silencedApps
         self.audioEpoch = audioEpoch
-        self.manualAudioEnabled = manualAudioEnabled
+        self.savedControl = savedControl
         manualEpoch = audioEpoch()
         self.source = source
         self.runningApps = runningApps
@@ -171,9 +171,17 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func savePermission(generation: Int) -> AudioSavePermission {
-        AudioSavePermission(automatic: !meeting.isManual) { [self] in
-            allowsBufferedAudio(generation: generation)
+        let automatic = !meeting.isManual
+        return AudioSavePermission(automatic: automatic) { [self] in
+            if !automatic, manualState(generation: generation).paused { return false }
+            return allowsBufferedAudio(generation: generation)
         }
+    }
+
+    private func manualState(generation: Int) -> RecordingState {
+        let state = savedControl()
+        if state.paused { meeting.discardManualBuffer(generation: generation) }
+        return state
     }
 
     func allowsBufferedAudio(generation: Int) -> Bool {
@@ -209,7 +217,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             meeting.allows(generation)
         else { return nil }
         if meeting.isManual {
-            guard lock.withLock({ manualEpoch == epoch }), manualAudioEnabled() else { return nil }
+            guard lock.withLock({ manualEpoch == epoch }),
+                manualState(generation: generation).recordsSystemAudio
+            else { return nil }
         }
         guard allowsMeetingAudio(generation: generation, checkingManualPermission: true),
             !Task.isCancelled, !away(), audioEpoch() == epoch,
@@ -242,7 +252,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             throw CancellationError()
         }
         if meeting.isManual {
-            guard lock.withLock({ manualEpoch == epoch }), manualAudioEnabled() else {
+            guard lock.withLock({ manualEpoch == epoch }),
+                manualState(generation: generation).recordsSystemAudio
+            else {
                 throw CancellationError()
             }
         }

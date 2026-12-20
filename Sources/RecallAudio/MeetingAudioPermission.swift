@@ -63,6 +63,18 @@ final class MeetingAudioPermission: @unchecked Sendable {
         }
     }
 
+    func discardManualBuffer(generation: Int) {
+        lock.withLock {
+            guard manual, drainingManual == generation else { return }
+            drainingManual = nil
+            if revision == generation {
+                revision += 1
+                app = nil
+                until = nil
+            }
+        }
+    }
+
     func allowsManualTail(_ generation: Int) -> Bool {
         lock.withLock { drainingManual == generation }
     }

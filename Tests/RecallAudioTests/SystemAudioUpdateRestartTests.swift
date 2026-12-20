@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 import Testing
 import os
 
@@ -117,7 +118,7 @@ private struct RestartRig: Sendable {
     let source: RestartSource
     let watch = FakeOutputWatch()
     let epoch = OSAllocatedUnfairLock<Int?>(initialState: 0)
-    let manualEnabled = OSAllocatedUnfairLock(initialState: true)
+    let control = OSAllocatedUnfairLock(initialState: RecordingState(callMode: true))
     let input: SystemAudioInput
     let output = OSAllocatedUnfairLock(initialState: [Float]())
     let stops = OSAllocatedUnfairLock(initialState: 0)
@@ -133,7 +134,7 @@ private struct RestartRig: Sendable {
             silencedApps: { await survey.answer() },
             source: source,
             audioEpoch: { [epoch] in epoch.withLock { $0 } },
-            manualAudioEnabled: { [manualEnabled] in manualEnabled.withLock { $0 } },
+            savedControl: { [control] in control.withLock { $0 } },
             runningApps: { source.base.listed },
             now: { clock.instant },
             refreshInterval: nil,
@@ -338,7 +339,7 @@ private struct RestartRig: Sendable {
         let away = OSAllocatedUnfairLock(initialState: false)
         let revoke: @Sendable () -> Void = {
             switch reason {
-            case .callMode: rig.manualEnabled.withLock { $0 = false }
+            case .callMode: rig.control.withLock { $0.callMode = false }
             case .away: away.withLock { $0 = true }
             case .rapidUnlock: rig.epoch.withLock { $0 = 1 }
             }
@@ -362,7 +363,7 @@ private struct RestartRig: Sendable {
         #expect(inspections.withLock { $0 } == 0)
         #expect(await rig.source.starts.count == 1)
         #expect(!rig.watch.isWatching)
-        rig.manualEnabled.withLock { $0 = true }
+        rig.control.withLock { $0.callMode = true }
         away.withLock { $0 = false }
         rig.input.applyManualMode(true)
         try await rig.start()
@@ -659,6 +660,60 @@ private struct BlockedRecorder: Sendable {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioBlockedRestartTests {
+    @Test(arguments: [false, true], [false, true])
+    func savedPauseDiscardsTheOpenChunkBeforeRecorderApplication(pause: Bool, survey: Bool)
+        async throws
+    {
+        let context = try makeTestContext()
+        defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+        let rig = RestartRig(failFirst: false)
+        let retries = RetrySteps()
+        defer { retries.finish() }
+        let handler = CollectingHandler()
+        let recorder = AudioRecorder(
+            context: context,
+            chunkHandler: handler,
+            inputs: [.system: rig.input],
+            options: AudioRecorderOptions(streams: [.system], keepsSilence: true),
+            timing: RetryTiming(wait: { await retries.wait($0) }),
+            watchesSleep: false,
+            now: { rig.clock.instant }
+        )
+        await recorder.apply(RecordingState(callMode: true))
+        try await recorder.start()
+        let generation = rig.input.bufferedGeneration
+        let tail = TestAudio.tone(seconds: 2)
+        let piece = AudioSamples(
+            samples: tail,
+            startedAt: rig.clock.now,
+            heardAt: rig.clock.instant
+        )
+        await rig.source.emit(piece, stale: false)
+        rig.at(3)
+        await rig.input.refreshFilter()
+        try #require(await eventually(within: 5) { await recorder.isHoldingAudio() })
+        let saved = RecordingState(paused: pause, callMode: pause)
+        rig.control.withLock { $0 = saved }
+        if survey {
+            await rig.input.refreshFilter()
+            #expect(rig.input.allowsBufferedAudio(generation: generation) == !pause)
+        } else {
+            await rig.source.disconnect()
+        }
+        try #require(await eventually(within: 5) { !retries.requested.isEmpty })
+        #expect(rig.input.allowsBufferedAudio(generation: generation) == !pause)
+        #expect(await rig.source.starts.count == 1)
+        let segments = try context.database.audioSegments.segments(
+            from: .distantPast,
+            to: .distantFuture
+        )
+        #expect(segments.map(\.stream) == (pause ? [] : [.system]))
+        await recorder.apply(saved)
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        #expect(handler.chunks.map(\.samples) == (pause ? [] : [tail]))
+    }
+
     @Test(arguments: [false, true])
     func currentUpdateTimesOutBeforeTheDriverReturns(fails: Bool) async throws {
         let test = try BlockedRecorder(failFirst: fails)
@@ -901,7 +956,7 @@ private struct BlockedRecorder: Sendable {
         try #require(rig.input.heldSeconds > 0)
         test.away.withLock { $0 = true }
         rig.epoch.withLock { $0 = nil }
-        rig.manualEnabled.withLock { $0 = false }
+        rig.control.withLock { $0.callMode = false }
         rig.at(1)
         if packetWhileLocked {
             await rig.emit(-2)
@@ -916,18 +971,18 @@ private struct BlockedRecorder: Sendable {
         await rig.input.refreshFilter()
         try #require(await eventually(within: 3) { test.retries.requested == [1] })
         let listings = rig.source.base.listingCount
-        if !packetWhileLocked { rig.manualEnabled.withLock { $0 = true } }
+        if !packetWhileLocked { rig.control.withLock { $0.callMode = true } }
         test.retries.advance()
         try #require(await eventually(within: 3) { test.retries.requested == [1, 10] })
         #expect(await rig.source.starts.count == 1)
-        rig.manualEnabled.withLock { $0 = false }
+        rig.control.withLock { $0.callMode = false }
         await test.recorder.apply(RecordingState(callMode: true))
         test.retries.advance()
         try #require(await eventually(within: 3) { test.retries.requested == [1, 10, 20] })
         #expect(await rig.source.starts.count == 1)
         #expect(rig.source.base.listingCount == listings)
         await test.recorder.apply(RecordingState())
-        rig.manualEnabled.withLock { $0 = true }
+        rig.control.withLock { $0.callMode = true }
         await test.recorder.apply(RecordingState(callMode: true))
         try await test.waitForRecording()
         #expect(await rig.source.starts.count == 2)
