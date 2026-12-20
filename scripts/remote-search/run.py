@@ -49,7 +49,7 @@ def compiler_output(stream):
 
 def run_clients(exchange, scratch, receipt):
     with RUNTIME["children"].group(
-        receipt["cleanup"], "clients", [NODE, HERE / "test/roundtrip.mjs", exchange],
+        receipt["cleanup"], "clients", [NODE, HERE / "drivers/roundtrip.mjs", exchange],
         cwd=HERE,
         env={
             "HOME": str(scratch / "home"), "TMPDIR": str(scratch / "tmp") + "/",
@@ -119,9 +119,10 @@ def execute(speech):
 
 def input_hashes():
     inputs = [
-        SWIFT, Path(__file__), HERE / "package-lock.json", HERE / "package.json",
-        HERE / "test/python-client.py", ROOT / "scripts/verify-screen-images.py",
+        SWIFT, HERE / "run.py", HERE / "package-lock.json", HERE / "package.json",
+        HERE / "drivers/python-client.py", ROOT / "scripts/verify-screen-images.py",
         ROOT / "Package.swift", ROOT / "Package.resolved",
+        *sorted((HERE / "drivers").glob("*.mjs")),
         *sorted((HERE / "src").glob("*.mjs")), *sorted((HERE / "test").glob("*.mjs")),
         *sorted((ROOT / "scripts/visual_loop").glob("*.py")),
         *sorted((ROOT / "Sources").rglob("*.swift")),
