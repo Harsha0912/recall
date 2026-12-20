@@ -1,0 +1,7 @@
+# Count recurring interface labels once per document
+
+Scan the latest 200 screen texts in order. A dictionary tracks a count and the most recent document index for each short label. Once too few documents remain for a new label to reach 60 percent, only update existing entries. Preserve the first spelling for canonically equivalent strings. All state belongs to the current call.
+
+The four ASCII newline controls have byte values 10 through 13. A split CRLF contributes one extra empty field, which cannot count. In ASCII spans the only horizontal whitespace to trim is space or tab. Count bytes only in this case. For other spans the final UTF-8 bytes 85, A8 and A9 in hexadecimal can indicate next line, line separator or paragraph separator. Use Swift's newline splitter whenever any of those bytes occurs. This may route other characters to the slower path and remains correct. Use Foundation whitespace checks, Swift character limits and the existing 39-character maximum for international text.
+
+This work affects indexing and meaning search. It leaves the text used for display, stripping rules, ranking, privacy checks and storage alone. A noncontiguous string can require an extra copy. The dictionary has a larger value for each label but replaces each temporary per-document set. Compare complete UTF-8 representatives against the former implementation and measure full searches separately from line scanning.
