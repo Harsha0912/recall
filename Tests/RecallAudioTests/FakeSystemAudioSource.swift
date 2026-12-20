@@ -348,6 +348,8 @@ final class FakeOutputWatch: AudioOutputWatch, @unchecked Sendable {
         self.canWatch = canWatch
     }
 
+    var isWatching: Bool { lock.withLock { onChange != nil } }
+
     func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
         lock.withLock { self.onChange = canWatch ? onChange : nil }
         return canWatch

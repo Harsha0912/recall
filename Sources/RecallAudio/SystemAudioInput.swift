@@ -154,12 +154,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func savePermission(generation: Int) -> AudioSavePermission {
         AudioSavePermission(automatic: !meeting.isManual) { [self] in
-            allowsMeetingAudio(generation: generation)
+            allowsBufferedAudio(generation: generation)
         }
     }
 
     func allowsBufferedAudio(generation: Int) -> Bool {
-        allowsMeetingAudio(generation: generation)
+        allowsMeetingAudio(generation: generation) || meeting.allowsManualTail(generation)
     }
 
     func allowsMeetingAudio(generation: Int, checkingManualPermission: Bool = false) -> Bool {

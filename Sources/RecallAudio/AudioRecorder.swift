@@ -195,7 +195,6 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
-        systemInput?.meeting.setPaused(state.paused)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
         await update()
@@ -227,7 +226,7 @@ public actor AudioRecorder: CaptureSource {
         return parts.joined(separator: ", ")
     }
 
-    private func setAsleep(_ asleep: Bool, start: Int) async {
+    func setAsleep(_ asleep: Bool, start: Int) async {
         guard start == startCount, started else { return }
         self.asleep = asleep
         if asleep { systemInput?.meeting.end() }
@@ -255,6 +254,10 @@ public actor AudioRecorder: CaptureSource {
     }
 
     private func update() async {
+        systemInput?.meeting.setSuspended(
+            state.isStopped || asleep || (!started && startCount > 0),
+            discarding: state.paused
+        )
         var ended = false
         for recorder in recorders {
             if recorder.stream == .system, let meeting = systemInput?.meeting {

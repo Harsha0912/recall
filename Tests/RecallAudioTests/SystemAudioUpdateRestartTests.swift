@@ -97,6 +97,7 @@ private struct RestartRig: Sendable {
     let clock: TestClock
     let survey: FakeSurvey
     let source: RestartSource
+    let watch = FakeOutputWatch()
     let input: SystemAudioInput
     let output = OSAllocatedUnfairLock(initialState: [Float]())
     let stops = OSAllocatedUnfairLock(initialState: 0)
@@ -128,6 +129,7 @@ private struct RestartRig: Sendable {
                     try? await Task.sleep(for: .seconds(10))
                 }
             },
+            outputWatch: watch,
             ledger: AudioHoldLedger(now: { clock.instant }, write: { _ in }),
             logSurvey: { _ in },
             ownApp: nil,
@@ -811,7 +813,14 @@ private struct BlockedRecorder: Sendable {
         await old.value
     }
 
-    @Test func pauseInvalidatesTheSuspendedManualRestartSurvey() async throws {
+    enum Interruption: CaseIterable, Sendable {
+        case pause, stop, away, sleep
+    }
+
+    @Test(arguments: Interruption.allCases)
+    func interruptionInvalidatesTheSuspendedManualRestartSurvey(_ interruption: Interruption)
+        async throws
+    {
         let test = try BlockedRecorder()
         let rig = test.rig
         defer {
@@ -828,8 +837,21 @@ private struct BlockedRecorder: Sendable {
         test.retries.advance()
         try #require(await eventually(within: 3) { rig.survey.isWaiting })
         let listings = rig.source.base.listingCount
-        await test.recorder.apply(RecordingState(paused: true, callMode: true))
+        try #require(rig.watch.isWatching)
+        switch interruption {
+        case .pause:
+            await test.recorder.apply(RecordingState(paused: true, callMode: true))
+        case .stop:
+            await test.recorder.stop()
+        case .away:
+            var away = RecordingState(callMode: true)
+            away.isAway = true
+            await test.recorder.apply(away)
+        case .sleep:
+            await test.recorder.setAsleep(true, start: 1)
+        }
         #expect(!rig.input.meeting.allows(generation))
+        #expect(rig.input.allowsBufferedAudio(generation: generation) == (interruption != .pause))
         #expect(!rig.input.meeting.renew(meetingApp))
         #expect(await rig.source.starts.count == 1)
         #expect(!test.mic.isRunning)
@@ -837,9 +859,17 @@ private struct BlockedRecorder: Sendable {
             rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
         }
         rig.survey.stopHanging()
-        await test.recorder.apply(RecordingState(callMode: true))
+        try #require(await eventually(within: 3) { !rig.watch.isWatching })
+        #expect(await rig.source.starts.count == 1)
+        #expect(rig.source.base.listingCount == listings)
+        switch interruption {
+        case .stop: try await test.recorder.start()
+        case .sleep: await test.recorder.setAsleep(false, start: 1)
+        case .pause, .away: await test.recorder.apply(RecordingState(callMode: true))
+        }
         try await test.waitForRecording()
         #expect(!rig.input.meeting.allows(generation))
+        #expect(!rig.input.allowsBufferedAudio(generation: generation))
         #expect(rig.source.base.listingCount == listings + 1)
         #expect(await rig.source.initial == [.leavingOut([]), .leavingOut([secondApp.processID])])
         await test.recorder.stop()

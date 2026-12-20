@@ -4,7 +4,7 @@ A privacy survey could wait forever for a native filter update. Give each update
 
 Keep the update slot occupied until the driver returns or throws, even after cancellation. A new stream can start with fresh permissions and exclusions. If it needs another update, the existing two-second grace period and recorder backoff apply. A late return may trigger a fresh survey but cannot apply its result to another session or renew meeting consent.
 
-Pause invalidates the capture generation before either stream starts shutting down. A pending manual survey cannot start a stream with that generation, even after resume. Reject meeting renewals while paused. Recheck permission around each survey and after every successful filter update before allowing delivery.
+Pause, stop, lock and sleep invalidate the capture generation before either stream starts shutting down. A pending manual survey cannot start a stream with that generation, even after resume. Reject meeting renewals while suspended. Only previously buffered manual audio may drain during a stop, lock or sleep. Pause discards it. Recheck permission around each survey and after every successful filter update before allowing delivery.
 
 Check cancellation inside the recorder actor before a delayed retry clears the pending task. A pause, stop or change of consent can cancel that retry while it waits to enter the actor.
 
