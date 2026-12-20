@@ -46,7 +46,7 @@ extension SystemAudioInput {
             await surveyOnce(session: first)
             again = lock.withLock {
                 guard session == first else { return false }
-                let more = surveyAgain
+                let more = surveyAgain && filter != nil
                 surveyAgain = false
                 surveying = more
                 return more
@@ -56,9 +56,13 @@ extension SystemAudioInput {
 
     private func surveyOnce(session current: Int) async {
         let surveyedAt = now()
-        let generation = lock.withLock { session == current ? captureGeneration : nil }
+        let (generation, resuming) = lock.withLock {
+            (session == current ? captureGeneration : nil, needsFilterSurvey && !updateInFlight)
+        }
         guard let generation else { return }
-        guard allowsMeetingAudio(generation: generation) else {
+        guard allowsMeetingAudio(generation: generation),
+            !resuming || source.permission() == .granted
+        else {
             reportStop("meeting permission unavailable", session: current)
             return
         }
@@ -75,7 +79,9 @@ extension SystemAudioInput {
             return
         }
         guard lock.withLock({ session == current }) else { return }
-        guard meeting.allows(generation) else {
+        guard !resuming || source.permission() == .granted,
+            meeting.allows(generation)
+        else {
             reportStop("meeting permission unavailable", session: current)
             return
         }
@@ -102,7 +108,7 @@ extension SystemAudioInput {
             let newlyExcluded =
                 underlying != .hearingNothing && underlying.leavesOutMore(than: lastAudibleFilter)
             let tightening = next.leavesOutMore(than: previous) || newlyExcluded
-            return (tightening, scheduleFilterUpdate())
+            return (tightening, scheduleFilterUpdate(resuming: resuming))
         }
         guard let change else { return }
         remember(note, session: current)
@@ -116,7 +122,7 @@ extension SystemAudioInput {
         }
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
-            guard session == current else { return ([], nil) }
+            guard session == current, filter != nil else { return ([], nil) }
             guard allowsMeetingAudio(generation: captureGeneration) else {
                 ledger.dropped(.silenced, held.dropAll())
                 return ([], nil)
@@ -141,37 +147,116 @@ extension SystemAudioInput {
         }
     }
 
-    func scheduleFilterUpdate() -> Task<Void, Never>? {
+    func scheduleFilterUpdate(resuming: Bool = false) -> Task<Void, Never>? {
         if let filterTask { return filterTask }
         guard sourceStarted, let filter, appliedFilter != filter else { return nil }
+        guard !needsFilterSurvey || resuming else { return nil }
         let current = session
-        let task = Task { await self.applyFilters(session: current) }
+        guard !updateInFlight else {
+            needsFilterSurvey = true
+            appliedFilter = nil
+            selfExcludedSince = nil
+            ledger.dropped(.settling, held.dropAll())
+            blockedRestart = Task { [weak self, waitForBlockedUpdate] in
+                await waitForBlockedUpdate()
+                guard !Task.isCancelled else { return }
+                self?.reportStop(Self.blockedUpdate, session: current, onlyIfBlocked: true)
+            }
+            return nil
+        }
+        let task = Task { await self.applyFilters(session: current, resuming: resuming) }
         filterTask = task
         return task
     }
 
-    private func applyFilters(session current: Int) async {
-        while let target = lock.withLock({ session == current ? filter : nil }) {
+    private func beginFilterUpdate(session current: Int) -> SystemAudioFilter? {
+        lock.withLock {
+            guard session == current, let filter, !updateInFlight else { return nil }
+            guard meeting.allows(captureGeneration) else {
+                filterTask = nil
+                return nil
+            }
+            updateInFlight = true
+            return filter
+        }
+    }
+
+    private func finishFilterUpdate(session current: Int) {
+        lock.withLock {
+            updateInFlight = false
+            guard session != current, needsFilterSurvey, filter != nil else { return }
+            blockedRestart?.cancel()
+            blockedRestart = nil
+            if surveying {
+                surveyAgain = true
+            } else {
+                let replacement = session
+                Task { [weak self] in await self?.refreshFilter(session: replacement) }
+            }
+        }
+    }
+
+    private func canUpdateFilter(session current: Int) -> Bool {
+        lock.withLock { session == current && filter != nil && meeting.allows(captureGeneration) }
+    }
+
+    private func updateFilter(_ target: SystemAudioFilter, session current: Int) async
+        -> SurveyOutcome<Void>
+    {
+        let update = Task { [weak self, source] in
+            defer { self?.finishFilterUpdate(session: current) }
+            guard !Task.isCancelled, self?.canUpdateFilter(session: current) == true else {
+                throw CancellationError()
+            }
+            try await source.update(session: current, filter: target)
+        }
+        return await withTaskCancellationHandler {
+            let outcome = await filterDeadline.run { try await update.value }
+            if case .timedOut = outcome { update.cancel() }
+            return outcome
+        } onCancel: {
+            update.cancel()
+        }
+    }
+
+    private func applyFilters(session current: Int, resuming: Bool) async {
+        while let target = beginFilterUpdate(session: current) {
             let applied: SystemAudioFilter?
             var ownLeftOut = false
-            do {
-                try await source.update(session: current, filter: target)
+            let outcome = await updateFilter(target, session: current)
+            guard lock.withLock({ session == current && filter != nil }) else { return }
+            switch outcome {
+            case .timedOut:
+                reportStop(Self.blockedUpdate, session: current)
+                return
+            case .finished:
+                if resuming, source.permission() != .granted {
+                    lock.withLock {
+                        guard session == current else { return }
+                        appliedFilter = nil
+                        needsFilterSurvey = true
+                        filterTask = nil
+                    }
+                    reportStop("system audio permission unavailable", session: current)
+                    return
+                }
                 applied = target
                 ownLeftOut = leavesOutOwnApp(session: current)
                 Self.log(target)
-            } catch {
+            case .failed(let error):
                 applied = nil
                 Self.logFailure(error)
             }
             let (changed, restart) = lock.withLock { () -> (Bool, Bool) in
-                guard session == current else { return (false, false) }
-                if let applied, applied != .hearingNothing {
-                    if appliedFilter == nil {
+                guard session == current, filter != nil else { return (false, false) }
+                if let applied {
+                    if appliedFilter == nil, needsFilterSurvey || applied != .hearingNothing {
                         let settled = now() + HeldSystemAudio.filterSettleTime
                         ledger.dropped(.settling, held.drop(heardBefore: settled))
                     }
-                    lastAudibleFilter = applied
-                } else if applied == nil {
+                    needsFilterSurvey = false
+                    if applied != .hearingNothing { lastAudibleFilter = applied }
+                } else {
                     ledger.dropped(.settling, held.dropAll())
                 }
                 if !ownLeftOut {
