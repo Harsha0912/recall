@@ -9,9 +9,13 @@ private actor PrivacyCheck {
     nonisolated let gate = TestTimer()
     private var stalled = false
     private var expired = 0
+    private var expires = true
     private(set) var pending = 0
 
-    func stall() { stalled = true }
+    func stall(expires: Bool = true) {
+        self.expires = expires
+        stalled = true
+    }
 
     func answer() async -> AudioSilence {
         if stalled {
@@ -24,8 +28,13 @@ private actor PrivacyCheck {
     }
 
     func expireWhenPending() async {
+        let limit = ContinuousClock.now + .seconds(5)
         while !Task.isCancelled {
-            if pending > expired {
+            guard ContinuousClock.now < limit else {
+                Issue.record("The synthetic privacy check did not settle")
+                return
+            }
+            if expires, pending > expired {
                 expired += 1
                 return
             }
@@ -50,8 +59,8 @@ private struct StallRig {
         source = FakeSystemAudioSource(apps: [], heard: { [clock] in clock.heard(at: $0) })
     }
 
-    func start(meeting: ListedApp? = nil) async throws -> SystemAudioInput {
-        let input = SystemAudioInput(
+    func makeInput() -> SystemAudioInput {
+        SystemAudioInput(
             silencedApps: { [check] in await check.answer() },
             source: source,
             runningApps: { [source] in source.listed },
@@ -64,13 +73,17 @@ private struct StallRig {
             ownApp: nil,
             previews: PreviewAudioGate()
         )
+    }
+
+    func start(meeting: ListedApp? = nil, expires: Bool = true) async throws -> SystemAudioInput {
+        let input = makeInput()
         if let meeting {
             source.setApps([meeting])
             input.meeting.useManual(false)
             input.meeting.renew(meeting)
         }
         try await connect(input)
-        await check.stall()
+        await check.stall(expires: expires)
         return input
     }
 
@@ -135,6 +148,63 @@ private struct StallRig {
         await input.stop()
         #expect(!rig.watch.isWatching)
         #expect(!rig.source.isRunning)
+    }
+
+    @Test func latePacketsFromTheOverdueIntervalCannotPassACleanSurvey() async throws {
+        let rig = StallRig()
+        defer { rig.check.release() }
+        let input = try await rig.start()
+        await input.refreshFilter()
+        rig.clock.set(rig.clock.wall(at: 1))
+        rig.source.push([-1], startingAt: rig.clock.now)
+        #expect(input.heldSeconds == 0)
+        rig.clock.set(rig.clock.wall(at: 2))
+        try await rig.finishCheck(input)
+        rig.source.push([-2], startingAt: rig.clock.wall(at: 1.5))
+        rig.source.push([0.25], startingAt: rig.clock.now)
+        rig.clock.set(rig.clock.wall(at: 3))
+        await input.refreshFilter()
+        #expect(rig.delivered.withLock { $0 } == [0.25])
+        await input.stop()
+    }
+
+    @Test(arguments: [true, false])
+    func approvedReplacementWaitsForAnOrdinaryCheck(revoke: Bool) async throws {
+        let rig = StallRig()
+        defer { rig.check.release() }
+        let prior = ListedApp(processID: 1, bundleID: "test.prior")
+        let app = ListedApp(processID: 2, bundleID: "test.approved")
+        let input = try await rig.start(meeting: prior, expires: false)
+        let old = Task { await input.refreshFilter() }
+        try #require(await eventually(within: 2) { await rig.check.pending == 1 })
+        await input.stop()
+        rig.source.setApps([app])
+        input.meeting.renew(app)
+        let next = Task { try await rig.connect(input) }
+        try #require(
+            await eventually(within: 2) {
+                input.lock.withLock { input.surveyWaiter != nil }
+            }
+        )
+        #expect(input.meeting.renew(app, continuing: true))
+        #expect(!rig.source.isRunning)
+        #expect(rig.source.listingCount == 2)
+        if revoke { input.meeting.end() }
+        rig.check.release()
+        await old.value
+        if revoke {
+            await #expect(throws: CancellationError.self) { try await next.value }
+            #expect(rig.source.listingCount == 2)
+            #expect(!rig.source.isRunning)
+            #expect(!rig.watch.isWatching)
+            await input.stop()
+            return
+        }
+        try await next.value
+        #expect(rig.source.listingCount == 3)
+        #expect(rig.source.filters == [.only(prior), .only(app)])
+        #expect(input.meeting.renew(app, continuing: true))
+        await input.stop()
     }
 
     @Test func pauseAndRestartCannotBypassAnOutstandingCheck() async throws {
@@ -203,19 +273,96 @@ private struct StallRig {
         await input.stop()
     }
 
-    @Test func stoppedInputIsReleasedWhilePrivacyCheckIsStillWaiting() async throws {
-        let rig = StallRig()
-        defer { rig.check.release() }
-        weak var retired: SystemAudioInput?
-        do {
-            let input = try await rig.start()
-            retired = input
-            await input.refreshFilter()
-            await input.stop()
+    @Test func stoppedInputsAndDriversAreReleasedWhileChecksAreWaiting() async throws {
+        var checks: [PrivacyCheck] = []
+        defer { checks.forEach { $0.release() } }
+        for _ in 0..<4 {
+            weak var retired: SystemAudioInput?
+            weak var driver: FakeSystemAudioSource?
+            do {
+                let rig = StallRig()
+                checks.append(rig.check)
+                let input = try await rig.start()
+                retired = input
+                driver = rig.source
+                await input.refreshFilter()
+                await input.stop()
+                #expect(!rig.watch.isWatching)
+                #expect(!rig.source.isRunning)
+            }
+            #expect(retired == nil)
+            #expect(driver == nil)
         }
-        #expect(await rig.check.pending == 1)
-        #expect(!rig.watch.isWatching)
+        for check in checks { #expect(await check.pending == 1) }
+    }
+}
+
+extension SystemAudioPrivacyStallTests {
+    @Test func recorderRetriesOnlySystemWhileMicKeepsDelivering() async throws {
+        let rig = StallRig()
+        let input = rig.makeInput()
+        let mic = FakeAudioInput(heard: { rig.clock.heard(at: $0) })
+        let retries = RetrySteps()
+        let context = try makeTestContext()
+        defer {
+            rig.check.release()
+            retries.finish()
+            try? FileManager.default.removeItem(at: context.dataDirectory)
+        }
+        let recorder = AudioRecorder(
+            context: context,
+            chunkHandler: CollectingHandler(),
+            inputs: [.mic: mic, .system: input],
+            options: AudioRecorderOptions(),
+            timing: RetryTiming(wait: { await retries.wait($0) }),
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            reportsStreamCounts: true,
+            now: { rig.clock.instant }
+        )
+        await rig.check.stall()
+        await recorder.apply(RecordingState(callMode: true))
+        try await recorder.start()
+        for count in 1...2 {
+            try #require(await eventually(within: 3) { retries.requested.count == count })
+            let line = await recorder.statusLine()
+            #expect(line.contains("mic recording, system waiting to retry"))
+            #expect(line.contains("the privacy check did not finish"))
+            #expect(await rig.check.pending == 1)
+            #expect(rig.source.listingCount == 1)
+            mic.push([0.5], startingAt: rig.clock.now)
+            try #require(
+                await eventually(within: 3) {
+                    await recorder.statusDetails().contains {
+                        $0.hasPrefix("mic totals: processed samples \(count),")
+                    }
+                }
+            )
+            if count == 1 { retries.advance() }
+        }
+        #expect(retries.requested == [5, 10])
+        try await rig.finishCheck(input)
+        retries.advance()
+        try #require(
+            await eventually(within: 3) {
+                await recorder.statusLine().contains("mic recording, system recording")
+            }
+        )
+        rig.source.push([0.25], startingAt: rig.clock.now)
+        rig.clock.set(rig.clock.wall(at: 1))
+        await input.refreshFilter()
+        try #require(
+            await eventually(within: 3) {
+                await recorder.statusDetails().contains {
+                    $0.hasPrefix("system totals: processed samples 1,")
+                }
+            }
+        )
+        #expect(mic.startCount == 1)
+        #expect(rig.source.startCount == 1)
+        await recorder.apply(RecordingState(paused: true))
+        #expect(!mic.isRunning)
         #expect(!rig.source.isRunning)
-        #expect(retired == nil)
+        await recorder.stop()
     }
 }

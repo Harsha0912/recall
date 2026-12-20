@@ -301,7 +301,7 @@ extension SystemAudioInput {
         surveyedAt: ContinuousClock.Instant,
         session current: Int
     ) async -> Result<(SystemAudioFilter, SurveyNote), any Error> {
-        let survey = lock.withLock { surveyCalls.beginIfIdle() }
+        let survey = lock.withLock { surveyCalls.anyOverdue ? nil : surveyCalls.next() }
         guard let survey else {
             countSurvey(session: current) {
                 $0.record(SurveyOutcome<(SystemAudioFilter, SurveyNote)>.timedOut)
@@ -309,7 +309,8 @@ extension SystemAudioInput {
             return .failure(SurveyStillRunning())
         }
         let outcome = await deadline.run { [weak self] in
-            defer { self?.surveyEnded(survey) }
+            try await self?.beginSurvey(survey, session: current)
+            defer { self?.surveyEnded(survey, session: current) }
             try Task.checkCancellation()
             guard self?.inspectionGeneration(session: current) != nil else {
                 throw CancellationError()
@@ -353,7 +354,19 @@ extension SystemAudioInput {
                 session: current
             )
         }
-        if case .timedOut = outcome { lock.withLock { surveyCalls.passDeadline(survey) } }
+        if case .timedOut = outcome {
+            lock.withLock {
+                surveyCalls.passDeadline(survey)
+                if surveyCalls.anyOverdue || session == current {
+                    surveyWaiter?.finish()
+                    surveyWaiter = nil
+                }
+                if !surveyCalls.anyOverdue, session == current, filter != nil {
+                    ledger.dropped(.surveyFailed, held.drop(heardBefore: now()))
+                    if refreshInterval != nil { surveyAgain = true }
+                }
+            }
+        }
         countSurvey(session: current) { $0.record(outcome) }
         return switch outcome {
         case .finished(let found): .success(found)
@@ -362,15 +375,31 @@ extension SystemAudioInput {
         }
     }
 
-    private func surveyEnded(_ survey: Int) {
-        let resurvey = lock.withLock { () -> Int? in
-            guard surveyCalls.end(survey), refreshInterval != nil, filter != nil else {
-                return nil
+    private func beginSurvey(_ survey: Int, session current: Int) async throws {
+        while true {
+            let wait = try lock.withLock { () throws -> AsyncStream<Void>? in
+                guard session == current, !Task.isCancelled else { throw CancellationError() }
+                guard !surveyCalls.anyOverdue else { throw SurveyStillRunning() }
+                if surveyCalls.beginIfIdle(survey) { return nil }
+                let pair = AsyncStream<Void>.makeStream()
+                surveyWaiter = pair.continuation
+                return pair.stream
             }
-            return session
+            guard let wait else { return }
+            var iterator = wait.makeAsyncIterator()
+            _ = await iterator.next()
         }
-        guard let resurvey else { return }
-        Task { [weak self] in await self?.refreshFilter(session: resurvey) }
+    }
+
+    private func surveyEnded(_ survey: Int, session current: Int) {
+        let resurvey = lock.withLock {
+            surveyWaiter?.finish()
+            surveyWaiter = nil
+            guard surveyCalls.end(survey), session == current, filter != nil else { return false }
+            ledger.dropped(.surveyFailed, held.drop(heardBefore: now()))
+            return refreshInterval != nil
+        }
+        if resurvey { Task { [weak self] in await self?.refreshFilter(session: current) } }
     }
 
     private func failClosed(because error: any Error, session current: Int) {

@@ -522,7 +522,7 @@ private struct RestartRig: Sendable {
     }
 }
 
-private final class RetrySteps: Sendable {
+final class RetrySteps: Sendable {
     private let next = AsyncStream<Void>.makeStream()
     private let delays = OSAllocatedUnfairLock(initialState: [TimeInterval]())
     private let cancelled = OSAllocatedUnfairLock(initialState: false)

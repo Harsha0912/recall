@@ -44,6 +44,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     static let blockedUpdate = "system audio filter update blocked"
     var failedUpdates = 0
     var surveyCalls = OverdueCalls()
+    var surveyWaiter: AsyncStream<Void>.Continuation?
     var sourceCalls = OverdueCalls()
     var sourceStarted = false
     private var requestedAt: ContinuousClock.Instant?
@@ -405,6 +406,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 blockedRestart?.cancel()
                 blockedRestart = nil
                 failedUpdates = 0
+                surveyWaiter?.finish()
+                surveyWaiter = nil
                 surveying = false
                 surveyAgain = false
                 markSilence()
@@ -513,6 +516,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 ledger.dropped(.away, held.dropAll() + piece.seconds)
                 return
             }
+            guard !surveyCalls.anyOverdue else {
+                ledger.dropped(.surveyFailed, piece.seconds)
+                return
+            }
             guard filter != .hearingNothing else {
                 ledger.dropped(silencedBy, piece.seconds)
                 return
@@ -554,11 +561,10 @@ struct OverdueCalls {
         running.insert(call)
     }
 
-    mutating func beginIfIdle() -> Int? {
-        guard running.isEmpty else { return nil }
-        let call = next()
+    mutating func beginIfIdle(_ call: Int) -> Bool {
+        guard running.isEmpty else { return false }
         begin(call)
-        return call
+        return true
     }
 
     mutating func beginOverdue() -> Int {
