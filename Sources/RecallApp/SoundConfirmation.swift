@@ -10,6 +10,8 @@ private struct SoundAnchor: PreferenceKey {
 
 private struct SoundTrigger: ViewModifier {
     let asking: Bool
+    let action: () -> Void
+    let focusChanged: (Bool) -> Void
     @FocusState private var focused: Bool
     @AccessibilityFocusState private var reading: Bool
 
@@ -18,6 +20,13 @@ private struct SoundTrigger: ViewModifier {
             .focused($focused)
             .accessibilityFocused($reading)
             .anchorPreference(key: SoundAnchor.self, value: .bounds) { $0 }
+            .onChange(of: focused) { focusChanged(focused) }
+            .onDisappear { focusChanged(false) }
+            .onKeyPress(keys: [.return, .space], phases: [.down, .repeat]) { press in
+                guard focused, !asking, press.modifiers.isEmpty else { return .ignored }
+                if press.phase == .down { action() }
+                return .handled
+            }
             .onChange(of: asking) {
                 if !asking {
                     focused = true
@@ -28,48 +37,42 @@ private struct SoundTrigger: ViewModifier {
 }
 
 extension View {
-    func soundTrigger(asking: Bool) -> some View {
-        modifier(SoundTrigger(asking: asking))
+    func soundTrigger(
+        asking: Bool,
+        action: @escaping () -> Void,
+        focusChanged: @escaping (Bool) -> Void = { _ in }
+    ) -> some View {
+        modifier(SoundTrigger(asking: asking, action: action, focusChanged: focusChanged))
     }
 
     func soundConfirmation(
-        lines: [String]?,
+        request: SoundRequest?,
         identifier: String,
-        cancel: @escaping () -> Void,
-        allow: @escaping () -> Void
+        answer: @escaping (SoundRequest, SoundRequest.Choice) -> Void
     ) -> some View {
         self
-            .disabled(lines != nil)
-            .accessibilityHidden(lines != nil)
-            .allowsHitTesting(lines == nil)
+            .disabled(request != nil)
+            .accessibilityHidden(request != nil)
+            .allowsHitTesting(request == nil)
             .overlayPreferenceValue(SoundAnchor.self) { anchor in
-                if let lines {
+                if let request, let anchor {
                     GeometryReader { proxy in
-                        let trigger =
-                            anchor.map { proxy[$0] }
-                            ?? CGRect(
-                                x: proxy.size.width / 2,
-                                y: proxy.size.height / 2,
-                                width: 0,
-                                height: 0
-                            )
-                        let placement = SoundPlacement(trigger: trigger, size: proxy.size)
+                        let placement = SoundPlacement(trigger: proxy[anchor], size: proxy.size)
                         Color.clear
                             .contentShape(Rectangle())
-                            .onTapGesture(perform: cancel)
+                            .onTapGesture { answer(request, .cancel) }
                             .accessibilityHidden(true)
                             .overlay(alignment: placement.above ? .bottomLeading : .topLeading) {
                                 SoundConfirmation(
-                                    lines: lines,
+                                    request: request,
                                     identifier: identifier,
                                     above: placement.above,
-                                    cancel: cancel,
-                                    allow: allow
+                                    answer: answer
                                 )
-                                .id(lines)
+                                .id(request.id)
                                 .frame(width: placement.width)
-                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.leading, placement.x)
+                                .padding(placement.above ? .top : .bottom, 12)
                                 .padding(
                                     placement.above ? .bottom : .top,
                                     placement.above ? proxy.size.height - placement.y : placement.y
@@ -89,40 +92,28 @@ struct SoundPlacement {
 
     init(trigger: CGRect, size: CGSize) {
         above = trigger.midY >= size.height / 2
-        width = min(368, max(0, size.width - 24))
-        x = min(max(12, trigger.midX - 88), size.width - width - 12)
+        let margin = min(12, size.width / 2)
+        width = min(368, size.width - 2 * margin)
+        x = min(max(margin, trigger.midX - 88), size.width - width - margin)
         y = above ? min(size.height - 12, trigger.minY - 8) : max(12, trigger.maxY + 8)
     }
 }
 
 struct SoundConfirmation: View {
-    let lines: [String]
+    let request: SoundRequest
     let identifier: String
     let above: Bool
-    let cancel: () -> Void
-    let allow: () -> Void
+    let answer: (SoundRequest, SoundRequest.Choice) -> Void
 
-    enum Choice {
-        case cancel
-        case play
-    }
-
-    @FocusState private var focused: Choice?
+    @FocusState private var focused: SoundRequest.Choice?
     @AccessibilityFocusState private var reading: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !above { buttons }
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityHidden(true)
-                Text(lines.joined(separator: "\n"))
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(identifier + ".warning")
-                    .accessibilitySortPriority(2)
-                    .accessibilityFocused($reading)
+            ViewThatFits(in: .vertical) {
+                warning
+                ScrollView { warning }
             }
             if above { buttons }
         }
@@ -136,9 +127,9 @@ struct SoundConfirmation: View {
         .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier + ".ask")
-        .onKeyPress(.return, phases: .down) { press in
+        .onKeyPress(keys: [.return, .space], phases: [.down, .repeat]) { press in
             guard press.modifiers.isEmpty else { return .ignored }
-            return activate(focused)
+            return activate(focused, phase: press.phase)
         }
         .onAppear {
             focused = .cancel
@@ -146,22 +137,35 @@ struct SoundConfirmation: View {
         }
     }
 
-    func activate(_ choice: Choice?) -> KeyPress.Result {
-        switch choice {
-        case .cancel: cancel()
-        case .play: allow()
-        case nil: return .ignored
-        }
+    func activate(_ choice: SoundRequest.Choice?, phase: KeyPress.Phases = .down) -> KeyPress.Result
+    {
+        guard phase == .down else { return .handled }
+        guard let choice else { return .ignored }
+        answer(request, choice)
         return .handled
+    }
+
+    private var warning: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(request.plan.warning.joined(separator: "\n"))
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(identifier + ".warning")
+                .accessibilitySortPriority(2)
+                .accessibilityFocused($reading)
+        }
     }
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            Button("Cancel", action: cancel)
+            Button("Cancel") { _ = activate(.cancel) }
                 .focused($focused, equals: .cancel)
                 .accessibilitySortPriority(1)
                 .accessibilityIdentifier(identifier + ".cancel")
-            Button("Play Sound", action: allow)
+            Button("Play Sound") { _ = activate(.play) }
                 .buttonStyle(.borderedProminent)
                 .focused($focused, equals: .play)
                 .accessibilityIdentifier(identifier + ".allow")

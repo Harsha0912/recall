@@ -587,3 +587,37 @@ func recentReplayStaysLiveOnEndOrAStepPastNow() async throws {
     #expect(model.isLive)
     #expect(model.recent?.refresh == .seconds(1))
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayInvalidatesTheWarningWhenItsLastSpeechAgesOut() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(4, seconds: 4)
+    _ = try fixture.speech(4, length: 4, segment: tape)
+    _ = try fixture.moment(24, updated: 28)
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let sounds = SilentSounds()
+    let player = recentPlayer(sounds, TickScript(), clock)
+    defer { player.stop() }
+    await player.load(items: [], context: fixture.context)
+    player.askForSound()
+    let first = try #require(player.pendingSound)
+    clock.date = fixture.start.addingTimeInterval(32)
+    await player.refreshRecent()
+    #expect(player.pendingSound?.id == first.id)
+    clock.date = fixture.start.addingTimeInterval(50)
+    await player.refreshRecent()
+    try #require(!player.hasSpeech && player.hasRecentContent)
+    #expect(player.sound == .muted && player.pendingSound == nil && player.soundPlan == nil)
+    player.answerSound(first, .play)
+    #expect(player.isLive && !player.playing && player.sound == .muted)
+    let next = try fixture.recording(45, seconds: 4)
+    _ = try fixture.speech(45, length: 4, segment: next)
+    await player.refreshRecent()
+    try #require(player.hasSpeech)
+    player.askForSound()
+    let second = try #require(player.pendingSound)
+    player.answerSound(first, .play)
+    #expect(player.pendingSound?.id == second.id && first.id != second.id)
+    #expect(player.isLive && !player.playing && sounds.events.isEmpty)
+}

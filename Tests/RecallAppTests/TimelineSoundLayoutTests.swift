@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 
 @testable import RecallApp
+@testable import RecallAudio
 
 @MainActor
 private func measured(_ player: TimelinePlayerModel, width: CGFloat) -> CGSize {
@@ -41,14 +42,13 @@ func theSoundWarningKeepsItsButtonsOnAStandardOrNarrowPanel() async throws {
     #expect(panel.timelineKey(46))
     #expect(player.soundPlan?.warning == [micPauses, systemPauses])
     #expect(measured(player, width: 684).height < 1)
-    let lines = try #require(player.soundPlan?.warning)
+    let request = try #require(player.pendingSound)
     for width: CGFloat in [368, 300] {
         let view = SoundConfirmation(
-            lines: lines,
+            request: request,
             identifier: "sound",
             above: true,
-            cancel: player.cancelSound,
-            allow: player.allowSound
+            answer: player.answerSound
         )
         let size = NSHostingController(rootView: view)
             .sizeThatFits(in: CGSize(width: width, height: 10_000))
@@ -197,6 +197,31 @@ func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throw
 }
 
 @MainActor @Test func soundConfirmationFitsAboveBothTimelineSizesAndBesideAScrolledMoment() {
+    let clock = GateClock()
+    let gate = PreviewAudioGate(clock: { clock.now })
+    gate.systemLeavesOutRecall(from: clock.now)
+    let capture = AudioCapture(recording: [.system], unknown: [.mic])
+    let request = SoundRequest(plan: SoundPlan(capture, gate: gate))
+    #expect(request.plan.warning == [systemKeeps, leaveOutLapses, micDoubtPauses])
+    let narrow = CGSize(width: 300, height: 340)
+    for trigger in [
+        CGRect(x: 10, y: 138, width: 42, height: 42),
+        CGRect(x: 248, y: 168, width: 42, height: 42),
+    ] {
+        let placement = SoundPlacement(trigger: trigger, size: narrow)
+        #expect(placement.width == 276 && placement.x == 12)
+        let room = (placement.above ? placement.y : narrow.height - placement.y) - 12
+        let view = SoundConfirmation(
+            request: request,
+            identifier: "sound",
+            above: placement.above,
+            answer: { _, _ in }
+        )
+        let card = NSHostingController(rootView: view)
+            .sizeThatFits(in: CGSize(width: placement.width, height: room))
+        #expect(card.height > 60 && card.height <= room + 0.5)
+        #expect(card.width <= placement.width + 0.5)
+    }
     for size in [
         NSSize(width: 720, height: 420), PanelPlaces.size, TimelineWindowSize.expandedSize,
     ] {
@@ -206,11 +231,10 @@ func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throw
             #expect(placement.above && placement.y < trigger.minY)
             #expect(placement.x >= 12 && placement.x + placement.width <= size.width - 12)
             let view = SoundConfirmation(
-                lines: [micDoubtPauses, systemKeeps, leaveOutLapses],
+                request: request,
                 identifier: "sound",
                 above: true,
-                cancel: {},
-                allow: {}
+                answer: { _, _ in }
             )
             let card = NSHostingController(rootView: view)
                 .sizeThatFits(in: CGSize(width: placement.width, height: size.height))
@@ -238,6 +262,7 @@ func soundConfirmationRoutesKeysToTheChoicesAndRequiresAnotherAnswerAfterAChange
             state: audioState("Audio: mic recording, system off, 0 clips saved")
         )
     )
+    #expect(!controller.suppressRepeat(49))
     let sounds = SilentSounds()
     let script = TickScript()
     let player = script.player(sounds)
@@ -255,29 +280,50 @@ func soundConfirmationRoutesKeysToTheChoicesAndRequiresAnotherAnswerAfterAChange
     #expect(player.offset == 1 && player.sound == .asking && !player.playing)
     #expect(controller.handle(53))
     #expect(panel.timeline?.player === player && player.sound == .muted)
+    player.soundControlFocused = true
+    #expect(controller.suppressRepeat(49) && controller.suppressRepeat(46))
+    #expect(!controller.suppressRepeat(124))
+    for key: UInt16 in [36, 49, 76] {
+        #expect(controller.handle(key))
+        #expect(player.sound == .asking && !player.playing)
+        #expect(controller.handle(53))
+        #expect(player.sound == .muted)
+    }
+    player.soundControlFocused = false
     #expect(controller.handle(46))
     func card() throws -> SoundConfirmation {
         SoundConfirmation(
-            lines: try #require(player.soundPlan?.warning),
+            request: try #require(player.pendingSound),
             identifier: "sound",
             above: true,
-            cancel: player.cancelSound,
-            allow: player.allowSound
+            answer: player.answerSound
         )
     }
-    _ = try card().activate(nil)
+    let cancelled = try card()
+    _ = cancelled.activate(nil)
     #expect(player.sound == .asking)
-    _ = try card().activate(.cancel)
+    _ = cancelled.activate(.cancel)
     #expect(player.sound == .muted && player.offset == 1)
     #expect(controller.handle(46))
+    let first = try card()
+    #expect(cancelled.request.id != first.request.id)
+    _ = cancelled.activate(.play)
+    _ = cancelled.activate(.cancel)
+    #expect(player.pendingSound?.id == first.request.id)
     panel.update(
         audioState("Audio: mic recording, system recording, 0 clips saved"),
         search: fixture.panel.search
     )
-    _ = try card().activate(.play)
-    #expect(player.sound == .asking && player.soundPlan?.warning == [micPauses, systemPauses])
+    _ = first.activate(.play)
+    let replacement = try card()
+    #expect(replacement.request.id != first.request.id)
+    #expect(replacement.request.plan.warning == [micPauses, systemPauses])
+    _ = first.activate(.play)
+    _ = first.activate(.cancel)
+    _ = replacement.activate(.play, phase: .repeat)
+    #expect(player.pendingSound?.id == replacement.request.id)
     #expect(player.offset == 1 && sounds.events.isEmpty)
-    _ = try card().activate(.play)
+    _ = replacement.activate(.play)
     #expect(player.sound == .on && !player.playing && sounds.events.isEmpty)
     #expect(controller.handle(49))
     await player.finished()
@@ -297,12 +343,52 @@ func soundConfirmationEscapeKeepsTheSingleMomentOpen() async throws {
     let player = MomentDetailModel()
     defer { player.stop() }
     panel.detailPlayer = player
-    await player.load(item: item, context: fixture.context)
+    await player.load(item: item, context: fixture.context, audio: { panel.audioCapture })
     player.audioRange = 0...2
     player.askForSound()
     try #require(player.sound == .asking)
+    let cancelled = try #require(player.pendingSound)
     #expect(controller.handle(53))
     #expect(panel.detail == item && player.sound == .muted && !player.playing)
+    player.askForSound()
+    let fresh = try #require(player.pendingSound)
+    player.answerSound(cancelled, .play)
+    player.answerSound(cancelled, .cancel)
+    #expect(player.pendingSound?.id == fresh.id)
+    #expect(controller.handle(53))
     #expect(controller.handle(53))
     #expect(panel.detail == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func soundConfirmationDiscardsReplacedMomentActionsBeforeTheNextApproval() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let item = try fixture.speech(0)
+    let model = MomentDetailModel(gate: PreviewAudioGate())
+    defer { model.stop() }
+    var capture = AudioCapture(recording: [.mic], unknown: [])
+    await model.load(item: item, context: fixture.context, audio: { capture })
+    model.audioRange = 0...2
+    model.askForSound()
+    func card() throws -> SoundConfirmation {
+        SoundConfirmation(
+            request: try #require(model.pendingSound),
+            identifier: "sound",
+            above: false,
+            answer: model.answerSound
+        )
+    }
+    let old = try card()
+    #expect(old.request.plan.warning == [micPauses])
+    capture = AudioCapture(recording: [.mic, .system], unknown: [])
+    _ = old.activate(.play)
+    let fresh = try card()
+    #expect(fresh.request.plan.warning == [micPauses, systemPauses])
+    _ = old.activate(.play)
+    _ = old.activate(.cancel)
+    _ = fresh.activate(.play, phase: .repeat)
+    #expect(model.pendingSound?.id == fresh.request.id && !model.playing)
+    _ = fresh.activate(.play)
+    #expect(model.sound == .on && model.pendingSound == nil && !model.playing)
 }

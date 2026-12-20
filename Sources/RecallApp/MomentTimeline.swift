@@ -11,6 +11,9 @@ struct MomentTimeline: View {
     var offloaded: OffloadedMedia?
     let player: TimelinePlayerModel
 
+    @FocusState private var backFocused: Bool
+    @AccessibilityFocusState private var readingBack: Bool
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -45,11 +48,16 @@ struct MomentTimeline: View {
         .tint(.blue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
-            lines: player.sound == .asking ? player.soundPlan?.warning : nil,
+            request: player.pendingSound,
             identifier: "recall.search.timeline.sound",
-            cancel: player.cancelSound,
-            allow: player.allowSound
+            answer: player.answerSound
         )
+        .onChange(of: player.sound) { old, new in
+            if old == .asking, new == .muted, !player.hasSpeech {
+                backFocused = true
+                readingBack = true
+            }
+        }
         .background(TimelineWindowSize(expanded: player.expanded))
         .task(id: ObjectIdentifier(player)) {
             await player.load(
@@ -96,6 +104,8 @@ struct MomentTimeline: View {
                     .frame(width: 30, height: 32)
             }
             .buttonStyle(.plain)
+            .focused($backFocused)
+            .accessibilityFocused($readingBack)
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
@@ -453,7 +463,9 @@ struct MomentTimeline: View {
         .accessibilityLabel(
             on ? "Mute timeline sound" : asking ? "Cancel sound warning" : "Turn on timeline sound"
         )
-        .soundTrigger(asking: asking)
+        .soundTrigger(asking: asking, action: player.toggleSound) {
+            player.soundControlFocused = $0
+        }
         .accessibilityIdentifier("recall.search.timeline.sound")
         .help(
             on

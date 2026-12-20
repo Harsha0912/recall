@@ -153,6 +153,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
         window.delegate = self
         window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
+        window.suppressRepeat = { [weak self] code in self?.suppressRepeat(code) ?? false }
         window.contentView = NSHostingView(
             rootView: content(model, in: window, canAccess: canAccess)
         )
@@ -267,6 +268,12 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model.update(state, search: search)
     }
 
+    func suppressRepeat(_ code: UInt16) -> Bool {
+        guard let model else { return false }
+        if model.timeline != nil { return code == 46 || code == 49 || code == 53 }
+        return model.detail != nil && (code == 49 || code == 53)
+    }
+
     func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let model else { return false }
         if code == 13, flags == .command {
@@ -289,6 +296,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 case 46, 53: timeline.player.cancelSound()
                 default: break
                 }
+                return true
+            }
+            if timeline.player.soundControlFocused, timeline.player.hasSpeech,
+                code == 36 || code == 49 || code == 76
+            {
+                guard flags.isEmpty else { return false }
+                timeline.player.toggleSound()
                 return true
             }
             return model.timelineKey(code)
@@ -358,6 +372,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
 final class SearchWindow: NSPanel {
     var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
+    var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -390,7 +405,11 @@ final class SearchWindow: NSPanel {
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
-            if event.isARepeat, flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 { return }
+            if event.isARepeat, flags.isEmpty,
+                event.keyCode == 36 || event.keyCode == 76 || suppressRepeat?(event.keyCode) == true
+            {
+                return
+            }
             if keys?(event.keyCode, flags) == true { return }
         }
         super.sendEvent(event)

@@ -61,10 +61,9 @@ struct MomentDetail: View {
         .tint(.blue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
-            lines: model.sound == .asking ? model.soundPlan?.warning : nil,
+            request: model.pendingSound,
             identifier: "recall.search.sound",
-            cancel: model.cancelSound,
-            allow: model.allowSound
+            answer: model.answerSound
         )
         .onAppear { onPlayer(model) }
         .task(id: identity) {
@@ -270,7 +269,7 @@ struct MomentDetail: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.circle)
                     .accessibilityLabel(model.playing ? "Pause audio" : "Play matching audio")
-                    .soundTrigger(asking: model.sound == .asking)
+                    .soundTrigger(asking: model.sound == .asking, action: model.togglePlayback)
                     .accessibilityIdentifier("recall.search.play")
                     VStack(spacing: 6) {
                         Slider(

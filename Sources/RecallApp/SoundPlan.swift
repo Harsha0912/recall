@@ -1,3 +1,4 @@
+import Foundation
 import RecallAudio
 import RecallCore
 
@@ -39,6 +40,16 @@ struct AudioCapture: Equatable, Sendable {
         let status = line.dropFirst("Audio: mic ".count)
         return String(status[..<(status.range(of: ", system ")?.lowerBound ?? status.endIndex)])
     }
+}
+
+struct SoundRequest: Identifiable {
+    enum Choice: Hashable {
+        case cancel
+        case play
+    }
+
+    let id = UUID()
+    let plan: SoundPlan
 }
 
 struct SoundPlan: Equatable {

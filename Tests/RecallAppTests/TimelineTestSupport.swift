@@ -282,6 +282,10 @@ final class TickScript {
 }
 
 extension TimelinePlayerModel {
+    func allowSound() {
+        if let pendingSound { answerSound(pendingSound, .play) }
+    }
+
     func consentToSound() {
         askForSound()
         allowSound()
