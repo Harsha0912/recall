@@ -101,6 +101,17 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     static func normalizedEntry(_ entry: String) -> String {
+        let bytes = entry.utf8
+        let dot = UInt8(ascii: ".")
+        if !bytes.isEmpty, bytes.first != dot, bytes.last != dot,
+            bytes.allSatisfy({ byte in
+                (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+                    || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+                    || byte == UInt8(ascii: "-") || byte == dot
+            })
+        {
+            return entry
+        }
         var host = Substring(entry.trimmingCharacters(in: .whitespacesAndNewlines))
         let isPathCharacter: (Character) -> Bool = { "/?#".contains($0) }
         if let scheme = host.range(of: "://"),

@@ -202,10 +202,23 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         if let ownBundleID, !ownBundleID.isEmpty {
             bundles.append(ownBundleID.lowercased())
         }
+        let excluded = Set(bundles)
+        func matches(_ bundleID: String) -> Bool {
+            guard !bundleID.isEmpty else { return false }
+            guard bundleID.utf8.count <= 256, bundleID.utf8.allSatisfy({ $0 < 128 }) else {
+                return Self.belongs(bundleID: bundleID, toAnyOf: bundles)
+            }
+            let id = bundleID.lowercased()
+            if excluded.contains(id) { return true }
+            for dot in id.indices where id[dot] == "." {
+                if excluded.contains(String(id[..<dot])) { return true }
+            }
+            return false
+        }
         var leftOut = Set(
             apps.filter { app in
                 app.processID == ownProcessID
-                    || Self.belongs(bundleID: app.bundleID, toAnyOf: bundles)
+                    || matches(app.bundleID)
             }
             .map(\.processID)
         )
