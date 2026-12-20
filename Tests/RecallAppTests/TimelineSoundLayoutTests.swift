@@ -40,12 +40,21 @@ func theSoundWarningKeepsItsButtonsOnAStandardOrNarrowPanel() async throws {
 
     #expect(panel.timelineKey(46))
     #expect(player.soundPlan?.warning == [micPauses, systemPauses])
-    let wide = measured(player, width: 684)
-    let narrow = measured(player, width: 300)
-
-    #expect(wide.width <= 684.5 && wide.height > 0 && wide.height < 80)
-    #expect(narrow.width <= 300.5)
-    #expect(narrow.height > wide.height && narrow.height < 220)
+    #expect(measured(player, width: 684).height < 1)
+    let lines = try #require(player.soundPlan?.warning)
+    for width: CGFloat in [368, 300] {
+        let view = SoundConfirmation(
+            lines: lines,
+            identifier: "sound",
+            above: true,
+            cancel: player.cancelSound,
+            allow: player.allowSound
+        )
+        let size = NSHostingController(rootView: view)
+            .sizeThatFits(in: CGSize(width: width, height: 10_000))
+        #expect(size.width <= width + 0.5)
+        #expect(size.height > 60 && size.height < 180)
+    }
     player.stop()
 }
 
@@ -99,14 +108,14 @@ func theSoundStatusHoldsItsLineBetweenClipsWhilePlaybackRuns() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
-func theSoundWarningAsksForNoMinimumHeightAtAZeroProposal() async throws {
+func theSoundWarningDoesNotReserveSpaceBetweenControlsAndTracks() async throws {
     let (fixture, panel, _) = try await spokenPanel()
     defer { fixture.clean() }
     let player = try #require(panel.timeline?.player)
     #expect(panel.timelineKey(46))
     let minimum = NSHostingController(rootView: TimelineSoundNotes(player: player))
         .sizeThatFits(in: .zero)
-    #expect(minimum.height < 120)
+    #expect(minimum.height < 1)
     player.stop()
 }
 
@@ -185,4 +194,115 @@ func theSmallestPanelKeepsItsSizeThroughTheSoundWarningAndPlayback() async throw
     #expect(playing?.size == size)
     #expect(playing?.sounding == true)
     #expect(frame() == size)
+}
+
+@MainActor @Test func soundConfirmationFitsAboveBothTimelineSizesAndBesideAScrolledMoment() {
+    for size in [
+        NSSize(width: 720, height: 420), PanelPlaces.size, TimelineWindowSize.expandedSize,
+    ] {
+        for center in [230.0, 278.0] {
+            let trigger = CGRect(x: center - 35, y: size.height - 118, width: 70, height: 20)
+            let placement = SoundPlacement(trigger: trigger, size: size)
+            #expect(placement.above && placement.y < trigger.minY)
+            #expect(placement.x >= 12 && placement.x + placement.width <= size.width - 12)
+            let view = SoundConfirmation(
+                lines: [micDoubtPauses, systemKeeps, leaveOutLapses],
+                identifier: "sound",
+                above: true,
+                cancel: {},
+                allow: {}
+            )
+            let card = NSHostingController(rootView: view)
+                .sizeThatFits(in: CGSize(width: placement.width, height: size.height))
+            #expect(card.height < placement.y && card.width <= placement.width + 0.5)
+        }
+        for y in [76.0, size.height - 64] {
+            let trigger = CGRect(x: 42, y: y, width: 42, height: 42)
+            let placement = SoundPlacement(trigger: trigger, size: size)
+            #expect(placement.x == 12)
+            #expect(placement.above ? placement.y < trigger.minY : placement.y > trigger.maxY)
+        }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func soundConfirmationRoutesKeysToTheChoicesAndRequiresAnotherAnswerAfterAChange() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(0, seconds: 4)
+    let item = try fixture.speech(0, length: 4, segment: tape)
+    let controller = SearchPanelController()
+    let panel = try #require(
+        controller.prepare(
+            search: fixture.panel.search,
+            state: audioState("Audio: mic recording, system off, 0 clips saved")
+        )
+    )
+    let sounds = SilentSounds()
+    let script = TickScript()
+    let player = script.player(sounds)
+    defer { player.stop() }
+    panel.showTimeline([item], player: player)
+    await player.load(items: [item], context: fixture.context)
+    player.seek(to: 1)
+    #expect(controller.handle(46))
+    try #require(player.sound == .asking)
+    for code: UInt16 in [48, 49, 36, 76] {
+        #expect(!controller.handle(code))
+    }
+    #expect(!controller.handle(48, .shift))
+    #expect(controller.handle(124))
+    #expect(player.offset == 1 && player.sound == .asking && !player.playing)
+    #expect(controller.handle(53))
+    #expect(panel.timeline?.player === player && player.sound == .muted)
+    #expect(controller.handle(46))
+    func card() throws -> SoundConfirmation {
+        SoundConfirmation(
+            lines: try #require(player.soundPlan?.warning),
+            identifier: "sound",
+            above: true,
+            cancel: player.cancelSound,
+            allow: player.allowSound
+        )
+    }
+    _ = try card().activate(nil)
+    #expect(player.sound == .asking)
+    _ = try card().activate(.cancel)
+    #expect(player.sound == .muted && player.offset == 1)
+    #expect(controller.handle(46))
+    panel.update(
+        audioState("Audio: mic recording, system recording, 0 clips saved"),
+        search: fixture.panel.search
+    )
+    _ = try card().activate(.play)
+    #expect(player.sound == .asking && player.soundPlan?.warning == [micPauses, systemPauses])
+    #expect(player.offset == 1 && sounds.events.isEmpty)
+    _ = try card().activate(.play)
+    #expect(player.sound == .on && !player.playing && sounds.events.isEmpty)
+    #expect(controller.handle(49))
+    await player.finished()
+    #expect(!sounds.events.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func soundConfirmationEscapeKeepsTheSingleMomentOpen() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let item = try fixture.speech(0)
+    let controller = SearchPanelController()
+    let panel = try #require(
+        controller.prepare(search: fixture.panel.search, state: audioState(nil))
+    )
+    panel.detail = item
+    let player = MomentDetailModel()
+    defer { player.stop() }
+    panel.detailPlayer = player
+    await player.load(item: item, context: fixture.context)
+    player.audioRange = 0...2
+    player.askForSound()
+    try #require(player.sound == .asking)
+    #expect(controller.handle(53))
+    #expect(panel.detail == item && player.sound == .muted && !player.playing)
+    #expect(controller.handle(53))
+    #expect(panel.detail == nil)
 }

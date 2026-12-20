@@ -53,7 +53,8 @@ struct SearchPanelView: View {
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
                     offloaded: model.search?.offloaded,
-                    audio: { model.audioCapture }
+                    audio: { model.audioCapture },
+                    onPlayer: { model.detailPlayer = $0 }
                 )
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("recall.search.detail")

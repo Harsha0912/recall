@@ -281,7 +281,18 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             }
             return true
         }
-        if model.timeline != nil { return model.timelineKey(code) }
+        if let timeline = model.timeline {
+            if timeline.player.sound == .asking {
+                guard flags.isEmpty else { return false }
+                switch code {
+                case 36, 48, 49, 76: return false
+                case 46, 53: timeline.player.cancelSound()
+                default: break
+                }
+                return true
+            }
+            return model.timelineKey(code)
+        }
         let marks = model.marks
         guard flags.isEmpty else {
             guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
@@ -299,7 +310,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         }
         switch code {
         case 53:
-            if model.detail != nil {
+            if model.detail != nil, let player = model.detailPlayer, player.sound == .asking {
+                player.cancelSound()
+            } else if model.detail != nil {
                 model.back()
             } else if model.loading || !marks.escape() {
                 dismiss(restore: true)

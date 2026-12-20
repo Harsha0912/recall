@@ -44,6 +44,12 @@ struct MomentTimeline: View {
         }
         .tint(.blue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .soundConfirmation(
+            lines: player.sound == .asking ? player.soundPlan?.warning : nil,
+            identifier: "recall.search.timeline.sound",
+            cancel: player.cancelSound,
+            allow: player.allowSound
+        )
         .background(TimelineWindowSize(expanded: player.expanded))
         .task(id: ObjectIdentifier(player)) {
             await player.load(
@@ -447,10 +453,7 @@ struct MomentTimeline: View {
         .accessibilityLabel(
             on ? "Mute timeline sound" : asking ? "Cancel sound warning" : "Turn on timeline sound"
         )
-        .onChange(of: asking ? player.soundPlan?.warning : nil) { _, lines in
-            guard let lines else { return }
-            AccessibilityNotification.Announcement(lines.joined(separator: " ")).post()
-        }
+        .soundTrigger(asking: asking)
         .accessibilityIdentifier("recall.search.timeline.sound")
         .help(
             on
