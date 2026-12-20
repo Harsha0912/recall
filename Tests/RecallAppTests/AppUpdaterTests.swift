@@ -103,34 +103,48 @@ private enum UpdaterFixture {
 }
 
 struct DownloadLaunchTests {
+    private static var preview: [String: Any] {
+        [
+            "CFBundleIdentifier": "io.github.harsha0912.recall",
+            "CFBundleExecutable": "RecallApp",
+        ]
+    }
+
     private func location(
         _ path: String,
         readOnly: Bool = true,
         link: String? = "/Applications",
-        info: [String: Any] = UpdaterFixture.info
+        info: [String: Any] = DownloadLaunchTests.preview
     ) -> DownloadLaunch? {
-        DownloadLaunch.location(
+        let expectedLink = String(path.dropLast("Recall.app".count)) + "Applications"
+        return DownloadLaunch.location(
             info: info,
             bundle: URL(filePath: path, directoryHint: .isDirectory),
             isReadOnly: { _ in readOnly },
-            linkDestination: { $0.lastPathComponent == "Applications" ? link : nil }
+            linkDestination: { $0.path == expectedLink ? link : nil }
         )
     }
 
-    @Test func recognizesTheLayoutCreatedByTheSignedDiskImage() {
+    @Test func recognizesTheDiskImageWithOrWithoutAnUpdateFeed() {
+        let shipping = Self.preview.merging(UpdaterFixture.info) { _, new in new }
         let duplicate = "/Volumes/Recall 1.0 2/Recall.app"
-        #expect(location("/Volumes/Recall 1.0/Recall.app") == .diskImage)
+        #expect(location("/Volumes/Recall/Recall.app") == .diskImage)
+        #expect(location("/Volumes/Recall 1.0.0-rc.4/Recall.app") == .diskImage)
+        #expect(location("/Volumes/Recall 1.0/Recall.app", info: shipping) == .diskImage)
         #expect(location(duplicate) == .diskImage)
         #expect(location(duplicate, link: nil) == nil)
         #expect(location(duplicate, link: "/Volumes/External/Applications") == nil)
         #expect(location(duplicate, readOnly: false) == nil)
         #expect(DownloadLaunch.diskImage.directions.contains("eject"))
+        #expect(DownloadLaunch.diskImage.directions.contains("existing copy"))
     }
 
     @Test func installedCopiesStayUsableOnOtherVolumes() {
         for path in [
             "/Applications/Recall.app", "/Users/example/Applications/Recall.app",
+            "/workspace/build/Recall.app", "/Volumes/Recall Backup/build/Recall.app",
             "/Volumes/External/Recall.app", "/Volumes/Managed/Applications/Recall.app",
+            "/Volumes/RecallBackup/Recall.app",
             "/Volumes/Recall 1.0/Applications/Recall.app", "/Volumes/Recall 1.0/Other.app",
             "/Applications/AppTranslocation/Test/d/Recall.app",
         ] {
@@ -146,20 +160,22 @@ struct DownloadLaunchTests {
         #expect(!DownloadLaunch.translocated.directions.contains("eject"))
     }
 
-    @Test func leavesSourceVerificationAndAttendedBuildsAlone() {
-        let path = "/Volumes/Recall 1.0/Recall.app"
-        #expect(location(path, info: [:]) == nil)
-        for key in ["SUFeedURL", "SUPublicEDKey"] {
-            var info = UpdaterFixture.info
-            info[key] = nil
-            #expect(location(path, info: info) == nil)
-            #expect(location("/var/folders/x/T/AppTranslocation/y/d/Recall.app", info: info) == nil)
-        }
+    @Test func requiresTheStandardAppAndExcludesVerificationAndAttendedBuilds() {
         let verification = ["RecallVerificationOnly", "RecallVerificationRevision"]
-        for key in verification + UpdateAvailability.attendedKeys {
-            var info = UpdaterFixture.info
-            info[key] = true
-            #expect(location(path, info: info) == nil)
+        for path in [
+            "/Volumes/Recall 1.0/Recall.app", "/var/folders/x/T/AppTranslocation/y/d/Recall.app",
+        ] {
+            #expect(location(path, info: [:]) == nil)
+            for key in ["CFBundleIdentifier", "CFBundleExecutable"] {
+                var info = Self.preview
+                info[key] = "other"
+                #expect(location(path, info: info) == nil)
+            }
+            for key in verification + UpdateAvailability.attendedKeys {
+                var info = Self.preview
+                info[key] = true
+                #expect(location(path, info: info) == nil)
+            }
         }
     }
 }

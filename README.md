@@ -4,11 +4,13 @@ Recall is a free, open-source menu bar app for Apple Silicon Macs. Search your s
 
 It is a self-hosted alternative to [Screenpipe](https://github.com/screenpipe/screenpipe). We wrote it from scratch in Swift. DECISIONS.md explains why; newer decisions are in `docs/decisions/`.
 
-New here? [First run](docs/first-run.md) records one harmless moment and finds it again. [Features](docs/FEATURES.md) lists what Recall does, what is opt-in and what it does not do.
+After installation, use the [first-run guide](docs/first-run.md#2-grant-permissions) to record one harmless moment and find it again. [Features](docs/FEATURES.md) lists what Recall does, what is opt-in and what it does not do.
 
 ## Status
 
-[Recall 1.0](docs/releases/1.0.md) is available as a source release candidate. [Build it on your Mac](#install) with Xcode. There is no prebuilt Mac download yet. If you prefer to drag Recall into Applications, wait for the [signed disk image](docs/distribution.md#install-from-the-download). No Recall account is required, and Recall has no telemetry.
+For a fresh install on an Apple Silicon Mac, look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The free preview has an ad hoc signature and no Apple notarization. Read the [first-open instructions](docs/distribution.md#install-from-the-download) before installing. **Keep your existing copy if you already use Recall.** Never replace a certificate-signed app with the preview.
+
+RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image sharing. GitHub also provides source archives to [build with Xcode](#install). No Recall account is required, and Recall has no telemetry.
 
 ## What Recall records
 
@@ -35,6 +37,8 @@ If you connect Claude Code, Claude Desktop or Codex, the assistant can send Reca
 ## Install
 
 You need an Apple Silicon Mac. Recall runs on macOS 14 or newer, and meaning search needs macOS 15 or newer. On macOS 14, search is keyword only.
+
+For a fresh install from the [RC4 disk image](docs/distribution.md#install-from-the-download), drag Recall into Applications. Cancel if Finder asks to replace an existing copy. The steps below are for building from source.
 
 Building needs Xcode 26 or newer, because the package needs Swift 6.2 (`swift-tools-version: 6.2` in `Package.swift`). Xcode 26 itself needs macOS 15.6 or newer, so you build on a newer macOS than the oldest one Recall runs on.
 

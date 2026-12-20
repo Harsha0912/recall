@@ -14,10 +14,11 @@ enum DownloadLaunch: Equatable {
             try? FileManager.default.destinationOfSymbolicLink(atPath: $0.path)
         }
     ) -> Self? {
-        guard info["SUFeedURL"] != nil, info["SUPublicEDKey"] != nil,
+        guard info["CFBundleIdentifier"] as? String == "io.github.harsha0912.recall",
+            info["CFBundleExecutable"] as? String == "RecallApp",
             info["RecallVerificationOnly"] == nil, info["RecallVerificationRevision"] == nil,
             !UpdateAvailability.attendedKeys.contains(where: { info[$0] != nil }),
-            bundle.isFileURL, bundle.pathExtension == "app"
+            bundle.isFileURL, bundle.lastPathComponent == "Recall.app"
         else { return nil }
         let folder = bundle.deletingLastPathComponent()
         if folder.lastPathComponent == "d",
@@ -27,9 +28,9 @@ enum DownloadLaunch: Equatable {
         {
             return .translocated
         }
-        guard bundle.lastPathComponent == "Recall.app",
-            folder.deletingLastPathComponent().path == "/Volumes",
-            folder.lastPathComponent.hasPrefix("Recall "), isReadOnly(bundle),
+        let volume = folder.lastPathComponent
+        guard folder.deletingLastPathComponent().path == "/Volumes",
+            volume == "Recall" || volume.hasPrefix("Recall "), isReadOnly(bundle),
             linkDestination(folder.appending(path: "Applications", directoryHint: .notDirectory))
                 == "/Applications"
         else { return nil }
@@ -39,12 +40,13 @@ enum DownloadLaunch: Equatable {
     var directions: String {
         switch self {
         case .diskImage:
-            "Close this copy first. If you already installed Recall, open it from Applications.\n\n"
+            "Close this copy first. If you already have Recall, open your existing copy. "
+                + "Don’t replace it with this download.\n\n"
                 + "To install it, drag Recall onto Applications in the download window. "
                 + "Wait for the copy to finish, eject the Recall disk, then open Recall from Applications."
         case .translocated:
-            "macOS opened a temporary copy. Close it, then open Recall from Applications in Finder. "
-                + "If it isn’t there yet, drag the downloaded Recall app into Applications first."
+            "macOS opened a temporary copy. Close it, then open your existing copy in Finder. "
+                + "If this is your first install, drag Recall into Applications and open it there."
         }
     }
 

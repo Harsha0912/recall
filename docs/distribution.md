@@ -1,35 +1,32 @@
 # Distributing Recall
 
-No signed download has been published yet. Until the first release, install Recall from source as the README describes.
-
 ## Install from the download
 
-Once the signed download is available on the Recall website, you can install it on an Apple Silicon Mac with macOS 14 or later. You won’t need the App Store, Terminal or Xcode.
+The free RC4 preview is for **fresh installs** on Apple Silicon Macs running macOS 14 or later. You won’t need the App Store, Terminal or Xcode. The app is signed ad hoc. It has no Developer ID signature or Apple notarization, so macOS may block it. This preview has no automatic updates, Google Drive sign-in or MCP screen image sharing.
 
-**Already using Recall?** Read [Upgrade an existing copy](#upgrade-an-existing-copy) before copying the new app.
+**Already using Recall?** Keep your existing copy. Never replace a certificate-signed app with the ad hoc preview. See [Upgrade an existing copy](#upgrade-an-existing-copy).
 
-1. Download `Recall-<version>.dmg` and double-click it in Downloads.
-2. In the window that opens, drag **Recall** onto **Applications**. If you can’t copy it there, use the Applications folder in your home folder. Wait for the copy to finish.
-3. In Finder, click the eject button next to the Recall disk. Open **Applications** and double-click **Recall**. If macOS asks whether to open the downloaded app, choose **Open**.
-4. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
-5. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
+1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#install). If the disk image isn’t listed, the preview download isn’t available there yet.
+2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
+3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
+4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
+5. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
+6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
 
-If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or follow step 2 if you haven’t copied it yet. Eject the Recall disk if it’s still mounted. The prompt closes only the downloaded copy and leaves your history alone.
-
-This reminder depends on the signed update feed settings in shipping builds. Source builds and ad hoc test downloads without those settings skip it. For a test disk image, copy the app before opening it even if there’s no reminder.
+If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone.
 
 ## Upgrade an existing copy
 
-To keep building from source, follow the [source upgrade steps](../README.md#upgrade). For a manual upgrade to a signed download, follow these steps.
+The RC4 preview DMG is not an upgrade. To keep building from source, follow the [source upgrade steps](../README.md#upgrade). For a future manual upgrade to a Developer ID signed and notarized download, follow these steps.
 
 1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing.
 2. If you built Recall yourself, check the release notes for compatibility with your existing history before switching. A new signing identity can require fresh permission and Keychain approval. If the upgrade path is unclear, keep your working copy.
 3. Choose **Quit Recall** from the ring menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
 
-## Release files
+## Notarized release files
 
-A release is four files:
+The rest of this guide covers the separate Developer ID channel. Its release tools require a signed update feed and reject ad hoc builds, including the RC4 preview. A notarized release has four files.
 
 | File | For |
 |---|---|
@@ -40,13 +37,11 @@ A release is four files:
 
 Recall runs on Apple Silicon Macs with macOS 14 or newer. The release step refuses any code that has no arm64 slice or that needs a newer macOS than the app's `LSMinimumSystemVersion`.
 
-## Make a release
+## Make a notarized release
 
 You need a Developer ID Application certificate in your Keychain, a notarytool keychain profile made once with Apple's `xcrun notarytool store-credentials`, and the base64 EdDSA public key of the update feed's signing key (`SUPublicEDKey`). The scripts never read the certificate, the profile or the private signing key.
 
-Every public build must carry the signed update feed. The release refuses a build without it, so nobody can publish a download that can never update itself.
-
-Every signed release ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
+Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
 1. Check out the reviewed commit in a clean folder outside your home folder, so that no build path from your home folder ends up in the binaries. The release step refuses a bundle that contains your home folder path.
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
