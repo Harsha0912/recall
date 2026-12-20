@@ -44,7 +44,11 @@ final class TimelinePlayerModel {
     private(set) var localDisplays: Set<UInt32> = []
     private(set) var silent: Set<TimelineSource> = []
     private(set) var sound = Sound.muted
-    private(set) var soundPlan: SoundPlan?
+    private var soundSelection: SoundRequest?
+    var soundPlan: SoundPlan? { soundSelection?.plan }
+    var pendingSound: SoundRequest? { sound == .asking ? soundSelection : nil }
+    @ObservationIgnored var soundControlFocused = false
+    @ObservationIgnored var backControlFocused = false
     var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
     private(set) var window: RecentReplayWindow?
@@ -312,21 +316,25 @@ final class TimelinePlayerModel {
 
     func askForSound() {
         guard sound == .muted, hasSpeech, allowed() else { return }
-        soundPlan = SoundPlan(audio(), gate: gate)
+        soundSelection = SoundRequest(plan: SoundPlan(audio(), gate: gate))
         sound = .asking
     }
 
     func cancelSound() {
         guard sound == .asking else { return }
         sound = .muted
-        soundPlan = nil
+        soundSelection = nil
     }
 
-    func allowSound() {
-        guard sound == .asking, allowed(), let shown = soundPlan else { return }
+    func answerSound(_ shown: SoundRequest, _ choice: SoundRequest.Choice) {
+        guard pendingSound?.id == shown.id else { return }
+        guard choice == .play, hasSpeech, allowed() else {
+            cancelSound()
+            return
+        }
         let current = SoundPlan(audio(), gate: gate)
-        guard current == shown else {
-            soundPlan = current
+        guard current == shown.plan else {
+            soundSelection = SoundRequest(plan: current)
             return
         }
         sound = .on
@@ -340,7 +348,7 @@ final class TimelinePlayerModel {
     func mute() {
         guard sound != .muted else { return }
         sound = .muted
-        soundPlan = nil
+        soundSelection = nil
         soundID = UUID()
         quiet()
         sounds = sounds.map { ($0.stretch, [:]) }
@@ -478,7 +486,9 @@ final class TimelinePlayerModel {
         applied = refreshes
         if let seconds = recent?.seconds { recent = RecentReplay(seconds: seconds) }
         sound = .muted
-        soundPlan = nil
+        soundSelection = nil
+        soundControlFocused = false
+        backControlFocused = false
         soundID = UUID()
         loadID = UUID()
         imageID = UUID()
@@ -547,9 +557,13 @@ final class TimelinePlayerModel {
 
     private func askAgain(_ current: SoundPlan) {
         pause()
+        guard hasSpeech else {
+            mute()
+            return
+        }
         soundID = UUID()
         sound = .asking
-        soundPlan = current
+        soundSelection = SoundRequest(plan: current)
     }
 
     private func watchForFrames(token: UUID) {
@@ -932,13 +946,13 @@ final class TimelinePlayerModel {
     private func reload() async {
         guard !Task.isCancelled, let context else { return }
         let kept = currentLine
-        let consent = sound == .on ? soundPlan : nil
+        let consent = sound == .on ? soundSelection : nil
         reloading = true
         defer { reloading = false }
         await load(items: items, context: context, offloaded: offloaded, canAccess: canAccess)
         if let consent, hasSpeech, canShow {
             sound = .on
-            soundPlan = consent
+            soundSelection = consent
         }
         if let kept { seek(toLine: kept) }
     }
@@ -1138,6 +1152,7 @@ extension TimelinePlayerModel {
                 partial ? previous?.full ?? moment : moment
             )
             evidence = loaded
+            if !hasSpeech { cancelSound() }
             self.window = window
             silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
             if mode.live {

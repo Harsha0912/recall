@@ -50,6 +50,7 @@ final class SearchPanelModel: ObservableObject {
     @Published var speakers: [String] = []
     @Published var selection = 0
     @Published var detail: SearchItem?
+    weak var detailPlayer: MomentDetailModel?
     @Published var timeline: TimelineSession?
     @Published var focus = 0
     let marks = SearchSelectionModel()

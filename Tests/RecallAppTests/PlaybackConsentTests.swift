@@ -259,7 +259,7 @@ func detailAsksBeforeTheFirstSoundAndForgetsConsentWithTheMoment() async throws 
     #expect(model.soundPlan?.warning == [micPauses])
 
     status = AudioCapture(line: "Audio: mic recording, system recording, 0 clips saved")
-    model.allowSound()
+    model.answerSound(try #require(model.pendingSound), .play)
     #expect(!model.playing)
     #expect(model.sound == .asking)
     #expect(model.soundPlan?.warning == [micPauses, systemPauses])

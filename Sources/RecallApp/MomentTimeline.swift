@@ -11,6 +11,9 @@ struct MomentTimeline: View {
     var offloaded: OffloadedMedia?
     let player: TimelinePlayerModel
 
+    @FocusState private var backFocused: Bool
+    @AccessibilityFocusState private var readingBack: Bool
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -44,6 +47,17 @@ struct MomentTimeline: View {
         }
         .tint(.blue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .soundConfirmation(
+            request: player.pendingSound,
+            identifier: "recall.search.timeline.sound",
+            answer: player.answerSound
+        )
+        .onChange(of: player.sound) { old, new in
+            if old == .asking, new == .muted, !player.hasSpeech {
+                backFocused = true
+                readingBack = true
+            }
+        }
         .background(TimelineWindowSize(expanded: player.expanded))
         .task(id: ObjectIdentifier(player)) {
             await player.load(
@@ -90,6 +104,9 @@ struct MomentTimeline: View {
                     .frame(width: 30, height: 32)
             }
             .buttonStyle(.plain)
+            .focused($backFocused)
+            .onChange(of: backFocused) { player.backControlFocused = backFocused }
+            .accessibilityFocused($readingBack)
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
@@ -447,9 +464,8 @@ struct MomentTimeline: View {
         .accessibilityLabel(
             on ? "Mute timeline sound" : asking ? "Cancel sound warning" : "Turn on timeline sound"
         )
-        .onChange(of: asking ? player.soundPlan?.warning : nil) { _, lines in
-            guard let lines else { return }
-            AccessibilityNotification.Announcement(lines.joined(separator: " ")).post()
+        .soundTrigger(asking: asking, action: player.toggleSound) {
+            player.soundControlFocused = $0
         }
         .accessibilityIdentifier("recall.search.timeline.sound")
         .help(

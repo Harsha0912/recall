@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallCore
 import RecallKit
@@ -586,4 +587,80 @@ func recentReplayStaysLiveOnEndOrAStepPastNow() async throws {
     await model.finished()
     #expect(model.isLive)
     #expect(model.recent?.refresh == .seconds(1))
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayInvalidatesTheWarningWhenItsLastSpeechAgesOut() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(4, seconds: 4)
+    _ = try fixture.speech(4, length: 4, segment: tape)
+    _ = try fixture.moment(24, updated: 28)
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let sounds = SilentSounds()
+    let player = recentPlayer(sounds, TickScript(), clock)
+    defer { player.stop() }
+    await player.load(items: [], context: fixture.context)
+    player.askForSound()
+    let first = try #require(player.pendingSound)
+    clock.date = fixture.start.addingTimeInterval(32)
+    await player.refreshRecent()
+    #expect(player.pendingSound?.id == first.id)
+    clock.date = fixture.start.addingTimeInterval(50)
+    await player.refreshRecent()
+    try #require(!player.hasSpeech && player.hasRecentContent)
+    #expect(player.sound == .muted && player.pendingSound == nil && player.soundPlan == nil)
+    player.answerSound(first, .play)
+    #expect(player.isLive && !player.playing && player.sound == .muted)
+    let next = try fixture.recording(45, seconds: 4)
+    _ = try fixture.speech(45, length: 4, segment: next)
+    await player.refreshRecent()
+    try #require(player.hasSpeech)
+    player.askForSound()
+    let second = try #require(player.pendingSound)
+    player.answerSound(first, .play)
+    #expect(player.pendingSound?.id == second.id && first.id != second.id)
+    #expect(player.isLive && !player.playing && sounds.events.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayBackActivatesAfterSpeechExpiresAndReleasesSpaceOnBlur() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let tape = try fixture.recording(4, seconds: 4)
+    _ = try fixture.speech(4, length: 4, segment: tape)
+    _ = try fixture.moment(24, updated: 28)
+
+    for key: UInt16 in [36, 49, 76] {
+        let controller = SearchPanelController()
+        let panel = try #require(
+            controller.prepare(search: fixture.panel.search, state: audioState(nil))
+        )
+        let clock = WallClock(fixture.start.addingTimeInterval(30))
+        let sounds = SilentSounds()
+        let player = recentPlayer(sounds, TickScript(), clock)
+        defer { player.stop() }
+        let session = try #require(panel.showRecent(player: player))
+        await player.load(items: [], context: fixture.context)
+        #expect(controller.handle(46))
+        try #require(player.pendingSound != nil)
+        clock.date = fixture.start.addingTimeInterval(50)
+        await player.refreshRecent()
+        try #require(!player.hasSpeech && player.hasRecentContent && player.sound == .muted)
+
+        player.backControlFocused = true
+        #expect(SearchWindow.blocksRepeat(key, additional: controller.suppressRepeat))
+        #expect(!controller.handle(key, .shift))
+        #expect(panel.timeline === session && !player.playing)
+        if key == 49 {
+            player.backControlFocused = false
+            #expect(controller.handle(49))
+            #expect(panel.timeline === session && player.playing && player.sound == .muted)
+            player.pause()
+            player.backControlFocused = true
+        }
+        #expect(controller.handle(key))
+        #expect(panel.timeline == nil && !player.playing && !player.backControlFocused)
+        #expect(sounds.events.isEmpty)
+    }
 }

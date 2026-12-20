@@ -31,7 +31,9 @@ final class MomentDetailModel {
     private var playback: PreviewAudioGate.Playback?
     var playing: Bool { playback != nil }
     private(set) var sound = TimelinePlayerModel.Sound.muted
-    private(set) var soundPlan: SoundPlan?
+    private var soundSelection: SoundRequest?
+    var soundPlan: SoundPlan? { soundSelection?.plan }
+    var pendingSound: SoundRequest? { sound == .asking ? soundSelection : nil }
     private var audio: @MainActor () -> AudioCapture = { .unknown }
     private let gate: PreviewAudioGate
     var position: TimeInterval = 0
@@ -468,21 +470,25 @@ final class MomentDetailModel {
 
     func askForSound() {
         guard sound == .muted, audioRange != nil, canAccess() else { return }
-        soundPlan = SoundPlan(audio(), gate: gate)
+        soundSelection = SoundRequest(plan: SoundPlan(audio(), gate: gate))
         sound = .asking
     }
 
     func cancelSound() {
         guard sound == .asking else { return }
         sound = .muted
-        soundPlan = nil
+        soundSelection = nil
     }
 
-    func allowSound() {
-        guard sound == .asking, canAccess(), let shown = soundPlan else { return }
+    func answerSound(_ shown: SoundRequest, _ choice: SoundRequest.Choice) {
+        guard pendingSound?.id == shown.id else { return }
+        guard choice == .play, audioRange != nil, canAccess() else {
+            cancelSound()
+            return
+        }
         let current = SoundPlan(audio(), gate: gate)
-        guard current == shown else {
-            soundPlan = current
+        guard current == shown.plan else {
+            soundSelection = SoundRequest(plan: current)
             return
         }
         sound = .on
@@ -501,7 +507,7 @@ final class MomentDetailModel {
         playbackTask = nil
         playback = nil
         sound = .asking
-        soundPlan = SoundPlan(audio(), gate: gate)
+        soundSelection = SoundRequest(plan: SoundPlan(audio(), gate: gate))
         showScreen()
     }
 
@@ -539,7 +545,7 @@ final class MomentDetailModel {
         audioRange = nil
         playback = nil
         sound = .muted
-        soundPlan = nil
+        soundSelection = nil
         image = nil
         snapshot = nil
     }
