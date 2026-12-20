@@ -5,6 +5,14 @@ import RecallDrive
 import RecallKit
 import RecallStorage
 
+extension AppController {
+    func retryStartup(_ start: () -> Void) {
+        guard state.canRetryStartup else { return }
+        update { $0.openFailure = nil }
+        start()
+    }
+}
+
 extension AppDelegate {
     func handle(_ action: MenuAction) {
         switch action {
@@ -89,8 +97,7 @@ extension AppDelegate {
         case .installPendingUpdate:
             appUpdater.installPendingNow()
         case .retry:
-            controller.update { $0.openFailure = nil }
-            start()
+            controller.retryStartup { start() }
         case .quit:
             NSApp.terminate(nil)
         case .quitClosingConnections:

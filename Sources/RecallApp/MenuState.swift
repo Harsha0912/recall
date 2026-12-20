@@ -30,6 +30,7 @@ struct MenuState: Equatable {
     var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
+    private(set) var databaseLost = false
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
@@ -140,9 +141,23 @@ struct MenuState: Equatable {
         + "make a copy of the whole folder before attempting recovery."
 
     static let databaseChanged =
-        "Recall stopped saving because the database was deleted or replaced. " + preserveHistory
+        "Recall stopped saving because it couldn’t verify the original database. "
+        + "It may have been deleted or replaced. " + preserveHistory
+
+    mutating func markDatabaseLost() {
+        databaseLost = true
+        isDatabaseOpen = false
+        openFailure = Self.databaseChanged
+        today = nil
+        lastScreenText = nil
+        momentCount = nil
+        sourceLines = []
+    }
+
+    var canRetryStartup: Bool { openFailure != nil && !databaseLost }
 
     var historyUnavailable: String? {
+        if databaseLost { return Self.databaseChanged }
         guard openFailure != nil else { return nil }
         if initialPauseUnconfirmed {
             return

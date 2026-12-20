@@ -1,3 +1,4 @@
+import Foundation
 import RecallCore
 import RecallKit
 import Testing
@@ -94,8 +95,8 @@ struct FirstSearchCheckTests {
     }
 
     @MainActor @Test func missingDatabaseGuidanceProtectsHistoryAcrossAllThreeSurfaces() throws {
-        var state = MenuState()
-        state.openFailure = MenuState.databaseChanged
+        var state = recording
+        state.markDatabaseLost()
         let panel = SearchPanelModel()
         panel.update(state, search: nil)
         let search = try #require(panel.historyUnavailable)
@@ -110,6 +111,8 @@ struct FirstSearchCheckTests {
             #expect(!message.contains("Retry"))
             #expect(!message.contains("Diagnostics"))
         }
+        #expect(!diagnostics.contains(.info("Screen text: recording, 0 moments")))
+        state = MenuState()
         state.openFailure = "private error"
         state.initialPauseUnconfirmed = true
         panel.update(state, search: nil)
@@ -118,6 +121,48 @@ struct FirstSearchCheckTests {
         state.openFailure = nil
         panel.update(state, search: nil)
         #expect(panel.historyUnavailable == nil)
+    }
+
+    @MainActor private func makeController() -> AppController {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        return AppController(control: RecordingControl(dataDirectory: folder))
+    }
+
+    @MainActor @Test func losingTheDatabaseReplacesRetryAndRejectsStaleActions() {
+        let controller = makeController()
+        controller.update { $0 = recording }
+        controller.update { $0.markDatabaseLost() }
+        let lost = controller.state
+        let buttons = MenuModel.entries(for: lost).compactMap { entry -> MenuButton? in
+            if case .button(let item) = entry { return item }
+            return nil
+        }
+        let recovery = buttons.first { $0.title == "Review Recovery Steps…" }
+        #expect(recovery?.action == .settings(.diagnostics))
+        #expect(recovery?.isEnabled == true)
+        #expect(!buttons.contains { $0.action == .retry })
+        controller.retryStartup { Issue.record("A stale Retry must not start a new database") }
+        #expect(controller.state == lost)
+        #expect(!controller.state.isDatabaseOpen)
+        #expect(FirstSearchCheck(controller.state).search == nil)
+    }
+
+    @MainActor @Test func startupAndFirstPauseFailuresCanStillRetryOnce() {
+        for pause in [false, true] {
+            let controller = makeController()
+            controller.update {
+                $0.openFailure = "synthetic startup failure"
+                $0.initialPauseUnconfirmed = pause
+            }
+            #expect(controller.state.menuWarning?.action == .retry)
+            var starts = 0
+            controller.retryStartup { starts += 1 }
+            controller.retryStartup { starts += 1 }
+            #expect(starts == 1)
+            #expect(controller.state.openFailure == nil)
+        }
     }
 
     @Test func sessionVerificationStillRequiresCheckingAnAnswer() {

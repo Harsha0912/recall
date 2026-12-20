@@ -180,11 +180,6 @@ extension AppDelegate {
         stopScreenImages()
         context = nil
         todayReadAt = nil
-        controller.update {
-            $0.today = nil
-            $0.lastScreenText = nil
-            $0.isDatabaseOpen = false
-            $0.openFailure = MenuState.databaseChanged
-        }
+        controller.update { $0.markDatabaseLost() }
     }
 }

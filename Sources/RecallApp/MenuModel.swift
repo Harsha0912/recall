@@ -322,7 +322,10 @@ extension MenuState {
     }
 
     var menuWarning: MenuButton? {
-        if openFailure != nil { return MenuButton(title: "Retry", action: .retry) }
+        if databaseLost {
+            return MenuButton(title: "Review Recovery Steps…", action: .settings(.diagnostics))
+        }
+        if canRetryStartup { return MenuButton(title: "Retry", action: .retry) }
         if case .error = phase {
             return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
         }
