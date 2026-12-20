@@ -102,6 +102,68 @@ private enum UpdaterFixture {
     }
 }
 
+struct DownloadLaunchTests {
+    private func location(
+        _ path: String,
+        readOnly: Bool = true,
+        link: String? = "/Applications",
+        info: [String: Any] = UpdaterFixture.info
+    ) -> DownloadLaunch? {
+        DownloadLaunch.location(
+            info: info,
+            bundle: URL(filePath: path, directoryHint: .isDirectory),
+            isReadOnly: { _ in readOnly },
+            linkDestination: { $0.lastPathComponent == "Applications" ? link : nil }
+        )
+    }
+
+    @Test func recognizesTheLayoutCreatedByTheSignedDiskImage() {
+        let duplicate = "/Volumes/Recall 1.0 2/Recall.app"
+        #expect(location("/Volumes/Recall 1.0/Recall.app") == .diskImage)
+        #expect(location(duplicate) == .diskImage)
+        #expect(location(duplicate, link: nil) == nil)
+        #expect(location(duplicate, link: "/Volumes/External/Applications") == nil)
+        #expect(location(duplicate, readOnly: false) == nil)
+        #expect(DownloadLaunch.diskImage.directions.contains("eject"))
+    }
+
+    @Test func installedCopiesStayUsableOnOtherVolumes() {
+        for path in [
+            "/Applications/Recall.app", "/Users/example/Applications/Recall.app",
+            "/Volumes/External/Recall.app", "/Volumes/Managed/Applications/Recall.app",
+            "/Volumes/Recall 1.0/Applications/Recall.app", "/Volumes/Recall 1.0/Other.app",
+            "/Applications/AppTranslocation/Test/d/Recall.app",
+        ] {
+            #expect(location(path) == nil)
+        }
+    }
+
+    @Test func aTranslocatedCopyDoesNotPresumeAMountedDisk() {
+        for root in ["/private/var/folders", "/var/folders"] {
+            let path = root + "/x/y/T/AppTranslocation/example/d/Recall.app"
+            #expect(location(path, readOnly: false, link: nil) == .translocated)
+        }
+        #expect(!DownloadLaunch.translocated.directions.contains("eject"))
+    }
+
+    @Test func leavesSourceVerificationAndAttendedBuildsAlone() {
+        let path = "/Volumes/Recall 1.0/Recall.app"
+        #expect(location(path, info: [:]) == nil)
+        for key in ["SUFeedURL", "SUPublicEDKey"] {
+            var info = UpdaterFixture.info
+            info[key] = nil
+            #expect(location(path, info: info) == nil)
+            #expect(location("/var/folders/x/T/AppTranslocation/y/d/Recall.app", info: info) == nil)
+        }
+        let verification = ["RecallVerificationOnly", "RecallVerificationRevision"]
+        for key in verification + UpdateAvailability.attendedKeys {
+            var info = UpdaterFixture.info
+            info[key] = true
+            #expect(location(path, info: info) == nil)
+        }
+    }
+}
+
 struct UpdateConsentTests {
     @Test func readsSparkleAnswerAsConsent() {
         #expect(UpdateConsent(answer: nil, downloads: true) == .undecided)

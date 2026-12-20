@@ -2,6 +2,33 @@
 
 No signed download has been published yet. Until the first release, install Recall from source as the README describes.
 
+## Install from the download
+
+Once the signed download is available on the Recall website, you can install it on an Apple Silicon Mac with macOS 14 or later. You won’t need the App Store, Terminal or Xcode.
+
+**Already using Recall?** Read [Upgrade an existing copy](#upgrade-an-existing-copy) before copying the new app.
+
+1. Download `Recall-<version>.dmg` and double-click it in Downloads.
+2. In the window that opens, drag **Recall** onto **Applications**. If you can’t copy it there, use the Applications folder in your home folder. Wait for the copy to finish.
+3. In Finder, click the eject button next to the Recall disk. Open **Applications** and double-click **Recall**. If macOS asks whether to open the downloaded app, choose **Open**.
+4. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
+5. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
+
+If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or follow step 2 if you haven’t copied it yet. Eject the Recall disk if it’s still mounted. The prompt closes only the downloaded copy and leaves your history alone.
+
+This reminder depends on the signed update feed settings in shipping builds. Source builds and ad hoc test downloads without those settings skip it. For a test disk image, copy the app before opening it even if there’s no reminder.
+
+## Upgrade an existing copy
+
+To keep building from source, follow the [source upgrade steps](../README.md#upgrade). For a manual upgrade to a signed download, follow these steps.
+
+1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing.
+2. If you built Recall yourself, check the release notes for compatibility with your existing history before switching. A new signing identity can require fresh permission and Keychain approval. If the upgrade path is unclear, keep your working copy.
+3. Choose **Quit Recall** from the ring menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
+4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
+
+## Release files
+
 A release is four files:
 
 | File | For |
@@ -84,23 +111,18 @@ This needs no credentials. It mounts the disk image read-only and hidden, and as
 - The release refuses a build whose update settings could check or install on their own. Update checks stay off until the person opts in from Recall.
 - Nothing else is sent. The release writes no logs or local paths into the public files.
 
-## Install from the download
+## Optional command-line tools
 
-1. When a release is published, download `Recall-<version>.dmg` from the release page. To check it, run `shasum -a 256 Recall-<version>.dmg` in Terminal and compare the result with the line in `SHA256SUMS`.
-2. Open the disk image and drag **Recall** onto **Applications**. If you cannot write to Applications, drag it to the Applications folder in your home folder instead.
-3. Eject the disk image. Do not run Recall from the disk image: macOS runs it from a temporary read-only location, and Start at login and updates need it in an Applications folder.
-4. Open Recall from Applications. macOS asks once whether to open an app downloaded from the internet. Choose **Open**. The first time, macOS checks the app with Apple. The ticket is stapled to the app, so this also works offline.
-5. Recall is a menu bar app with no Dock icon. A welcome window walks through Screen Recording, Accessibility and Microphone. Recall stays paused until you click **Start recording**.
-6. To use the `recall` command, link it onto your PATH:
+To check the disk image, run `shasum -a 256 Recall-<version>.dmg` in its folder and compare the result with the line in `SHA256SUMS`.
 
-   ```sh
-   mkdir -p ~/.local/bin
-   ln -s /Applications/Recall.app/Contents/MacOS/recall ~/.local/bin/recall
-   ```
+To use the `recall` command, link it onto your PATH.
 
-   Use `~/Applications/Recall.app` in that line if you put Recall in your home folder's Applications. Add `~/.local/bin` to your PATH if `recall status` is not found.
+```sh
+mkdir -p ~/.local/bin
+ln -s /Applications/Recall.app/Contents/MacOS/recall ~/.local/bin/recall
+```
 
-To upgrade by hand, quit Recall from its menu first, then drag the new version onto Applications and choose **Replace**. If you built Recall yourself before, the download is signed with a different certificate. macOS then asks for the three permissions again, and the Keychain asks once before Recall can open your existing history.
+Use `~/Applications/Recall.app` in that line if you put Recall in your home folder's Applications. Add `~/.local/bin` to your PATH if `recall status` is not found.
 
 ## Limits
 

@@ -8,7 +8,7 @@ New here? [First run](docs/first-run.md) records one harmless moment and finds i
 
 ## Status
 
-[Recall 1.0](docs/releases/1.0.md) is available as a source release candidate. [Build it on your Mac](#install) with Xcode. There is no prebuilt Mac download. No Recall account is required, and Recall has no telemetry.
+[Recall 1.0](docs/releases/1.0.md) is available as a source release candidate. [Build it on your Mac](#install) with Xcode. There is no prebuilt Mac download yet. If you prefer to drag Recall into Applications, wait for the [signed disk image](docs/distribution.md#install-from-the-download). No Recall account is required, and Recall has no telemetry.
 
 ## What Recall records
 
