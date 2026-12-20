@@ -107,7 +107,8 @@ try {
   results.hostOffline = true
   results.localToolCount = hub.data.localToolCount
   results.remoteToolCount = one.toolCount
-  results.initializedClients = clients.length
+  assert.equal(results.python.discovered, 1)
+  results.initializedClients = clients.length + 1
   assert.equal(approvals, 5)
   assert.equal(reads, completed.answered + 1)
   assert.deepEqual(hub.data.responses, completed)

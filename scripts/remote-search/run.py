@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -33,6 +34,17 @@ def check_child(process):
 
 def interrupt(*_):
     raise KeyboardInterrupt()
+
+
+def compiler_output(stream):
+    limit = 32 * 1024 * 1024
+    with stream:
+        output = stream.read(limit + 1)
+        if len(output) > limit:
+            while stream.read(65536):
+                pass
+            raise ValueError("Compiler output limit")
+        return output.decode(errors="replace")
 
 
 def run_clients(exchange, scratch, receipt):
@@ -74,12 +86,12 @@ def execute(speech):
                 "-j", "6", "--disable-sandbox", "--disable-index-store", "--skip-update",
                 "--force-resolved-versions", "--no-parallel", "--filter", FILTER,
             ]
-            log = scratch / "swift.log"
-            with log.open("xb") as output:
+            with ThreadPoolExecutor(max_workers=1) as reader:
                 with RUNTIME["children"].group(
                     receipt["cleanup"], "swift", cmd, cwd=ROOT, env=env,
-                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 ) as process:
+                    log = reader.submit(compiler_output, process.stdout)
                     try:
                         until = time.monotonic() + 1500
                         while not (exchange / "ready.json").is_file():
@@ -91,8 +103,7 @@ def execute(speech):
                         require(process.wait(timeout=25) == 0, "The Swift process failed")
                     finally:
                         (exchange / "stop").touch(mode=0o600, exist_ok=True)
-            require(log.stat().st_size <= 32 * 1024 * 1024, "Compiler output limit")
-            text = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(errors="replace"))
+            text = re.sub(r"\x1b\[[0-9;]*m", "", log.result())
             require("Test providerNeutralSearchLoop() passed after" in text, "Fixture did not run")
             require("recorded an issue" not in text and " skipped" not in text, "Fixture incomplete")
     finally:

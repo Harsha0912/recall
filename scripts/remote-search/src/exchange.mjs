@@ -108,6 +108,10 @@ export async function fixture(folder) {
       type: "object",
       additionalProperties: false,
       required: ["q"],
+      anyOf: [
+        { properties: { kind: { const: "screen" } } },
+        { properties: { q: { const: "windward" } } },
+      ],
       properties: {
         q: { type: "string", enum: ["checkout", "migration", "cobalt", "windward"] },
         kind: {
