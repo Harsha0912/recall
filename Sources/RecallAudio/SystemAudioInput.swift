@@ -43,7 +43,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let waitForBlockedUpdate: @Sendable () async -> Void
     static let blockedUpdate = "system audio filter update blocked"
     var failedUpdates = 0
-    var listingCalls = OverdueCalls()
+    var surveyCalls = OverdueCalls()
     var sourceCalls = OverdueCalls()
     var sourceStarted = false
     private var requestedAt: ContinuousClock.Instant?
@@ -552,6 +552,13 @@ struct OverdueCalls {
 
     mutating func begin(_ call: Int) {
         running.insert(call)
+    }
+
+    mutating func beginIfIdle() -> Int? {
+        guard running.isEmpty else { return nil }
+        let call = next()
+        begin(call)
+        return call
     }
 
     mutating func beginOverdue() -> Int {
