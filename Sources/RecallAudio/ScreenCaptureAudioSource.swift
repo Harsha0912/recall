@@ -207,7 +207,7 @@ extension ScreenCaptureAudioSource: AudioStreamDriver {
     }
 
     func startCapture(_ stream: SCStream, authorized: @Sendable () -> Bool) async throws {
-        guard !Task.isCancelled, authorized() else { throw CancellationError() }
+        guard authorized(), !Task.isCancelled else { throw CancellationError() }
         try await stream.startCapture()
     }
 

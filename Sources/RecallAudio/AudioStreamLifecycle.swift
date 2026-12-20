@@ -83,12 +83,16 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         var started = false
         do {
             try await withTaskCancellationHandler {
-                try withLock { state in
-                    try state.listings.check(session: session)
-                    guard state.pending === pending else { throw CancellationError() }
-                    pending.issued = true
+                try await driver.startCapture(stream) {
+                    guard !Task.isCancelled, authorized() else { return false }
+                    return self.withLock { state in
+                        guard state.pending === pending,
+                            (try? state.listings.check(session: session)) != nil
+                        else { return false }
+                        pending.issued = true
+                        return true
+                    }
                 }
-                try await driver.startCapture(stream, authorized: authorized)
             } onCancel: {
                 self.withLock { state in
                     guard state.pending === pending else { return }

@@ -186,6 +186,20 @@ struct AudioStreamLifecycleTests {
         stream.check(starts: 0)
     }
 
+    @Test func cancellationDuringAuthorizationRetiresOutputsWithoutNativeStart() async {
+        let driver = Driver()
+        let stream = Capture()
+        let work = Task {
+            try await driver.start(stream) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(driver.cleared)
+        stream.check(starts: 0)
+    }
+
     @Test func cancelledRegistrationRemovesBothOutputsBeforeStart() async {
         let driver = Driver()
         let stream = Capture(cancelAfterRegistration: true)
