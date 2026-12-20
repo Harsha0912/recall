@@ -331,12 +331,17 @@ extension RecallQueries {
             }
             guard let first = frames.first else { return [] }
             let shown = frames.filter { $0.displayID == first.displayID }
-            let limit = Self.visualStillLimit
-            let picked =
-                shown.count <= limit
-                ? shown
-                : (0..<limit).map { shown[$0 * (shown.count - 1) / (limit - 1)] }
-            return picked.compactMap(\.id)
+            guard shown.count > Self.visualStillLimit, let last = shown.last else {
+                return shown.compactMap(\.id)
+            }
+            func longestGap(_ frame: FrameRecord) -> TimeInterval {
+                max(
+                    frame.capturedAt.timeIntervalSince(first.capturedAt),
+                    last.capturedAt.timeIntervalSince(frame.capturedAt)
+                )
+            }
+            let middle = shown.dropFirst().dropLast().min { longestGap($0) < longestGap($1) }
+            return [first.id, middle?.id, last.id].compactMap { $0 }
         }
     }
 
