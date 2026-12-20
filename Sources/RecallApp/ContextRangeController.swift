@@ -23,6 +23,7 @@ final class ContextRangeController {
     private let now: () -> Date
     private let uptime: () -> TimeInterval
     private var listeningSince: TimeInterval?
+    @ObservationIgnored private var heldKeys = 0
     private var epoch = UUID()
     private var saveEpoch = UUID()
     private let copy: (String) -> Bool
@@ -161,6 +162,7 @@ final class ContextRangeController {
 
     func suspend() {
         stopListening()
+        heldKeys = 0
         readiness = .sessionUnavailable
         cancel()
     }
@@ -169,7 +171,12 @@ final class ContextRangeController {
         guard available, let listeningSince else { return }
         let timestamp: TimeInterval
         switch event {
-        case .interrupted:
+        case .otherKeyDown, .otherKeyUp, .interrupted:
+            if case .otherKeyDown(let repeating) = event {
+                heldKeys = repeating ? max(heldKeys, 1) : heldKeys + 1
+            } else if case .otherKeyUp = event {
+                heldKeys = max(0, heldKeys - 1)
+            }
             if state.pending { _ = state.receive(event, at: now(), available: available) }
             return
         case .modifiedFn:
@@ -180,6 +187,10 @@ final class ContextRangeController {
         }
         let delay = uptime() - timestamp
         guard timestamp >= listeningSince, delay.isFinite, delay >= -0.1 else { return }
+        if heldKeys > 0, case .fnDown = event {
+            _ = state.receive(.modifiedFn(pressed: true), at: now(), available: available)
+            return
+        }
         let boundary = now().addingTimeInterval(-max(0, delay))
         refreshAvailability()
         finish(state.receive(event, at: boundary, available: available))
@@ -253,7 +264,9 @@ final class ContextRangeMacInput: ContextRangeInput {
         global = nil
     }
 
-    private static func input(_ event: NSEvent) -> ContextRangeGesture.Input {
+    static func input(_ event: NSEvent) -> ContextRangeGesture.Input {
+        if event.type == .keyDown { return .otherKeyDown(repeating: event.isARepeat) }
+        if event.type == .keyUp { return .otherKeyUp }
         let forbidden: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         guard event.type == .flagsChanged, event.keyCode == 63 else { return .interrupted }
         let pressed = event.modifierFlags.contains(.function)

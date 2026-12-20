@@ -10,6 +10,8 @@ struct ContextRangeGesture {
         case fnDown(TimeInterval)
         case fnUp(TimeInterval)
         case modifiedFn(pressed: Bool)
+        case otherKeyDown(repeating: Bool)
+        case otherKeyUp
         case interrupted
     }
 
@@ -43,7 +45,7 @@ struct ContextRangeGesture {
         case .modifiedFn(let pressed):
             reset()
             ignoreUntilRelease = pressed
-        case .interrupted:
+        case .interrupted, .otherKeyDown, .otherKeyUp:
             interrupt()
         case .fnDown(let time):
             guard down == nil, !ignoreUntilRelease else {

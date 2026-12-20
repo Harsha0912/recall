@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallKit
 import Testing
@@ -126,6 +127,77 @@ private final class ContextRangeTestInput: ContextRangeInput {
         deliver?(.fnDown(time + 0.3))
         deliver?(.fnUp(time + 0.4))
     }
+}
+
+@MainActor
+@Test func contextRangeRejectsHeldKeysInEitherOrderWithoutReplacingTheClipboard() throws {
+    let input = ContextRangeTestInput()
+    var clock = 0.0
+    var copies: [String] = []
+    let marker = ContextRangeController(
+        input: input,
+        availability: { .ready },
+        now: { Date(timeIntervalSince1970: clock) },
+        uptime: { clock },
+        copy: {
+            copies.append($0); return true
+        }
+    )
+    func key(_ type: NSEvent.EventType, code: UInt16 = 0, repeats: Bool = false) throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: type,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: clock,
+                windowNumber: 0,
+                context: nil,
+                characters: "",
+                charactersIgnoringModifiers: "",
+                isARepeat: repeats,
+                keyCode: code
+            )
+        )
+        input.deliver?(ContextRangeMacInput.input(event))
+    }
+    func tap(_ end: TimeInterval) {
+        clock = end
+        input.deliver?(.fnDown(end - 0.09))
+        input.deliver?(.fnUp(end))
+    }
+
+    marker.setEnabled(true)
+    try key(.keyDown)
+    marker.setMode(.singleTap)
+    tap(1)
+    #expect(!marker.active)
+    try key(.keyDown, repeats: true)
+    try key(.keyDown, code: 1)
+    try key(.keyUp)
+    tap(2)
+    #expect(!marker.active)
+    try key(.keyUp, code: 1)
+    tap(3)
+    #expect(marker.active)
+    try key(.keyDown)
+    tap(4)
+    try key(.keyUp)
+    #expect(marker.active && copies.isEmpty)
+    clock = 5
+    input.deliver?(.fnDown(4.9))
+    try key(.keyDown)
+    try key(.keyUp)
+    input.deliver?(.fnUp(5))
+    #expect(marker.active && copies.isEmpty)
+    tap(6)
+    #expect(copies == ["$recall-context from 1970-01-01T00:00:03.000Z to 1970-01-01T00:00:06.000Z"])
+    try key(.keyDown)
+    marker.suspend()
+    marker.refreshAvailability()
+    tap(7)
+    #expect(marker.active)
+    marker.cancel()
+    #expect(!marker.active && copies.count == 1)
 }
 
 @MainActor
