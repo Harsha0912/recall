@@ -31,7 +31,8 @@ public actor AudioRecorder: CaptureSource {
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
-        audioEpoch: @escaping @Sendable () -> Int? = { 0 }
+        audioEpoch: @escaping @Sendable () -> Int? = { 0 },
+        manualAudioEnabled: @escaping @Sendable () -> Bool = { true }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -44,6 +45,7 @@ public actor AudioRecorder: CaptureSource {
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     audioEpoch: audioEpoch,
+                    manualAudioEnabled: manualAudioEnabled,
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch(),
                     reportsSurveyCounts: reportsStreamCounts
@@ -197,6 +199,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
         await update()

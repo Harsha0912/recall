@@ -8,6 +8,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     let lock = NSLock()
     let audioEpoch: @Sendable () -> Int?
     var streamEpoch = 0
+    private let manualAudioEnabled: @Sendable () -> Bool
+    private var manualEpoch: Int?
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
     let runningApps: @Sendable () -> [ListedApp]
@@ -64,6 +66,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         silencedApps: @escaping SilencedApps,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
+        manualAudioEnabled: @escaping @Sendable () -> Bool = { true },
         windowEvents: (any WindowEventWatch)? = nil,
         runningApps: @escaping @Sendable () -> [ListedApp] = {
             NSWorkspace.shared.runningApplications.compactMap { app in
@@ -95,6 +98,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.previews = previews
         self.silencedApps = silencedApps
         self.audioEpoch = audioEpoch
+        self.manualAudioEnabled = manualAudioEnabled
+        manualEpoch = audioEpoch()
         self.source = source
         self.runningApps = runningApps
         self.now = now
@@ -190,6 +195,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         return meeting.allows(generation)
     }
 
+    func applyManualMode(_ enabled: Bool) {
+        let epoch = enabled ? audioEpoch() : nil
+        lock.withLock { manualEpoch = epoch }
+    }
+
     func permission() -> AudioPermission {
         source.permission()
     }
@@ -209,6 +219,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     ) async throws {
         guard let epoch = audioEpoch(), !isAway(), meeting.allows(generation) else {
             throw CancellationError()
+        }
+        if meeting.isManual {
+            guard lock.withLock({ manualEpoch == epoch }), manualAudioEnabled() else {
+                throw CancellationError()
+            }
         }
         let requested = source.delivery.map { _ in now() }
         guard let current = await resetSession() else { throw CancellationError() }
@@ -277,9 +292,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let authorized: @Sendable () -> Bool = { [weak self] in
             guard let self,
                 self.allowsMeetingAudio(generation: generation, checkingManualPermission: true),
-                self.lock.withLock({ self.session == current && self.filter != nil })
+                self.lock.withLock({
+                    self.session == current && self.filter != nil
+                        && (!self.meeting.isManual || self.manualEpoch == epoch)
+                })
             else { return false }
-            return !isAway() && self.audioEpoch() == epoch
+            if self.meeting.isManual, !self.manualAudioEnabled() { return false }
+            return !isAway() && self.audioEpoch() == epoch && self.meeting.allows(generation)
         }
         let started = await withinSourceDeadline { [source] in
             guard authorized() else { throw CancellationError() }

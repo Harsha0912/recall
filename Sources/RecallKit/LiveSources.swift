@@ -79,6 +79,7 @@ public actor LiveSources {
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
+        manualAudioEnabled: @escaping @Sendable () -> Bool = { true },
         frames: RecentFrames? = nil,
         liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
@@ -109,7 +110,8 @@ public actor LiveSources {
                 speechCheck: SileroSpeechCheck(),
                 reportsStreamCounts: VerificationLaunch.marked,
                 isAway: audioAway,
-                audioEpoch: audioEpoch
+                audioEpoch: audioEpoch,
+                manualAudioEnabled: manualAudioEnabled
             ),
             FrameRecorder(
                 context: context,
