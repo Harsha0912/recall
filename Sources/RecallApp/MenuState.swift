@@ -134,6 +134,23 @@ struct MenuState: Equatable {
         }
     }
 
+    static let preserveHistory =
+        "If the database is missing, trying again can create an empty one. "
+        + "Quit Recall and connected apps. Keep the original data folder intact and "
+        + "make a copy of the whole folder before attempting recovery."
+
+    static let databaseChanged =
+        "Recall stopped saving because the database was deleted or replaced. " + preserveHistory
+
+    var historyUnavailable: String? {
+        guard openFailure != nil else { return nil }
+        if initialPauseUnconfirmed {
+            return
+                "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording in the Recall menu."
+        }
+        return Self.preserveHistory
+    }
+
     var isSetupPending: Bool {
         !isDatabaseOpen && openFailure == nil && lastTick == nil
     }

@@ -147,11 +147,11 @@ struct OnboardingDoneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Recall is recording", systemImage: "record.circle")
+            Label("Recording requested", systemImage: "record.circle")
                 .font(.title2).bold()
             Text(
-                "Work as usual. In a minute, search for something you just saw or said, "
-                    + "and Recall finds the moment."
+                "Check the Recall menu to see which sources are recording. "
+                    + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
             Label(
@@ -164,12 +164,8 @@ struct OnboardingDoneView: View {
             if let shortcut {
                 Text("Press \(shortcut) in any app to search.").font(.headline)
             }
-            Text(
-                "Search works without AI. Check the app and time beside a match. "
-                    + "Pause or delete recent history from the Recall menu."
-            )
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            Text("Pause or delete recent history any time from the Recall menu.")
+                .foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Done", action: onDone)

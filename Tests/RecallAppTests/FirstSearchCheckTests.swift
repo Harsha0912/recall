@@ -82,9 +82,8 @@ struct FirstSearchCheckTests {
         let failed = FirstSearchCheck(state)
         #expect(failed.search == nil)
         #expect(failed.client == nil)
-        #expect(failed.local.contains("Leave the data folder unchanged"))
-        #expect(failed.local.contains("Settings → Diagnostics"))
-        #expect(!failed.local.contains("Retry"))
+        #expect(failed.local == "History unavailable. " + MenuState.preserveHistory)
+        #expect(!failed.local.contains("Diagnostics"))
         #expect(!failed.local.contains("private failure"))
         state.openFailure = nil
         state.isAway = true
@@ -92,6 +91,33 @@ struct FirstSearchCheckTests {
         state.isAway = false
         state.isAsleep = true
         #expect(FirstSearchCheck(state).search == nil)
+    }
+
+    @MainActor @Test func missingDatabaseGuidanceProtectsHistoryAcrossAllThreeSurfaces() throws {
+        var state = MenuState()
+        state.openFailure = MenuState.databaseChanged
+        let panel = SearchPanelModel()
+        panel.update(state, search: nil)
+        let search = try #require(panel.historyUnavailable)
+        let check = FirstSearchCheck(state)
+        let diagnostics = SettingsSection.diagnostics.entries(for: state)
+        #expect(diagnostics.contains(.info("Error: " + MenuState.databaseChanged)))
+        #expect(MenuState.databaseChanged.contains("deleted or replaced"))
+        for message in [check.local, search, MenuState.databaseChanged] {
+            #expect(message.contains("can create an empty one"))
+            #expect(message.contains("Quit Recall and connected apps"))
+            #expect(message.contains("copy of the whole folder"))
+            #expect(!message.contains("Retry"))
+            #expect(!message.contains("Diagnostics"))
+        }
+        state.openFailure = "private error"
+        state.initialPauseUnconfirmed = true
+        panel.update(state, search: nil)
+        #expect(FirstSearchCheck(state).local.contains("first pause"))
+        #expect(panel.historyUnavailable?.contains("first pause") == true)
+        state.openFailure = nil
+        panel.update(state, search: nil)
+        #expect(panel.historyUnavailable == nil)
     }
 
     @Test func sessionVerificationStillRequiresCheckingAnAnswer() {

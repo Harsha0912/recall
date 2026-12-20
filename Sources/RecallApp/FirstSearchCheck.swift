@@ -12,10 +12,11 @@ struct FirstSearchCheck {
         guard state.isDatabaseOpen, state.openFailure == nil, !state.isAway, !state.isAsleep else {
             search = nil
             client = nil
-            local =
-                state.openFailure == nil
-                ? "Wait until your history opens to try a local search."
-                : "History couldn’t open. Leave the data folder unchanged and check Settings → Diagnostics."
+            if let guidance = state.historyUnavailable {
+                local = "History unavailable. " + guidance
+            } else {
+                local = "Wait until your history opens to try a local search."
+            }
             return
         }
         search = MenuButton(title: "Search Recall…", action: .openSearchPage)
