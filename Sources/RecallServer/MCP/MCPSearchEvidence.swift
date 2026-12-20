@@ -35,9 +35,11 @@ enum MCPSearchEvidence {
         parameters: QueryParameters,
         queries: RecallQueries
     ) throws -> String {
-        guard reply.results.isEmpty else { return text(reply, now: parameters.now) }
         let since = try parameters.time("since")
         let until = try parameters.time("until")
+        guard reply.results.isEmpty else {
+            return text(reply, now: parameters.now, since: since, until: until)
+        }
         guard since != nil || until != nil else { return empty(nil, note: reply.note) }
         let scoped =
             try ["app", "speaker", "cwd"].contains { try parameters.string($0) != nil }
@@ -90,7 +92,9 @@ enum MCPSearchEvidence {
         return found
     }
 
-    static func text(_ reply: SearchReply, now: Date) -> String {
+    static func text(_ reply: SearchReply, now: Date, since: Date? = nil, until: Date? = nil)
+        -> String
+    {
         let moments = moments(reply.results)
         let limit = min(moments.count, shown)
         var tail: [String] = []
@@ -106,7 +110,7 @@ enum MCPSearchEvidence {
         for (index, moment) in moments.prefix(limit).enumerated() {
             let head = [
                 "\(index + 1) \(moment.label), \(count(moment.hits, "hit"))",
-                " " + times(moment),
+                " " + times(moment, since: since, until: until),
             ]
             let cost = head.reduce(0) { $0 + estimatedTokens($1) }
             guard heads.isEmpty || used + cost <= budget else { break }
@@ -229,15 +233,17 @@ enum MCPSearchEvidence {
         return head + ". Ranked by match, not confirmed."
     }
 
-    private static func times(_ moment: Moment) -> String {
-        let since = whole(moment.first)
-        let until = whole(moment.last).addingTimeInterval(1)
-        let line = stamp(since) + ".." + stamp(until)
+    private static func times(_ moment: Moment, since: Date?, until: Date?) -> String {
+        let first = whole(moment.first)
+        let afterLast = whole(moment.last).addingTimeInterval(1)
+        let start = max(first, since ?? first)
+        let stop = min(afterLast, until ?? afterLast)
+        let line = exact(start) + ".." + exact(stop)
         let end = whole(moment.end)
-        guard end > until else { return line }
+        guard end > stop else { return line }
         let verb = moment.kind == .screen ? "seen" : "heard"
         let shown = stamp(end)
-        let sameDay = shown.prefix(10) == stamp(since).prefix(10)
+        let sameDay = shown.prefix(10) == stamp(start).prefix(10)
         return line + ", \(verb) to " + (sameDay ? String(shown.dropFirst(11)) : shown)
     }
 
