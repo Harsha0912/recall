@@ -384,11 +384,16 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { _ = sourceCalls.end(call) }
     }
 
-    func reportStop(_ reason: String, session current: Int, onlyIfBlocked: Bool = false) {
+    func reportStop(
+        _ reason: String,
+        session current: Int,
+        onlyIfBlocked: Bool = false,
+        discardHeld: Bool = false
+    ) {
         let report = lock.withLock { () -> (@Sendable (String) -> Void)? in
             guard session == current, filter != nil else { return nil }
             guard !onlyIfBlocked || blockedRestart != nil else { return nil }
-            if !meeting.isManual || needsFilterSurvey || filterTask != nil {
+            if discardHeld || !meeting.isManual || needsFilterSurvey || filterTask != nil {
                 blockedRestart?.cancel()
                 blockedRestart = nil
                 meeting.end(generation: captureGeneration)

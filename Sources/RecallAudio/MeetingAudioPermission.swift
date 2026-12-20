@@ -6,6 +6,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
     private var app: ListedApp?
     private var until: ContinuousClock.Instant?
     private var manual = true
+    private var paused = false
     private var revision = 0
     static let lifetime: Duration = .milliseconds(2500)
 
@@ -16,6 +17,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
     @discardableResult
     func renew(_ app: ListedApp, continuing: Bool = false) -> Bool {
         lock.withLock {
+            guard !paused else { return false }
             let instant = now()
             let current = self.app == app && until.map({ instant < $0 }) == true
             if continuing && (manual || !current) { return false }
@@ -32,6 +34,18 @@ final class MeetingAudioPermission: @unchecked Sendable {
             if !manual, app != nil { revision += 1 }
             app = nil
             until = nil
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        lock.withLock {
+            guard paused != self.paused else { return }
+            self.paused = paused
+            if paused {
+                revision += 1
+                app = nil
+                until = nil
+            }
         }
     }
 
@@ -61,7 +75,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
 
     func allows(_ generation: Int) -> Bool {
         lock.withLock {
-            guard generation == revision else { return false }
+            guard !paused, generation == revision else { return false }
             return manual || (app != nil && until.map { now() < $0 } == true)
         }
     }

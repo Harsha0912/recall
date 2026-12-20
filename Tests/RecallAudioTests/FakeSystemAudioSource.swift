@@ -66,6 +66,8 @@ final class FakeSurvey: @unchecked Sendable {
     private var hanging = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
+    var isWaiting: Bool { lock.withLock { !waiting.isEmpty } }
+
     func hang() {
         lock.withLock { hanging = true }
     }

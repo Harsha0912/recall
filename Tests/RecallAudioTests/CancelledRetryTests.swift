@@ -87,10 +87,28 @@ private final class RetryHolds: Sendable {
             await recorder.turnOn(sendingTo: queue)
         }
         try #require(await eventually(within: 4) { waits.delays == [5] })
+        let entry = RetryHolds()
+        defer { entry.finish() }
+        let late = Task {
+            await entry.hold(5)
+            guard !Task.isCancelled else { return }
+            await entry.hold(0)
+            await recorder.retryAfterWait()
+        }
+        try #require(await eventually(within: 4) { entry.delays == [5] })
+        entry.release(1)
+        try #require(await eventually(within: 4) { entry.delays == [5, 0] })
         await recorder.turnOff(keepingOpenChunk: false)
         await recorder.turnOn(sendingTo: queue)
         try #require(await eventually(within: 4) { waits.delays == [5, 10] })
         #expect(!done.withLock { $0 })
+        late.cancel()
+        entry.release(2)
+        await late.value
+        #expect(!input.isRunning)
+        #expect(input.startCount == 2)
+        await recorder.turnOn(sendingTo: queue)
+        #expect(input.startCount == 2)
         waits.release(1)
         try #require(await eventually(within: 4) { input.isRunning || done.withLock { $0 } })
         #expect(!input.isRunning, "Cancelled retry reopened capture early")

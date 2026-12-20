@@ -60,10 +60,8 @@ extension SystemAudioInput {
             (session == current ? captureGeneration : nil, needsFilterSurvey && !updateInFlight)
         }
         guard let generation else { return }
-        guard allowsMeetingAudio(generation: generation),
-            !resuming || source.permission() == .granted
-        else {
-            reportStop("meeting permission unavailable", session: current)
+        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true) else {
+            reportStop("meeting permission unavailable", session: current, discardHeld: true)
             return
         }
         ledger.surveys.begin()
@@ -79,10 +77,8 @@ extension SystemAudioInput {
             return
         }
         guard lock.withLock({ session == current }) else { return }
-        guard !resuming || source.permission() == .granted,
-            meeting.allows(generation)
-        else {
-            reportStop("meeting permission unavailable", session: current)
+        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true) else {
+            reportStop("meeting permission unavailable", session: current, discardHeld: true)
             return
         }
         ledger.surveys.phase("filter update")
@@ -164,7 +160,7 @@ extension SystemAudioInput {
             }
             return nil
         }
-        let task = Task { await self.applyFilters(session: current, resuming: resuming) }
+        let task = Task { await self.applyFilters(session: current) }
         filterTask = task
         return task
     }
@@ -219,7 +215,7 @@ extension SystemAudioInput {
         }
     }
 
-    private func applyFilters(session current: Int, resuming: Bool) async {
+    private func applyFilters(session current: Int) async {
         while let target = beginFilterUpdate(session: current) {
             let applied: SystemAudioFilter?
             var ownLeftOut = false
@@ -230,14 +226,12 @@ extension SystemAudioInput {
                 reportStop(Self.blockedUpdate, session: current)
                 return
             case .finished:
-                if resuming, source.permission() != .granted {
-                    lock.withLock {
-                        guard session == current else { return }
-                        appliedFilter = nil
-                        needsFilterSurvey = true
-                        filterTask = nil
-                    }
-                    reportStop("system audio permission unavailable", session: current)
+                guard source.permission() == .granted else {
+                    reportStop(
+                        "system audio permission unavailable",
+                        session: current,
+                        discardHeld: true
+                    )
                     return
                 }
                 applied = target

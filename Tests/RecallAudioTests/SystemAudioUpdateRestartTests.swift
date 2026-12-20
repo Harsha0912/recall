@@ -317,6 +317,37 @@ private struct RestartRig: Sendable {
         await rig.input.stop()
     }
 
+    @Test(arguments: [false, true])
+    func manualPermissionLostDuringSurveyOrLiveUpdateClosesDelivery(duringUpdate: Bool) async throws
+    {
+        let rig = RestartRig(failFirst: false)
+        defer { rig.source.release() }
+        try await rig.start()
+        await rig.emit(-1)
+        try #require(rig.input.heldSeconds > 0)
+        rig.at(1)
+        if duringUpdate {
+            rig.survey.set(AudioSilence(bundleIDs: [firstApp.bundleID]))
+            let refresh = Task { await rig.input.refreshFilter() }
+            try #require(await eventually(within: 3) { await rig.source.active == 1 })
+            rig.source.base.setPermission(.missing("synthetic"))
+            rig.source.release()
+            await refresh.value
+        } else {
+            rig.survey.onNextAnswer { rig.source.base.setPermission(.missing("synthetic")) }
+            await rig.input.refreshFilter()
+        }
+        #expect(rig.stopCount == 1)
+        #expect(rig.input.heldSeconds == 0)
+        rig.at(5)
+        await rig.emit(-2)
+        #expect(rig.input.heldSeconds == 0)
+        await rig.input.refreshFilter()
+        #expect(rig.delivered.isEmpty)
+        #expect(await rig.source.updates.count == (duringUpdate ? 1 : 0))
+        await rig.input.stop()
+    }
+
     @Test func grantLostInsideTheNewDriverCallKeepsSamplesClosed() async throws {
         let rig = RestartRig(failFirst: true)
         defer { rig.source.release() }
@@ -778,6 +809,40 @@ private struct BlockedRecorder: Sendable {
         await test.recorder.stop()
         rig.source.release()
         await old.value
+    }
+
+    @Test func pauseInvalidatesTheSuspendedManualRestartSurvey() async throws {
+        let test = try BlockedRecorder()
+        let rig = test.rig
+        defer {
+            rig.survey.stopHanging()
+            test.cleanUp()
+        }
+        let refresh = try await test.stallCurrent()
+        test.expireUpdate()
+        try await test.checkWaiting([1])
+        await refresh.value
+        rig.source.release()
+        let generation = rig.input.bufferedGeneration
+        rig.survey.hang()
+        test.retries.advance()
+        try #require(await eventually(within: 3) { rig.survey.isWaiting })
+        let listings = rig.source.base.listingCount
+        await test.recorder.apply(RecordingState(paused: true, callMode: true))
+        #expect(!rig.input.meeting.allows(generation))
+        #expect(!rig.input.meeting.renew(meetingApp))
+        #expect(await rig.source.starts.count == 1)
+        #expect(!test.mic.isRunning)
+        rig.survey.onNextAnswer {
+            rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
+        }
+        rig.survey.stopHanging()
+        await test.recorder.apply(RecordingState(callMode: true))
+        try await test.waitForRecording()
+        #expect(!rig.input.meeting.allows(generation))
+        #expect(rig.source.base.listingCount == listings + 1)
+        #expect(await rig.source.initial == [.leavingOut([]), .leavingOut([secondApp.processID])])
+        await test.recorder.stop()
     }
 
     @Test func repeatedChangesUseRecorderBackoffAndStopCancelsRetry() async throws {

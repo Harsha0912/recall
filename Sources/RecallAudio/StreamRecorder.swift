@@ -158,8 +158,12 @@ actor StreamRecorder {
         return "\(text), last save failed: \(lastSaveError)"
     }
 
-    private func tryStart(fromRetry: Bool = false) async {
-        if fromRetry, Task.isCancelled { return }
+    func retryAfterWait() async {
+        guard !Task.isCancelled else { return }
+        await tryStart()
+    }
+
+    private func tryStart() async {
         retryTask = nil
         while wanted, !running, !busy {
             inputGeneration = input.bufferedGeneration
@@ -327,7 +331,7 @@ actor StreamRecorder {
         retryTask?.cancel()
         retryTask = Task { [weak self, wait = timing.wait] in
             await wait(delay)
-            await self?.tryStart(fromRetry: true)
+            await self?.retryAfterWait()
         }
     }
 
