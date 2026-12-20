@@ -41,13 +41,25 @@ final class MeetingAudioPermission: @unchecked Sendable {
     func setSuspended(_ suspended: Bool, discarding: Bool) {
         lock.withLock {
             if suspended && !self.suspended {
-                drainingManual = manual ? revision : nil
                 revision += 1
                 app = nil
                 until = nil
             }
-            if discarding || !suspended { drainingManual = nil }
+            if discarding { drainingManual = nil }
             self.suspended = suspended
+        }
+    }
+
+    func beginBuffering(generation: Int) {
+        lock.withLock {
+            guard manual, !suspended, generation == revision else { return }
+            drainingManual = generation
+        }
+    }
+
+    func endBuffering(generation: Int) {
+        lock.withLock {
+            if drainingManual == generation { drainingManual = nil }
         }
     }
 

@@ -152,6 +152,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     var bufferedGeneration: Int { meeting.generation }
 
+    func beginBuffering(generation: Int) {
+        meeting.beginBuffering(generation: generation)
+    }
+
+    func endBuffering(generation: Int) {
+        meeting.endBuffering(generation: generation)
+    }
+
     func savePermission(generation: Int) -> AudioSavePermission {
         AudioSavePermission(automatic: !meeting.isManual) { [self] in
             allowsBufferedAudio(generation: generation)
@@ -191,14 +199,15 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func start(
         generation: Int,
+        isAway: @escaping @Sendable () -> Bool = { false },
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        guard meeting.allows(generation) else { throw CancellationError() }
+        guard !isAway(), meeting.allows(generation) else { throw CancellationError() }
         let requested = source.delivery.map { _ in now() }
         guard let current = await resetSession() else { throw CancellationError() }
         try lock.withLock {
-            guard session == current,
+            guard session == current, !isAway(),
                 allowsMeetingAudio(generation: generation, checkingManualPermission: true)
             else {
                 throw CancellationError()
@@ -253,7 +262,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let started = await withinSourceDeadline { [weak self, source] in
             guard
                 self?.allowsMeetingAudio(generation: generation, checkingManualPermission: true)
-                    == true
+                    == true, !isAway()
             else {
                 throw CancellationError()
             }
@@ -281,7 +290,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             abandonStart(session: current)
             throw SystemAudioNotResponding()
         }
-        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true) else {
+        guard allowsMeetingAudio(generation: generation, checkingManualPermission: true), !isAway()
+        else {
             _ = await resetSession(matching: current)
             throw CancellationError()
         }

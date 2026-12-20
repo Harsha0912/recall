@@ -478,6 +478,7 @@ private struct BlockedRecorder: Sendable {
     let updateTimer: TestTimer
     let retries: RetrySteps
     let mic: FakeAudioInput
+    let away = OSAllocatedUnfairLock(initialState: false)
     let recorder: AudioRecorder
     let folder: URL
 
@@ -503,6 +504,7 @@ private struct BlockedRecorder: Sendable {
             workFolder: context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
             reportsStreamCounts: true,
+            isAway: { [away] in away.withLock { $0 } },
             now: { rig.clock.instant }
         )
     }
@@ -813,6 +815,36 @@ private struct BlockedRecorder: Sendable {
         await old.value
     }
 
+    @Test func lockBlocksNativeStartBeforeTheRecorderUpdateArrives() async throws {
+        let test = try BlockedRecorder()
+        let rig = test.rig
+        defer {
+            rig.survey.stopHanging()
+            test.cleanUp()
+        }
+        let refresh = try await test.stallCurrent()
+        test.expireUpdate()
+        try await test.checkWaiting([1])
+        await refresh.value
+        rig.source.release()
+        rig.survey.hang()
+        test.retries.advance()
+        try #require(await eventually(within: 3) { rig.survey.isWaiting })
+        test.away.withLock { $0 = true }
+        rig.survey.stopHanging()
+        try #require(await eventually(within: 3) { test.retries.requested == [1, 10] })
+        #expect(await rig.source.starts.count == 1)
+        #expect(!rig.watch.isWatching)
+        var locked = RecordingState(callMode: true)
+        locked.isAway = true
+        await test.recorder.apply(locked)
+        test.away.withLock { $0 = false }
+        await test.recorder.apply(RecordingState(callMode: true))
+        try await test.waitForRecording()
+        #expect(await rig.source.starts.count == 2)
+        await test.recorder.stop()
+    }
+
     enum Interruption: CaseIterable, Sendable {
         case pause, stop, away, sleep
     }
@@ -851,7 +883,7 @@ private struct BlockedRecorder: Sendable {
             await test.recorder.setAsleep(true, start: 1)
         }
         #expect(!rig.input.meeting.allows(generation))
-        #expect(rig.input.allowsBufferedAudio(generation: generation) == (interruption != .pause))
+        #expect(!rig.input.allowsBufferedAudio(generation: generation))
         #expect(!rig.input.meeting.renew(meetingApp))
         #expect(await rig.source.starts.count == 1)
         #expect(!test.mic.isRunning)

@@ -296,6 +296,15 @@ extension MeetingAudioInputTests {
     func interruptedManualTailDrainsOnceOrIsDiscardedOnPause(pause: Bool, restart: Bool)
         async throws
     {
+        try await checkManualTail(pause: pause, restart: restart, quickUnlock: false)
+    }
+
+    @Test(arguments: [false, true])
+    func quickUnlockDuringManualDrainKeepsOnlyAuthorizedTail(pause: Bool) async throws {
+        try await checkManualTail(pause: pause, restart: false, quickUnlock: true)
+    }
+
+    private func checkManualTail(pause: Bool, restart: Bool, quickUnlock: Bool) async throws {
         let clock = TestClock(Date())
         let source = BlockedMeetingSource(app: app, clock: clock)
         source.startTimer.setFiresAtOnce(true)
@@ -342,6 +351,14 @@ extension MeetingAudioInputTests {
             await recorder.apply(RecordingState())
             #expect(input.meeting.isManual)
             #expect(mic.isRunning)
+            if quickUnlock {
+                var away = RecordingState()
+                away.isAway = true
+                await recorder.apply(away)
+                await recorder.apply(RecordingState())
+                #expect(!input.meeting.allows(generation))
+                #expect(input.allowsBufferedAudio(generation: generation))
+            }
             if pause {
                 input.meeting.renew(app)
                 await recorder.apply(RecordingState(paused: true))
@@ -380,7 +397,8 @@ extension MeetingAudioInputTests {
         if restart || pause { await recorder.stop() }
         #expect(input.meeting.isManual == restart)
         #expect(source.base.startCount == (restart ? 2 : 1))
-        #expect(mic.startCount == (restart && pause ? 2 : 1))
+        #expect(mic.startCount == (quickUnlock || (restart && pause) ? 2 : 1))
+        if quickUnlock { #expect(!input.allowsBufferedAudio(generation: generation)) }
         await recorder.waitForChunkHandler()
         let saved = try context.database.audioSegments.segments(
             from: .distantPast,

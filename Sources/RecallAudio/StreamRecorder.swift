@@ -205,6 +205,7 @@ actor StreamRecorder {
         do {
             try await input.start(
                 generation: inputGeneration,
+                isAway: isAway,
                 onSamples: { batch in
                     guard !isAway() else {
                         continuation.yield(nil)
@@ -257,6 +258,7 @@ actor StreamRecorder {
             }
             return
         }
+        input.beginBuffering(generation: inputGeneration)
         running = true
         discardOnStop = false
         runningSince = now()
@@ -274,6 +276,7 @@ actor StreamRecorder {
         guard running, !busy else { return }
         busy = true
         defer {
+            input.endBuffering(generation: inputGeneration)
             busy = false
             for waiter in stopWaiters { waiter.resume() }
             stopWaiters.removeAll()
