@@ -46,6 +46,25 @@ private func hits(_ server: MCPServer, _ arguments: [String: JSONValue]) async t
     return try decoder.decode(SearchReply.self, from: Data(text.utf8)).results
 }
 
+private func followUp(
+    _ server: MCPServer,
+    _ arguments: [String: JSONValue],
+    label: String
+) async throws -> [String: JSONValue] {
+    var evidence = arguments
+    evidence["format"] = "evidence"
+    let text = try await search(server, evidence)
+    #expect(text.contains("1 \(label)"))
+    let line = try #require(text.components(separatedBy: "\n").first { $0.hasPrefix(" 2025-") })
+    let range = try #require(line.split(separator: ",").first)
+    let bounds = range.trimmingCharacters(in: .whitespaces).components(separatedBy: "..")
+    try #require(bounds.count == 2)
+    var replay = arguments
+    replay["since"] = .string(bounds[0])
+    replay["until"] = .string(bounds[1])
+    return replay
+}
+
 @Test func boundedSearchReplaysTheSameTabWithAndWithoutPins() async throws {
     let folder = temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -118,18 +137,7 @@ private func hits(_ server: MCPServer, _ arguments: [String: JSONValue]) async t
         #expect(results.map(\.windowTitle) == ranked.map(\.windowTitle))
 
         #expect(try await service.search(bounded).items.map(\.source) == [.screen(east)])
-        var evidence = window
-        evidence["format"] = "evidence"
-        let text = try await search(server, evidence)
-        #expect(text.contains("1 screen Browser | Dock East"))
-        let range = try #require(
-            text.components(separatedBy: "\n").first { $0.hasPrefix(" 2025-") }
-        )
-        let bounds = range.trimmingCharacters(in: .whitespaces).components(separatedBy: "..")
-        try #require(bounds.count == 2)
-        var replay = phrase
-        replay["since"] = .string(bounds[0])
-        replay["until"] = .string(bounds[1])
+        let replay = try await followUp(server, window, label: "screen Browser | Dock East")
         #expect(replay == window)
         #expect(try await hits(server, replay).map(\.url) == [east.url])
 
@@ -159,4 +167,79 @@ private func hits(_ server: MCPServer, _ arguments: [String: JSONValue]) async t
     #expect(try await service.search(bounded).items.isEmpty)
     #expect(try await hits(server, window).isEmpty)
     #expect(try await hits(server, phrase).map(\.url) == [south.url, west.url])
+}
+
+@Test func boundedSearchReplaysFractionalSpeechByStartTime() async throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let service = ServiceSearch(database: database, engine: nil)
+    let server = MCPServer(
+        queries: RecallQueries(
+            database: database,
+            searcher: service,
+            control: RecordingControl(dataDirectory: folder),
+            dataDirectory: folder
+        )
+    )
+    func speech(_ start: TimeInterval, _ end: TimeInterval, _ text: String) throws
+        -> TranscriptRecord
+    {
+        try database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: noon.addingTimeInterval(start),
+                endedAt: noon.addingTimeInterval(end),
+                speaker: "Pilot",
+                text: text
+            )
+        )
+    }
+    let early = try speech(0.125, 0.25, "buoy check amber")
+    let middle = try speech(0.25, 0.75, "buoy check green")
+    let late = try speech(0.75, 2, "buoy check blue")
+    var request = SearchRequest(
+        query: "buoy check",
+        mode: .keyword,
+        kind: .audio,
+        since: middle.startedAt,
+        until: late.startedAt
+    )
+    request.phrase = true
+    let cancelled = Task { [request] in
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await service.localSearch(request)
+    }
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    let items = try await service.localSearch(request).items
+    #expect(items.map(\.source) == [.audio(middle)])
+    #expect(items.map(\.time) == [noon.addingTimeInterval(0.25)])
+
+    let start = "2025-04-05T12:00:00Z"
+    let lower = "2025-04-05T12:00:00.250Z"
+    let upper = "2025-04-05T12:00:00.750Z"
+    let end = "2025-04-05T12:00:01Z"
+    let cases: [(String?, String?, [TranscriptRecord])] = [
+        (lower, upper, [middle]),
+        (lower, nil, [middle, late]),
+        (nil, upper, [early, middle]),
+        (start, end, [early, middle, late]),
+    ]
+    for (since, until, expected) in cases {
+        var arguments: [String: JSONValue] = [
+            "q": "buoy check", "kind": "audio", "phrase": .bool(true),
+        ]
+        arguments["since"] = since.map(JSONValue.string)
+        arguments["until"] = until.map(JSONValue.string)
+        let replay = try await followUp(
+            server,
+            arguments,
+            label: "speech mic Pilot, \(expected.count) hit"
+        )
+        #expect(replay["since"] == .string(since ?? start))
+        #expect(replay["until"] == .string(until ?? end))
+        let records = try await hits(server, replay)
+        #expect(records.map(\.snippet).sorted() == expected.map(\.text).sorted())
+        #expect(records.allSatisfy { $0.stream == "mic" && $0.speaker == "Pilot" })
+    }
 }
