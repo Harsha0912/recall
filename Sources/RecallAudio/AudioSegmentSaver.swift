@@ -59,7 +59,7 @@ struct AudioSegmentSaver: Sendable {
             if !permission.automatic { pending = .audio(segment) }
             let saved = try busyRetry.run {
                 try permission.check()
-                guard permission.automatic else {
+                guard chunk.stream == .system else {
                     return try database.audioSegments.insert(segment)
                 }
                 return try database.inTransaction {
@@ -73,6 +73,10 @@ struct AudioSegmentSaver: Sendable {
             return saved
         } catch {
             if let pending, BusyRetry.isBusy(error) {
+                guard permission.allows() else {
+                    try? store.delete(file)
+                    throw CancellationError()
+                }
                 PendingMediaRows.keepOrRecordLoss(pending, in: store)
             } else {
                 try? store.delete(file)

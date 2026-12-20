@@ -66,6 +66,8 @@ final class FakeSurvey: @unchecked Sendable {
     private var hanging = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
+    var isWaiting: Bool { lock.withLock { !waiting.isEmpty } }
+
     func hang() {
         lock.withLock { hanging = true }
     }
@@ -208,6 +210,7 @@ final class FakeSystemAudioSource: SystemAudioSource, @unchecked Sendable {
     func start(
         session: Int,
         filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool = { true },
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
@@ -346,8 +349,21 @@ final class FakeOutputWatch: AudioOutputWatch, @unchecked Sendable {
         self.canWatch = canWatch
     }
 
+    private var nextStart: (@Sendable () -> Void)?
+
+    func onNextStart(_ work: @escaping @Sendable () -> Void) {
+        lock.withLock { nextStart = work }
+    }
+
+    var isWatching: Bool { lock.withLock { onChange != nil } }
+
     func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool {
-        lock.withLock { self.onChange = canWatch ? onChange : nil }
+        let action = lock.withLock {
+            defer { nextStart = nil }
+            self.onChange = canWatch ? onChange : nil
+            return nextStart
+        }
+        action?()
         return canWatch
     }
 

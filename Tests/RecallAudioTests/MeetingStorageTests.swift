@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import Testing
+import os
 
 @testable import RecallAudio
 @testable import RecallStorage
@@ -97,6 +98,100 @@ struct MeetingStorageTests {
         if stage == .openingStore {
             #expect(!FileManager.default.fileExists(atPath: folder.root.path))
         }
+    }
+
+    enum ManualChange: CaseIterable, Sendable {
+        case duringInsert, afterCommit, finalBusyAttempt
+    }
+
+    @Test(arguments: ManualChange.allCases, [false, true])
+    func manualStorageRechecksPauseAfterContention(stage: ManualChange, pause: Bool)
+        async throws
+    {
+        let context = try makeTestContext()
+        defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+        let url = context.dataDirectory.appendingPathComponent("busy.db")
+        let keys = InMemoryKeyStore()
+        let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+        database.database.setBusyTimeout(milliseconds: 0)
+        let retried = OSAllocatedUnfairLock(initialState: false)
+        let control = OSAllocatedUnfairLock(initialState: RecordingState(callMode: true))
+        let change: @Sendable () -> Void = {
+            control.withLock { $0 = RecordingState(paused: pause, callMode: pause) }
+        }
+        let system = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: FakeSystemAudioSource(apps: []),
+            savedControl: { control.withLock { $0 } },
+            runningApps: { [] },
+            refreshInterval: nil
+        )
+        let generation = system.bufferedGeneration
+        system.beginBuffering(generation: generation)
+        defer { system.endBuffering(generation: generation) }
+        let permission = system.savePermission(generation: generation)
+        let input = MeetingStorageInput(
+            AudioSavePermission(automatic: false) {
+                if stage == .finalBusyAttempt {
+                    let allowed = permission.allows()
+                    if retried.withLock({ $0 }) { change() }
+                    return allowed
+                }
+                let rows = try? database.audioSegments.segments(
+                    from: .distantPast,
+                    to: .distantFuture
+                )
+                if rows?.isEmpty == false {
+                    if stage == .afterCommit {
+                        database.database.whenCommitted(change)
+                    } else {
+                        if pause {
+                            database.database.whenCommitted {
+                                Issue.record("Committed a paused manual chunk")
+                            }
+                        }
+                        change()
+                    }
+                }
+                return permission.allows()
+            }
+        )
+        var saver = AudioSegmentSaver(
+            database: database,
+            mediaFiles: context.mediaFiles,
+            workFolder: context.dataDirectory.appendingPathComponent("work")
+        )
+        try writer.database.execute("BEGIN IMMEDIATE")
+        saver.busyRetry = BusyRetry(attempts: 2) {
+            retried.withLock { $0 = true }
+            if stage != .finalBusyAttempt { try? writer.database.execute("COMMIT") }
+        }
+        let handler = CollectingHandler()
+        let queue = ChunkQueue(handler: handler)
+        let recorder = StreamRecorder(
+            input: input,
+            saver: saver,
+            chunker: AudioChunker(stream: .system, detector: ThresholdDetector()),
+            timing: .standard,
+            previews: PreviewAudioGate(),
+            isAway: { false }
+        )
+        await recorder.turnOn(sendingTo: queue)
+        await recorder.turnOff(keepingOpenChunk: true)
+        queue.finish()
+        await queue.waitUntilDone()
+        if stage == .finalBusyAttempt { try writer.database.execute("COMMIT") }
+        #expect(retried.withLock { $0 })
+        #expect(control.withLock { $0 } == RecordingState(paused: pause, callMode: pause))
+        let files = try context.mediaFiles.store()
+        let pending = stage == .finalBusyAttempt && !pause ? 1 : 0
+        #expect(PendingMediaRows.count(in: files.folder) == pending)
+        #expect(PendingMediaRows.recover(into: database, files: files).recovered == pending)
+        let rows = try database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+        #expect(rows.count == (pause ? 0 : 1))
+        #expect(MediaSweep.files(under: files.folder.root).count == rows.count)
+        #expect(handler.chunks.count == (pause || stage == .finalBusyAttempt ? 0 : 1))
     }
 
     enum Contention: CaseIterable {

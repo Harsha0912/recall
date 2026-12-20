@@ -30,7 +30,9 @@ public actor AudioRecorder: CaptureSource {
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        audioEpoch: @escaping @Sendable () -> Int? = { 0 },
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -42,6 +44,8 @@ public actor AudioRecorder: CaptureSource {
                 .system: SystemAudioInput(
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
+                    audioEpoch: audioEpoch,
+                    savedControl: savedControl,
                     windowEvents: windowEvents,
                     outputWatch: CoreAudioOutputWatch(),
                     reportsSurveyCounts: reportsStreamCounts
@@ -195,6 +199,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
         await update()
@@ -226,7 +231,7 @@ public actor AudioRecorder: CaptureSource {
         return parts.joined(separator: ", ")
     }
 
-    private func setAsleep(_ asleep: Bool, start: Int) async {
+    func setAsleep(_ asleep: Bool, start: Int) async {
         guard start == startCount, started else { return }
         self.asleep = asleep
         if asleep { systemInput?.meeting.end() }
@@ -254,6 +259,10 @@ public actor AudioRecorder: CaptureSource {
     }
 
     private func update() async {
+        systemInput?.meeting.setSuspended(
+            state.isStopped || asleep || (!started && startCount > 0),
+            discarding: state.paused
+        )
         var ended = false
         for recorder in recorders {
             if recorder.stream == .system, let meeting = systemInput?.meeting {

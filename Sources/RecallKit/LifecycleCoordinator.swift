@@ -316,6 +316,7 @@ public final class LifecycleCoordinator {
 
     private func goToSleep() -> String {
         guard !asleep else { return "ignored: already asleep" }
+        gate.setSleeping(true)
         asleep = true
         resumeOnWake = running
         if running {
@@ -331,6 +332,7 @@ public final class LifecycleCoordinator {
         let seen = probe()
         setAway(.darkWake, !seen.showsDisplayAwake)
         lockWins(seen)
+        gate.setSleeping(false)
         if resumeOnWake, sources != nil {
             running = true
             enqueue({ [control] in await $0.start(control: control) }, transition: true)

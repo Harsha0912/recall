@@ -158,6 +158,11 @@ actor StreamRecorder {
         return "\(text), last save failed: \(lastSaveError)"
     }
 
+    func retryAfterWait() async {
+        guard !Task.isCancelled else { return }
+        await tryStart()
+    }
+
     private func tryStart() async {
         retryTask = nil
         while wanted, !running, !busy {
@@ -200,6 +205,7 @@ actor StreamRecorder {
         do {
             try await input.start(
                 generation: inputGeneration,
+                isAway: isAway,
                 onSamples: { batch in
                     guard !isAway() else {
                         continuation.yield(nil)
@@ -252,6 +258,7 @@ actor StreamRecorder {
             }
             return
         }
+        input.beginBuffering(generation: inputGeneration)
         running = true
         discardOnStop = false
         runningSince = now()
@@ -269,6 +276,7 @@ actor StreamRecorder {
         guard running, !busy else { return }
         busy = true
         defer {
+            input.endBuffering(generation: inputGeneration)
             busy = false
             for waiter in stopWaiters { waiter.resume() }
             stopWaiters.removeAll()
@@ -326,8 +334,7 @@ actor StreamRecorder {
         retryTask?.cancel()
         retryTask = Task { [weak self, wait = timing.wait] in
             await wait(delay)
-            guard !Task.isCancelled else { return }
-            await self?.tryStart()
+            await self?.retryAfterWait()
         }
     }
 
@@ -456,7 +463,7 @@ actor StreamRecorder {
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
-            if permission.automatic && !permission.allows() {
+            if stream == .system && !permission.allows() {
                 if let identity = segment.identity { saver.delete(segments: [identity]) }
                 chunker.discard()
                 return

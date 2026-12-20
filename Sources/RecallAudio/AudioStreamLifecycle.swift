@@ -6,7 +6,7 @@ protocol AudioStreamDriver: AnyObject, Sendable {
 
     func add(_ type: SCStreamOutputType, to stream: Stream) throws
     func remove(_ type: SCStreamOutputType, from stream: Stream) throws
-    func startCapture(_ stream: Stream) async throws
+    func startCapture(_ stream: Stream, authorized: @Sendable () -> Bool) async throws
     func stopCapture(_ stream: Stream) async throws
 }
 
@@ -50,6 +50,7 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         driver: Driver,
         session: Int,
         excluded: [Int32: String],
+        authorized: @escaping @Sendable () -> Bool,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
@@ -82,12 +83,16 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         var started = false
         do {
             try await withTaskCancellationHandler {
-                try withLock { state in
-                    try state.listings.check(session: session)
-                    guard state.pending === pending else { throw CancellationError() }
-                    pending.issued = true
+                try await driver.startCapture(stream) {
+                    guard !Task.isCancelled, authorized() else { return false }
+                    return self.withLock { state in
+                        guard state.pending === pending,
+                            (try? state.listings.check(session: session)) != nil
+                        else { return false }
+                        pending.issued = true
+                        return true
+                    }
                 }
-                try await driver.startCapture(stream)
             } onCancel: {
                 self.withLock { state in
                     guard state.pending === pending else { return }

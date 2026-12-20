@@ -59,6 +59,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     func start(
         session: Int,
         filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {

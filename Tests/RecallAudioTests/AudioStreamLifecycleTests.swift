@@ -27,6 +27,7 @@ private final class Capture: @unchecked Sendable {
     let entered = Gate()
     let resume = Gate()
     let stopReleasesStart: Bool
+    var registered: Bool { lock.withLock { additions.count == 2 } }
     var sawStop: Bool { lock.withLock { stops > 0 } }
     let failures: Set<Failure>
     let cancelAfterRegistration: Bool
@@ -115,7 +116,8 @@ private final class Driver: AudioStreamDriver {
         try stream.remove(type)
     }
 
-    func startCapture(_ stream: Capture) async throws {
+    func startCapture(_ stream: Capture, authorized: @Sendable () -> Bool) async throws {
+        guard authorized() else { throw CancellationError() }
         try await stream.start()
     }
 
@@ -123,12 +125,17 @@ private final class Driver: AudioStreamDriver {
         try stream.stop()
     }
 
-    func start(_ stream: Capture, session: Int = 0) async throws {
+    func start(
+        _ stream: Capture,
+        session: Int = 0,
+        authorized: @escaping @Sendable () -> Bool = { true }
+    ) async throws {
         try await lifecycle.start(
             stream,
             driver: self,
             session: session,
             excluded: [10: "app-\(session)"],
+            authorized: authorized,
             onSamples: { _ in },
             onStop: { stream.report($0) }
         )
@@ -167,6 +174,30 @@ struct AudioStreamLifecycleTests {
         await driver.stop(1)
         #expect(driver.cleared)
         stream.check(removed: [.audio], starts: 0)
+    }
+
+    @Test func lockDuringRegistrationRemovesBothOutputsWithoutStarting() async {
+        let driver = Driver()
+        let stream = Capture()
+        await #expect(throws: CancellationError.self) {
+            try await driver.start(stream, authorized: { !stream.registered })
+        }
+        #expect(driver.cleared)
+        stream.check(starts: 0)
+    }
+
+    @Test func cancellationDuringAuthorizationRetiresOutputsWithoutNativeStart() async {
+        let driver = Driver()
+        let stream = Capture()
+        let work = Task {
+            try await driver.start(stream) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return true
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await work.value }
+        #expect(driver.cleared)
+        stream.check(starts: 0)
     }
 
     @Test func cancelledRegistrationRemovesBothOutputsBeforeStart() async {

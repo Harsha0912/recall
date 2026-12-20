@@ -24,6 +24,23 @@ private actor SwitchRecorder: CaptureSource {
     #expect(!gate.isAway)
 }
 
+@Test func audioEpochChangesOnRapidUnlockAndIgnoresDisplaySleep() throws {
+    let gate = AwayGate()
+    let original = try #require(gate.audioEpoch)
+    gate.set(.displayAsleep, active: true)
+    #expect(gate.audioEpoch == original)
+    gate.set(.screenLocked, active: true)
+    gate.set(.screensaver, active: true)
+    gate.set(.screenLocked, active: false)
+    #expect(gate.audioEpoch == nil)
+    gate.set(.screensaver, active: false)
+    let resumed = try #require(gate.audioEpoch)
+    #expect(resumed != original)
+    #expect(!gate.stopsAudio)
+    gate.set(.displayAsleep, active: false)
+    #expect(gate.audioEpoch == resumed)
+}
+
 @Test func whileAwayRecordersStopAndTheirSwitchesStay() async {
     let gate = AwayGate()
     let recorder = SwitchRecorder()
