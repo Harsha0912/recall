@@ -392,3 +392,24 @@ func soundConfirmationDiscardsReplacedMomentActionsBeforeTheNextApproval() async
     _ = fresh.activate(.play)
     #expect(model.sound == .on && model.pendingSound == nil && !model.playing)
 }
+
+@Test func soundConfirmationClearsTheWholeMomentRowOnEitherSideWhileScrolling() {
+    let size = CGSize(width: 720, height: 490)
+    for scroll: CGFloat in [0, 8, 96, 188] {
+        let trigger = CGRect(x: 42, y: 242 - scroll, width: 20, height: 20)
+        let slider = CGRect(x: 78, y: 232.125 - scroll, width: 600, height: 20)
+        let controls = CGRect(x: 42, y: slider.minY, width: 636, height: 40)
+        let placement = SoundPlacement(trigger: trigger, size: size, controls: controls)
+        #expect(placement.above == (controls.midY >= size.height / 2))
+        let card = CGRect(
+            x: placement.x,
+            y: placement.above ? placement.y - 80 : placement.y,
+            width: placement.width,
+            height: 80
+        )
+        #expect(CGRect(origin: .zero, size: size).contains(card))
+        #expect(card.minX <= trigger.midX && card.maxX >= trigger.midX)
+        #expect(!card.intersects(slider))
+        #expect(!card.intersects(controls.insetBy(dx: 0, dy: -11)))
+    }
+}

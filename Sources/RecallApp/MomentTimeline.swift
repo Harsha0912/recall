@@ -105,6 +105,7 @@ struct MomentTimeline: View {
             }
             .buttonStyle(.plain)
             .focused($backFocused)
+            .onChange(of: backFocused) { player.backControlFocused = backFocused }
             .accessibilityFocused($readingBack)
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")

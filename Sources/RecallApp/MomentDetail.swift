@@ -295,6 +295,7 @@ struct MomentDetail: View {
                         .foregroundStyle(.secondary)
                     }
                 }
+                .soundControlGroup()
                 if model.playing, let status = model.soundPlan?.status, !status.isEmpty {
                     Text(status.joined(separator: " · "))
                         .font(.caption)

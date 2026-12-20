@@ -298,12 +298,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 }
                 return true
             }
-            if timeline.player.soundControlFocused, timeline.player.hasSpeech,
-                code == 36 || code == 49 || code == 76
-            {
-                guard flags.isEmpty else { return false }
-                timeline.player.toggleSound()
-                return true
+            if code == 36 || code == 49 || code == 76 {
+                if timeline.player.backControlFocused {
+                    guard flags.isEmpty else { return false }
+                    model.closeTimeline()
+                    return true
+                }
+                if timeline.player.soundControlFocused, timeline.player.hasSpeech {
+                    guard flags.isEmpty else { return false }
+                    timeline.player.toggleSound()
+                    return true
+                }
             }
             return model.timelineKey(code)
         }
@@ -400,13 +405,17 @@ final class SearchWindow: NSPanel {
         return super.performKeyEquivalent(with: event)
     }
 
+    static func blocksRepeat(_ code: UInt16, additional: ((UInt16) -> Bool)?) -> Bool {
+        code == 36 || code == 76 || additional?(code) == true
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown,
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
             if event.isARepeat, flags.isEmpty,
-                event.keyCode == 36 || event.keyCode == 76 || suppressRepeat?(event.keyCode) == true
+                Self.blocksRepeat(event.keyCode, additional: suppressRepeat)
             {
                 return
             }

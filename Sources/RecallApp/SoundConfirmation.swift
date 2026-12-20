@@ -1,9 +1,14 @@
 import SwiftUI
 
 private struct SoundAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
+    struct Bounds {
+        let trigger: Anchor<CGRect>
+        var controls: Anchor<CGRect>?
+    }
 
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    static var defaultValue: Bounds? { nil }
+
+    static func reduce(value: inout Bounds?, nextValue: () -> Bounds?) {
         value = nextValue() ?? value
     }
 }
@@ -19,7 +24,9 @@ private struct SoundTrigger: ViewModifier {
         content
             .focused($focused)
             .accessibilityFocused($reading)
-            .anchorPreference(key: SoundAnchor.self, value: .bounds) { $0 }
+            .anchorPreference(key: SoundAnchor.self, value: .bounds) {
+                SoundAnchor.Bounds(trigger: $0)
+            }
             .onChange(of: focused) { focusChanged(focused) }
             .onDisappear { focusChanged(false) }
             .onKeyPress(keys: [.return, .space], phases: [.down, .repeat]) { press in
@@ -45,6 +52,12 @@ extension View {
         modifier(SoundTrigger(asking: asking, action: action, focusChanged: focusChanged))
     }
 
+    func soundControlGroup() -> some View {
+        transformAnchorPreference(key: SoundAnchor.self, value: .bounds) { bounds, controls in
+            bounds?.controls = controls
+        }
+    }
+
     func soundConfirmation(
         request: SoundRequest?,
         identifier: String,
@@ -57,7 +70,11 @@ extension View {
             .overlayPreferenceValue(SoundAnchor.self) { anchor in
                 if let request, let anchor {
                     GeometryReader { proxy in
-                        let placement = SoundPlacement(trigger: proxy[anchor], size: proxy.size)
+                        let placement = SoundPlacement(
+                            trigger: proxy[anchor.trigger],
+                            size: proxy.size,
+                            controls: anchor.controls.map { proxy[$0] }
+                        )
                         Color.clear
                             .contentShape(Rectangle())
                             .onTapGesture { answer(request, .cancel) }
@@ -90,12 +107,14 @@ struct SoundPlacement {
     let x: CGFloat
     let y: CGFloat
 
-    init(trigger: CGRect, size: CGSize) {
-        above = trigger.midY >= size.height / 2
+    init(trigger: CGRect, size: CGSize, controls: CGRect? = nil) {
+        let row = controls.map { trigger.union($0) } ?? trigger
+        let gap: CGFloat = controls == nil ? 8 : 12
+        above = row.midY >= size.height / 2
         let margin = min(12, size.width / 2)
         width = min(368, size.width - 2 * margin)
         x = min(max(margin, trigger.midX - 88), size.width - width - margin)
-        y = above ? min(size.height - 12, trigger.minY - 8) : max(12, trigger.maxY + 8)
+        y = above ? min(size.height - 12, row.minY - gap) : max(12, row.maxY + gap)
     }
 }
 

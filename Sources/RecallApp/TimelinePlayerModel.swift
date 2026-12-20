@@ -48,6 +48,7 @@ final class TimelinePlayerModel {
     var soundPlan: SoundPlan? { soundSelection?.plan }
     var pendingSound: SoundRequest? { sound == .asking ? soundSelection : nil }
     @ObservationIgnored var soundControlFocused = false
+    @ObservationIgnored var backControlFocused = false
     var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
     private(set) var window: RecentReplayWindow?
@@ -487,6 +488,7 @@ final class TimelinePlayerModel {
         sound = .muted
         soundSelection = nil
         soundControlFocused = false
+        backControlFocused = false
         soundID = UUID()
         loadID = UUID()
         imageID = UUID()
