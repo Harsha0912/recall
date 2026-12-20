@@ -1,0 +1,13 @@
+{
+  "name": "recall-generated-mcp-rehearsal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/fixture.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "express": "5.3.0",
+    "zod": "4.6.7"
+  }
+}
