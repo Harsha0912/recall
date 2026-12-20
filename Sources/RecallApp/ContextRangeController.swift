@@ -6,6 +6,7 @@ import SwiftUI
 protocol ContextRangeInput: AnyObject {
     func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool
     func stop()
+    func keyboardIsClear() -> Bool
 }
 
 @MainActor
@@ -170,6 +171,7 @@ final class ContextRangeController {
     func receive(_ event: ContextRangeGesture.Input) {
         guard available, let listeningSince else { return }
         let timestamp: TimeInterval
+        let pressed: Bool
         switch event {
         case .otherKeyDown, .otherKeyUp, .interrupted:
             if case .otherKeyDown(let repeating) = event {
@@ -182,18 +184,24 @@ final class ContextRangeController {
         case .modifiedFn:
             _ = state.receive(event, at: now(), available: available)
             return
-        case .fnDown(let time), .fnUp(let time):
+        case .fnDown(let time):
             timestamp = time
+            pressed = true
+        case .fnUp(let time):
+            timestamp = time
+            pressed = false
         }
         let delay = uptime() - timestamp
         guard timestamp >= listeningSince, delay.isFinite, delay >= -0.1 else { return }
-        if heldKeys > 0, case .fnDown = event {
-            _ = state.receive(.modifiedFn(pressed: true), at: now(), available: available)
-            return
-        }
         let boundary = now().addingTimeInterval(-max(0, delay))
         refreshAvailability()
-        finish(state.receive(event, at: boundary, available: available))
+        guard available else { return }
+        if heldKeys > 0 {
+            _ = state.receive(.modifiedFn(pressed: pressed), at: boundary, available: true)
+            if !pressed, input.keyboardIsClear() { heldKeys = 0 }
+            return
+        }
+        finish(state.receive(event, at: boundary, available: true))
     }
 
     func toggle() {
@@ -204,6 +212,7 @@ final class ContextRangeController {
 
     func cancel() {
         saveEpoch = UUID()
+        if let listeningSince { self.listeningSince = max(listeningSince, uptime()) }
         cancelMarking()
     }
 
@@ -262,6 +271,13 @@ final class ContextRangeMacInput: ContextRangeInput {
         if let global { NSEvent.removeMonitor(global) }
         local = nil
         global = nil
+    }
+
+    func keyboardIsClear() -> Bool {
+        for key: CGKeyCode in 0..<128 where key != 57 && key != 63 {
+            if CGEventSource.keyState(.combinedSessionState, key: key) { return false }
+        }
+        return true
     }
 
     static func input(_ event: NSEvent) -> ContextRangeGesture.Input {

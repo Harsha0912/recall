@@ -4,4 +4,6 @@ The [time marker](2026-12-19-opt-in-context-time-marker.md) keeps Double Tap as 
 
 Only the gesture choice goes into app preferences. Verification and test-hook launches skip that preference. The marker starts off on every launch. Both gestures use the existing passive monitors and availability checks. macOS can still act on Fn/Globe, so manual marking remains available.
 
-A key pressed before Fn can overlap the entire tap. The controller counts outstanding key presses while listening, ignoring repeat increments. It reads no text or ordinary key codes. It clears the count when listening is suspended. A buffer discard cancels the mark, including when deletion comes from the command line.
+A key pressed before Fn can overlap the entire tap. The controller counts outstanding key presses while listening, ignoring repeat increments. It never reads characters or keeps key identities. If a release was missed, the tap stays rejected. On that rejected Fn release only, Recall checks whether the keyboard is clear to accept the next gesture. The check uses the current macOS key states, ignores Fn and Caps Lock, and returns only a boolean. Suspending clears the count.
+
+A buffer discard cancels the mark, including when deletion comes from the command line. It advances the earliest accepted input time so a callback from before the discard cannot reopen that range.
