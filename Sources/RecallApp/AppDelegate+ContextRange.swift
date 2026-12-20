@@ -54,8 +54,15 @@ enum ContextRangeAvailability: Equatable {
 
 extension AppDelegate {
     func makeContextRangeController() -> ContextRangeController {
+        let isolated =
+            VerificationLaunch.marked
+            || ProcessInfo.processInfo.environment[TestHooks.environmentKey] == "1"
+        let defaults = isolated ? nil : UserDefaults.standard
+        let preference = "contextRangeFnGesture"
         let marker = ContextRangeController(
             input: ContextRangeMacInput(),
+            savedMode: defaults?.string(forKey: preference),
+            saveMode: { defaults?.set($0, forKey: preference) },
             availability: { [weak self] in
                 guard let self else { return .recordingUnavailable }
                 let session = self.lifecycleCoordinator.sessionEvidence
