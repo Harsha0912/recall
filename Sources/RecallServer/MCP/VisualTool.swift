@@ -24,7 +24,8 @@ enum VisualTool {
             "Retrieves recorded screen images at an exact time or up to "
                 + "\(RecallQueries.visualStillLimit) in an exact interval. Full image access returns "
                 + "eligible images directly. Otherwise the user previews and approves once in Recall. "
-                + "Only wait if the result says awaiting_approval. Not continuous playback."
+                + "Only wait if the result says awaiting_approval. Not continuous playback. "
+                + "With endpoints, an interval returns only its first and last still."
         ),
         "inputSchema": .object([
             "type": "object",
@@ -47,6 +48,7 @@ enum VisualTool {
                     "type": "string",
                     "description": "The request from an earlier reply, to fetch it once approved.",
                 ]),
+                "endpoints": endpointsSchema,
             ]),
             "required": .array([]),
             "additionalProperties": .bool(false),
@@ -71,8 +73,9 @@ enum VisualTool {
     ) async -> Reply {
         let call: VisualCall
         let region: VisualRegion?
+        let ends: Bool
         do {
-            (call, region) = try request(arguments, regions: channel.gate.limits.regions)
+            (call, region, ends) = try asked(arguments, regions: channel.gate.limits.regions)
         } catch {
             let message = (error as? APIError)?.message ?? "\(error)"
             return Reply(result: MCPTools.errorResult(message), contextBytes: message.utf8.count)
@@ -107,7 +110,7 @@ enum VisualTool {
                 let pending = gate.request(
                     ask,
                     display: display,
-                    candidates: found,
+                    candidates: ends ? endpoints(of: found) : found,
                     region: region,
                     reservation: reservation
                 )

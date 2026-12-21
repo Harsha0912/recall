@@ -77,7 +77,7 @@ struct MCPVisualTests {
         #expect(schema["additionalProperties"] as? Bool == false)
         #expect(
             Set((schema["properties"] as? [String: Any] ?? [:]).keys)
-                == ["at", "since", "until", "display", "request"]
+                == ["at", "since", "until", "display", "request", "endpoints"]
         )
         let check = try #require(added.last)
         let checkSchema = try #require(check["inputSchema"] as? [String: Any])
