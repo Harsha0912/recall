@@ -35,6 +35,7 @@ final class AppUpdater {
     private(set) var answered: Date? = nil
     private(set) var signing: SignedUpdateIdentity.Status? = nil
     private(set) var nowOrigin: UpdateNowOrigin? = nil
+    private(set) var nowSession: UUID? = nil
     var showsOffers = false
 
     let holds = UpdateHolds()
@@ -136,6 +137,7 @@ final class AppUpdater {
         }
         session += 1
         let current = session
+        nowSession = UUID()
         nowOrigin = origin
         nowResult = nil
         nowResultAt = nil

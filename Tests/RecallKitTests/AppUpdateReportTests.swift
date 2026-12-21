@@ -30,7 +30,8 @@ private func folder() throws -> URL {
         phase: .restarting,
         line: "Recall restarts in a few seconds to install 2.1.",
         version: "2.1",
-        answered: written.addingTimeInterval(-3)
+        answered: written.addingTimeInterval(-3),
+        session: UUID()
     )
 
     try AppStatusFile.write(sent, in: directory)

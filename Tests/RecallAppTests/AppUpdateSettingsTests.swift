@@ -164,7 +164,7 @@ struct AppUpdateSettingsTests {
         let shown = MenuModel.entries(for: state(offered), now: now)
         #expect(shown.contains(.info("Recall 2.2 is available.")))
         #expect(menu(state(offered)).filter { $0.action == .updateAppNow }.count == 1)
-        #expect(!menu(state(offered)).contains { $0.action == .checkForUpdates })
+        #expect(menu(state(offered)).filter { $0.action == .checkForUpdates }.count == 1)
         offered.pendingVersion = "2.2"
         let pending = MenuModel.entries(for: state(offered), now: now)
         #expect(pending.contains(.info("Recall 2.2 is ready to install.")))
@@ -181,6 +181,7 @@ struct AppUpdateSettingsTests {
         #expect(settings.first { $0.action == .checkForUpdates }?.isEnabled == false)
         #expect(settings.first { $0.action == .updateAppNow }?.isEnabled == false)
         #expect(menu(locked).first { $0.action == .updateAppNow }?.isEnabled == false)
+        #expect(menu(locked).first { $0.action == .checkForUpdates }?.isEnabled == false)
     }
 
     @Test func downloadedUpdateOffersRestartAndSaysWhatItIsWaitingFor() {
@@ -227,15 +228,16 @@ struct AppUpdateSettingsTests {
         #expect(ready(.automatic, pending: "2.1", allowsAutomatic: false).waitLine == nil)
     }
 
-    @Test func menuOffersOneUpdateActionBeforeSettings() {
+    @Test func menuOffersOneInstallActionAndKeepsTheStandardCheck() {
         for item in [ready(.off), ready(.off, pending: "2.1"), ready(.automatic)] {
             let titles = menu(state(item)).map(\.title)
             let update = titles.firstIndex(of: "Update Now")
+            let check = titles.firstIndex(of: "Check for Updates…")
             let settings = titles.firstIndex(of: "Settings…")
-            #expect(update != nil && settings != nil)
-            if let update, let settings { #expect(update < settings) }
+            #expect(update != nil && check != nil && settings != nil)
+            if let update, let check, let settings { #expect(update < check && check < settings) }
             #expect(titles.filter { $0 == "Update Now" }.count == 1)
-            #expect(!titles.contains("Check for Updates…"))
+            #expect(titles.filter { $0 == "Check for Updates…" }.count == 1)
             #expect(!titles.contains("Restart to Update"))
         }
         var unsigned = ready(.off)

@@ -376,7 +376,12 @@ extension AppUpdateMenuState {
         if case .unavailable(let reason) = availability {
             let line = ([reason.explanation] + [reason.nextStep].compactMap { $0 })
                 .joined(separator: " ")
-            return AppUpdateReport(phase: .unavailable, line: line, answered: answered)
+            return AppUpdateReport(
+                phase: .unavailable,
+                line: line,
+                answered: answered,
+                session: session
+            )
         }
         if let step = nowStep {
             let phase: AppUpdateReport.Phase =
@@ -390,7 +395,8 @@ extension AppUpdateMenuState {
                 phase: phase,
                 line: menuLines(at: now).joined(separator: " "),
                 version: step.version,
-                answered: answered
+                answered: answered,
+                session: session
             )
         }
         if let result = recentResult(at: now) {
@@ -398,21 +404,24 @@ extension AppUpdateMenuState {
                 phase: result.phase,
                 line: result.line,
                 version: result.version,
-                answered: answered
+                answered: answered,
+                session: session
             )
         }
         guard mayUpdateNow else {
             return AppUpdateReport(
                 phase: .unavailable,
                 line: UpdateNowResult.notSigned.line,
-                answered: answered
+                answered: answered,
+                session: session
             )
         }
         return AppUpdateReport(
             phase: .available,
             line: menuLines(at: now).joined(separator: " "),
             version: pendingVersion ?? offeredVersion,
-            answered: answered
+            answered: answered,
+            session: session
         )
     }
 

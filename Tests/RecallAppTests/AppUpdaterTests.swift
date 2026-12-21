@@ -933,6 +933,26 @@ struct UpdateNowTests {
         #expect(rig.engine.begins == 3)
     }
 
+    @Test func eachUpdateKeepsOneSessionAcrossJoinsAndCancel() {
+        let rig = Rig()
+        let updater = rig.make()
+        let first = Date(timeIntervalSince1970: 1_800_000_001)
+        updater.updateNow(from: .command, answering: first)
+        let session = updater.nowSession
+        #expect(session != nil)
+        updater.updateNow(from: .command, answering: first + 1)
+        #expect(updater.nowSession == session)
+        #expect(updater.answered == first + 1)
+        updater.cancelUpdateNow(answering: first + 2)
+        let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
+        #expect(report.session == session)
+        #expect(report.phase == .canceled)
+        #expect(report.answered == first + 2)
+        updater.updateNow(from: .menu)
+        #expect(updater.nowSession != session)
+        #expect(AppUpdateMenuState(updater, info: [:]).report(at: rig.now).session != session)
+    }
+
     @Test func repeatedRequestsJoinTheRunningUpdate() {
         let rig = Rig()
         let updater = rig.make()

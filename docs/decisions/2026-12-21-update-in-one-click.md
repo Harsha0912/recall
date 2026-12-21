@@ -29,20 +29,30 @@ A request from `recall update-now` also waits for a 90-second break from the key
 
 ## How the command reaches the app
 
-The command writes an `updateNow` field to `control.json`. Older builds ignore that field. It does not reuse the `request` kind: an older app reads an unknown request kind as an unreadable control file, and an unreadable control file means paused. The request names the running copy's launch ID, lasts 60 seconds, and is ignored if it was already present when the app started. The command only writes it when the running app is this same copy, build and version, and `control.json` already exists.
+The command writes an `updateNow` field to `control.json`. Older builds ignore that field. It does not reuse the `request` kind: an older app reads an unknown request kind as an unreadable control file, and an unreadable control file means paused.
 
-The app reports progress in the `appUpdate` field of `app-status.json`. The command follows that report until one of these happens:
+The request names the running copy's launch ID, lasts 15 seconds, and is ignored if it was already present when the app started. The command only writes it when the running app is this same copy, build and version, and `control.json` already exists. If no answer comes within 20 seconds, the command withdraws the request and says nothing was requested, so a late answer can never start an update.
 
-- An answer comes back: up to date, canceled, stopped, needs review, or not signed.
-- The old process exits and a new launch reports a different version or build.
-- The wait runs out.
+The app reports progress in the `appUpdate` field of `app-status.json`. Each update has a session ID in that report, and each command follows its own session:
 
-It then reports whether a paused recording is still paused and whether the database schema changed.
+- A second request joins the running session.
+- A cancel ends it for everyone waiting.
+- A new session that starts after it is reported as a different request, never as this one's result.
+
+The command reports success only when all of these hold after the restart:
+
+- The same copy starts again, with a new launch.
+- It runs the version it was installing, or a newer version when no target was named.
+- Its library opened on the same schema.
+- A pause the person had, including one chosen during the wait, is still on.
+- The command can read the history through the same path as `recall search`.
+
+Anything else is reported as not verified, with the next step. If the command's wait runs out, it says that Recall keeps going, will show its 10-second notice, and can be stopped with `recall update-now --cancel`.
 
 ## What stays the same
 
-- The update choice in Settings is never written by Update Now. Automatic installs, daily checks and gentle reminders behave as before. Check for Updates… stays in Settings for people who want release notes first.
-- The menu shows Update Now in place of Restart to Update, Recall X Is Available… and Check for Updates…. A build whose signature does not qualify keeps Check for Updates….
+- The update choice in Settings is never written by Update Now. Automatic installs, daily checks and gentle reminders behave as before.
+- The menu shows Update Now in place of Restart to Update and Recall X Is Available…. Check for Updates… stays in the menu and Settings and still opens Sparkle's window with release notes.
 - Recall never quits or signals other apps.
 
 ## Kept across the restart
@@ -55,13 +65,13 @@ Sparkle replaces the bundle in place, and the release tools keep the team, desig
 - The selected pause.
 - Keychain items.
 
-Open text connections keep the previous version until their app reconnects. Screen image sessions and search page sessions start again. A different launcher identity never inherits a grant.
+Open text connections keep the previous version until their app reconnects. Screen image connections reconnect with their existing approvals. Search page sessions start again. A different launcher identity never inherits a grant.
 
 ## The first signed install
 
-There is no path inside the app from the RC4 preview or any other ad hoc copy, because those builds have no feed and a different signer. The single next step is to install the first Developer ID release by hand once.
+There is no path inside the app from the RC4 preview or any other copy without the signed feed. Settings and the command give one next step: when a signed release is published, follow the upgrade steps in its release notes. Those steps identify which copy to replace.
 
-Because the signer changes, macOS asks again for Screen Recording, Microphone and Accessibility, and Keychain may ask once for the database key. Every later release takes one click.
+Because the signer differs, macOS may ask for permissions again and Keychain access may need approval. The release notes say what to expect. Signed copies update in one click after that.
 
 ## Limits
 

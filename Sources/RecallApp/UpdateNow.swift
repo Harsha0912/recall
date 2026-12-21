@@ -62,7 +62,7 @@ enum UpdateNowResult: Equatable, Sendable {
         case .busy:
             "Recall is already checking for or downloading an update. Try again in a minute."
         case .notSigned:
-            "This copy of Recall isn’t signed for updates. Install the next signed release by hand once. After that, updates take one click."
+            "This copy of Recall isn’t signed for one-click updates. When a signed release is published, follow the upgrade steps in its release notes."
         }
     }
 

@@ -190,17 +190,15 @@ enum MenuModel {
                     )
                 )
             }
-            if !update.mayUpdateNow {
-                entries.append(
-                    .button(
-                        MenuButton(
-                            title: "Check for Updates…",
-                            action: .checkForUpdates,
-                            isEnabled: update.canCheck && reachable
-                        )
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Check for Updates…",
+                        action: .checkForUpdates,
+                        isEnabled: update.canCheck && reachable
                     )
                 )
-            }
+            )
         }
         entries += [
             .button(

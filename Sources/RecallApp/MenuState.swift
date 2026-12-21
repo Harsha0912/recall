@@ -213,6 +213,7 @@ struct AppUpdateMenuState: Equatable {
     var answered: Date?
     var mayUpdateNow = true
     var commandStarted = false
+    var session: UUID?
 
     var isReady: Bool {
         if case .ready = availability { return true }
@@ -242,7 +243,8 @@ extension AppUpdateMenuState {
             nowResultAt: updater.nowResultAt,
             answered: updater.answered,
             mayUpdateNow: updater.mayUpdateNow,
-            commandStarted: updater.nowOrigin == .command
+            commandStarted: updater.nowOrigin == .command,
+            session: updater.nowSession
         )
     }
 }

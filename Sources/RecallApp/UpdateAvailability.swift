@@ -38,7 +38,7 @@ enum UpdateAvailability: Equatable, Sendable {
         var nextStep: String? {
             switch self {
             case .notConfigured, .unsafeConfiguration:
-                "To update this copy, install the next release by hand once. Signed releases then update in one click."
+                "When a signed release is published, follow the upgrade steps in its release notes. Signed copies update in one click."
             case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
                 .failedToStart:
                 nil

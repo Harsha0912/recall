@@ -37,13 +37,15 @@ private struct OlderRecordingState: Decodable {
     )
     #expect(restarted.take(fromOldLaunch, now: start.addingTimeInterval(6), launch: launch) == nil)
 
+    let life = UpdateNowRequest.lifetime
+    #expect(life <= 15)
     var late = UpdateNowInbox(alreadyThere: nil)
     let stale = UpdateNowRequest(action: .cancel, requestedAt: start, launchID: launch)
-    #expect(late.take(stale, now: start.addingTimeInterval(61), launch: launch) == nil)
+    #expect(late.take(stale, now: start.addingTimeInterval(life + 1), launch: launch) == nil)
     var early = UpdateNowInbox(alreadyThere: nil)
-    #expect(early.take(stale, now: start.addingTimeInterval(-61), launch: launch) == nil)
+    #expect(early.take(stale, now: start.addingTimeInterval(-life - 1), launch: launch) == nil)
     var edge = UpdateNowInbox(alreadyThere: nil)
-    #expect(edge.take(stale, now: start.addingTimeInterval(60), launch: launch) == stale)
+    #expect(edge.take(stale, now: start.addingTimeInterval(life), launch: launch) == stale)
 }
 
 @Test func theControlFileKeepsThePauseWhenAnUpdateIsRequested() throws {

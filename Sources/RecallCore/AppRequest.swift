@@ -44,7 +44,7 @@ public struct UpdateNowRequest: Equatable, Codable, Sendable {
         case cancel
     }
 
-    public static let lifetime: TimeInterval = 60
+    public static let lifetime: TimeInterval = 15
 
     public var action: Action
     public var requestedAt: Date
