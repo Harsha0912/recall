@@ -66,6 +66,13 @@ final class RemoteAccess {
     private(set) var proposed: String?
     private(set) var checking = false
     private var quitting = false
+    private var removalPending = false
+
+    nonisolated static func displayAwake() -> Bool {
+        let display = CGMainDisplayID()
+        return display != kCGNullDirectDisplay && CGDisplayIsAsleep(display) == 0
+    }
+
     private(set) var quitBlocked = false
     private let clipboard: @MainActor () -> NSPasteboard
     private var teardown: Task<Bool, Never>?
@@ -283,13 +290,20 @@ final class RemoteAccess {
 
     func shutdown() -> Task<Bool, Never> {
         quitting = true
-        return disconnect()
+        let closing = disconnect()
+        return Task {
+            let stopped = await closing.value
+            if removalPending { removalPending = !RemoteGrant.remove(in: directory) }
+            return stopped && !removalPending
+        }
     }
 
     func quitFailed() {
         quitBlocked = true
         status =
-            "Recording and remote access stopped. Recall needs to verify that Tailscale removed the route. Reconnect Tailscale, then retry quitting."
+            removalPending
+            ? "Recording and access stopped. Recall couldn’t delete the saved pairing. Restore write access to the library and retry quitting."
+            : "Recording and access stopped. Reconnect Tailscale so Recall can confirm route removal, then retry quitting."
         show()
     }
 
@@ -333,7 +347,8 @@ final class RemoteAccess {
 
     func stop() {
         let task = disconnect()
-        invalid = !RemoteGrant.remove(in: directory)
+        removalPending = !RemoteGrant.remove(in: directory)
+        invalid = removalPending
         grant = nil
         status =
             invalid ? "Removal failed. Retry Stop before quitting or access could resume." : "Off"
@@ -378,7 +393,7 @@ struct RemoteAccessView: View {
                 Text("Access paused. Resume recording and unlock this Mac.")
             }
             if access.quitBlocked {
-                Text("The local port remains reserved while the route is unverified.")
+                Text("Keep Recall open until cleanup succeeds.")
             } else if let grant = access.grant {
                 if let last = access.lastHandshake {
                     Text("Last authenticated setup \(last.formatted())").font(.callout)
@@ -394,7 +409,9 @@ struct RemoteAccessView: View {
                     Text("Screen Images for AI Apps is off. Only text is available.")
                 }
                 if access.canCopy && access.ready {
-                    Text("Copy the URL first. Copy the header once within five minutes. Save it in your password manager for additional clients.")
+                    Text(
+                        "Copy the URL first. Copy the header once within five minutes. Save it in your password manager for additional clients."
+                    )
                     Button("Copy Authorization Value") { access.copyAuthorization() }
                         .disabled(access.suspended || access.stopping)
                 }

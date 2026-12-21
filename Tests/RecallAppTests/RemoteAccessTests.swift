@@ -145,3 +145,20 @@ extension RemoteAccessTests {
         try render(second, "07-stopped")
     }
 }
+
+extension RemoteAccessTests {
+    @MainActor @Test func quitRetriesFailedPairingRemoval() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        let blocked = RemoteGrant.file(in: directory)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let access = RemoteAccess(directory: directory)
+        access.stop()
+        #expect(access.invalid)
+        #expect(await access.shutdown().value == false)
+        try FileManager.default.removeItem(at: blocked)
+        #expect(await access.shutdown().value)
+    }
+}

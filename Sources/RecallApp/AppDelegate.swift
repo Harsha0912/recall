@@ -187,7 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         )
                     }) {
                         [awayGate, control = controller.control] in
-                        !awayGate.isAway && awayGate.audioEpoch != nil && watch.isStillThere()
+                        !awayGate.isAway && awayGate.audioEpoch != nil
+                            && RemoteAccess.displayAwake() && watch.isStillThere()
                             && !control.currentOrPaused().paused
                             && RecallSessions.activeStop(in: directory) == nil
                     }
@@ -284,7 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         remoteAccess.update(
             suspended: state.control.paused || state.isAway || (asleep ?? state.isAsleep)
                 || awayGate.isAway
-                || !state.isDatabaseOpen || state.openFailure != nil,
+                || !state.isDatabaseOpen || state.openFailure != nil
+                || !RemoteAccess.displayAwake(),
             images: state.screenImages == .on
         )
     }

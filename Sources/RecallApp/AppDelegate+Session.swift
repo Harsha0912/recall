@@ -58,6 +58,7 @@ extension AppDelegate {
         noteMenuBarItem()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
+        updateRemoteAccess(controller.state)
         if lifecycleCoordinator.running, !awayGate.stopsAudio, !controller.state.control.paused {
             refreshSourceLines(ifOlderThan: .seconds(4))
         }
