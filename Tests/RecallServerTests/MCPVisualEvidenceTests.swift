@@ -569,9 +569,9 @@ struct MCPVisualEvidenceTests {
         let at = ["at": fixture.at(2)]
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
 
-        try await record("Shipped server: nine tools", shipped, method: "tools/list")
+        try await record("Shipped server: text tools only", shipped, method: "tools/list")
         try await record("Shipped server: the tool does not exist", shipped, at)
-        try await record("Test server: tenth tool listed", server, method: "tools/list")
+        try await record("Test server: image tools listed", server, method: "tools/list")
         try await record("Not approved: no pixels", server, at)
         try fixture.approve(fixture.frames[1])
         try await record("Approved moment: one still, no app or speech", server, at)
