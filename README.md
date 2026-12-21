@@ -262,7 +262,7 @@ recall search budget                                         # hybrid: words and
 recall search 'meet*' --mode keyword --app Safari            # * matches the start of a word; quote it in zsh
 recall search "when does my plane leave for New York"        # finds "SFO to JFK" by meaning
 recall search "teeth cleaning" --mode meaning --since 7d     # meaning only
-recall search "the launch date" --kind audio --speaker me    # only what you said
+recall search "the launch date" --kind audio --speaker me    # only rows already labelled Me
 recall search invoice --since yesterday --until today --limit 5 --json
 recall search github.com                                     # punctuation inside a word is fine
 recall status                                                # data folder, moment count, what the app is doing

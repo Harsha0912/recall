@@ -89,7 +89,7 @@ public struct FileTranscriber: Sendable {
         let end = startedAt.addingTimeInterval(Double(samples.count) / Double(rate))
         let saved = await pipeline.fileRows(for: stream)
         return try database.transcripts.segments(from: startedAt, to: end)
-            .filter(saved.containsAfterRelabeling)
+            .filter(saved.contains)
     }
 }
 

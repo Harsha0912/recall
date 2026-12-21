@@ -23,7 +23,7 @@ struct SearchCommand: AsyncParsableCommand {
     @Option(help: "Only this app, by name (Safari) or bundle ID. Screen text only.")
     var app: String?
 
-    @Option(help: "Only this speaker label, such as me. Audio only.")
+    @Option(help: "Match a saved audio label such as \"Speaker 1\". Me finds existing Me labels.")
     var speaker: String?
 
     @Option(help: "Only after: 30m, 2h, 3d, today, yesterday, 2026-11-28 or \"2026-11-28 14:05\".")

@@ -13,16 +13,8 @@ package struct TranscribedRows: Sendable {
         }
     }
 
-    func contains(_ record: TranscriptRecord) -> Bool {
+    package func contains(_ record: TranscriptRecord) -> Bool {
         guard let id = record.id else { return false }
         return inserted[id] == record
-    }
-
-    package func containsAfterRelabeling(_ record: TranscriptRecord) -> Bool {
-        guard let id = record.id, var saved = inserted[id] else { return false }
-        if let label = record.speaker, SpeakerLabels.isNumbered(label) {
-            saved.speaker = label
-        }
-        return saved == record
     }
 }

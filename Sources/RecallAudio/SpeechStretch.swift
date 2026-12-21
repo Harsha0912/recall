@@ -62,7 +62,7 @@ struct StretchRelabeler: Sendable {
         turns: [SpeakerTurn],
         to stretch: SpeechStretch,
         labels: inout SpeakerLabels
-    ) throws -> Int {
+    ) throws -> (updated: Int, changes: [TranscriptRecord]) {
         var proposed = labels
         let changed = SpeakerRelabel.changedRecords(
             records.filter(stretch.transcripts.contains),
@@ -78,6 +78,6 @@ struct StretchRelabeler: Sendable {
             }
         }
         labels = proposed
-        return updated
+        return (updated, changed)
     }
 }

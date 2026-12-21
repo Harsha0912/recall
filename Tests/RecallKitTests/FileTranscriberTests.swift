@@ -118,17 +118,23 @@ private func scratchDatabase() throws -> RecallDatabase {
     #expect(legacy.map(\.record) == [previous[0]])
 }
 
-@Test func fileOutputSkipsAReplacementWithTheSameRowID() async throws {
+@Test(arguments: [false, true])
+func fileOutputSkipsAReplacementWithTheSameRowID(sameText: Bool) async throws {
     struct ReplaceDuringPass: Diarizer {
         let database: RecallDatabase
         let start: Date
+        let sameText: Bool
         func prepare() async throws {}
         func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
             let rows = try database.transcripts.segments(from: start, to: start + 1)
             var replacement = try #require(rows.first)
             #expect(replacement.text == "chunk")
             try database.transcripts.delete(from: start, to: start + 1)
-            replacement.text = "replacement"
+            if sameText {
+                replacement.speaker = "Speaker 99"
+            } else {
+                replacement.text = "replacement"
+            }
             let saved = try database.transcripts.insert(replacement)
             #expect(saved.id == replacement.id)
             return [SpeakerTurn(start: 0, end: 1, speakerID: "voice")]
@@ -141,7 +147,9 @@ private func scratchDatabase() throws -> RecallDatabase {
     let transcriber = FileTranscriber(
         engine: HalfSecondEngine(),
         makeDiarizer: { nil },
-        makeStretchDiarizer: { ReplaceDuringPass(database: database, start: start) }
+        makeStretchDiarizer: {
+            ReplaceDuringPass(database: database, start: start, sameText: sameText)
+        }
     )
     let rows = try await transcriber.transcribeInChunks(
         [Float](repeating: 0.2, count: 16_000),
@@ -152,8 +160,8 @@ private func scratchDatabase() throws -> RecallDatabase {
     )
     #expect(rows.isEmpty)
     let kept = try database.transcripts.segments(from: start, to: start + 1)
-    #expect(kept.map(\.text) == ["replacement"])
-    #expect(kept.map(\.speaker) == [nil])
+    #expect(kept.map(\.text) == [sameText ? "chunk" : "replacement"])
+    #expect(kept.map(\.speaker) == [sameText ? "Speaker 99" : nil])
 }
 
 @Test func aFileIsCutIntoChunksAtTheRightTimes() async throws {

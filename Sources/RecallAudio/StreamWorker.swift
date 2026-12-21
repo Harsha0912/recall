@@ -13,7 +13,7 @@ actor StreamWorker {
 
     var stretchGeneration = 0
     var labels: SpeakerLabels
-    private(set) var fileRows: TranscribedRows?
+    var fileRows: TranscribedRows?
     private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
@@ -175,7 +175,6 @@ actor StreamWorker {
         }
     }
 
-    @discardableResult
     func transcribeAndSave(
         _ samples: [Float],
         startedAt: Date,
