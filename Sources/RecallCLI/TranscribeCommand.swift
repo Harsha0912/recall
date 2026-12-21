@@ -40,7 +40,7 @@ struct TranscribeCommand: AsyncParsableCommand {
     )
     var chunkSeconds: Double?
 
-    @Option(help: "Label speakers as the microphone (mic: you are \"Me\") or system audio.")
+    @Option(help: "Set the source (mic or system). Both use numbered voices or unknown.")
     var stream: AudioStream = .system
 
     @Flag(help: "Skip speaker labels.")

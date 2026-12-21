@@ -6,12 +6,16 @@ import Testing
 
 private let stretchStart = Date(timeIntervalSince1970: 2_000)
 
-private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speaker: String?)
-    -> TranscriptRecord
-{
+private func row(
+    _ id: Int64,
+    _ from: TimeInterval,
+    _ to: TimeInterval,
+    _ speaker: String?,
+    stream: AudioStream = .system
+) -> TranscriptRecord {
     TranscriptRecord(
         id: id,
-        stream: .system,
+        stream: stream,
         startedAt: stretchStart.addingTimeInterval(from),
         endedAt: stretchStart.addingTimeInterval(to),
         speaker: speaker,
@@ -68,7 +72,7 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 
 @Test func rowsTheOfflineDiarizerMissedKeepTheirNames() {
     var labels = SpeakerLabels(stream: .mic)
-    let rows = [row(1, 0, 2, "Me"), row(2, 10, 12, "Speaker 2")]
+    let rows = [row(1, 0, 2, "Me", stream: .mic), row(2, 10, 12, "Speaker 2", stream: .mic)]
     let turns = [SpeakerTurn(start: 0, end: 2, speakerID: "A")]
 
     let changed = SpeakerRelabel.changedRecords(
@@ -83,7 +87,9 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 
 @Test func onTheMicANewVoiceNeverBecomesASecondMe() {
     var labels = SpeakerLabels(stream: .mic)
-    let rows = [row(1, 0, 5, "Me"), row(2, 5, 7, "Me")]
+    let live = labels.label(for: "live")
+    #expect(live == "Speaker 1")
+    let rows = [row(1, 0, 5, live, stream: .mic), row(2, 5, 7, live, stream: .mic)]
     let turns = [
         SpeakerTurn(start: 0, end: 5, speakerID: "A"),
         SpeakerTurn(start: 5, end: 7, speakerID: "B"),
@@ -99,6 +105,34 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     #expect(changed.count == 1)
     #expect(changed.first?.id == 2)
     #expect(changed.first?.speaker != "Me")
+    #expect(changed.first?.speaker == "Speaker 2")
+}
+
+@Test(arguments: ["Me", "Guest"])
+func offlineGroupsNeitherReplaceNorCopyStoredNames(name: String) {
+    var labels = SpeakerLabels(stream: .mic)
+    let rows = [
+        row(1, 0, 5, name, stream: .mic),
+        row(2, 5, 7, name, stream: .mic),
+        row(3, 7, 8, nil, stream: .mic),
+        row(4, 8, 9, nil, stream: .mic),
+        row(5, 9, 10, nil, stream: .mic),
+    ]
+    let turns = [
+        SpeakerTurn(start: 0, end: 5, speakerID: "A"),
+        SpeakerTurn(start: 5, end: 8, speakerID: "B"),
+        SpeakerTurn(start: 8, end: 9, speakerID: ""),
+    ]
+    let changed = SpeakerRelabel.changedRecords(
+        rows,
+        turns: turns,
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    var expected = rows[2]
+    expected.speaker = "Speaker 1"
+    #expect(changed == [expected])
+    #expect(labels.speakerCount == 1)
 }
 
 @Test func aBreakBetweenChunksRelabelsTheStretchBeforeIt() async throws {

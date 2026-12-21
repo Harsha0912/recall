@@ -123,11 +123,12 @@ In the search panel and Replay, sound starts muted. Recall says which recording 
 
 ## Transcripts
 
-**On by default** for recorded audio. Speech is turned into text on the Mac with Parakeet (English). Speaker labels: "Me" for the first voice on the microphone, "Speaker 2" and onward for others. Labels start over when the app restarts.
+**On by default** for recorded audio. Parakeet turns English speech into text on the Mac. New transcripts number voice groups from "Speaker 1" separately on the microphone and system audio. The numbers reset when the app restarts. Unmatched speech keeps its words without a speaker label. The first voice can belong to anyone near the microphone.
 
 ```sh
 recall transcript                          # the last 30 minutes
-recall transcript --since 2h --speaker Me  # only what you said
+recall transcript --since 2h --speaker "Speaker 1"
+recall transcript --since 2h --speaker Me  # only rows already labelled Me
 recall transcribe meeting.m4a              # any audio file, with speaker labels
 ```
 

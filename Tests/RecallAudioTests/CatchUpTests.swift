@@ -36,6 +36,7 @@ private func echoEngine() -> ScriptedEngine {
         Set(saved.compactMap(\.audioSegmentID)) == Set([first.id, second.id].compactMap { $0 })
     )
     #expect(saved.first?.startedAt == start)
+    #expect(saved.map(\.speaker) == [nil, nil])
 }
 
 @Test func catchUpSkipsSegmentsThatAreAlreadyTranscribed() async throws {

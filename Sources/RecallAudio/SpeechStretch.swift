@@ -10,6 +10,7 @@ struct SpeechStretch {
     private(set) var endedAt: Date
     private(set) var sources: [AudioSegment] = []
     private(set) var samples: [Float] = []
+    var transcripts = TranscribedRows()
 
     init(startedAt: Date) {
         self.startedAt = startedAt
@@ -64,7 +65,7 @@ struct StretchRelabeler: Sendable {
     ) throws -> Int {
         var proposed = labels
         let changed = SpeakerRelabel.changedRecords(
-            records,
+            records.filter(stretch.transcripts.contains),
             turns: turns,
             stretchStart: stretch.startedAt,
             labels: &proposed

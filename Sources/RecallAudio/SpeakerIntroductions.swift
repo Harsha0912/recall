@@ -54,7 +54,7 @@ public enum SpeakerIntroductions {
         let conversations = conversationIDs(records)
         let voices: [Voice?] = zip(records, conversations).map { record, conversation in
             guard let speaker = record.speaker,
-                speaker == SpeakerLabels.me || speaker.wholeMatch(of: /Speaker [1-9][0-9]*/) != nil
+                speaker == SpeakerLabels.me || SpeakerLabels.isNumbered(speaker)
             else { return nil }
             return Voice(conversation: conversation, stream: record.stream, speaker: speaker)
         }

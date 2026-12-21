@@ -16,7 +16,8 @@ public enum SpeakerAssignment {
             let best = overlapBySpeaker.max { left, right in
                 left.value == right.value ? left.key > right.key : left.value < right.value
             }
-            return best?.key
+            guard let id = best?.key, !id.allSatisfy(\.isWhitespace) else { return nil }
+            return id
         }
     }
 }

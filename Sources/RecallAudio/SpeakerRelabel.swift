@@ -8,6 +8,10 @@ public enum SpeakerRelabel {
         stretchStart: Date,
         labels: inout SpeakerLabels
     ) -> [TranscriptRecord] {
+        let records = records.filter { record in
+            guard let label = record.speaker else { return true }
+            return SpeakerLabels.isNumbered(label)
+        }
         let segments = records.map {
             TranscriptSegment(
                 start: $0.startedAt.timeIntervalSince(stretchStart),

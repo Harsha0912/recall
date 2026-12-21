@@ -55,6 +55,105 @@ private func scratchDatabase() throws -> RecallDatabase {
         database: try scratchDatabase()
     )
     #expect(chunks.map(\.endedAt) == [start + 0.5, start + 2.4])
+    #expect(chunks.map(\.speaker) == [nil, nil])
+}
+
+@Test func microphoneFileLabelsRequireAMatchedVoice() async throws {
+    let start = Date(timeIntervalSince1970: 10_000)
+    let samples = [Float](repeating: 0.2, count: 16_000)
+    for id: String? in [nil, "", "first"] {
+        let transcriber = FileTranscriber(
+            engine: HalfSecondEngine(),
+            makeDiarizer: { id.map { OneVoice(id: $0) } }
+        )
+        let rows = try await transcriber.transcribeWhole(samples, stream: .mic, startedAt: start)
+        let expected = id == "first" ? "Speaker 1" : nil
+        #expect(rows.map(\.speaker) == [expected])
+        let text = TranscriptFormatter.fileText(rows, fileStart: start)
+        #expect(text == "[00:00:00.0 - 00:00:00.5] \(expected ?? "Unknown speaker"): chunk")
+    }
+}
+
+@Test func chunkedFileRefinesOnlyItsNewRowsWhenSavedTimesOverlap() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date(timeIntervalSince1970: 10_000)
+    var previous: [TranscriptRecord] = []
+    for speaker: String? in ["Me", "Guest", "Speaker 9", nil] {
+        let saved = try database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: start,
+                endedAt: start + 0.5,
+                speaker: speaker,
+                text: "previous"
+            )
+        )
+        previous.append(saved)
+    }
+    let transcriber = FileTranscriber(
+        engine: HalfSecondEngine(),
+        makeDiarizer: { nil },
+        makeStretchDiarizer: { OneVoice(id: "offline") }
+    )
+    let rows = try await transcriber.transcribeInChunks(
+        [Float](repeating: 0.2, count: 32_000),
+        chunkSeconds: 1,
+        stream: .mic,
+        startedAt: start,
+        database: database
+    )
+    #expect(rows.map(\.text) == ["chunk", "chunk"])
+    #expect(rows.map(\.speaker) == ["Speaker 1", "Speaker 1"])
+    #expect(rows.map(\.startedAt) == [start, start + 1])
+    let stored = try database.transcripts.segments(from: start, to: start + 2)
+    #expect(stored.count == previous.count + 2)
+    for row in previous {
+        #expect(stored.contains(row))
+    }
+    #expect(try database.transcripts.search("chunk", speaker: "Me").isEmpty)
+    #expect(try database.transcripts.search("chunk", speaker: "speaker 1").count == 2)
+    let legacy = try database.transcripts.search("previous", speaker: "me")
+    #expect(legacy.map(\.record) == [previous[0]])
+}
+
+@Test func fileOutputSkipsAReplacementWithTheSameRowID() async throws {
+    struct ReplaceDuringPass: Diarizer {
+        let database: RecallDatabase
+        let start: Date
+        func prepare() async throws {}
+        func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
+            let rows = try database.transcripts.segments(from: start, to: start + 1)
+            var replacement = try #require(rows.first)
+            #expect(replacement.text == "chunk")
+            try database.transcripts.delete(from: start, to: start + 1)
+            replacement.text = "replacement"
+            let saved = try database.transcripts.insert(replacement)
+            #expect(saved.id == replacement.id)
+            return [SpeakerTurn(start: 0, end: 1, speakerID: "voice")]
+        }
+    }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let start = Date(timeIntervalSince1970: 10_000)
+    let transcriber = FileTranscriber(
+        engine: HalfSecondEngine(),
+        makeDiarizer: { nil },
+        makeStretchDiarizer: { ReplaceDuringPass(database: database, start: start) }
+    )
+    let rows = try await transcriber.transcribeInChunks(
+        [Float](repeating: 0.2, count: 16_000),
+        chunkSeconds: 1,
+        stream: .mic,
+        startedAt: start,
+        database: database
+    )
+    #expect(rows.isEmpty)
+    let kept = try database.transcripts.segments(from: start, to: start + 1)
+    #expect(kept.map(\.text) == ["replacement"])
+    #expect(kept.map(\.speaker) == [nil])
 }
 
 @Test func aFileIsCutIntoChunksAtTheRightTimes() async throws {

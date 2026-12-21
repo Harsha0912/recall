@@ -55,6 +55,14 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         await worker(for: chunk.stream).submit(chunk)
     }
 
+    package func collectFileRows(for stream: AudioStream) async {
+        await worker(for: stream).collectFileRows()
+    }
+
+    package func fileRows(for stream: AudioStream) async -> TranscribedRows {
+        await worker(for: stream).fileRows ?? TranscribedRows()
+    }
+
     public func catchUp() async {
         for stream in AudioStream.allCases {
             await worker(for: stream).catchUp()

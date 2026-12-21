@@ -23,7 +23,7 @@ private struct Walkthrough: Sendable {
         )
     }
 
-    func add(_ source: AudioStream, _ text: String, _ offset: Double, speaker: String = "Tester")
+    func add(_ source: AudioStream, _ text: String, _ offset: Double, speaker: String? = "Tester")
         throws
     {
         let start = instant.addingTimeInterval(offset)
@@ -38,12 +38,15 @@ private struct Walkthrough: Sendable {
         )
     }
 
-    func request(_ server: MCPServer, _ args: [String: Any], error: Bool = false) async throws
-        -> String
-    {
+    func request(
+        _ server: MCPServer,
+        _ args: [String: Any],
+        tool: String = "get_transcript",
+        error: Bool = false
+    ) async throws -> String {
         let message: [String: Any] = [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": ["name": "get_transcript", "arguments": args] as [String: Any],
+            "params": ["name": tool, "arguments": args] as [String: Any],
         ]
         let bytes = try JSONSerialization.data(withJSONObject: message)
         let reply = await server.handle(bytes)
@@ -55,6 +58,50 @@ private struct Walkthrough: Sendable {
         let content = try #require(result["content"] as? [[String: Any]])
         return try #require(content.first?["text"] as? String)
     }
+}
+
+@Test func microphoneSourceAndStoredSpeakerFiltersStayDistinctInMCP() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let sample = try Walkthrough(in: folder)
+    let server = MCPServer(queries: sample.queries)
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    func entries(_ filters: [String: Any]) async throws -> [RecordEntry] {
+        var args = filters
+        args["since"] = (instant - 120).ISO8601Format()
+        args["until"] = instant.ISO8601Format()
+        let json = try await sample.request(server, args)
+        return try decoder.decode(RecordPage.self, from: Data(json.utf8)).entries
+    }
+    func hits(_ speaker: String) async throws -> [SearchResult] {
+        let args: [String: Any] = [
+            "q": "orchard", "kind": "audio", "speaker": speaker, "limit": 10,
+        ]
+        let json = try await sample.request(server, args, tool: "search")
+        return try decoder.decode(SearchReply.self, from: Data(json.utf8)).results
+    }
+    try sample.add(.mic, "Orchard visit", -30, speaker: "Speaker 1")
+    try sample.add(.mic, "Orchard harvest", -20, speaker: nil)
+    try sample.add(.system, "Orchard delivery", -10, speaker: "Speaker 1")
+    #expect(try await entries(["speaker": "Me"]).isEmpty)
+    #expect(try await hits("Me").isEmpty)
+    let numbered = try await entries(["speaker": "speaker 1"])
+    #expect(numbered.map(\.stream) == ["mic", "system"])
+    #expect(try await hits("Speaker 1").count == 2)
+
+    try sample.add(.mic, "Orchard map", -50, speaker: "Me")
+    try sample.add(.mic, "Orchard owner", -40, speaker: "Guest")
+    let mic = try await entries(["micOnly": true])
+    #expect(mic.map(\.speaker) == ["Me", "Guest", "Speaker 1", nil])
+    #expect(mic.allSatisfy { $0.stream == "mic" })
+    let legacy = try await entries(["speaker": "me"])
+    #expect(legacy.map(\.text) == ["Orchard map"])
+    let found = try await hits("mE")
+    #expect(found.map(\.speaker) == ["Me"])
+    #expect(found.map(\.startedAt) == legacy.map(\.startedAt))
+    let filtered = try await entries(["micOnly": true, "speaker": "Speaker 1"])
+    #expect(filtered.map(\.text) == ["Orchard visit"])
 }
 
 @Test func microphoneCheckReadsOnlyNewSpeechEvenAfterALateSave() async throws {

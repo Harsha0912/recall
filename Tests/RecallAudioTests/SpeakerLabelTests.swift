@@ -3,13 +3,27 @@ import RecallAudio
 import RecallCore
 import Testing
 
-@Test func onTheMicTheFirstVoiceIsMe() {
+@Test(arguments: [("a", "b"), ("b", "a")])
+func microphoneGroupsAreAnonymousInEitherOrder(order: (String, String)) {
     var labels = SpeakerLabels(stream: .mic)
 
-    #expect(labels.label(for: "a") == "Me")
-    #expect(labels.label(for: "b") == "Speaker 2")
-    #expect(labels.label(for: "a") == "Me")
-    #expect(labels.label(for: nil) == "Me")
+    #expect(labels.label(for: order.0) == "Speaker 1")
+    #expect(labels.label(for: order.1) == "Speaker 2")
+    #expect(labels.label(for: order.0) == "Speaker 1")
+    #expect(labels.speakerCount == 2)
+}
+
+@Test(arguments: AudioStream.allCases)
+func missingVoiceIDsStayUnknownWithoutTakingANumber(stream: AudioStream) {
+    var labels = SpeakerLabels(stream: stream)
+    #expect(labels.label(for: nil) == nil)
+    #expect(labels.label(for: "") == nil)
+    #expect(labels.label(for: " \t") == nil)
+    #expect(labels.speakerCount == 0)
+    #expect(labels.label(for: "Me") == "Speaker 1")
+    #expect(labels.label(for: nil) == nil)
+    #expect(labels.label(for: "") == nil)
+    #expect(labels.speakerCount == 1)
 }
 
 @Test func onSystemAudioVoicesAreNumberedInTheOrderTheySpoke() {
@@ -54,6 +68,42 @@ import Testing
     let speakers = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
         .map(\.speaker)
     #expect(speakers == ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 2"])
+}
+
+@Test func liveStreamsNumberTheSameVoiceIDsIndependently() async throws {
+    let database = try makeTestDatabase()
+    let pipeline = TranscriptionPipeline(
+        engine: ScriptedEngine { _ in
+            [
+                TranscriptSegment(start: 0, end: 0.25, text: "first"),
+                TranscriptSegment(start: 0.25, end: 0.5, text: "unmatched"),
+                TranscriptSegment(start: 0.5, end: 1, text: "second"),
+            ]
+        },
+        makeDiarizer: { stream in
+            FixedDiarizer(turns: [
+                SpeakerTurn(start: 0, end: 0.25, speakerID: stream == .mic ? "A" : "B"),
+                SpeakerTurn(start: 0.5, end: 1, speakerID: stream == .mic ? "B" : "A"),
+            ])
+        },
+        database: database,
+        storedAudio: nil
+    )
+    let start = Date(timeIntervalSince1970: 4_000)
+    for time in [start, start + 1] {
+        for stream in AudioStream.allCases {
+            try await pipeline.handle(
+                AudioChunk(stream: stream, startedAt: time, samples: loudSecond)
+            )
+        }
+    }
+    await pipeline.waitUntilIdle()
+
+    let rows = try database.transcripts.segments(from: start, to: start + 2)
+    for stream in AudioStream.allCases {
+        let labels = rows.filter { $0.stream == stream }.map(\.speaker)
+        #expect(labels == ["Speaker 1", nil, "Speaker 2", "Speaker 1", nil, "Speaker 2"])
+    }
 }
 
 @Test func aSegmentGetsTheSpeakerWhoTalkedLongestDuringIt() {
