@@ -24,7 +24,7 @@ final class PagedStage {
     private var watching: AnyCancellable?
     private var target: NSView?
 
-    init(hosted: Bool, screens: Int = 230) async throws {
+    init(hosted: Bool, screens: Int = 230, request: SearchRequest? = nil) async throws {
         _ = NSApplication.shared
         let fixture = try PanelSearchFixture()
         self.fixture = fixture
@@ -54,6 +54,7 @@ final class PagedStage {
         state.isDatabaseOpen = true
         let model = try #require(panel.prepare(search: search, state: state))
         self.model = model
+        if let request { model.request = request }
         await model.refresh(model.request, using: search)
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: Self.size),
@@ -68,7 +69,9 @@ final class PagedStage {
                     model: model,
                     marks: model.marks,
                     canAccess: { _ in access.allowed },
-                    dismiss: {}
+                    dismiss: {},
+                    actions: panel.actions(model),
+                    keepOpen: panel.keepOpen
                 )
             )
             host.frame = NSRect(origin: .zero, size: Self.size)
@@ -131,12 +134,12 @@ final class PagedStage {
         NSPoint(x: 240, y: clip.convert(clip.bounds, to: nil).minY - overshoot)
     }
 
-    func send(
+    func mouse(
         _ type: NSEvent.EventType,
         at point: NSPoint,
         flags: NSEvent.ModifierFlags = []
-    ) throws {
-        let event = try #require(
+    ) throws -> NSEvent {
+        try #require(
             NSEvent.mouseEvent(
                 with: type,
                 location: point,
@@ -149,6 +152,14 @@ final class PagedStage {
                 pressure: type == .leftMouseUp ? 0 : 1
             )
         )
+    }
+
+    func send(
+        _ type: NSEvent.EventType,
+        at point: NSPoint,
+        flags: NSEvent.ModifierFlags = []
+    ) throws {
+        let event = try mouse(type, at: point, flags: flags)
         switch type {
         case .leftMouseDown:
             let content = try #require(window.contentView)

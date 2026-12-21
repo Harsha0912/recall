@@ -24,6 +24,112 @@ private func descendant<View: NSView>(_ type: View.Type, in view: NSView) -> Vie
 }
 
 extension SearchDragTests {
+    @Test(.timeLimit(.minutes(2)))
+    func oneClickOnTheChevronOrItsPaddingReturnsToTheMarkedSearch() async throws {
+        let active = NSApplication.shared.isActive
+        let request = SearchRequest(query: "Ticket", kind: .screen, app: "Browser", limit: 40)
+        let stage = try await PagedStage(hosted: true, screens: 52, request: request)
+        let model = stage.model
+        let window = stage.window
+        defer {
+            stage.panel.dismiss()
+            window.makeFirstResponder(nil)
+            window.orderOut(nil)
+            stage.close()
+        }
+        window.alphaValue = 0
+        window.isRestorable = false
+        window.hasShadow = false
+        window.isExcludedFromWindowsMenu = true
+        window.collectionBehavior = [.stationary, .ignoresCycle, .transient]
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        try #require(window.screen == nil && !window.canBecomeKey)
+        window.orderBack(nil)
+        try #require(window.isVisible && window.screen == nil && !window.isKeyWindow)
+        let host = try #require(window.contentView)
+        let field = try #require(descendant(NSTextField.self, in: host))
+        func send(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+            window.sendEvent(try stage.mouse(type, at: point))
+        }
+        func click(_ point: NSPoint) throws {
+            try send(.leftMouseDown, point)
+            try send(.leftMouseUp, point)
+        }
+        func target(at point: NSPoint) -> NSView? {
+            host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+        }
+
+        stage.scroll(to: 8 * stage.rows.layout.stride)
+        try await settledLayout(stage)
+        try send(.leftMouseDown, stage.point(row: 9))
+        try send(.leftMouseDragged, stage.point(row: 10))
+        try send(.leftMouseDragged, stage.point(row: 11))
+        try send(.leftMouseUp, stage.point(row: 11))
+        try await settledLayout(stage)
+        try #require(markedRows(stage.marks) == [9, 10, 11])
+        let offset = stage.offset
+        let marked = stage.marks.selection
+        let cursor = model.selection
+        try #require(offset > 0)
+
+        let offsets: [(CGFloat, CGFloat)] = [
+            (0, 0), (-2, 7), (-12, 0), (12, 0), (0, -13), (0, 13),
+            (-20, 20), (20, 20), (-20, -20), (20, -20),
+        ]
+        for (index, (dx, dy)) in offsets.enumerated() {
+            let pinned = !index.isMultiple(of: 2)
+            stage.panel.keepOpen.on = pinned
+            let focus = model.focus
+            let list = stage.clip.convert(stage.clip.bounds, to: nil)
+            let viewTimeline = NSPoint(x: list.maxX - 90, y: list.minY - 18)
+            try click(viewTimeline)
+            try await settledLayout(stage)
+            let session = try #require(model.timeline)
+            #expect(session.items.map(\.rowKey) == model.items[9...11].map(\.rowKey))
+            let expanded = index == offsets.count - 1
+            if expanded {
+                let anchor = try #require(descendant(TimelineWindowSize.Anchor.self, in: host))
+                anchor.visible = { _ in NSRect(x: -31_000, y: -31_000, width: 2400, height: 1800) }
+                try #require(stage.panel.handle(3))
+                try await settledLayout(stage)
+                try #require(window.frame.size == TimelineWindowSize.expandedSize)
+                for _ in 0..<200 where !session.player.canShow { try await settledLayout(stage) }
+                try #require(session.player.canShow && session.player.sound == .muted)
+                try #require(stage.panel.handle(49) && session.player.playing)
+            }
+            let grip = try #require(descendant(PanelGrip.Handle.self, in: host))
+            let strip = grip.convert(grip.bounds, to: nil)
+            let center = NSPoint(x: strip.minX + 34, y: strip.minY - 24)
+            if expanded {
+                let drag = NSPoint(x: center.x, y: strip.midY)
+                try #require(target(at: drag) === grip)
+                try click(NSPoint(x: center.x + 26, y: center.y))
+                try #require(model.timeline === session)
+                try click(drag)
+                try #require(model.timeline === session)
+            }
+            let press = NSPoint(x: center.x + dx, y: center.y + dy)
+            let down = try stage.mouse(.leftMouseDown, at: press)
+            let view = try #require(target(at: press))
+            #expect(view !== grip && view.acceptsFirstMouse(for: down), "Back at \(press)")
+            window.sendEvent(down)
+            #expect(model.timeline === session)
+            try send(.leftMouseUp, press)
+            try #require(model.timeline == nil && model.detail == nil, "Back at \(press)")
+            host.layoutSubtreeIfNeeded()
+            let editor = try #require(field.currentEditor())
+            #expect(window.firstResponder === editor)
+            try await settledLayout(stage)
+            #expect(model.focus == focus + 1 && window.firstResponder === editor)
+            #expect(!session.player.playing && session.player.evidence == nil)
+            #expect(model.request == request && model.selection == cursor)
+            #expect(stage.marks.selection == marked && stage.offset == offset)
+            #expect(window.frame.size == PagedStage.size && stage.panel.keepOpen.on == pinned)
+            #expect(try hit(stage, row: 10) === stage.rows)
+            #expect(!window.isKeyWindow && NSApp.isActive == active)
+        }
+    }
+
     private func settledLayout(_ stage: PagedStage) async throws {
         try await stage.settle()
         stage.window.contentView?.layoutSubtreeIfNeeded()

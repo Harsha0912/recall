@@ -96,7 +96,11 @@ struct SearchPanelView: View {
                     items: session.items,
                     context: context,
                     canAccess: model.gate(session) { canAccess(context) },
-                    onBack: model.closeTimeline,
+                    onBack: {
+                        guard model.visibleTimeline === session else { return }
+                        model.closeTimeline()
+                        if !model.listCovered { focused = true }
+                    },
                     offloaded: model.search?.offloaded,
                     player: session.player
                 )
