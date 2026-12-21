@@ -178,12 +178,55 @@ RELIABILITY = {
     },
 }
 
+REPLAY = {
+    "open a found moment": {
+        **select(
+            "RecallAppTests.SearchDragTests/",
+            "aRangeDraggedBackwardsDeepInHistoryOpensOnlyThatRangeAndBackRestoresIt",
+        ),
+        **select(
+            "RecallAppTests.",
+            "openingTimelineStartsAtOneRequestedFrameBeforeOrDuringTheRead",
+            "openingTimelineRequiresOneFreshUnmodifiedForwardPress",
+            "openingTimelineAcceptsANewTapAfterExpiryWithoutRenewingOldInput",
+            "openingTimelineDropsInputOnCancellationDenialAndReadFailure",
+        ),
+    },
+    "pointer and keys": select(
+        "RecallAppTests.",
+        "timelineZoomKeepsTheDefaultScrubAndExactEdges",
+        "timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd",
+        "timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel",
+        "timelineKeysScrubJumpBetweenMomentsAndToggle",
+        "timelineLayoutMapsThePointerOnlyOntoSelectedTime",
+    ),
+    "stale or missing media": select(
+        "RecallAppTests.",
+        "timelineRejectsARecordChangedAfterItWasOpened",
+        "timelineChecksTheRecordAgainBeforeEveryReplay",
+        "timelineStopsOnTeardownAndWhenAccessIsWithdrawn",
+        "timelineReportsMissingFramesAndAudioWithoutLosingTheTranscript",
+        "timelineNeverPlaysAcrossAnUnselectedGap",
+    ),
+    "back to search": select(
+        "RecallAppTests.SearchDragTests/",
+        "oneClickOnTheChevronOrItsPaddingReturnsToTheMarkedSearch",
+        arguments={
+            "anExpandedTimelineReturnsToTheSearchSizeAndScrollOnEscapeOrBack(atEnd:)": {
+                "atEnd → false", "atEnd → true",
+            },
+        },
+    ),
+}
+
 SWIFT = {
     "onboarding": ONBOARDING,
     "search": {"search and memory": select("RecallAppTests.", "syntheticSearchMemory")},
     "meeting": {"generated meetings": select("RecallAppTests.MeetingLabTests/", "generatedMeetings")},
     "reliability": RELIABILITY,
+    "replay": REPLAY,
 }
+CI_LABS = ("onboarding", "search", "meeting", "reliability")
 
 MEETINGS = {
     "pair": (17, 24000, 6),

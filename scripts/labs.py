@@ -31,6 +31,12 @@ SOURCES = {
     "meeting": ("scripts/meeting_lab.py", "scripts/meeting_lab_controls.py",
                 "scripts/meeting_lab_score.py", "Tests/RecallAppTests/MeetingLabTests.swift"),
     "reliability": ("Tests/RecallStorageTests/OfflineReliabilityTests.swift",),
+    "replay": ("Tests/RecallAppTests/TimelineOpeningTests.swift",
+               "Tests/RecallAppTests/TimelineZoomTests.swift",
+               "Tests/RecallAppTests/TimelinePlayerTests.swift",
+               "Tests/RecallAppTests/TimelineSelectionTests.swift",
+               "Tests/RecallAppTests/SearchTimelineSafetyTests.swift",
+               "Tests/RecallAppTests/SearchRangeTimelineTests.swift"),
 }
 LIMIT = 8 * 1024 * 1024
 BASE_ENV = {
