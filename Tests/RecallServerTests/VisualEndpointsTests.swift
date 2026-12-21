@@ -117,6 +117,49 @@ struct VisualEndpointsTests {
         )
     }
 
+    func notice(
+        of request: String?,
+        in fixture: VisualFixture,
+        at location: SourceLocation = #_sourceLocation
+    ) async throws -> VisualPending {
+        let attempt = try #require(
+            request.flatMap(UUID.init(uuidString:)),
+            "The reply named no request.",
+            sourceLocation: location
+        )
+        var seen = false
+        for _ in 0..<15 where !seen {
+            seen = await fixture.user.eventually {
+                $0.requests.value.contains { $0.attempt == attempt }
+            }
+        }
+        let matching = fixture.user.requests.value.filter { $0.attempt == attempt }
+        try #require(
+            matching.count == 1,
+            "The reviewer was asked \(matching.count) times about request \(attempt).",
+            sourceLocation: location
+        )
+        return matching[0]
+    }
+
+    func decided(
+        _ count: Int,
+        by fixture: VisualFixture,
+        at location: SourceLocation = #_sourceLocation
+    ) async throws -> VisualApproveOutcome {
+        var seen = false
+        for _ in 0..<15 where !seen {
+            seen = await fixture.user.eventually { $0.outcomes.value.count >= count }
+        }
+        let outcomes = fixture.user.outcomes.value
+        try #require(
+            outcomes.count == count,
+            "The reviewer recorded \(outcomes.count) decisions where \(count) were expected.",
+            sourceLocation: location
+        )
+        return outcomes[count - 1]
+    }
+
     func withheld(
         _ server: any VisualEndpoint,
         _ arguments: [String: Any],
@@ -248,7 +291,7 @@ struct VisualEndpointsTests {
 
         try allow(fixture)
         let pair = try await delivered(server, ends(fixture), stills: 2)
-        let pending = try #require(fixture.user.requests.value.last)
+        let pending = try await notice(of: pair.request, in: fixture)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(pending.region == nil)
         #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
@@ -316,9 +359,9 @@ struct VisualEndpointsTests {
         #expect(Set(try #require(waiting.note).keys) == ["kind", "status", "note", "request"])
         #expect(waiting.note?["note"] as? String == VisualTool.awaiting)
         let request = try #require(waiting.request)
-        let pending = try #require(fixture.user.requests.value.last)
+        let pending = try await notice(of: request, in: fixture)
         #expect(fixture.user.requests.value.count == 1)
-        #expect(pending.attempt.uuidString == request)
+        #expect(fixture.user.requests.value.last?.attempt == pending.attempt)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(fixture.user.submissions.value.isEmpty)
 
@@ -359,9 +402,10 @@ struct VisualEndpointsTests {
         let refused = try await screenImage(server, ends(fixture))
         #expect(refused.isAwaiting)
         #expect(refused.images.isEmpty)
-        let second = try #require(fixture.user.requests.value.last)
-        #expect(second.attempt.uuidString == refused.request)
+        let second = try await notice(of: refused.request, in: fixture)
         #expect(second.attempt != pending.attempt)
+        #expect(second.candidates == [ids[0], ids[4]])
+        #expect(fixture.user.requests.value.map(\.attempt) == [pending.attempt, second.attempt])
         held.update { $0 = false }
         try await reached(.declined, second.attempt, in: fixture)
         let ended = try await screenImage(server, ["request": try #require(refused.request)])
@@ -372,9 +416,7 @@ struct VisualEndpointsTests {
     }
 
     @Test func theSuiteHelperWaitsOnAPendingReviewAndThenFetchesThatSameRequest() async throws {
-        var limits = VisualFixture.limits
-        limits.wait = .seconds(3)
-        let fixture = try await Self.board(limits: limits)
+        let fixture = try await Self.board()
         let held = VisualLocks(true)
         defer {
             held.update { $0 = false }
@@ -395,10 +437,10 @@ struct VisualEndpointsTests {
         #expect(try positions(usual) == [0, 2, 4])
         #expect(fixture.user.requests.value.count == 1)
         #expect(fixture.user.submissions.value.count == 1)
-        let asked = try #require(fixture.user.requests.value.last)
-        #expect(asked.candidates == [ids[0], ids[2], ids[4]])
-        #expect(usual.request == asked.attempt.uuidString)
-        #expect(fixture.gate.status(attempt: asked.attempt) == .delivered)
+        let first = try await notice(of: usual.request, in: fixture)
+        #expect(first.candidates == [ids[0], ids[2], ids[4]])
+        #expect(fixture.user.requests.value.last?.attempt == first.attempt)
+        #expect(fixture.gate.status(attempt: first.attempt) == .delivered)
 
         held.update { $0 = true }
         try allow(fixture)
@@ -615,7 +657,7 @@ struct VisualEndpointsTests {
         let declined = try await withheld(server, ends(fixture))
         #expect(declined.isUnavailable)
         #expect(declined.images.isEmpty)
-        let pending = try #require(fixture.user.requests.value.last)
+        let pending = try await notice(of: declined.request, in: fixture)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(fixture.gate.status(attempt: pending.attempt) == .declined)
         #expect(fixture.user.submissions.value.isEmpty)
@@ -668,10 +710,10 @@ struct VisualEndpointsTests {
         try fixture.approve(fixture.frames[0])
         try fixture.approve(fixture.frames[2])
         let partial = try await delivered(server, ends(fixture), stills: 1)
-        let pending = try #require(fixture.user.requests.value.last)
+        let pending = try await notice(of: partial.request, in: fixture)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(fixture.user.submissions.value.count == 1)
-        #expect(recorded(try #require(fixture.user.outcomes.value.last)))
+        #expect(recorded(try await decided(1, by: fixture)))
         #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
         #expect(partial.images.count == 1)
         #expect(partial.stills.count == 1)
@@ -708,10 +750,10 @@ struct VisualEndpointsTests {
                 try fixture.server(on: connection, whileDecoding: work),
                 ends(fixture)
             )
-            let pending = try #require(fixture.user.requests.value.last)
+            let pending = try await notice(of: reply.request, in: fixture)
             #expect(pending.candidates == [ids[0], ids[4]])
             #expect(fixture.user.submissions.value.count == submitted + 1)
-            #expect(recorded(try #require(fixture.user.outcomes.value.last)))
+            #expect(recorded(try await decided(submitted + 1, by: fixture)))
             #expect(fixture.opens.value == opened + 1)
             fixture.user.plans.update { $0 = [:] }
             return (reply, pending.attempt)
