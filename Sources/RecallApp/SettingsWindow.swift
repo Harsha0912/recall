@@ -2,11 +2,17 @@ import AppKit
 import RecallCore
 import RecallKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
 final class SettingsModel {
-    var section = SettingsSection.general
+    var section = SettingsSection.general {
+        didSet {
+            if section != .aiApps { firstSearchExpanded = false }
+        }
+    }
+    var firstSearchExpanded = false
     var state = MenuState()
     var loginStatus = LoginItemStatus.notFound
     var permissions: PermissionReport?
@@ -39,6 +45,13 @@ final class SettingsModel {
         self.storage = storage ?? { try await StorageSnapshot.measure(in: dataDirectory) }
         self.usage = usage
         self.handle = handle
+    }
+
+    func present(_ section: SettingsSection, state: MenuState) {
+        self.state = state
+        presentation = UUID()
+        self.section = section
+        firstSearchExpanded = section == .aiApps
     }
 
     func refresh() {
@@ -134,9 +147,7 @@ final class SettingsWindow: NSWindow {
     }
 
     func show(_ section: SettingsSection, state: MenuState) {
-        model.state = state
-        model.presentation = UUID()
-        model.section = section
+        model.present(section, state: state)
         if isKeyWindow { model.refresh() }
         NSApp.activate()
         makeKeyAndOrderFront(nil)
@@ -188,7 +199,7 @@ final class SettingsWindow: NSWindow {
 }
 
 private struct SettingsView: View {
-    let model: SettingsModel
+    @Bindable var model: SettingsModel
 
     var body: some View {
         HStack(spacing: 0) {
@@ -226,7 +237,10 @@ private struct SettingsView: View {
                         )
                     }
                     if model.section == .permissions { permissionRows }
-                    if model.section == .aiApps { firstSearch }
+                    if model.section == .aiApps {
+                        firstSearch
+                        AgentInstructionsView()
+                    }
                     if model.section == .storage { StorageSummary(measure: model.storage) }
                     ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                         switch row {
@@ -261,7 +275,7 @@ private struct SettingsView: View {
 
     private var firstSearch: some View {
         let check = FirstSearchCheck(model.state)
-        return DisclosureGroup(FirstSearchCheck.title) {
+        return DisclosureGroup(FirstSearchCheck.title, isExpanded: $model.firstSearchExpanded) {
             Text(check.local).fixedSize(horizontal: false, vertical: true)
             if let search = check.search { control(search) }
             if let client = check.client {
@@ -348,6 +362,40 @@ private struct SettingsView: View {
                     Text(shortcut.symbols).foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+private struct AgentInstructionsView: View {
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(FirstSearchCheck.agentTitle).font(.headline)
+                Spacer()
+                Button("Save Instructions…") {
+                    failed = false
+                    saving = true
+                }
+            }
+            Text(
+                "Need help with setup? Attach this text file to a new chat. "
+                    + "It contains no history or connection details."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text("Couldn’t save the instructions. Try another folder.")
+            }
+        }
+        .fileExporter(
+            isPresented: $saving,
+            item: FirstSearchCheck.agentInstructions,
+            contentTypes: [.utf8PlainText],
+            defaultFilename: "Recall setup.txt"
+        ) { result in
+            if case .failure = result { failed = true }
         }
     }
 }

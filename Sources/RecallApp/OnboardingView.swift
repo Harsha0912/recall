@@ -1,4 +1,3 @@
-import AppKit
 import RecallKit
 import SwiftUI
 
@@ -16,8 +15,8 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Welcome to Recall").font(.title2).bold()
             Text(
-                "Recall needs up to three macOS permissions. Each one turns on one part of it. "
-                    + "If System Settings opens, switch Recall on in the list."
+                "Choose what to record. For searchable screen text, allow Accessibility. "
+                    + "You can use local search without an AI app."
             )
             .foregroundStyle(.secondary)
 
@@ -47,9 +46,8 @@ struct OnboardingView: View {
 
             HStack {
                 Text(
-                    "On the first launch, Skip for now leaves Recall paused until you choose "
-                        + "Resume Recording in the menu. "
-                        + "A missing permission only turns off that part."
+                    "Skip for now leaves recording as it is. If paused, choose "
+                        + "Resume Recording in the Recall menu when you’re ready."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -74,13 +72,13 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)").font(.headline)
                 Text(
-                    "Search works without Claude Code. If connected, Claude Code can send "
-                        + "Recall results to its model provider."
+                    "Connect replaces your user-level Recall entry. Skip this if you already "
+                        + "have one. Claude Code can send results to its model provider."
                 )
                 if connected == false {
                     Text(
-                        "Recall could not run Claude Code from here. The command is copied: "
-                            + "paste it into Terminal and press Return:"
+                        "Setup couldn’t finish. For a new entry only, select the command "
+                            + "below, then Control-click and choose Copy for Terminal."
                     )
                     .foregroundStyle(.secondary)
                     Text(claudeCommand)
@@ -90,7 +88,7 @@ struct OnboardingView: View {
                 if let connected {
                     Text(
                         connected
-                            ? "Added to Claude Code. No answer checked yet."
+                            ? "Added to Claude Code. Start a new session. No answer checked yet."
                             : "If the command succeeds, start a new Claude Code session."
                     )
                     .foregroundStyle(.secondary)
@@ -103,12 +101,7 @@ struct OnboardingView: View {
             Button(connected == true ? "Added" : "Connect") {
                 connecting = true
                 Task {
-                    let worked = await runConnect()
-                    if !worked {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(claudeCommand, forType: .string)
-                    }
-                    connected = worked
+                    connected = await runConnect()
                     connecting = false
                 }
             }
@@ -120,14 +113,17 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Your privacy").font(.headline)
             Text(
-                "Everything stays on this Mac, encrypted with a key in your Keychain. "
-                    + "Nothing is sent anywhere unless you connect Claude."
+                "Recall encrypts your history on this Mac with keys in Keychain. "
+                    + "Backups you set up separately can store copies elsewhere. "
+                    + "Compatible AI apps you connect can search your history and send "
+                    + "results to their providers."
             )
-            Text("Choose Pause Recording in the Recall menu to pause at any time.")
-            Text("Choose Delete Recent in the Recall menu to remove recent history.")
+            Text("Use Pause Recording or Delete Recent in the Recall menu.")
             Text(
-                "To delete everything, choose Settings → Storage → Open Data Folder, "
-                    + "quit Recall, then move that folder to the Trash."
+                "To remove local history, choose Settings → Storage → Open Data Folder. "
+                    + "Close connected apps and stop other Recall commands. Choose Quit & Close "
+                    + "AI Connections. Once Recall quits, move the folder to the Trash. "
+                    + "Other copies may remain."
             )
         }
         .font(.callout)
@@ -141,7 +137,7 @@ struct OnboardingView: View {
 struct OnboardingDoneView: View {
     let shortcut: String?
     let latestSeen: @MainActor () async -> String?
-    let onSearch: () -> Void
+    let onAction: (MenuAction) -> Void
     let onDone: () -> Void
     @State private var seen: String?
 
@@ -155,22 +151,29 @@ struct OnboardingDoneView: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             Label(
-                seen.map { "Recall just saw \($0)" }
-                    ?? "Switch to another app for a moment, then come back here.",
+                seen.map { "Recently saved from \($0)" }
+                    ?? "For screen text, check Settings → Diagnostics.",
                 systemImage: "eye"
             )
-            .foregroundStyle(.tint)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
+            Text(
+                "Search saved history on this Mac without AI. "
+                    + "If you connect an AI app, compare its answer with a local result."
+            )
+            .fixedSize(horizontal: false, vertical: true)
             if let shortcut {
-                Text("Press \(shortcut) in any app to search.").font(.headline)
+                Text("Press \(shortcut) in any app to search.")
             }
             Text("Pause or delete recent history any time from the Recall menu.")
                 .foregroundStyle(.secondary)
             HStack {
+                Button(FirstSearchCheck.title) { onAction(.settings(.aiApps)) }
+                    .help(FirstSearchCheck.location)
                 Spacer()
                 Button("Done", action: onDone)
                     .keyboardShortcut(.cancelAction)
-                Button("Open search", action: onSearch)
+                Button("Open search") { onAction(.openSearchPage) }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -178,9 +181,7 @@ struct OnboardingDoneView: View {
         .frame(width: 560)
         .task {
             while !Task.isCancelled {
-                if let latest = await latestSeen() {
-                    seen = latest
-                }
+                seen = await latestSeen()
                 try? await Task.sleep(for: .seconds(2))
             }
         }

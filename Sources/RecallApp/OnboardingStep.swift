@@ -13,18 +13,18 @@ struct OnboardingStep: Identifiable, Equatable {
     var why: String {
         switch permission {
         case .accessibility:
-            "Reads the text on your screen, so you can search what you have seen."
+            "Lets Recall read text on your screen for search."
         case .screenRecording:
-            "Keeps a visual record of your screen, and records the other side of calls."
+            "Lets Recall save screen video and record system audio, including calls."
         case .microphone:
-            "Records your voice whenever Recall is not paused, so you can search what was said."
+            "Lets Recall record your voice for searchable transcripts."
         }
     }
 
     var note: String? {
         switch permission {
         case .screenRecording:
-            "macOS asks you to quit and reopen Recall after you turn this on. Click Quit & Reopen."
+            "If macOS asks, choose Quit & Reopen."
         case .accessibility, .microphone:
             nil
         }

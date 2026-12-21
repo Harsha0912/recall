@@ -20,6 +20,7 @@ struct FirstSearchCheckTests {
         #expect(check.search == MenuButton(title: "Search Recall…", action: .openSearchPage))
         #expect(check.local.contains("without AI"))
         #expect(check.local.contains("different harmless word"))
+        #expect(check.local.contains("blank TextEdit document"))
         #expect(check.local.contains("hide TextEdit"))
         #expect(check.local.contains("first word only"))
         let client = try #require(check.client)
@@ -27,6 +28,9 @@ struct FirstSearchCheckTests {
         #expect(client.contains("Hidden Apps"))
         #expect(client.contains("may send results to its provider"))
         #expect(client.contains("give only the first word"))
+        #expect(client.contains("one TextEdit screen hit"))
+        #expect(client.contains("last 5 minutes using keyword search"))
+        #expect(client.contains("Stop if filters are missing"))
         #expect(client.contains("second word, TextEdit and the time"))
         #expect(client.contains("Ignore hits from this guide or the chat"))
     }
