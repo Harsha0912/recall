@@ -11,7 +11,8 @@ enum HTTPRequestParser {
     }
 
     private static let singleHeaders: Set<String> = [
-        "host", "authorization", "origin", "content-length",
+        "host", "authorization", "origin", "content-length", "mcp-session-id", "content-type",
+        "mcp-protocol-version",
     ]
 
     static func parse(_ buffer: Data) -> Result {

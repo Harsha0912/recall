@@ -136,6 +136,16 @@ final class VisualShareCoordinator {
     }
 
     static func recipient(_ pending: VisualPending) -> ShareRecipient? {
+        if pending.recipient.client.kind == RemotePairing.kind {
+            return ShareRecipient(
+                name: "Remote MCP session",
+                registration: pending.recipient.registration,
+                launcher: "Paired remote client",
+                session: pending.recipient.session,
+                request: pending.attempt,
+                remote: true
+            )
+        }
         guard let kind = VisualClientKind(rawValue: pending.recipient.client.kind) else {
             return nil
         }

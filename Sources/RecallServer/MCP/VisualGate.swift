@@ -123,6 +123,21 @@ package final class VisualGate: Sendable {
         self.userID = userID
     }
 
+    func remoteConnection(for pairing: RemotePairing) -> VisualConnection? {
+        guard let remote = trust as? RemotePairing, remote == pairing, !locked() else { return nil }
+        let recipient = VisualRecipient(
+            client: VisualClient(
+                kind: RemotePairing.kind,
+                launcher: .init(team: "", identifier: "")
+            ),
+            registration: pairing.id,
+            session: UUID()
+        )
+        let connection = VisualConnection(id: UUID(), recipient: recipient)
+        update { state, _ in state.connections[connection.id] = recipient }
+        return connection
+    }
+
     package func attest(
         _ evidence: VisualPeerEvidence
     ) -> Result<VisualConnection, VisualAttestRefusal> {

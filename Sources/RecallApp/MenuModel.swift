@@ -8,6 +8,13 @@ enum MenuModel {
     static let hotKeyPauseMinutes = 60
 
     static func entries(for state: MenuState, now: Date = Date()) -> [MenuEntry] {
+        if state.quitCleanupPending {
+            return [
+                .info(state.menuStatus),
+                .button(MenuButton(title: "Remote Cleanup…", action: .remoteMCP)),
+                .button(MenuButton(title: "Retry Quit", action: .quit)),
+            ]
+        }
         var entries: [MenuEntry] = [.info(state.menuStatus)]
         if let ages = state.savedAges(at: now) { entries.append(.info(ages)) }
         if state.isDatabaseOpen, state.phase == .recording, state.menuWarning == nil,
@@ -309,6 +316,7 @@ extension MenuState {
     }
 
     var menuStatus: String {
+        if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
         if let problem = permissionProblem(compact: true) { return problem }
         if sourceFailure { return "Recording Limited" }

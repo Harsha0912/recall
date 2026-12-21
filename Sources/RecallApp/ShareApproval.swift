@@ -14,8 +14,10 @@ struct ShareRecipient: Hashable, Sendable {
     let session: UUID
     let request: UUID
 
+    var remote = false
+
     var readableName: String? { Self.readable(name) }
-    var readableLauncher: String? { Self.signed(launcher) }
+    var readableLauncher: String? { remote ? "Bearer key holder" : Self.signed(launcher) }
     var isReadable: Bool { readableName != nil && readableLauncher != nil }
 
     private static let letters = Set(

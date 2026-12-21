@@ -17,7 +17,9 @@ extension AppDelegate {
         }
         var quiet = UpdateClientWindow()
         updater.appWait = { [unowned self] in
-            let busy = localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
+            let busy =
+                localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
+                || remoteAccess.hasActiveRequests
             let settled = quiet.ready(busy: busy, at: .now)
             if let reason = updateRelaunchWait() { return reason }
             if busy { return .held(.clientRequest) }

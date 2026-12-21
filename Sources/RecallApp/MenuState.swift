@@ -26,6 +26,7 @@ struct MenuState: Equatable {
 
     var control = RecordingState()
     var pausedUntil: Date?
+    var quitCleanupPending = false
     var isAway = false
     var isAsleep = false
     var lastTick: TickResult?
@@ -100,6 +101,7 @@ struct MenuState: Equatable {
     }
 
     var phase: Phase {
+        if quitCleanupPending { return .error("Recording stopped. Remote cleanup pending.") }
         if let openFailure {
             return .error(openFailure)
         }

@@ -331,7 +331,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let state = MenuState()
     #expect(
         buttons(SettingsSection.aiApps.entries(for: state)).map(\.action) == [
-            .openAIApps, .connectClaude, .copyContext,
+            .remoteMCP, .openAIApps, .connectClaude, .copyContext,
         ]
     )
     #expect(
