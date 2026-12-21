@@ -112,6 +112,7 @@ enum AskTool {
         var weak = true
         var mentionsTime = false
         var confirms = false
+        var support = 0.0
         var repeats: [Date] = []
 
         init(_ record: Record, stage: Int, order: Int) {
@@ -220,8 +221,11 @@ enum AskTool {
         var lookups = 0
         let database = queries.database
         let per = max(limit * 6, 30)
+        var asked = Set<String>()
         func run(_ query: String, phrase: Bool, stage: Int) throws {
-            guard searches < maxSearches else { return }
+            guard searches < maxSearches, asked.insert("\(phrase) \(query)").inserted else {
+                return
+            }
             searches += 1
             try Task.checkCancellation()
             var records: [Record] = []
@@ -297,6 +301,10 @@ enum AskTool {
             for word in words.filter({ $0.weight >= 1 }).sorted(by: { $0.weight > $1.weight }) {
                 try run(word.search, phrase: false, stage: 3)
             }
+        }
+        let subject = words.filter { $0.weight >= 1 }
+        if question.wording.contains(.decision), !subject.isEmpty, subject.count < words.count {
+            try run(joined(subject), phrase: false, stage: 2)
         }
         var meaningNote: String?
         var meaningCalls = 0
@@ -581,18 +589,21 @@ enum AskTool {
                 (item.matched.map { words[$0] } + item.phrases.map { question.phrases[$0] })
                 .flatMap { starts(of: $0, in: item.body) }
             item.wording = wording(of: item.body, near: anchors)
-            var score = 4 * item.coverage - 0.5 * Double(rivals)
             let credit =
                 question.wording.contains(.decision)
                     && item.wording.map(settledWording.contains) == true
                 ? cues.filter { !item.matched.contains($0) } : []
-            if total > 0 {
-                score += 4 * credit.reduce(0) { $0 + words[$1].weight } / total
+            var score = 4 * item.coverage - 0.5 * Double(rivals)
+            if total > 0, !credit.isEmpty {
+                score = 4 * (got + credit.reduce(0) { $0 + words[$1].weight }) / total
+                score -= 0.5 * Double(rivals)
             }
             if !item.phrases.isEmpty { score += 2 }
             let complete = !credit.isEmpty && item.matched.count + credit.count == words.count
             score += item.stage == 0 ? 0.5 : item.stage == 1 || complete ? 0.3 : 0
-            if let rank = item.meaningRank { score += max(0, 1.2 - 0.3 * Double(rank)) }
+            var boost = 0.0
+            if let rank = item.meaningRank { boost = max(0, 1.2 - 0.3 * Double(rank)) }
+            score += boost
             if inside(item.record, question.time) { score += 0.6 }
             item.mentionsTime =
                 question.time?.mentioned(in: item.body, text: item.record.body) ?? false
@@ -609,6 +620,7 @@ enum AskTool {
                 score -= 0.4
             }
             item.score = score
+            item.support = score - boost
             let partial = item.coverage < 0.5 || (words.count >= 3 && item.matched.count <= 1)
             let related = item.matched.isEmpty && item.phrases.isEmpty
             let meaning = item.meaningRank.map { related ? $0 == 0 : $0 < 3 } ?? false
@@ -624,6 +636,13 @@ enum AskTool {
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
             if left.confirms != right.confirms { return left.confirms }
+            if left.confirms {
+                let support = (settled(left.support), settled(right.support))
+                if support.0 != support.1 { return support.0 > support.1 }
+                if left.record.time != right.record.time {
+                    return left.record.time > right.record.time
+                }
+            }
             if left.score != right.score { return left.score > right.score }
             if latestFirst, left.record.time != right.record.time {
                 return left.record.time > right.record.time
@@ -632,6 +651,10 @@ enum AskTool {
             return left.order < right.order
         }
         return scored
+    }
+
+    static func settled(_ value: Double) -> Double {
+        (value * 1_000_000).rounded()
     }
 
     static func inside(_ record: Record, _ time: AskQuestion.Time?) -> Bool {
@@ -667,12 +690,18 @@ enum AskTool {
                 let best = group.map(\.rank).min()
             else { return nil }
             item.score = members.map(\.score).max() ?? item.score
+            item.support = members.map(\.support).max() ?? item.support
             item.repeats = members.filter { $0.record.key != item.record.key }.map(\.record.time)
                 .sorted()
             return (item, best)
         }
         return kept.sorted { left, right in
             if left.item.confirms != right.item.confirms { return left.item.confirms }
+            if left.item.confirms {
+                let support = (settled(left.item.support), settled(right.item.support))
+                if support.0 != support.1 { return support.0 > support.1 }
+                if left.item.last != right.item.last { return left.item.last > right.item.last }
+            }
             if left.item.score != right.item.score { return left.item.score > right.item.score }
             if latestFirst, left.item.last != right.item.last {
                 return left.item.last > right.item.last
@@ -955,7 +984,7 @@ enum AskTool {
         if answer.unmatched > 0, !answer.shown.isEmpty {
             let count = answer.unmatched
             lines.append(
-                "\(count) key word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, which may be about something else."
+                "\(count) key word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, so they do not confirm that detail."
             )
         }
         if answer.split > 0, !answer.shown.isEmpty {

@@ -230,6 +230,22 @@ private func asked(_ text: String, at: String, in zone: String) throws -> AskQue
     AskQuestion(text, now: utc(at), zone: try #require(TimeZone(identifier: zone)))
 }
 
+private struct RankEngine: EmbeddingEngine {
+    var modelID = "rank-test"
+    let dimensions = 4
+    let maxCharacters = 400
+    let near: String
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        texts.map { text in
+            guard purpose == .document else { return [1, 0, 0, 0] }
+            return VectorMath.normalized(text.contains(near) ? [1, 0.1, 0, 0] : [1, 0.6, 0, 0])
+        }
+    }
+}
+
 private struct StubMeaning: SearchProviding {
     let database: RecallDatabase
     let fail: Bool
@@ -1940,6 +1956,9 @@ struct AskToolTests {
             "Show me the build results, no full screenshot",
             "Show me the build results, not an actual screenshot",
             "Show me the build results without the full screenshot",
+            "Show the build results, don't send me a screenshot",
+            "Show the build results but skip the screenshot",
+            "Show the build results, not as a screenshot",
             "When did we discuss the screenshot setting?",
             "Who reported the playback defect?",
             "What did we decide about the replay button?",
@@ -1962,6 +1981,7 @@ struct AskToolTests {
             "Zoom in on the berth 4 row",
             "Show what was not in the screenshot of the harbor dashboard",
             "Include a screenshot of the build results",
+            "Show me the screenshot of the harbor dashboard, and don't worry about timing",
             "Show a screenshot with no errors on the harbor dashboard",
             "Show me the screen when Lina mentioned berth 4",
         ] {
@@ -2105,6 +2125,107 @@ struct AskToolTests {
         try add(other, second, june, "We decided against the bus tour.")
         let subject = try await other.ask(question)
         #expect(subject.times.first == april && subject.results.first?["wording"] == "decision")
+    }
+
+    @Test(arguments: [
+        ("screen", "screen"), ("audio", "audio"), ("screen", "audio"), ("audio", "screen"),
+    ])
+    func meaningRankNeverReordersEquallySupportedSettledRecords(first: String, second: String)
+        async throws
+    {
+        func add(_ day: AskDay, _ kind: String, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        func make(_ near: String) throws -> (AskDay, RankEngine) {
+            let engine = RankEngine(near: near)
+            return (try AskDay(searcher: { ServiceSearch(database: $0, engine: engine) }), engine)
+        }
+        func index(_ day: AskDay, _ engine: RankEngine) async throws {
+            let indexer = EmbeddingIndexer(database: day.database, engine: engine, battery: .never)
+            _ = try await indexer.indexAll(now: { utc("2027-06-01T00:00:00Z") })
+        }
+        let question = "What did we decide about the airport shuttle?"
+        let older = "2026-12-21T10:00:00Z"
+        let newer = "2026-12-21T12:00:00Z"
+        for (early, late) in [
+            ("We decided on the airport shuttle.", "We decided against the airport shuttle."),
+            ("We decided on the airport shuttle.", "We rejected the airport shuttle."),
+            ("We rejected the airport shuttle.", "We decided on the airport shuttle again."),
+        ] {
+            let (ranked, engine) = try make(early)
+            defer { ranked.remove() }
+            try add(ranked, first, older, early)
+            try add(ranked, second, newer, late)
+            try await index(ranked, engine)
+            let reply = try await ranked.ask(question)
+            #expect(reply.times.first == newer && !reply.weak, "\(late)")
+            let (partly, alone) = try make(early)
+            defer { partly.remove() }
+            try add(partly, first, older, early)
+            try await index(partly, alone)
+            try add(partly, second, newer, late)
+            #expect((try await partly.ask(question)).times.first == newer, "\(late) unindexed")
+        }
+        for late in ["We proposed the airport shuttle again.", "We decided against the hotel van."]
+        {
+            let (control, engine) = try make("decided on")
+            defer { control.remove() }
+            try add(control, first, older, "We decided on the airport shuttle.")
+            try add(control, second, newer, late)
+            try await index(control, engine)
+            let reply = try await control.ask(question)
+            #expect(reply.times.first == older && reply.results.first?["wording"] == "decision")
+        }
+    }
+
+    @Test(arguments: ["screen", "audio"])
+    func aDecisionQuestionAlsoLooksUpItsSubjectAlone(kind: String) async throws {
+        func add(_ day: AskDay, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        let finalCall = try AskDay()
+        defer { finalCall.remove() }
+        try finalCall.screen("2026-04-10T15:00:00Z", "We decided on the ferry pass.")
+        try add(finalCall, "2026-06-10T15:00:00Z", "We rejected the ferry pass.")
+        let finally = try await finalCall.ask("What did we finally decide about the ferry pass?")
+        #expect(finally.times.first == "2026-06-10T15:00:00Z")
+        #expect(finally.results.first?["wording"] == "declined")
+        let repeated = try AskDay()
+        defer { repeated.remove() }
+        for day in 1...6 {
+            try repeated.screen(
+                "2026-05-0\(day)T15:00:00Z",
+                "We decided on the ferry pass. Day \(day)."
+            )
+        }
+        try add(repeated, "2026-06-10T15:00:00Z", "We rejected the new ferry pass.")
+        try add(repeated, "2026-06-11T15:00:00Z", "We rejected the bus tour.")
+        let plain = try await repeated.ask("What did we decide about the ferry pass?")
+        #expect(plain.times.first == "2026-06-10T15:00:00Z")
+        #expect(!plain.times.contains("2026-06-11T15:00:00Z"))
+        let one = try await repeated.ask(
+            "What did we decide about the ferry pass?",
+            ["limit": .integer(1)]
+        )
+        #expect(one.times == ["2026-06-10T15:00:00Z"])
+    }
+
+    @Test func aDetailNoRecordMentionsIsNotConfirmed() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-04-10T15:00:00Z", "We decided on the ferry pass.")
+        try day.speech("2026-06-10T15:00:00Z", "We rejected the ferry pass.")
+        try day.screen("2026-06-11T15:00:00Z", "We rejected the bus tour.")
+        let reply = try await day.ask("What did we decide about the ferry pass renewal?")
+        #expect(
+            reply.note.contains(
+                "1 key word from the question appears in none of these results, so they do not confirm that detail."
+            )
+        )
+        #expect(!reply.note.lowercased().contains("renewal"))
+        #expect(!reply.times.contains("2026-06-11T15:00:00Z"))
+        let exact = try await day.ask("What did we decide about the ferry pass?")
+        #expect(exact.times.first == "2026-06-10T15:00:00Z" && !exact.note.contains("key word"))
     }
 
     @Test func aWordPairSplitAcrossResultsIsNoted() async throws {

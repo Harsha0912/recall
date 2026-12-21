@@ -276,16 +276,19 @@ struct AskQuestion: Equatable, Sendable {
             guard !modifies(index) else { return false }
             let noun = pictures.contains(piece) || sequenceNouns.contains(piece)
             var cursor = index
-            var described = 0
-            while cursor > 0, !opens[cursor] {
-                cursor -= 1
-                let word = pieces[cursor]
-                if negations.contains(word) { return true }
-                if fillers.contains(word) { continue }
-                guard noun, described < 2, isContent(word) else { return false }
-                described += 1
+            func back(_ allowed: (String) -> Bool, limit: Int) {
+                var taken = 0
+                while taken < limit, cursor > 0, !opens[cursor], allowed(pieces[cursor - 1]) {
+                    cursor -= 1
+                    taken += 1
+                }
             }
-            return false
+            if noun { back({ isContent($0) && !negations.contains($0) }, limit: 2) }
+            back(determiners.union(fillers).contains, limit: 3)
+            back(asking.contains, limit: 3)
+            guard cursor > 0, !opens[cursor] else { return false }
+            let word = pieces[cursor - 1]
+            return negations.contains(word) || refusals.contains(word)
         }
         guard !textOnly else { return (false, false) }
         let fetch = leads.union(fetching).union(determiners).union(actions)
@@ -838,9 +841,14 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let needs: Set<String> = ["needed", "necessary", "required", "wanted"]
 
-    private static let fillers: Set<String> = [
-        "a", "an", "the", "any", "more", "extra", "need", "needs", "want", "wants", "for",
+    private static let fillers: Set<String> = ["any", "more", "extra"]
+
+    private static let asking: Set<String> = [
+        "need", "needs", "want", "wants", "for", "send", "give", "include", "attach", "show",
+        "me", "us", "as", "to",
     ]
+
+    private static let refusals: Set<String> = ["skip", "omit", "exclude"]
 
     private static let limiters: Set<String> = ["only", "just", "plain"]
 
