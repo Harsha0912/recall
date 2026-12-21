@@ -283,36 +283,51 @@ struct VisualEndpointsTests {
         let server = try fixture.server()
         let since = fixture.at(0)
         let until = fixture.at(5)
-        let refused: [[String: Any]] = [
-            ["at": fixture.at(2), "endpoints": true],
-            ["at": fixture.at(2), "endpoints": false],
-            ["at": fixture.at(2), "display": 1, "region": "300,300,300,200", "endpoints": true],
-            ["since": since, "until": until, "region": "300,300,300,200", "endpoints": true],
-            ["request": UUID().uuidString, "endpoints": true],
-            ["since": since, "endpoints": true],
-            ["until": until, "endpoints": true],
-            ["endpoints": true],
-            ["since": since, "until": until, "endpoints": "true"],
-            ["since": since, "until": until, "endpoints": 1],
-            ["since": since, "until": until, "endpoints": NSNull()],
-            ["since": since, "until": until, "endpoints": [true]],
-            ["since": since, "until": until, "at": fixture.at(2), "endpoints": true],
+        let part = "300,300,300,200"
+        let bounds = "Pass at, or both since and until."
+        let refused: [(arguments: [String: Any], message: String)] = [
+            (["at": fixture.at(2), "endpoints": true], VisualTool.endpointsRules),
+            (["at": fixture.at(2), "endpoints": false], VisualTool.endpointsRules),
+            (
+                ["at": fixture.at(2), "display": 1, "region": part, "endpoints": true],
+                VisualTool.endpointsRules
+            ),
+            (["request": UUID().uuidString, "endpoints": true], VisualTool.endpointsRules),
+            (["since": since, "until": until, "endpoints": "true"], VisualTool.endpointsRules),
+            (["since": since, "until": until, "endpoints": "false"], VisualTool.endpointsRules),
+            (["since": since, "until": until, "endpoints": 1], VisualTool.endpointsRules),
+            (["since": since, "until": until, "endpoints": NSNull()], VisualTool.endpointsRules),
+            (["since": since, "until": until, "endpoints": [true]], VisualTool.endpointsRules),
+            (
+                ["since": since, "until": until, "region": part, "endpoints": true],
+                VisualTool.regionNeeds
+            ),
+            (["since": since, "endpoints": true], bounds),
+            (["until": until, "endpoints": true], bounds),
+            (["endpoints": true], bounds),
+            (["since": since, "until": until, "at": fixture.at(2), "endpoints": true], bounds),
         ]
         try allow(fixture)
-        for arguments in refused {
+        for (arguments, message) in refused {
             let reply = try await screenImage(server, arguments)
             #expect(reply.isError, "\(arguments)")
-            #expect(reply.text == VisualTool.endpointsRules, "\(arguments)")
+            #expect(reply.text == message, "\(arguments)")
             #expect(reply.images.isEmpty)
+            var plain = arguments
+            plain["endpoints"] = nil
+            if message != VisualTool.endpointsRules, !plain.isEmpty {
+                #expect(try await screenImage(server, plain).text == message, "\(arguments)")
+            }
         }
         let typo = try await screenImage(server, ["since": since, "until": until, "ends": true])
         #expect(typo.isError)
-        #expect(typo.text.hasPrefix("Unknown parameter ends."))
+        #expect(typo.text == "Unknown parameter ends. Allowed: at, since, until, display, request.")
         let backwards = try await screenImage(
             server,
             ["since": until, "until": since, "endpoints": true]
         )
         #expect(backwards.isError)
+        #expect(backwards.text.hasPrefix("since must be before until"))
         #expect(fixture.user.requests.value.isEmpty)
         #expect(fixture.opens.value == 0)
 
@@ -328,16 +343,62 @@ struct VisualEndpointsTests {
         let usual = try await screenImage(server, span(fixture))
         #expect(usual.isUnavailable)
         #expect(fixture.user.requests.value.count == 2)
+    }
 
-        let kept: [String: JSONValue] = ["since": .string(since), "until": .string(until)]
-        #expect(try VisualTool.endpoints(in: kept).wanted == false)
-        #expect(try VisualTool.endpoints(in: kept).rest == kept)
+    @Test func theParserNeverDropsTheFieldAndARegionThatIsNotOfferedKeepsItsOwnError() async throws
+    {
+        let fixture = try await Self.board()
+        defer {
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        let since = JSONValue.string(fixture.at(0))
+        let until = JSONValue.string(fixture.at(5))
+        let kept: [String: JSONValue] = ["since": since, "until": until]
         var wanted = kept
         wanted["endpoints"] = .bool(true)
-        #expect(try VisualTool.endpoints(in: wanted).wanted)
-        #expect(try VisualTool.endpoints(in: wanted).rest == kept)
-        let exact: [String: JSONValue] = ["at": .string(fixture.at(2))]
-        #expect(try VisualTool.endpoints(in: exact).rest == exact)
+        var unwanted = kept
+        unwanted["endpoints"] = .bool(false)
+        for regions in [false, true] {
+            let usual = try VisualTool.asked(kept, regions: regions)
+            let on = try VisualTool.asked(wanted, regions: regions)
+            let off = try VisualTool.asked(unwanted, regions: regions)
+            #expect(usual.endpoints == false && off.endpoints == false && on.endpoints)
+            #expect(on.call == usual.call && off.call == usual.call)
+            #expect(on.region == nil && off.region == nil && usual.region == nil)
+            #expect(usual.call == (try VisualTool.request(kept)))
+            let direct = "Unknown parameter endpoints. Allowed: at, since, until, display, request."
+            for arguments in [wanted, unwanted] {
+                #expect(throws: APIError.badRequest(direct)) {
+                    try VisualTool.request(arguments)
+                }
+                #expect(throws: APIError.badRequest(direct)) {
+                    try VisualTool.request(arguments, regions: regions)
+                }
+            }
+        }
+        let exact: [String: JSONValue] = ["at": .string(fixture.at(2)), "display": .integer(1)]
+        #expect(try VisualTool.asked(exact, regions: true).call == (try VisualTool.request(exact)))
+        var part = exact
+        part["region"] = .string("300,300,300,200")
+        #expect(try VisualTool.asked(part, regions: true).region != nil)
+
+        let server = try fixture.server()
+        let unknown = "Unknown parameter region. Allowed: at, since, until, display, request."
+        for arguments in [
+            ["at": fixture.at(2), "display": 1, "region": "300,300,300,200", "endpoints": true],
+            [
+                "since": fixture.at(0), "until": fixture.at(5), "region": "300,300,300,200",
+                "endpoints": true,
+            ],
+            ["at": fixture.at(2), "display": 1, "region": "300,300,300,200"],
+        ] as [[String: Any]] {
+            let reply = try await screenImage(server, arguments)
+            #expect(reply.isError)
+            #expect(reply.text == unknown, "\(arguments)")
+        }
+        #expect(fixture.user.requests.value.isEmpty)
+        #expect(fixture.opens.value == 0)
     }
 
     @Test func aDeclineALockARevokedGrantAndADeletionShareNothing() async throws {
@@ -356,14 +417,16 @@ struct VisualEndpointsTests {
         #expect(declined.images.isEmpty)
         let pending = try #require(fixture.user.requests.value.last)
         #expect(pending.candidates == [ids[0], ids[4]])
+        #expect(fixture.gate.status(attempt: pending.attempt) == .declined)
+        #expect(fixture.user.submissions.value.isEmpty)
         let late = try await screenImage(server, ["request": pending.attempt.uuidString])
         #expect(late.isUnavailable)
+        #expect(late.images.isEmpty)
 
-        try fixture.approve(fixture.frames[0])
-        let partial = try await screenImage(server, ends(fixture))
-        #expect(partial.images.count <= 1)
-        #expect(try positions(partial).allSatisfy { $0 == 0 })
-        fixture.user.plans.update { $0 = [:] }
+        let unanswered = try await screenImage(server, ends(fixture))
+        #expect(unanswered.isUnavailable)
+        #expect(unanswered.images.isEmpty)
+        #expect(fixture.user.submissions.value.isEmpty)
 
         let asked = fixture.user.requests.value.count
         fixture.locked.update { $0 = true }
@@ -392,6 +455,152 @@ struct VisualEndpointsTests {
         let gone = try await screenImage(server, ends(fixture))
         #expect(gone.isUnavailable)
         #expect(gone.images.isEmpty)
+    }
+
+    @Test func aTestReviewerApprovingOneOfTheTwoPreviewedStillsSharesThatOneOnly() async throws {
+        let fixture = try await Self.board()
+        defer {
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        let ids = fixture.frames.compactMap(\.id)
+        let server = try fixture.server()
+        try fixture.approve(fixture.frames[0])
+        try fixture.approve(fixture.frames[2])
+        let partial = try await screenImage(server, ends(fixture))
+        let pending = try #require(fixture.user.requests.value.last)
+        #expect(pending.candidates == [ids[0], ids[4]])
+        #expect(fixture.user.submissions.value.count == 1)
+        #expect(recorded(try #require(fixture.user.outcomes.value.last)))
+        #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
+        #expect(partial.images.count == 1)
+        #expect(partial.stills.count == 1)
+        #expect(try positions(partial) == [0])
+        #expect(times(partial) == [fixture.at(0)])
+        #expect(partial.images == [try await fixture.preview(fixture.frames[0]).get().image])
+        #expect(fixture.user.plans.value.keys.sorted() == [ids[2]])
+        let again = try await screenImage(server, ["request": pending.attempt.uuidString])
+        #expect(again.isUnavailable)
+        #expect(again.images.isEmpty)
+    }
+
+    @Test func aRevocationALockOrADeletionAfterThePreviewWithholdsBothStills() async throws {
+        let fixture = try await Self.board()
+        defer {
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        let ids = fixture.frames.compactMap(\.id)
+        let gate = fixture.gate
+        let locked = fixture.locked
+        let trust = fixture.trust
+        let database = fixture.database
+        let start = fixture.start
+
+        func afterApproval(
+            _ work: @escaping @Sendable () -> Void
+        ) async throws -> (reply: VisualReply, attempt: UUID) {
+            try allow(fixture)
+            let connection = try fixture.connect()
+            let opened = fixture.opens.value
+            let submitted = fixture.user.submissions.value.count
+            let reply = try await completedScreenImage(
+                try fixture.server(on: connection, whileDecoding: work),
+                ends(fixture)
+            )
+            let pending = try #require(fixture.user.requests.value.last)
+            #expect(pending.candidates == [ids[0], ids[4]])
+            #expect(fixture.user.submissions.value.count == submitted + 1)
+            #expect(recorded(try #require(fixture.user.outcomes.value.last)))
+            #expect(fixture.opens.value == opened + 1)
+            fixture.user.plans.update { $0 = [:] }
+            return (reply, pending.attempt)
+        }
+
+        let control = try await afterApproval {}
+        #expect(try positions(control.reply) == [0, 4])
+        #expect(gate.status(attempt: control.attempt) == .delivered)
+
+        let revoked = try await afterApproval { gate.revokeAll() }
+        #expect(revoked.reply.isUnavailable)
+        #expect(revoked.reply.images.isEmpty)
+        #expect(gate.status(attempt: revoked.attempt) == .revoked)
+
+        let shut = try await afterApproval { locked.update { $0 = true } }
+        #expect(shut.reply.isUnavailable)
+        #expect(shut.reply.images.isEmpty)
+        locked.update { $0 = false }
+
+        let denied = try await afterApproval { trust.access.update { $0 = nil } }
+        #expect(denied.reply.isUnavailable)
+        #expect(denied.reply.images.isEmpty)
+        trust.access.update { $0 = .review }
+
+        let deleted = try await afterApproval {
+            _ = try? database.deleteRecords(
+                from: start.addingTimeInterval(3.5),
+                to: start.addingTimeInterval(60)
+            )
+        }
+        #expect(deleted.reply.isUnavailable)
+        #expect(deleted.reply.images.isEmpty)
+        #expect(gate.status(attempt: deleted.attempt) != .delivered)
+        let late = try await screenImage(
+            try fixture.server(),
+            ["request": deleted.attempt.uuidString]
+        )
+        #expect(late.isUnavailable)
+    }
+
+    @Test func oneDisplayIsSharedAndASecondRecordedDisplayWithholdsEveryRequest() async throws {
+        let fixture = try await Self.board()
+        defer {
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        let server = try fixture.server()
+        try allow(fixture)
+        let implicit = try await screenImage(server, ends(fixture))
+        #expect(try positions(implicit) == [0, 4])
+        #expect(implicit.stills.compactMap { $0["display"] as? Int } == [1, 1])
+        try allow(fixture)
+        var first = ends(fixture)
+        first["display"] = 1
+        let named = try await screenImage(server, first)
+        #expect(named.images == implicit.images)
+        #expect(named.stills as NSArray == implicit.stills as NSArray)
+        let asked = fixture.user.requests.value.count
+        try allow(fixture)
+        var second = ends(fixture)
+        second["display"] = 2
+        let absent = try await screenImage(server, second)
+        #expect(absent.isUnavailable)
+        #expect(absent.images.isEmpty)
+        #expect(fixture.user.requests.value.count == asked)
+
+        let two = try await Self.board(displays: [1, 2])
+        defer {
+            two.user.gate.update { $0 = nil }
+            two.remove()
+        }
+        #expect(Set(two.frames.map(\.displayID)) == [1, 2])
+        #expect(two.frames.count == 10)
+        let both = try two.server()
+        for display in [nil, 1, 2] as [Int?] {
+            for flag in [true, false, nil] as [Bool?] {
+                for frame in two.frames { try two.approve(frame) }
+                var arguments = span(two)
+                arguments["display"] = display
+                arguments["endpoints"] = flag
+                let reply = try await screenImage(both, arguments)
+                #expect(reply.isUnavailable, "\(arguments)")
+                #expect(reply.images.isEmpty, "\(arguments)")
+            }
+        }
+        #expect(two.user.requests.value.isEmpty)
+        #expect(two.opens.value == 0)
+        let shown = try #require(two.frames.first { $0.displayID == 2 })
+        #expect(try await two.preview(shown) == .failure(.otherDisplay))
     }
 
     @Test func fullAccessAndARemoteSessionShareTheSameTwoStills() async throws {

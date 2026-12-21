@@ -21,11 +21,11 @@ A client without image access still has no image tool and cannot use the field.
 
 ## What is refused
 
-`endpoints` must be a JSON `true` or `false`. It needs both `since` and `until`. It is refused with `at`, with `region`, with `request`, and as any other type, also when it is `false`. The refusal is one fixed message and comes before anything is looked up, counted or shown for review.
+`endpoints` must be a JSON `true` or `false`, on a request that is otherwise a valid interval. It is refused with `at`, with `region`, with `request`, and as any other type, also when it is `false`. A request that was already refused without the field keeps its earlier message, for example a missing bound, or a region on a connection that offers none. Every refusal comes before anything is looked up, counted or shown for review.
 
 ## What two stills cannot show
 
-- They do not show what happened between them. A change that came and went leaves both ends alike. In generated sessions with a 1.5 second flash on a busy screen, the two ends showed the flash in fewer than one session in ten. The usual interval, with its middle still, is the better request for that, and it stays the default.
+- They do not show what happened between them. A change that came and went, such as a message that flashes and disappears, leaves both ends alike. The usual interval, with its middle still, is the better request for that, and it stays the default.
 - They do not show what was clicked, or why the screen changed.
 - They show one display. They say nothing about an app on another display.
 - Two stills that look alike are not proof that nothing changed.
@@ -34,7 +34,9 @@ The field's description in the tool list says the first of these in one sentence
 
 ## Why a field and not something else
 
-Without a field, two stills can only be asked for as two exact times. In generated sessions with a lasting change and rare screen changes, two exact times showed both states in about a quarter of sessions and the two ends of an interval in about half. The usual interval finds as much, but can share three stills where the two ends share two.
+Without a field, two stills can only be asked for as two exact times. An exact time returns a still only when one was stored in the five seconds before it, so on a screen that changes rarely one or both come back empty. An interval reaches the stored stills wherever they fall inside it. The usual interval does that too, but can share three stills where the two ends share two.
+
+Use it for a change that lasts: the screen looks different at the end of the stretch than at the start. Use the usual interval, or an exact time, for something brief.
 
 ## A client may ask to approve the tool again
 

@@ -167,8 +167,7 @@ struct MCPVisualRegionTests {
         #expect(refused.isError)
         #expect(refused.images.isEmpty)
         #expect(
-            refused.text
-                == "Unknown parameter region. Allowed: at, since, until, display, request, endpoints."
+            refused.text == "Unknown parameter region. Allowed: at, since, until, display, request."
         )
         let region = try #require(VisualRegion(RegionBoard.region))
         let direct = board.gate.request(

@@ -75,9 +75,7 @@ enum VisualTool {
         let region: VisualRegion?
         let ends: Bool
         do {
-            let narrowed = try endpoints(in: arguments)
-            (call, region) = try request(narrowed.rest, regions: channel.gate.limits.regions)
-            ends = narrowed.wanted
+            (call, region, ends) = try asked(arguments, regions: channel.gate.limits.regions)
         } catch {
             let message = (error as? APIError)?.message ?? "\(error)"
             return Reply(result: MCPTools.errorResult(message), contextBytes: message.utf8.count)
@@ -234,7 +232,7 @@ enum VisualTool {
 
     static func request(_ arguments: [String: JSONValue]) throws -> VisualCall {
         let parameters = QueryParameters(try MCPTools.strings(from: arguments))
-        try parameters.requireOnly(["at", "since", "until", "display", "request", "endpoints"])
+        try parameters.requireOnly(["at", "since", "until", "display", "request"])
         if let request = try parameters.string("request") {
             guard arguments.count == 1, let id = UUID(uuidString: request) else {
                 throw APIError.badRequest(

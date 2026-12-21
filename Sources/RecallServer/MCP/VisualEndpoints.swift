@@ -17,16 +17,20 @@ extension VisualTool {
         ),
     ])
 
-    static func endpoints(in arguments: [String: JSONValue]) throws -> (
-        rest: [String: JSONValue], wanted: Bool
+    static func asked(_ arguments: [String: JSONValue], regions: Bool) throws -> (
+        call: VisualCall, region: VisualRegion?, endpoints: Bool
     ) {
-        guard let asked = arguments[endpointsField] else { return (arguments, false) }
+        guard let flag = arguments[endpointsField] else {
+            let usual = try request(arguments, regions: regions)
+            return (usual.call, usual.region, false)
+        }
         var rest = arguments
         rest[endpointsField] = nil
-        guard case .bool(let wanted) = asked, rest["since"] != nil, rest["until"] != nil,
-            rest["at"] == nil, rest["region"] == nil, rest["request"] == nil
+        let usual = try request(rest, regions: regions)
+        guard case .bool(let wanted) = flag, case .ask(.interval, _) = usual.call,
+            usual.region == nil
         else { throw APIError.badRequest(endpointsRules) }
-        return (rest, wanted)
+        return (usual.call, nil, wanted)
     }
 
     static func endpoints(of candidates: [Int64]) -> [Int64] {
