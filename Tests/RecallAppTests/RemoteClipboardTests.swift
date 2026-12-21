@@ -7,6 +7,12 @@ import Testing
 struct RemoteClipboardTests {
     private let server = FunnelServer("generated.example.ts.net")
 
+    @Test func theAuthorizationItemUsesTheBearerScheme() {
+        let item = RemoteAccess.authorizationItem(for: "generated sample with spaces")
+        let matches = item?.string(forType: .string) == "Bearer generated sample with spaces"
+        #expect(matches)
+    }
+
     private func sample() throws -> NSPasteboardItem {
         let item = NSPasteboardItem()
         try #require(item.setData(Data(), forType: .init("test.generated.marker")))

@@ -233,10 +233,9 @@ final class RemoteAccess: RemoteSetupModel {
 
     func copyAuthorization() {
         guard let token = pendingToken, let saved = grant else { return }
-        let item = NSPasteboardItem()
         guard !quitting, ready, server != nil, available?() == true,
             RemoteGrant.load(in: directory) == saved,
-            item.setString("Bearer " + token, forType: .string)
+            let item = Self.authorizationItem(for: token)
         else {
             clipboard.authorizationUnavailable()
             return
@@ -249,6 +248,11 @@ final class RemoteAccess: RemoteSetupModel {
             guard self?.grant == saved else { return }
             self?.clearCopy()
         }
+    }
+
+    static func authorizationItem(for token: String) -> NSPasteboardItem? {
+        let item = NSPasteboardItem()
+        return item.setString("Bearer " + token, forType: .string) ? item : nil
     }
 
     private func clearCopy() {
