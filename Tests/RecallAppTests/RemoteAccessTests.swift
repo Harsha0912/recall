@@ -1,0 +1,147 @@
+import AppKit
+import RecallKit
+import SwiftUI
+import Foundation
+import RecallServer
+import Testing
+
+@testable import RecallApp
+
+struct RemoteAccessTests {
+    @Test func onlyOwnerReadablePairingsResume() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (pairing, _) = RemotePairing.create(fullImages: true)
+        let grant = RemoteGrant(version: 1, host: "example.invalid", pairing: pairing, images: true)
+        #expect(RemoteGrant.load(in: directory) == nil)
+        try grant.save(in: directory)
+        #expect(RemoteGrant.load(in: directory) == grant)
+        #expect(throws: (any Error).self) { try grant.save(in: directory) }
+        let path = RemoteGrant.file(in: directory).path
+        #expect(chmod(path, 0o644) == 0)
+        #expect(RemoteGrant.load(in: directory) == nil)
+        #expect(RemoteGrant.remove(in: directory))
+        #expect(RemoteGrant.load(in: directory) == nil)
+        #expect(RemoteGrant.remove(in: directory))
+    }
+}
+
+@MainActor
+private final class GeneratedRoute: RemoteRouting {
+    var host: String?
+    var port: UInt16?
+    var attempts = 0
+    var stops = 0
+    var held = false
+
+    func start(port: UInt16, changed: @escaping @MainActor (String) -> Void) {
+        attempts += 1
+        self.port = port
+        guard attempts > 1 else {
+            changed("Route busy. Check Tailscale and retry.")
+            return
+        }
+        host = "example.invalid"
+        changed("https://example.invalid:8443/mcp")
+    }
+
+    func stop() async -> Bool {
+        stops += 1
+        while held { try? await Task.sleep(for: .milliseconds(5)) }
+        host = nil
+        return true
+    }
+}
+
+extension RemoteAccessTests {
+    @MainActor @Test func generatedOwnerLifecycle() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let directory = fixture.context.dataDirectory
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let route = GeneratedRoute()
+        func launch() -> RemoteAccess {
+            let access = RemoteAccess(
+                directory: directory,
+                makeRoute: { _ in route },
+                proposedHost: { "example.invalid" },
+                clipboard: { board }
+            )
+            access.update(suspended: false, images: true)
+            access.configure(
+                queries: {
+                    RecallQueries(
+                        database: fixture.context.database,
+                        searcher: ServiceSearch(database: fixture.context.database, engine: nil),
+                        control: RecordingControl(dataDirectory: directory),
+                        dataDirectory: directory
+                    )
+                },
+                available: { true }
+            )
+            return access
+        }
+        func waitFor(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(condition())
+        }
+        func render(_ access: RemoteAccess, _ name: String) throws {
+            guard let folder = ProcessInfo.processInfo.environment["RECALL_REMOTE_RENDER_DIR"]
+            else { return }
+            let host = NSHostingView(
+                rootView: RemoteAccessView(access: access).background(
+                    Color(nsColor: .windowBackgroundColor)
+                )
+            )
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        }
+        let first = launch()
+        #expect(route.attempts == 0)
+        try render(first, "01-setup")
+        await first.checkRoute()
+        try render(first, "01b-proposed")
+        first.pair(images: true, full: false)
+        try await waitFor { route.attempts == 1 }
+        try render(first, "02-recovery")
+        first.retry()
+        try await waitFor { route.attempts == 2 }
+        try render(first, "03-ready")
+        #expect(first.canCopy)
+        first.copyAuthorization()
+        let header = try #require(board.string(forType: .string))
+        #expect(header.hasPrefix("Bearer "))
+        #expect(!first.canCopy)
+        try render(first, "04-copied")
+        first.update(suspended: true, images: true)
+        #expect(board.string(forType: .string) == nil)
+        try render(first, "05-paused")
+        let saved = try #require(first.grant)
+        route.held = true
+        first.retry()
+        try await waitFor { route.stops == 2 }
+        let closing = first.shutdown()
+        route.held = false
+        #expect(await closing.value)
+        await Task.yield()
+        #expect(route.attempts == 2)
+        let second = launch()
+        try await waitFor { route.attempts == 3 }
+        #expect(second.grant == saved)
+        #expect(!second.canCopy)
+        try render(second, "06-returning")
+        second.stop()
+        try await waitFor { !second.stopping }
+        #expect(route.stops == 3)
+        #expect(RemoteGrant.load(in: directory) == nil)
+        try render(second, "07-stopped")
+    }
+}

@@ -179,7 +179,7 @@ The menu shows recording status, whether private windows are included and an act
 | --- | --- |
 | General | Check the version and change **Open at Login**. |
 | Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
-| AI Apps | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
+| AI Apps | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
@@ -526,6 +526,20 @@ RECALL_DATA_DIR=$(mktemp -d) RECALL_KEYCHAIN_SERVICE=io.github.harsha0912.recall
 ```
 
 Afterwards, delete the throwaway Keychain items in Keychain Access: search for the service name you used.
+
+## Personal remote MCP
+
+In a build with Remote MCP, open **Settings → AI Apps → Remote MCP**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
+
+1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
+2. Choose **Check Tailscale**, review the proposed address, then choose **Start Personal Funnel**. This opens a public HTTPS endpoint. Copy the displayed URL into a client that supports Streamable HTTP and custom headers.
+3. Choose **Copy Authorization Value** and paste it into the client's **Authorization** header. The copied value already includes the Bearer prefix. Keep it out of URLs, prompts and screenshots. The button is available once for five minutes. Recall clears its copy from this Mac’s clipboard after 90 seconds if you haven't replaced it. Other clipboard tools may retain it. For additional clients, save the full value in your password manager when you first copy it. Every client with this key gets the same scope.
+
+**Route ready** means the HTTPS endpoint is available. The last authenticated setup time appears when a client completes its MCP initialization. It does not guarantee a current connection. Recall runs on your Mac without a separate cloud hosting subscription. Check your network and model providers for any charges.
+
+Anyone holding the key can search shared history, including microphone and system speech, across dates. The same text masking and sharing filters apply. Saved images can contain visible secrets. **Full images** lets key holders retrieve eligible images without asking again. In review mode, approve the preview on the Mac and let the client continue the same request in the same MCP session. A client that skips session negotiation can only use text tools.
+
+The pairing lasts across launches until you choose **Stop and Revoke**. This disconnects all clients using that key. To rotate it or change scope, stop and pair again. Previously copied answers stay with the recipient. If a route is busy or unavailable, check Tailscale and choose **Retry Connection**. Retry keeps the key. A changed Tailscale name requires a new pairing. After a pause or restart, reconnect the client to start a new MCP session. If you lose the header, stop and pair again.
 
 ## Server and MCP
 

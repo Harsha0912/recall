@@ -77,12 +77,21 @@ final class HTTPConnection: @unchecked Sendable {
     }
 
     private func respond(_ response: HTTPResponse) {
-        guard !finished else { return }
+        guard !finished else {
+            response.delivery?.finish(.nothing)
+            return
+        }
+        if let delivery = response.delivery, !delivery.allowed() {
+            delivery.finish(.nothing)
+            close()
+            return
+        }
         finished = true
         deadline?.cancel()
         connection.send(
             content: response.serialized(),
-            completion: .contentProcessed { [self] _ in
+            completion: .contentProcessed { [self] error in
+                response.delivery?.finish(error == nil ? .whole : .partial)
                 connection.cancel()
                 hold?.end()
             }

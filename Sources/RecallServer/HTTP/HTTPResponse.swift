@@ -1,6 +1,22 @@
 import Foundation
 
 public struct HTTPResponse: Equatable, Sendable {
+    final class Delivery: Sendable, Equatable {
+        let allowed: @Sendable () -> Bool
+        let finish: @Sendable (VisualRelease) -> Void
+
+        init(
+            allowed: @escaping @Sendable () -> Bool,
+            finish: @escaping @Sendable (VisualRelease) -> Void
+        ) {
+            self.allowed = allowed
+            self.finish = finish
+        }
+
+        static func == (lhs: Delivery, rhs: Delivery) -> Bool { lhs === rhs }
+    }
+
+    var delivery: Delivery?
     public var status: Int
     public var headers: [String: String]
     public var body: Data

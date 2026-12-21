@@ -51,6 +51,8 @@ final class HTTPListener: @unchecked Sendable {
                 case .failed(let error), .waiting(let error):
                     listener.cancel()
                     reply.resume(throwing: ServerStartError(port: port, underlying: error))
+                case .cancelled:
+                    reply.resume(throwing: CancellationError())
                 default:
                     break
                 }

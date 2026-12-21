@@ -19,6 +19,7 @@ extension AppDelegate {
             }
         }
         if status.asleep || awayGate.isAway { searchPanel.dismiss() }
+        updateRemoteAccess(controller.state, asleep: status.asleep)
         visualSharing.sessionChanged(locked: status.asleep || awayGate.isAway)
         let previous = statusWriter.lifecycle
         statusWriter.lifecycle = status
@@ -177,6 +178,7 @@ extension AppDelegate {
         lifecycleCoordinator.forgetSources()
         searchPanel.dismiss()
         panelSearch = nil
+        remoteAccess.unconfigure()
         stopScreenImages()
         context = nil
         todayReadAt = nil

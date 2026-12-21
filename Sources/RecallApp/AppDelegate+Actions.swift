@@ -20,6 +20,9 @@ extension AppDelegate {
             perform(change)
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
+        case .remoteMCP:
+            guard !awayGate.isAway, !controller.state.isAsleep else { return }
+            remoteAccess.show()
         case .openAIApps:
             showAIApps()
         case .browserAudioSettings:

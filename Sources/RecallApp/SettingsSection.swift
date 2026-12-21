@@ -91,6 +91,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             button("Review Unverified Browser Audio…", .browserAudioSettings)
         case .aiApps:
+            button("Remote MCP…", .remoteMCP)
             button("Manage Codex and Claude Desktop…", .openAIApps)
             button("Connect to Claude Code…", .connectClaude)
             if let line = state.claudeLine { entries.append(.info(line)) }

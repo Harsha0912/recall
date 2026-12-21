@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return writer
     }()
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
+    lazy var remoteAccess = RemoteAccess(directory: dataDirectory)
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
@@ -121,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
         meetingNotes.close()
@@ -130,12 +132,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visualSharing.quit()
         lifecycleCoordinator.detach()
         controlObservation?.cancel()
-        guard sources != nil else { return .terminateNow }
-        lifecycleCoordinator.stopSources()
+        if sources != nil { lifecycleCoordinator.stopSources() }
         let coordinator = lifecycleCoordinator
         Task {
             await coordinator.idle()
-            NSApp.reply(toApplicationShouldTerminate: true)
+            let stopped = await closing.value
+            NSApp.reply(toApplicationShouldTerminate: stopped)
+            if !stopped { remoteAccess.quitFailed() }
         }
         return .terminateLater
     }
@@ -168,6 +171,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
+                if let watch = databaseWatch {
+                    let database = context.database.hiding(context.config.claudeHidden)
+                    let mediaFiles = context.mediaFiles
+                    remoteAccess.configure(queries: { [control = controller.control] in
+                        RecallQueries(
+                            database: database,
+                            searcher: ServiceSearch.installed(
+                                database: database,
+                                dataDirectory: directory
+                            ),
+                            control: control,
+                            dataDirectory: directory,
+                            mediaFiles: mediaFiles
+                        )
+                    }) {
+                        [awayGate, control = controller.control] in
+                        !awayGate.isAway && awayGate.audioEpoch != nil && watch.isStillThere()
+                            && !control.currentOrPaused().paused
+                            && RecallSessions.activeStop(in: directory) == nil
+                    }
+                }
                 runRetentionIfDue()
             } catch {
                 controller.update {
@@ -256,7 +280,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func updateRemoteAccess(_ state: MenuState, asleep: Bool? = nil) {
+        remoteAccess.update(
+            suspended: state.control.paused || state.isAway || (asleep ?? state.isAsleep)
+                || awayGate.isAway
+                || !state.isDatabaseOpen || state.openFailure != nil,
+            images: state.screenImages == .on
+        )
+    }
+
     private func stateChanged(_ state: MenuState) {
+        updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }
         if awayGate.isAway || state.isAway || state.isAsleep {
