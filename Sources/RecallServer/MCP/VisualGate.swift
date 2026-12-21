@@ -419,7 +419,7 @@ package final class VisualGate: Sendable {
     ) -> VisualApproveOutcome {
         let refused =
             locked() || !standing(recipient) || trust.permission(for: recipient) != .review
-        return update { state, now in
+        let outcome: VisualApproveOutcome = update { state, now in
             guard state.submissions[submission] == nil else { return .alreadyDecided }
             guard var attempt = state.attempts[id] else { return .unavailable }
             switch attempt.phase {
@@ -442,6 +442,8 @@ package final class VisualGate: Sendable {
             state.events.append(.changed(attempt: id, status: .approved, at: state.wall))
             return .recorded(fetchUntil: state.wall.addingTimeInterval(Self.seconds(limits.fetch)))
         }
+        if case .recorded = outcome { wake(after: limits.fetch + .milliseconds(500)) }
+        return outcome
     }
 
     @discardableResult
@@ -550,7 +552,7 @@ package final class VisualGate: Sendable {
         let eligible =
             !locked() && standing(connection.recipient)
             && trust.permission(for: connection.recipient) == permission
-        return update { state, now in
+        let pending: VisualPending? = update { state, now in
             guard state.reservations[connection.id] == reservation.id else { return nil }
             state.reservations[connection.id] = nil
             guard eligible,
@@ -593,6 +595,10 @@ package final class VisualGate: Sendable {
             if permission == .review { state.events.append(.requested(pending)) }
             return pending
         }
+        if let pending, pending.permission == .review {
+            wake(after: limits.review + .milliseconds(500))
+        }
+        return pending
     }
 
     func decision(_ id: UUID, on connection: VisualConnection) async -> VisualDecision {

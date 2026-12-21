@@ -1070,3 +1070,130 @@ private func eventually(
     #expect(model.status(.claudeCode).title.hasPrefix("Ready."))
     #expect(model.status(.claudeCode).next?.contains("check Recall image access") == true)
 }
+
+private final class PanelSleeps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [(Duration, CheckedContinuation<Void, Never>)] = []
+    private var now = ContinuousClock.now
+
+    var clock: ContinuousClock.Instant { lock.withLock { now } }
+
+    func advance(by duration: Duration) { lock.withLock { now = now + duration } }
+
+    func sleep(_ duration: Duration) async {
+        await withCheckedContinuation { continuation in
+            lock.withLock { held.append((duration, continuation)) }
+        }
+    }
+
+    func release(_ duration: Duration) async -> Bool {
+        for _ in 0..<300 {
+            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                guard let index = held.firstIndex(where: { $0.0 == duration }) else { return nil }
+                return held.remove(at: index).1
+            }
+            if let waiting {
+                waiting.resume()
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+}
+
+@MainActor
+@Test func anOpenPanelStopsShowingAReviewOnceItTimesOutOnAnIdleSession() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let relay = VisualCodeIdentity(team: "RELAYTEAM1", identifier: "recall.relay")
+    let sleeps = PanelSleeps()
+    let link = GateLink()
+    let notify: @Sendable () -> Void = { Task { @MainActor in link.model?.changed() } }
+    let limits = VisualSharingService.limits
+    let gate = VisualGate(
+        trust: VisualRegisteredTrust(relay: relay, registrations: store),
+        origin: VisualCoverageOrigin(),
+        locked: { false },
+        limits: limits,
+        sessionsChanged: notify,
+        onEvent: VisualSharingService.events({ _ in }, changed: notify),
+        clock: { sleeps.clock },
+        pause: { await sleeps.sleep($0) }
+    )
+    var reads = 0
+    let model = VisualAccessModel(
+        connections: {
+            reads += 1
+            return gate.sessions
+        },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { gate.permissionChanged(registration: $0) },
+        endSession: { gate.revoke(session: $0) },
+        outcomes: { gate.outcomes },
+        checks: { gate.checkResults },
+        pending: { gate.awaitingReview }
+    )
+    link.model = model
+    let entry = try store.register(.claudeCode, now: .now)
+    let connection = try gate.attest(
+        VisualPeerEvidence(
+            transport: .signedRelay,
+            nonce: Data((0..<32).map { _ in UInt8.random(in: 0...255) }),
+            observedAt: sleeps.clock,
+            userID: getuid(),
+            relay: relay,
+            relayProcess: 7 << 32 | 1,
+            launcher: VisualCodeIdentity(team: "HOSTTEAM01", identifier: "example.host"),
+            launcherProcess: 6 << 32 | 1,
+            registration: entry.id
+        )
+    ).get()
+    let session = connection.recipient.session
+    model.open()
+    func ask() throws {
+        let reservation = try #require(gate.reserve(on: connection))
+        _ = try #require(
+            gate.request(
+                .instant(Date().addingTimeInterval(-60)),
+                display: nil,
+                candidates: [7],
+                reservation: reservation
+            )
+        )
+    }
+    func settled(_ done: () -> Bool) async -> Bool {
+        for _ in 0..<300 {
+            if done() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+    let wake = limits.review + .milliseconds(500)
+
+    try ask()
+    #expect(await settled { model.pending == [session] })
+    #expect(model.status(.claudeCode).title.contains("waiting for your review"))
+    sleeps.advance(by: wake)
+    #expect(await sleeps.release(wake))
+    #expect(await settled { model.pending.isEmpty && model.latestOutcome(.claudeCode) != nil })
+    #expect(model.latestOutcome(.claudeCode)?.status == .expired)
+    #expect(!model.status(.claudeCode).title.contains("waiting"))
+    let note = VisualAccessModel.outcomeNote(.expired) ?? ""
+    #expect(note.contains("No image from it was sent"))
+    #expect(!note.contains("Last image request: sent"))
+
+    model.hide()
+    try ask()
+    try? await Task.sleep(for: .milliseconds(300))
+    let quiet = reads
+    sleeps.advance(by: wake)
+    #expect(await sleeps.release(wake))
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(reads == quiet)
+    #expect(model.pending.isEmpty)
+}

@@ -1,77 +1,139 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import Testing
 
 @testable import RecallServer
 
-private func readCardDigits(_ png: Data) -> String? {
-    guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else { return nil }
-    let width = image.width
-    let height = image.height
-    var pixels = [UInt8](repeating: 255, count: width * height)
+private struct Pixels {
+    let width: Int
+    let height: Int
+    let gray: [UInt8]
+
+    init?(_ image: CGImage, width: Int? = nil, height: Int? = nil) {
+        let w = width ?? image.width
+        let h = height ?? image.height
+        var buffer = [UInt8](repeating: 255, count: w * h)
+        guard
+            let context = CGContext(
+                data: &buffer,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        self.width = w
+        self.height = h
+        gray = buffer
+    }
+
+    init?(png: Data, scale: Double = 1) {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        self.init(
+            image,
+            width: Int((Double(image.width) * scale).rounded()),
+            height: Int((Double(image.height) * scale).rounded())
+        )
+    }
+
+    func ink(_ x: Int, _ y: Int) -> Double { 1 - Double(gray[y * width + x]) / 255 }
+
+    func glyphs() -> [(x: ClosedRange<Int>, y: ClosedRange<Int>)] {
+        var runs: [ClosedRange<Int>] = []
+        var start: Int?
+        for x in 0...width {
+            let used = x < width && (0..<height).contains { ink(x, $0) > 0.5 }
+            if used, start == nil { start = x }
+            if !used, let first = start {
+                runs.append(first...(x - 1))
+                start = nil
+            }
+        }
+        return runs.compactMap { run in
+            let rows = (0..<height).filter { y in run.contains { ink($0, y) > 0.5 } }
+            guard let top = rows.first, let bottom = rows.last else { return nil }
+            return (run, top...bottom)
+        }
+    }
+
+    func shape(_ box: (x: ClosedRange<Int>, y: ClosedRange<Int>), height rows: Int) -> [Double] {
+        let columns = 12
+        let side = Double(box.y.count) / Double(rows)
+        let left = Double(box.x.lowerBound + box.x.upperBound + 1) / 2 - side * Double(columns) / 2
+        var cells = [Double](repeating: 0, count: columns * rows)
+        for row in 0..<rows {
+            for column in 0..<columns {
+                var sum = 0.0
+                var count = 0.0
+                for sy in 0..<3 {
+                    for sx in 0..<3 {
+                        let x = Int(left + (Double(column) + (Double(sx) + 0.5) / 3) * side)
+                        let y = Int(
+                            Double(box.y.lowerBound) + (Double(row) + (Double(sy) + 0.5) / 3) * side
+                        )
+                        if x >= 0, x < width, y >= 0, y < height { sum += ink(x, y) }
+                        count += 1
+                    }
+                }
+                cells[row * columns + column] = sum / count
+            }
+        }
+        return cells
+    }
+}
+
+private let referenceShapes: [(Character, [Double])] = "0123456789".compactMap { digit in
+    let font = CTFontCreateWithName("Menlo-Bold" as CFString, 200, nil)
+    let line = CTLineCreateWithAttributedString(
+        NSAttributedString(
+            string: String(digit),
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+            ]
+        )
+    )
     guard
         let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
+            data: nil,
+            width: 220,
+            height: 260,
             bitsPerComponent: 8,
-            bytesPerRow: width,
+            bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceGray(),
             bitmapInfo: CGImageAlphaInfo.none.rawValue
         )
     else { return nil }
-    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-    func ink(_ x: Int, _ y: Int) -> Bool { pixels[y * width + x] < 128 }
-    var runs: [ClosedRange<Int>] = []
-    var start: Int?
-    for x in 0...width {
-        let used = x < width && (0..<height).contains { ink(x, $0) }
-        if used, start == nil { start = x }
-        if !used, let first = start {
-            runs.append(first...(x - 1))
-            start = nil
-        }
-    }
-    let widest = runs.map(\.count).max() ?? 0
-    let shapes: [Set<String>: Character] = [
-        ["a", "b", "c", "d", "e", "f"]: "0",
-        ["a", "b", "g", "e", "d"]: "2",
-        ["a", "b", "g", "c", "d"]: "3",
-        ["f", "g", "b", "c"]: "4",
-        ["a", "f", "g", "c", "d"]: "5",
-        ["a", "f", "g", "e", "d", "c"]: "6",
-        ["a", "b", "c"]: "7",
-        ["a", "b", "c", "d", "e", "f", "g"]: "8",
-        ["a", "b", "c", "d", "f", "g"]: "9",
-    ]
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 220, height: 260))
+    context.setFillColor(gray: 0, alpha: 1)
+    context.textPosition = CGPoint(x: 30, y: 60)
+    CTLineDraw(line, context)
+    guard let image = context.makeImage(), let pixels = Pixels(image),
+        let box = pixels.glyphs().first
+    else { return nil }
+    return (digit, pixels.shape(box, height: 16))
+}
+
+private func readCardDigits(_ png: Data, scale: Double = 1) -> String? {
+    guard let pixels = Pixels(png: png, scale: scale) else { return nil }
     var digits = ""
-    for run in runs {
-        let rows = (0..<height).filter { y in run.contains { ink($0, y) } }
-        guard let top = rows.first, let bottom = rows.last, bottom - top > 20 else { return nil }
-        if run.count * 2 < widest {
-            digits.append("1")
-            continue
+    for box in pixels.glyphs() {
+        let shape = pixels.shape(box, height: 16)
+        let best = referenceShapes.min { a, b in
+            zip(a.1, shape).reduce(0) { $0 + pow($1.0 - $1.1, 2) }
+                < zip(b.1, shape).reduce(0) { $0 + pow($1.0 - $1.1, 2) }
         }
-        let left = run.lowerBound
-        let right = run.upperBound
-        let middleX = (left + right) / 2
-        let middleY = (top + bottom) / 2
-        let inset = max(2, run.count / 12)
-        let upper = top + (bottom - top) / 4
-        let lower = top + 3 * (bottom - top) / 4
-        var lit: Set<String> = []
-        if ink(middleX, top + inset) { lit.insert("a") }
-        if ink(right - inset, upper) { lit.insert("b") }
-        if ink(right - inset, lower) { lit.insert("c") }
-        if ink(middleX, bottom - inset) { lit.insert("d") }
-        if ink(left + inset, lower) { lit.insert("e") }
-        if ink(left + inset, upper) { lit.insert("f") }
-        if ink(middleX, middleY) { lit.insert("g") }
-        guard let digit = shapes[lit] else { return nil }
-        digits.append(digit)
+        guard let best else { return nil }
+        digits.append(best.0)
     }
     return digits
 }
@@ -160,18 +222,41 @@ struct MCPVisualCheckTests {
         #expect(fixture.user.requests.value.isEmpty)
     }
 
-    @Test func cardsAreFreshAndTheDecoderReadsEveryDigitShape() async throws {
+    @Test func cardsAreFreshPlainlyReadableAtFullAndHalfSizeAndKeepTheirDigitsInPixels()
+        async throws
+    {
         var seen: Set<String> = []
-        for code in ["0123456789", "9876543210"].flatMap({ word in
-            [String(word.prefix(6)), String(word.suffix(6))]
-        }) + (0..<20).map({ _ in VisualCheckCard.code() }) {
+        let fixed = [
+            "012345", "678901", "234567", "890123", "000000", "111111", "888888", "101010",
+            "007007", "711117", "080808", "969696",
+        ]
+        for code in fixed + (0..<20).map({ _ in VisualCheckCard.code() }) {
             let png = try #require(VisualCheckCard.png(code))
-            #expect(readCardDigits(png) == code)
+            #expect(readCardDigits(png) == code, "full \(code)")
+            #expect(readCardDigits(png, scale: 0.5) == code, "half \(code)")
+            #expect(!String(decoding: png, as: UTF8.self).contains(code))
             seen.insert(code)
+            let pixels = try #require(Pixels(png: png))
+            #expect(pixels.width == VisualCheckCard.width)
+            #expect(pixels.height == VisualCheckCard.height)
+            let margin = 24
+            let border = (0..<pixels.height).flatMap { y in
+                (0..<pixels.width).filter { x in
+                    x < margin || y < margin || x >= pixels.width - margin
+                        || y >= pixels.height - margin
+                }.map { pixels.gray[y * pixels.width + $0] }
+            }
+            #expect(border.allSatisfy { $0 == 255 })
+            #expect(pixels.gray.min() == 0)
+            #expect(pixels.glyphs().count == 6)
         }
         #expect(seen.count > 20)
         #expect(VisualCheckCard.png("12345") == nil)
         #expect(VisualCheckCard.png("12345a") == nil)
+        #expect(VisualCheckCard.png("1234567") == nil)
+        let font = try #require(VisualCheckCard.font())
+        let url = try #require(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
+        #expect(url.path.hasPrefix("/System/Library/Fonts/"))
     }
 
     @Test func aWrongAnswerSpendsTheCardAndAnotherSessionCannotAnswerIt() async throws {
