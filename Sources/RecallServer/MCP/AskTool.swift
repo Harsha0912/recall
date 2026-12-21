@@ -674,33 +674,36 @@ enum AskTool {
         zone: TimeZone
     ) throws -> String {
         var answer = answer
+        let formats = Formats(zone: zone)
         while true {
             var fields: [String: JSONValue] = [
-                "asOf": .string(stamp(now)),
+                "asOf": .string(formats.stamp(now)),
                 "timeZone": .string(zone.identifier),
-                "results": .array(answer.shown.map { result($0, answer, zone: zone) }),
+                "results": .array(answer.shown.map { result($0, answer, formats: formats) }),
                 "weak": .bool(answer.weak),
-                "read": read(answer.question, zone: zone),
+                "read": read(answer.question, formats: formats),
             ]
             let labelled = answer.shown.filter { $0.wording != nil }
             if labelled.count >= 2 {
                 fields["history"] = .array(
                     labelled.sorted { $0.first < $1.first }.map { item in
                         var entry: [String: JSONValue] = [
-                            "at": .string(stamp(item.first)),
+                            "at": .string(formats.stamp(item.first)),
                             "kind": .string(item.record.source.rawValue),
                             "wording": .string(item.wording?.rawValue ?? ""),
                         ]
-                        if item.last > item.first { entry["through"] = .string(stamp(item.last)) }
+                        if item.last > item.first {
+                            entry["through"] = .string(formats.stamp(item.last))
+                        }
                         return .object(entry)
                     }
                 )
             }
             let note = notes(answer, scope: scope)
             if !note.isEmpty { fields["note"] = .string(note) }
-            let next = follow(answer, scope: scope)
+            let next = follow(answer, scope: scope, formats: formats)
             if !next.isEmpty { fields["next"] = .array(next) }
-            if evidence == .auto, let plan = selection(answer, scope: scope) {
+            if evidence == .auto, let plan = selection(answer, scope: scope, formats: formats) {
                 fields["selection"] = plan
             }
             let data = try ServerJSON.encoder.encode(JSONValue.object(fields))
@@ -718,12 +721,12 @@ enum AskTool {
         return try ServerJSON.encoder.encode(reply.json).count + 1
     }
 
-    static func result(_ item: Found, _ answer: Answer, zone: TimeZone) -> JSONValue {
+    static func result(_ item: Found, _ answer: Answer, formats: Formats) -> JSONValue {
         let question = answer.question
         let words = answer.words
         var fields: [String: JSONValue] = [
-            "startedAt": .string(stamp(item.record.time)),
-            "local": .string(local(item.record.time, zone)),
+            "startedAt": .string(formats.stamp(item.record.time)),
+            "local": .string(formats.local(item.record.time)),
         ]
         let phrases = item.phrases.map { question.phrases[$0] }
         let terms = item.matched.sorted { words[$0].weight > words[$1].weight }.map { words[$0] }
@@ -741,13 +744,13 @@ enum AskTool {
                 fields["host"] = .string(host)
             }
             if item.record.end > item.record.time.addingTimeInterval(1) {
-                fields["seenUntil"] = .string(stamp(item.record.end))
+                fields["seenUntil"] = .string(formats.stamp(item.record.end))
             }
         case .audio(let record):
             fields["kind"] = "audio"
             fields["stream"] = .string(record.stream.rawValue)
             if let speaker = record.speaker.flatMap(field) { fields["speaker"] = .string(speaker) }
-            fields["endedAt"] = .string(stamp(item.record.end))
+            fields["endedAt"] = .string(formats.stamp(item.record.end))
         }
         let match: String
         if !item.phrases.isEmpty {
@@ -775,7 +778,7 @@ enum AskTool {
         if item.weak { fields["weak"] = .bool(true) }
         if let last = item.repeats.last {
             fields["repeats"] = .integer(item.repeats.count)
-            fields["lastRepeat"] = .string(stamp(last))
+            fields["lastRepeat"] = .string(formats.stamp(last))
         }
         return .object(fields)
     }
@@ -817,16 +820,16 @@ enum AskTool {
         return marks
     }
 
-    static func read(_ question: AskQuestion, zone: TimeZone) -> JSONValue {
+    static func read(_ question: AskQuestion, formats: Formats) -> JSONValue {
         var fields: [String: JSONValue] = [:]
         if !question.terms.isEmpty { fields["words"] = .integer(question.terms.count) }
         let exact = question.terms.filter { $0.weight >= 1.5 }.count + question.phrases.count
         if exact > 0 { fields["exact"] = .integer(exact) }
         if let time = question.time {
             fields["time"] = .object([
-                "since": .string(stamp(time.since)),
-                "until": .string(stamp(time.until)),
-                "local": .string(local(time.since, zone) + " to " + local(time.until, zone)),
+                "since": .string(formats.stamp(time.since)),
+                "until": .string(formats.stamp(time.until)),
+                "local": .string(formats.local(time.since) + " to " + formats.local(time.until)),
             ])
         }
         if let source = question.source { fields["source"] = .string(source.rawValue) }
@@ -917,11 +920,12 @@ enum AskTool {
         return lines.joined(separator: " ")
     }
 
-    static func follow(_ answer: Answer, scope: Scope) -> [JSONValue] {
+    static func follow(_ answer: Answer, scope: Scope, formats: Formats = Formats()) -> [JSONValue]
+    {
         var next: [JSONValue] = []
         let strong = answer.shown.filter { !$0.weak }
         if scope.audio, let audio = strong.first(where: { $0.record.source == .audio }),
-            let range = span(
+            let range = formats.span(
                 max(audio.record.time.addingTimeInterval(-context), scope.since ?? .distantPast),
                 min(audio.record.end.addingTimeInterval(context), scope.until ?? .distantFuture)
             )
@@ -929,7 +933,7 @@ enum AskTool {
             next.append(call("get_transcript", range, "Speech around the best spoken match."))
         }
         if scope.open, let screen = strong.first(where: { $0.record.source == .screen }),
-            var range = span(
+            var range = formats.span(
                 screen.record.time.addingTimeInterval(-context),
                 screen.record.time.addingTimeInterval(context)
             )
@@ -940,7 +944,7 @@ enum AskTool {
             )
         }
         if scope.open, strong.isEmpty, let time = answer.question.time,
-            var range = span(time.since, time.until)
+            var range = formats.span(time.since, time.until)
         {
             range["limit"] = "20"
             next.append(
@@ -950,18 +954,20 @@ enum AskTool {
         return next
     }
 
-    static func selection(_ answer: Answer, scope: Scope) -> JSONValue? {
+    static func selection(_ answer: Answer, scope: Scope, formats: Formats = Formats())
+        -> JSONValue?
+    {
         var intent: [JSONValue] = []
         if answer.question.wantsToSee { intent.append("see") }
         if answer.question.wantsSequence { intent.append("sequence") }
         let moments: [JSONValue] = answer.shown.filter { !$0.weak }.prefix(3).map { item in
             var fields: [String: JSONValue] = [
                 "kind": .string(item.record.source.rawValue),
-                "at": .string(stamp(item.record.time)),
+                "at": .string(formats.stamp(item.record.time)),
             ]
             let end = millis(min(item.record.end, scope.until ?? .distantFuture), up: false)
             if end > millis(item.record.time, up: true) {
-                fields["until"] = .string(stamp(millis: end))
+                fields["until"] = .string(formats.stamp(millis: end))
             }
             return .object(fields)
         }
@@ -1061,39 +1067,69 @@ enum AskTool {
         return Int64(up ? clamped.rounded(.up) : clamped.rounded(.down))
     }
 
-    static func stamp(millis whole: Int64) -> String {
-        let seconds = whole >= 0 ? whole / 1_000 : (whole - 999) / 1_000
-        let rest = whole - seconds * 1_000
-        let text = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(seconds)))
-        guard rest != 0 else { return text }
-        return String(text.dropLast()) + String(format: ".%03lldZ", rest)
+    final class Formats {
+        let zone: TimeZone
+        private let whole = ISO8601DateFormatter()
+        private lazy var fraction: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter
+        }()
+        private lazy var clock: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = zone
+            formatter.dateFormat = "EEE MMM d HH:mm xxx"
+            return formatter
+        }()
+
+        init(zone: TimeZone = TimeZone(identifier: "UTC") ?? .current) {
+            self.zone = zone
+        }
+
+        func stamp(_ date: Date) -> String {
+            let exact = date.timeIntervalSince1970.rounded(.down) == date.timeIntervalSince1970
+            return (exact ? whole : fraction).string(from: date)
+        }
+
+        func stamp(millis count: Int64) -> String {
+            let seconds = count >= 0 ? count / 1_000 : (count - 999) / 1_000
+            let rest = count - seconds * 1_000
+            let text = whole.string(from: Date(timeIntervalSince1970: Double(seconds)))
+            guard rest != 0 else { return text }
+            return String(text.dropLast()) + String(format: ".%03lldZ", rest)
+        }
+
+        func local(_ date: Date) -> String {
+            clock.string(from: date)
+        }
+
+        func span(_ since: Date, _ until: Date) -> [String: String]? {
+            let start = AskTool.millis(since, up: true)
+            let end = AskTool.millis(until, up: false)
+            guard start < end else { return nil }
+            return ["since": stamp(millis: start), "until": stamp(millis: end)]
+        }
+    }
+
+    static func stamp(millis count: Int64) -> String {
+        Formats().stamp(millis: count)
     }
 
     static func bound(_ date: Date, up: Bool) -> String {
-        stamp(millis: millis(date, up: up))
+        Formats().stamp(millis: millis(date, up: up))
     }
 
     static func span(_ since: Date, _ until: Date) -> [String: String]? {
-        let start = millis(since, up: true)
-        let end = millis(until, up: false)
-        guard start < end else { return nil }
-        return ["since": stamp(millis: start), "until": stamp(millis: end)]
+        Formats().span(since, until)
     }
 
     static func stamp(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        if date.timeIntervalSince1970.rounded(.down) != date.timeIntervalSince1970 {
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        }
-        return formatter.string(from: date)
+        Formats().stamp(date)
     }
 
     static func local(_ date: Date, _ zone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = zone
-        formatter.dateFormat = "EEE MMM d HH:mm xxx"
-        return formatter.string(from: date)
+        Formats(zone: zone).local(date)
     }
 
     static let definition: JSONValue = .object([
