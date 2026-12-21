@@ -238,6 +238,79 @@ func timelineZoomKeepsTheDefaultScrubAndExactEdges() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(1)))
+func timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let stage = try await ZoomStage(fixture, [try fixture.speech(0, length: 8)])
+    let window = stage.window
+    defer {
+        window.orderOut(nil)
+        stage.close()
+    }
+    window.alphaValue = 0
+    window.isRestorable = false
+    window.hasShadow = false
+    window.isExcludedFromWindowsMenu = true
+    window.collectionBehavior = [.stationary, .ignoresCycle, .transient]
+    window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+    try #require(window.screen == nil && !window.canBecomeKey)
+    window.orderBack(nil)
+    try #require(window.isVisible && window.screen == nil && !window.isKeyWindow)
+
+    for width: CGFloat in [478, 578] {
+        try await stage.resize(width: width)
+        let surface = try #require(stage.surface)
+        let track = surface.convert(surface.bounds, to: nil)
+        try #require(track.size == NSSize(width: width, height: 69) && window.screen == nil)
+        func press(_ x: CGFloat, _ y: CGFloat, zoomed: Bool = false, away: Bool = false)
+            async throws -> TimeInterval
+        {
+            if surface.zoomed { _ = try await stage.key(29, "0") }
+            if zoomed { _ = try await stage.key(24, "=") }
+            try #require(surface.zoomed == zoomed)
+            var point = NSPoint(x: x, y: track.maxY - y)
+            func send(_ type: NSEvent.EventType) throws {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type,
+                        location: point,
+                        modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber,
+                        context: nil,
+                        eventNumber: 1,
+                        clickCount: 1,
+                        pressure: type == .leftMouseUp ? 0 : 1
+                    )
+                )
+                window.sendEvent(event)
+            }
+            try send(.leftMouseDown)
+            if away {
+                point.y -= 34
+                try send(.leftMouseDragged)
+            }
+            try send(.leftMouseUp)
+            try await stage.settle()
+            #expect(stage.player.offset == 0)
+            return try stage.click(width) - stage.click(0)
+        }
+
+        #expect(near(try await press(7, 6), 8), "Zoom out is disabled at full width")
+        #expect(near(try await press(19.5, 9), 8), "Gap between minus and plus")
+        #expect(near(try await press(31, 6), 4), "Just past the old plus button")
+        #expect(near(try await press(40.5, 9, zoomed: true), 4), "Gap between plus and Fit")
+        #expect(near(try await press(30, 9, away: true), 8), "Drag away from plus")
+        #expect(near(try await press(43, 1, zoomed: true), 8), "Upper left corner of Fit")
+        #expect(near(try await press(38, 1), 4), "Upper right corner of plus")
+        #expect(near(try await press(17, 17, zoomed: true), 8), "Lower right corner of minus")
+        #expect(near(try await press(23, 6), 4), "Original plus center")
+        #expect(near(try await press(46.75, 6, zoomed: true), 8), "Original Fit center")
+        #expect(!window.isKeyWindow && !stage.player.playing && stage.sounds.events.isEmpty)
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
 func timelineZoomKeysAnchorThePlayheadAndRefineTheScrub() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
