@@ -169,6 +169,8 @@ enum AskTool {
         var question: AskQuestion
         var words: [AskQuestion.Term]
         var meaningNote: String?
+        var relaxed: [AskQuestion.Term] = []
+        var omitted = 0
 
         var weak: Bool { shown.first?.weak ?? true }
     }
@@ -302,6 +304,7 @@ enum AskTool {
                 try run(word.search, phrase: false, stage: 3)
             }
         }
+        var relaxed: [AskQuestion.Term] = []
         let subject = words.filter { $0.weight >= 1 }
         if question.wording.contains(.decision), !subject.isEmpty, subject.count < words.count {
             try run(joined(subject), phrase: false, stage: 2)
@@ -310,7 +313,8 @@ enum AskTool {
                     && !found.values.contains { contains(word.exact ? $0.body : $0.tokens, word) }
             }
             let kept = subject.filter { !unmatched.contains($0) }
-            if !unmatched.isEmpty, !kept.isEmpty {
+            if !unmatched.isEmpty, !kept.isEmpty, 2 * kept.count >= subject.count {
+                relaxed = unmatched
                 try run(joined(kept), phrase: false, stage: 2)
             }
         }
@@ -381,7 +385,8 @@ enum AskTool {
             meaningCalls: meaningCalls,
             question: question,
             words: words,
-            meaningNote: meaningNote
+            meaningNote: meaningNote,
+            relaxed: relaxed
         )
     }
 
@@ -439,7 +444,6 @@ enum AskTool {
     }
 
     static let wordingSpan = 12
-    static let settledWording: Set<AskQuestion.Wording> = [.decision, .correction, .declined]
 
     static func starts(of term: AskQuestion.Term, in tokens: [String]) -> [Int] {
         let pieces = term.pieces
@@ -504,9 +508,15 @@ enum AskTool {
     }
 
     static func wording(of tokens: [String], near anchors: [Int]) -> AskQuestion.Wording? {
+        reading(of: tokens, near: anchors).wording
+    }
+
+    static func reading(of tokens: [String], near anchors: [Int])
+        -> (wording: AskQuestion.Wording?, outcome: Bool)
+    {
         var range: [Int]
         if anchors.isEmpty {
-            guard tokens.count <= 2 * wordingSpan else { return nil }
+            guard tokens.count <= 2 * wordingSpan else { return (nil, false) }
             range = Array(tokens.indices)
         } else {
             var picked = Set<Int>()
@@ -531,10 +541,13 @@ enum AskTool {
             return false
         }
         var found = Set<AskQuestion.Wording>()
+        var marked = false
         for index in range {
             let token = tokens[index]
             if AskQuestion.correctionWords.contains(token) {
+                guard !held(index) else { continue }
                 found.insert(.correction)
+                if AskQuestion.correctionMarkers.contains(token) { marked = true }
             } else if AskQuestion.refusalWords.contains(token) {
                 found.insert(held(index) ? .undecided : .declined)
             } else if AskQuestion.decisionWords.contains(token) {
@@ -552,7 +565,8 @@ enum AskTool {
         let order: [AskQuestion.Wording] = [
             .correction, .declined, .decision, .undecided, .proposal,
         ]
-        return order.first(where: found.contains)
+        let outcome = marked || found.contains(.decision) || found.contains(.declined)
+        return (order.first(where: found.contains), outcome)
     }
 
     static func score(_ items: [Found], _ question: AskQuestion, words: [AskQuestion.Term])
@@ -596,11 +610,10 @@ enum AskTool {
             let anchors =
                 (item.matched.map { words[$0] } + item.phrases.map { question.phrases[$0] })
                 .flatMap { starts(of: $0, in: item.body) }
-            item.wording = wording(of: item.body, near: anchors)
-            let credit =
-                question.wording.contains(.decision)
-                    && item.wording.map(settledWording.contains) == true
-                ? cues.filter { !item.matched.contains($0) } : []
+            let read = reading(of: item.body, near: anchors)
+            item.wording = read.wording
+            let settles = question.wording.contains(.decision) && read.outcome
+            let credit = settles ? cues.filter { !item.matched.contains($0) } : []
             var score = 4 * item.coverage - 0.5 * Double(rivals)
             if total > 0, !credit.isEmpty {
                 score = 4 * (got + credit.reduce(0) { $0 + words[$1].weight }) / total
@@ -639,9 +652,7 @@ enum AskTool {
                 question.time != nil && !inside(item.record, question.time) && !item.mentionsTime
             item.weak =
                 item.missing > 0 || outside || (item.phrases.isEmpty && partial && !meaning)
-            item.confirms =
-                !item.weak && question.wording.contains(.decision)
-                && item.wording.map(settledWording.contains) == true
+            item.confirms = !item.weak && settles
             return item
         }
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
@@ -755,11 +766,15 @@ enum AskTool {
                 pair.allSatisfy(seen.contains)
                     && !scored.contains { item in pair.allSatisfy(item.matched.contains) }
             }.count
-        answer.unmatched =
-            answer.words.indices.filter { index in
-                !seen.contains(index)
-                    && (answer.words[index].weight >= 1.5 || qualifiers.contains(index))
-            }.count
+        let key = Set(
+            answer.words.indices.filter {
+                answer.words[$0].weight >= 1.5 || qualifiers.contains($0)
+            }
+        )
+        answer.unmatched = key.subtracting(seen).count
+        answer.omitted =
+            Set(answer.relaxed.compactMap { answer.words.firstIndex(of: $0) })
+            .subtracting(seen).subtracting(key).count
         return answer
     }
 
@@ -996,6 +1011,12 @@ enum AskTool {
             let count = answer.unmatched
             lines.append(
                 "\(count) key word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, so they do not confirm that detail."
+            )
+        }
+        if answer.omitted > 0, !answer.shown.isEmpty {
+            let count = answer.omitted
+            lines.append(
+                "\(count) word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, which were found without \(count == 1 ? "it" : "them")."
             )
         }
         if answer.split > 0, !answer.shown.isEmpty {

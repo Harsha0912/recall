@@ -2298,6 +2298,59 @@ struct AskToolTests {
         }
     }
 
+    @Test(arguments: ["screen", "audio"])
+    func aBroadRevisionWordIsNotADecision(kind: String) async throws {
+        func add(_ day: AskDay, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        let older = "2026-04-10T15:00:00Z"
+        let newer = "2026-06-10T15:00:00Z"
+        for question in [
+            "What did we finally decide about the budget?",
+            "What did the team decide about the budget?", "What did we decide about the budget?",
+        ] {
+            for later in [
+                "Budget review rescheduled to Friday.", "Budget template replaced.",
+                "The budget was not revised.", "Use the old budget instead.",
+            ] {
+                let day = try AskDay()
+                defer { day.remove() }
+                try day.screen(older, "We decided on the budget.")
+                try add(day, newer, later)
+                let reply = try await day.ask(question)
+                #expect(reply.times.first == older, "\(question) \(later)")
+                #expect(reply.results.first?["wording"] == "decision", "\(question) \(later)")
+            }
+            for later in [
+                "Correction: we decided on a smaller budget.",
+                "We decided against the budget instead.", "Corrected: the budget is now 5k.",
+            ] {
+                let day = try AskDay()
+                defer { day.remove() }
+                try day.screen(older, "We decided on the budget.")
+                try add(day, newer, later)
+                let reply = try await day.ask(question)
+                #expect(reply.times.first == newer && !reply.weak, "\(question) \(later)")
+            }
+        }
+    }
+
+    @Test func aWordLeftOutToFindResultsIsNoted() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-04-10T15:00:00Z", "We decided on the budget.")
+        try day.speech("2026-06-10T15:00:00Z", "Legal rejected the budget.")
+        let reply = try await day.ask("What did finance decide about the budget?")
+        #expect(
+            reply.note.contains(
+                "1 word from the question appears in none of these results, which were found without it."
+            )
+        )
+        #expect(!reply.note.lowercased().contains("finance"))
+        let plain = try await day.ask("What did we decide about the budget?")
+        #expect(!plain.note.contains("found without"))
+    }
+
     @Test func aWordPairSplitAcrossResultsIsNoted() async throws {
         let question = "What did we decide about the oak desk?"
         let day = try AskDay()

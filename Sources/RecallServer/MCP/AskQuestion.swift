@@ -913,6 +913,8 @@ struct AskQuestion: Equatable, Sendable {
 
     static let decisionCues = questionWording.first { $0.0 == .decision }?.1 ?? []
 
+    static let correctionMarkers: Set<String> = ["correction", "corrected", "corrects", "erratum"]
+
     static let correctionWords: Set<String> = [
         "corrected", "correction", "corrects", "revised", "revision", "replaced", "replaces",
         "superseded", "supersedes", "withdrawn", "withdrew", "retracted", "reverted", "instead",
