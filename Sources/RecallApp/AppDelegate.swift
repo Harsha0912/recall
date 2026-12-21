@@ -138,7 +138,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await coordinator.idle()
             let stopped = await closing.value
             NSApp.reply(toApplicationShouldTerminate: stopped)
-            if !stopped { remoteAccess.quitFailed() }
+            if !stopped {
+                controller.update {
+                    $0.quitCleanupPending = true
+                    $0.sourceLines = []
+                }
+                remoteAccess.quitFailed()
+            }
         }
         return .terminateLater
     }
@@ -188,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }) {
                         [awayGate, control = controller.control] in
                         !awayGate.isAway && awayGate.audioEpoch != nil
-                            && RemoteAccess.displayAwake() && watch.isStillThere()
+                            && RemoteAccess.confirmed(in: directory) && watch.isStillThere()
                             && !control.currentOrPaused().paused
                             && RecallSessions.activeStop(in: directory) == nil
                     }
@@ -286,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             suspended: state.control.paused || state.isAway || (asleep ?? state.isAsleep)
                 || awayGate.isAway
                 || !state.isDatabaseOpen || state.openFailure != nil
-                || !RemoteAccess.displayAwake(),
+                || !lifecycleCoordinator.confirmedSession,
             images: state.screenImages == .on
         )
     }

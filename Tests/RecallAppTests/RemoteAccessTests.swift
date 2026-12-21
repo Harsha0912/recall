@@ -162,3 +162,31 @@ extension RemoteAccessTests {
         #expect(await access.shutdown().value)
     }
 }
+
+extension RemoteAccessTests {
+    @Test func remoteNeedsCurrentSessionEvidence() {
+        #expect(!RemoteAccess.permits(.unknown, calibrated: true))
+        #expect(RemoteAccess.permits(.unlocked, calibrated: false))
+        var probe = SessionProbe.unlocked
+        probe.screenLocked = nil
+        #expect(!RemoteAccess.permits(probe, calibrated: false))
+        #expect(RemoteAccess.permits(probe, calibrated: true))
+        probe.displayAsleep = true
+        #expect(!RemoteAccess.permits(probe, calibrated: true))
+        probe.displayAsleep = false
+        probe.screenLocked = true
+        #expect(!RemoteAccess.permits(probe, calibrated: true))
+        probe.screenLocked = false
+        probe.onConsole = false
+        #expect(!RemoteAccess.permits(probe, calibrated: true))
+    }
+
+    @Test func failedQuitCannotReportRecording() {
+        var state = MenuState()
+        state.lastTick = .recording
+        state.quitCleanupPending = true
+        #expect(state.phase != .recording)
+        #expect(state.menuStatus.contains("Recording Stopped"))
+        #expect(MenuModel.entries(for: state).count == 3)
+    }
+}

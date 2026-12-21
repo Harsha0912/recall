@@ -65,12 +65,15 @@ final class SessionWatcher: SystemStateSource {
         }
     }
 
-    func probe() -> SessionProbe {
+    func probe() -> SessionProbe { Self.currentProbe() }
+
+    nonisolated static func currentProbe() -> SessionProbe {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return SessionProbe(
             screenLocked: session?["CGSSessionScreenIsLocked"] as? Bool,
             onConsole: session?[kCGSessionOnConsoleKey as String] as? Bool,
-            displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            displayAsleep: CGMainDisplayID() == kCGNullDirectDisplay
+                || CGDisplayIsAsleep(CGMainDisplayID()) != 0
         )
     }
 

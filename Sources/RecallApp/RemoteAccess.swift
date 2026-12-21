@@ -68,9 +68,21 @@ final class RemoteAccess {
     private var quitting = false
     private var removalPending = false
 
-    nonisolated static func displayAwake() -> Bool {
-        let display = CGMainDisplayID()
-        return display != kCGNullDirectDisplay && CGDisplayIsAsleep(display) == 0
+    nonisolated static func permits(_ probe: SessionProbe, calibrated: @autoclosure () -> Bool)
+        -> Bool
+    {
+        guard probe.showsDisplayAwake, probe.onConsole == true else { return false }
+        return probe.screenLocked == false || (probe.screenLocked == nil && calibrated())
+    }
+
+    nonisolated static func confirmed(in directory: URL) -> Bool {
+        func calibrated() -> Bool {
+            guard let saved = FileLockCheckStore(dataDirectory: directory).read() else {
+                return false
+            }
+            return saved.build == MacOSBuild().build()
+        }
+        return permits(SessionWatcher.currentProbe(), calibrated: calibrated())
     }
 
     private(set) var quitBlocked = false
@@ -390,7 +402,9 @@ struct RemoteAccessView: View {
             Text("Personal remote access").font(.title2.bold())
             Text(access.status).textSelection(.enabled)
             if access.suspended && !access.quitBlocked {
-                Text("Access paused. Resume recording and unlock this Mac.")
+                Text(
+                    "Access paused. Resume recording and unlock this Mac. If Recall cannot confirm the session, lock and unlock once while Recall is running."
+                )
             }
             if access.quitBlocked {
                 Text("Keep Recall open until cleanup succeeds.")
