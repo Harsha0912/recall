@@ -113,7 +113,7 @@ extension AppDelegate {
             let isShowing: @MainActor () -> Bool = { [weak self, weak model, weak session] in
                 guard let self, let model, let session,
                     !self.controller.state.control.paused,
-                    self.searchPanel.model === model, model.timeline === session
+                    self.searchPanel.model === model, model.visibleTimeline === session
                 else { return false }
                 return self.canAccess(context)
             }

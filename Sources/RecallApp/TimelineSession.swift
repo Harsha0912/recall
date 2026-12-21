@@ -37,7 +37,7 @@ extension SearchPanelModel {
 
     @discardableResult
     func showRecent(player: TimelinePlayerModel = TimelinePlayerModel()) -> TimelineSession? {
-        guard search != nil else { return nil }
+        guard settings == nil, search != nil else { return nil }
         if let timeline, timeline.isRecent { return timeline }
         timeline?.player.stop()
         player.audio = { [weak self] in self?.audioCapture ?? .unknown }

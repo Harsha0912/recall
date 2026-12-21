@@ -30,8 +30,11 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var settings: SettingsModel?
     private(set) var searchStarted = true
 
+    var visibleTimeline: TimelineSession? { settings == nil ? timeline : nil }
+
     func showSettings(_ settings: SettingsModel, starting: Bool) {
         openWhenReady = nil
+        timeline?.player.setReplayCovered(true)
         timeline?.player.pause()
         timeline?.player.mute()
         detailPlayer?.cancelSound()
@@ -46,6 +49,7 @@ final class SearchPanelModel: ObservableObject {
         settings.quickSearchShortcut?.cancel()
         searchStarted = true
         self.settings = nil
+        timeline?.player.setReplayCovered(false)
         focus += 1
     }
 

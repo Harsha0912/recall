@@ -205,7 +205,8 @@ extension AppDelegate {
                                 return false
                             }
                         }
-                        return model?.timeline?.items == selected.items && selected.canAccess()
+                        return model?.visibleTimeline?.items == selected.items
+                            && selected.canAccess()
                     },
                     save: spoken
                         ? SpokenFrameRanges.rechecked(

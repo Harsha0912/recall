@@ -198,3 +198,50 @@ struct ViewerSettingsTests {
         #expect(stage.offset == offset)
     }
 }
+
+extension ViewerSettingsTests {
+    @Test func coveredTimelineLeavesZoomKeysForSettings() throws {
+        let panel = viewer()
+        defer { panel.dismiss() }
+        let state = MenuState()
+        panel.show(search: nil, state: state) { _ in false }
+        let window = try #require(panel.window)
+        let surface = TimelineZoomSurface.Surface()
+        window.contentView?.addSubview(surface)
+        var gestures = 0
+        surface.gesture = { _ in gestures += 1 }
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.present(.advanced, state: state)
+        let keys: [(UInt16, String)] = [
+            (24, "="), (24, "+"), (69, "+"), (27, "-"), (78, "-"), (29, "0"), (82, "0"),
+        ]
+        func press(_ code: UInt16, _ text: String) throws -> Bool {
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown,
+                    location: .zero,
+                    modifierFlags: code == 24 && text == "+" ? .shift : [],
+                    timestamp: 0,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    characters: text,
+                    charactersIgnoringModifiers: text,
+                    isARepeat: false,
+                    keyCode: code
+                )
+            )
+            return surface.key(event)
+        }
+        #expect(try press(24, "="))
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        for (code, text) in keys {
+            #expect(try !press(code, text))
+        }
+        #expect(gestures == 1)
+        #expect(panel.handle(53))
+        #expect(try press(29, "0"))
+        #expect(gestures == 2)
+    }
+}
