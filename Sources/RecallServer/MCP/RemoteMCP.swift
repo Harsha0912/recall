@@ -2,6 +2,27 @@ import CryptoKit
 import Foundation
 import os
 
+package struct RemoteAuthorization: Codable, Equatable, Sendable {
+    package let id: UUID
+    fileprivate let verifier: Data
+
+    package static func create() -> (Self, String) {
+        let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
+        return (Self(id: UUID(), verifier: digest(token)), token)
+    }
+
+    private static func digest(_ token: String) -> Data {
+        Data(SHA256.hash(data: Data(token.utf8)))
+    }
+
+    package func accepts(_ authorization: String?) -> Bool {
+        guard let authorization, authorization.hasPrefix("Bearer "), authorization.utf8.count == 51
+        else { return false }
+        let candidate = Self.digest(String(authorization.dropFirst(7)))
+        return SymmetricKey(data: candidate) == SymmetricKey(data: verifier)
+    }
+}
+
 package struct RemotePairing: Codable, Equatable, VisualTrust {
     package static let kind = "personal-remote"
     package let id: UUID
@@ -9,19 +30,12 @@ package struct RemotePairing: Codable, Equatable, VisualTrust {
     private let verifier: Data
 
     package static func create(fullImages: Bool) -> (RemotePairing, String) {
-        let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedString() }
-        return (Self(id: UUID(), fullImages: fullImages, verifier: digest(token)), token)
+        let (key, token) = RemoteAuthorization.create()
+        return (Self(id: key.id, fullImages: fullImages, verifier: key.verifier), token)
     }
 
-    private static func digest(_ token: String) -> Data {
-        Data(SHA256.hash(data: Data(token.utf8)))
-    }
-
-    func accepts(_ authorization: String?) -> Bool {
-        guard let authorization, authorization.hasPrefix("Bearer "), authorization.utf8.count == 51
-        else { return false }
-        let candidate = Self.digest(String(authorization.dropFirst(7)))
-        return SymmetricKey(data: candidate) == SymmetricKey(data: verifier)
+    package var authorization: RemoteAuthorization {
+        RemoteAuthorization(id: id, verifier: verifier)
     }
 
     package var relay: VisualCodeIdentity? { nil }
@@ -68,6 +82,7 @@ package final class RemoteMCP: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let pairing: RemotePairing
+    private let additionalAuthorization: @Sendable () -> RemoteAuthorization?
     private let queries: RecallQueries
     private let available: @Sendable () -> Bool
     private let initialized: @Sendable () -> Void
@@ -82,6 +97,7 @@ package final class RemoteMCP: Sendable {
         queries: RecallQueries,
         pairing: RemotePairing,
         available: @escaping @Sendable () -> Bool,
+        additionalAuthorization: @escaping @Sendable () -> RemoteAuthorization? = { nil },
         origin: (any VisualOrigin)? = nil,
         publicHost: (@Sendable () -> String?)? = nil,
         imagesAllowed: @escaping @Sendable () -> Bool = { true },
@@ -91,6 +107,7 @@ package final class RemoteMCP: Sendable {
     ) {
         self.queries = queries
         self.pairing = pairing
+        self.additionalAuthorization = additionalAuthorization
         self.available = available
         self.publicHost = publicHost
         self.initialized = initialized
@@ -187,7 +204,11 @@ package final class RemoteMCP: Sendable {
         guard headers["origin"] == nil, validHost(headers["host"]) else {
             return HTTPResponse(status: 403)
         }
-        guard pairing.accepts(headers["authorization"]), !state.withLock({ $0.revoked }) else {
+        let header = headers["authorization"]
+        guard !state.withLock({ $0.revoked }),
+            pairing.authorization.accepts(header)
+                || additionalAuthorization()?.accepts(header) == true
+        else {
             return HTTPResponse(status: 401, headers: ["WWW-Authenticate": "Bearer"])
         }
         let epoch = refreshControl()

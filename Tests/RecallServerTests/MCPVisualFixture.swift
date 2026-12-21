@@ -468,6 +468,34 @@ func screenImage(_ server: any VisualEndpoint, _ arguments: [String: Any]) async
     )
 }
 
+func completedScreenImage(
+    _ server: any VisualEndpoint,
+    _ arguments: [String: Any],
+    releasing held: VisualLocks<Bool>? = nil,
+    onPending: (VisualReply) throws -> Void = { _ in }
+) async throws -> VisualReply {
+    var reply = try await screenImage(server, arguments)
+    if let held {
+        #expect(reply.isAwaiting)
+        held.update { $0 = false }
+    }
+    guard reply.isAwaiting else { return reply }
+    let request = try #require(reply.request)
+    for _ in 0..<5 {
+        guard reply.isAwaiting else { break }
+        let note = try #require(reply.note)
+        #expect(Set(note.keys) == ["kind", "status", "note", "request"])
+        #expect(note["kind"] as? String == "screen_stills_status")
+        #expect(note["note"] as? String == VisualTool.awaiting)
+        try onPending(reply)
+        reply = try await screenImage(server, ["request": request])
+        try #require(!reply.isError)
+        try #require(reply.request == request)
+    }
+    try #require(!reply.isAwaiting, "Still awaiting approval after five more waits.")
+    return reply
+}
+
 func visualDigest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }

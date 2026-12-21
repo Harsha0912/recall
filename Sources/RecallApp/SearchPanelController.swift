@@ -82,6 +82,7 @@ struct PanelPlaces {
 
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
+    var openSettings: () -> Void = {}
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
@@ -91,6 +92,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     }
     var displays: @MainActor () -> [PanelDisplay] = {
         NSScreen.screens.compactMap(PanelDisplay.init)
+    }
+    var hasModalWindow: @MainActor () -> Bool = { NSApp.modalWindow != nil }
+    var frontmost: @MainActor () -> NSRunningApplication? = {
+        NSWorkspace.shared.frontmostApplication
     }
     var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
     var present: @MainActor (NSWindow) -> Void = { window in
@@ -105,16 +110,27 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     private var previous: NSRunningApplication?
     private var watchers: [(NotificationCenter, any NSObjectProtocol)] = []
 
-    func prepare(search: PanelSearch?, state: MenuState) -> SearchPanelModel? {
+    func prepare(
+        search: PanelSearch?,
+        state: MenuState,
+        settings: SettingsModel? = nil
+    ) -> SearchPanelModel? {
         guard !state.isAway, !state.isAsleep else { return nil }
         if let model {
-            if !keepOpen.on { model.back() }
+            if let settings {
+                model.showSettings(settings, starting: false)
+            } else if model.settings != nil {
+                model.returnToSearch()
+            } else if !keepOpen.on {
+                model.back()
+            }
             model.presented()
             return model
         }
         let model = SearchPanelModel()
         model.shortcutIssue = state.searchShortcutIssue
         model.update(state, search: search)
+        if let settings { model.showSettings(settings, starting: true) }
         self.model = model
         return model
     }
@@ -122,25 +138,28 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     func show(
         search: PanelSearch?,
         state: MenuState,
+        settings: SettingsModel? = nil,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
-        guard let model = prepare(search: search, state: state) else { return }
+        guard let model = prepare(search: search, state: state, settings: settings) else { return }
         if let window {
+            if window.isKeyWindow { settings?.refresh() }
             present(window)
             return
         }
-        if let front = NSWorkspace.shared.frontmostApplication,
+        if let front = frontmost(),
             front != NSRunningApplication.current
         {
             previous = front
         }
         let window = SearchWindow(
-            contentRect: NSRect(origin: .zero, size: NSSize(width: 720, height: 490)),
-            styleMask: [.borderless, .fullSizeContentView],
+            contentRect: NSRect(origin: .zero, size: PanelPlaces.size),
+            styleMask: [.borderless, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
         )
         self.window = window
+        window.model = model
         window.title = "Recall Search"
         window.isReleasedWhenClosed = false
         window.isOpaque = false
@@ -154,9 +173,12 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
         window.suppressRepeat = { [weak self] code in self?.suppressRepeat(code) ?? false }
-        window.contentView = NSHostingView(
+        let host = NSHostingView(
             rootView: content(model, in: window, canAccess: canAccess)
         )
+        host.sizingOptions = []
+        window.contentView = host
+        window.contentMinSize = NSSize(width: 620, height: 360)
         if let display = PanelDisplay.under(pointer(), in: displays()) {
             window.setFrame(places.opening(on: display), display: false)
         }
@@ -179,6 +201,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 }
             ),
             (
+                local,
+                local.addObserver(
+                    forName: NSWindow.didBecomeKeyNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] note in
+                    guard let other = note.object as? NSWindow else { return }
+                    MainActor.assumeIsolated { self?.yieldToSetupWindow(other) }
+                }
+            ),
+            (
                 workspace,
                 workspace.addObserver(
                     forName: NSWorkspace.didActivateApplicationNotification,
@@ -193,8 +226,19 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         ]
     }
 
+    func yieldToSetupWindow(_ other: NSWindow) {
+        guard let window, window !== other, keepOpen.on, model?.settings != nil,
+            other.level == .normal, other.styleMask.contains(.titled)
+        else { return }
+        window.level = .normal
+        if window.isVisible, other.isVisible {
+            window.order(.below, relativeTo: other.windowNumber)
+        }
+    }
+
     func activated(_ app: NSRunningApplication?) {
         guard window != nil, let app, app != NSRunningApplication.current else { return }
+        window?.level = .floating
         previous = app
     }
 
@@ -216,7 +260,8 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         state: MenuState,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
-        if let window, model != nil {
+        if let window, let model {
+            model.returnToSearch()
             present(window)
         } else {
             show(search: search, state: state, canAccess: canAccess)
@@ -246,6 +291,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 return canAccess(context)
             },
             dismiss: { [weak self] in self?.dismiss(restore: true) },
+            openSettings: { [weak self] in self?.openSettings() },
             openMenu: { [weak self, weak window] in
                 guard let self, let window, window === self.window else { return }
                 self.openMenu?(window)
@@ -265,11 +311,16 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             dismiss()
             return
         }
+        model.settings?.state = state
+        if model.shortcutIssue != state.searchShortcutIssue {
+            model.shortcutIssue = state.searchShortcutIssue
+        }
         model.update(state, search: search)
     }
 
     func suppressRepeat(_ code: UInt16) -> Bool {
         guard let model else { return false }
+        if model.settings != nil { return code == 53 }
         if model.timeline != nil { return code == 46 || code == 49 || code == 53 }
         return model.detail != nil && (code == 49 || code == 53)
     }
@@ -278,6 +329,19 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         guard let model else { return false }
         if code == 13, flags == .command {
             dismiss(restore: true)
+            return true
+        }
+        if model.settings != nil {
+            guard code == 53, flags.isEmpty else { return false }
+            if let shortcut = model.settings?.quickSearchShortcut, shortcut.listening {
+                shortcut.cancel()
+            } else {
+                model.returnToSearch()
+            }
+            return true
+        }
+        if code == 43, flags == .command {
+            openSettings()
             return true
         }
         if code == 15, flags == [.command, .option] {
@@ -350,13 +414,22 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         return true
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let current = notification.object as? NSWindow, current === window else { return }
+        current.level = .floating
+        model?.settings?.refresh()
+    }
+
     func windowDidResignKey(_ notification: Notification) {
-        guard let current = notification.object as? NSWindow, current === window, !keepOpen.on
-        else { return }
+        guard let current = notification.object as? NSWindow, current === window else { return }
+        model?.settings?.quickSearchShortcut?.cancel()
+        guard !keepOpen.on else { return }
+        if model?.settings != nil, current.attachedSheet != nil || hasModalWindow() { return }
         dismiss()
     }
 
     func dismiss(restore: Bool = false) {
+        model?.settings?.quickSearchShortcut?.cancel()
         model?.closeTimeline()
         model = nil
         keepOpen.on = false
@@ -376,14 +449,37 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 }
 
 final class SearchWindow: NSPanel {
+    weak var model: SearchPanelModel?
     var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
     var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
 
+    private func captureShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isKeyWindow, let model = model?.settings,
+            model.section == .advanced,
+            let shortcut = model.quickSearchShortcut, shortcut.listening
+        else { return false }
+        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command,
+            let key = event.charactersIgnoringModifiers?.lowercased(), key == "c" || key == "w"
+        {
+            return false
+        }
+        return shortcut.record(
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags,
+            repeated: event.isARepeat
+        )
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if captureShortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
             if key == "w" { return keys?(13, .command) ?? false }
+            if key == "," { return keys?(43, .command) ?? false }
+            if key == "c", model?.settings != nil {
+                return firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil) ?? false
+            }
             if let editor = firstResponder as? NSTextView {
                 switch key {
                 case "a": editor.selectAll(nil)
@@ -410,6 +506,7 @@ final class SearchWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if captureShortcut(event) { return }
         if event.type == .keyDown,
             (firstResponder as? NSTextView)?.hasMarkedText() != true
         {

@@ -87,6 +87,7 @@ final class TimelinePlayerModel {
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
     private var leases: [TimelineSource: PreviewAudioGate.Playback] = [:]
     private var soundID = UUID()
+    @ObservationIgnored private var replayCovered = false
     private var liveTask: Task<Void, Never>?
     private var fetched: (items: [SearchItem], from: Date, through: Date, full: Date)?
     private var asked: ClosedRange<Date>?
@@ -229,6 +230,14 @@ final class TimelinePlayerModel {
     func retryFrame() {
         guard allowed(), frameStage == .failed else { return }
         showFrame(retry: true, immediate: true)
+    }
+
+    func resumeSelectionFrameWatch() {
+        guard recent == nil, var shown = evidence, allowed() else { return }
+        shown.saving.formUnion(TimelineEvidence.recent(shown.selection, now: now()))
+        evidence = shown
+        watchForFrames(token: loadID)
+        watchSpeech(token: loadID)
     }
 
     func checkAgain() {
@@ -637,7 +646,7 @@ final class TimelinePlayerModel {
                     quick = min(cap, clock.now + window.settle)
                 }
             }
-            guard let self, token == self.loadID else { return }
+            guard let self, !Task.isCancelled, token == self.loadID else { return }
             self.speechTask = nil
         }
     }
@@ -1082,8 +1091,21 @@ extension TimelinePlayerModel {
         play()
     }
 
+    func setReplayCovered(_ covered: Bool) {
+        guard recent != nil, replayCovered != covered else { return }
+        replayCovered = covered
+        if covered {
+            applied = refreshes
+            liveTask?.cancel()
+            liveTask = nil
+        } else if context != nil {
+            asked = nil
+            watchLive(token: loadID, refreshNow: true)
+        }
+    }
+
     func refreshRecent() async {
-        guard let context, let mode = recent, allowed() else { return }
+        guard !replayCovered, let context, let mode = recent, allowed() else { return }
         let token = loadID
         refreshes += 1
         let mine = refreshes
@@ -1106,7 +1128,8 @@ extension TimelinePlayerModel {
                 in: RecentReplayWindow(start: from, end: window.end),
                 context: context
             )
-            guard !Task.isCancelled, token == loadID, recent == mode, allowed() else { return }
+            guard !Task.isCancelled, token == loadID, recent == mode, mine > applied, allowed()
+            else { return }
             let items =
                 partial
                 ? RecentReplay.merged(
@@ -1160,6 +1183,7 @@ extension TimelinePlayerModel {
             } else if let kept {
                 offset = min(max(kept.timeIntervalSince(window.start), 0), window.duration)
             }
+            loading = false
             askSave(window)
             showFrame(recheck: true)
         } catch {
@@ -1256,18 +1280,21 @@ extension TimelinePlayerModel {
             stop()
             return
         }
+        guard !replayCovered, liveTask == nil else { return }
         guard evidence != nil else {
             fail()
             return
         }
-        loading = false
         watchLive(token: token)
     }
 
-    private func watchLive(token: UUID) {
+    private func watchLive(token: UUID, refreshNow: Bool = false) {
         liveTask?.cancel()
         liveTask = Task { [weak self] in
-            while true {
+            if refreshNow, !Task.isCancelled, token == self?.loadID {
+                await self?.refreshRecent()
+            }
+            while !Task.isCancelled {
                 guard let step = self?.recent?.refresh else { return }
                 do { try await Task.sleep(for: step) } catch { return }
                 guard let self, token == self.loadID else { return }

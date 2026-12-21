@@ -6,6 +6,8 @@ final class RemoteClipboard {
     private let pasteboard: () -> NSPasteboard
     private let write: (NSPasteboard, NSPasteboardItem) -> Bool
     private let feedbackLifetime: Duration
+    private let authorizationLifetime: Duration
+    @ObservationIgnored private var authorizationExpiry: Task<Void, Never>?
     @ObservationIgnored private var feedbackExpiry: Task<Void, Never>?
     private var authorizationChange: Int?
     private(set) var urlStatus = ""
@@ -14,10 +16,12 @@ final class RemoteClipboard {
     init(
         pasteboard: @escaping () -> NSPasteboard = { .general },
         feedbackLifetime: Duration = .seconds(6),
+        authorizationLifetime: Duration = .seconds(90),
         write: @escaping (NSPasteboard, NSPasteboardItem) -> Bool = { $0.writeObjects([$1]) }
     ) {
         self.pasteboard = pasteboard
         self.feedbackLifetime = feedbackLifetime
+        self.authorizationLifetime = authorizationLifetime
         self.write = write
     }
 
@@ -55,11 +59,17 @@ final class RemoteClipboard {
             authorizationStatus = "Couldn’t copy the authorization value. Try again."
             return false
         }
+        authorizationExpiry?.cancel()
         authorizationChange = change
+        authorizationExpiry = Task { [weak self, authorizationLifetime] in
+            try? await Task.sleep(for: authorizationLifetime)
+            guard !Task.isCancelled else { return }
+            self?.expireAuthorization(change: change)
+        }
         authorizationStatus =
             board.changeCount == change
-            ? "Authorization value copied once. Paste within 90 seconds."
-            : "The clipboard changed. If you lost the authorization value, stop and pair again."
+            ? "Authorization copied. Paste within 90 seconds."
+            : "The clipboard changed. Try Copy Authorization again."
         return true
     }
 
@@ -93,7 +103,19 @@ final class RemoteClipboard {
         authorizationStatus = "Couldn’t verify access. Check the connection and try again."
     }
 
+    func storageUnavailable() {
+        authorizationStatus =
+            "Can’t access the saved value. Check Keychain and library access, then try again. Existing clients keep working."
+    }
+
+    func expireAuthorization(change: Int) {
+        guard authorizationChange == change else { return }
+        clearAuthorization()
+    }
+
     func clearAuthorization() {
+        authorizationExpiry?.cancel()
+        authorizationExpiry = nil
         authorizationStatus = ""
         guard let authorizationChange else { return }
         let board = pasteboard()

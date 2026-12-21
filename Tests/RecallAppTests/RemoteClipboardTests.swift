@@ -43,6 +43,33 @@ struct RemoteClipboardTests {
         #expect(clipboard.urlStatus.contains("URL copied"))
     }
 
+    @Test func eachCopyGetsItsOwnExpiry() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = RemoteClipboard(
+            pasteboard: { board },
+            authorizationLifetime: .milliseconds(20)
+        )
+        let first = try sample()
+        let second = try sample()
+        try #require(clipboard.copyAuthorization(first))
+        let prior = board.changeCount
+        try #require(clipboard.copyAuthorization(second))
+        let current = board.changeCount
+        clipboard.expireAuthorization(change: prior)
+        #expect(board.changeCount == current)
+        #expect(clipboard.authorizationStatus.contains("90 seconds"))
+        for _ in 0..<100 where board.changeCount == current {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(board.types?.isEmpty != false)
+        #expect(clipboard.authorizationStatus.isEmpty)
+        let third = try sample()
+        try #require(clipboard.copyAuthorization(third))
+        #expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
+        clipboard.clearAuthorization()
+    }
+
     @Test func cleanupDoesNotEraseAReplacementOrANewerURL() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

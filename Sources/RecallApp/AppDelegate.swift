@@ -37,7 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         present: { [visualShareWindow] in visualShareWindow.present($0) },
         dismiss: { [visualShareWindow] in visualShareWindow.dismiss() }
     )
-    var settingsWindow: SettingsWindow?
     lazy var contextRange = makeContextRangeController()
     lazy var meetings = makeMeetingController()
     let meetingPrompt = MeetingPrompt()
@@ -89,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         allowSessionsAfterQuit()
         watchControlFile()
+        searchPanel.openSettings = { [weak self] in self?.handle(.settings(.general)) }
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
         wireRecentReplay()
@@ -305,9 +305,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if awayGate.isAway || state.isAway || state.isAsleep {
             interruptMeetings()
             statusItem.cancelMenu()
-            settingsWindow?.close()
-        } else if let settingsWindow, settingsWindow.isVisible || settingsWindow.isMiniaturized {
-            settingsWindow.model.state = state
         }
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
