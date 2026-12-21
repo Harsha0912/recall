@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import RecallKit
 import SwiftUI
 
@@ -24,6 +25,77 @@ final class TimelineSession {
     var isRecent: Bool { items.isEmpty }
 }
 
+@MainActor
+final class TimelineOpening {
+    private static let lifetime: TimeInterval = 0.35
+    private weak var session: TimelineSession?
+    private weak var window: SearchWindow?
+    private var earliest = ProcessInfo.processInfo.systemUptime
+    private var pending: (deadline: ContinuousClock.Instant, released: TimeInterval?)?
+    private var selectionChanges: AnyCancellable?
+
+    init(_ session: TimelineSession, marks: SearchSelectionModel) {
+        self.session = session
+        selectionChanges = marks.$selection.dropFirst().sink { [weak self] _ in self?.cancel() }
+    }
+
+    func matches(_ items: [SearchItem]) -> Bool {
+        session?.items == items
+    }
+
+    private func focused(in window: SearchWindow) -> Bool {
+        guard let session, window.model?.visibleTimeline === session,
+            window.timelineKeyWindow(window), !(window.firstResponder is NSText),
+            !(window.firstResponder is NSControl), !session.player.backControlFocused,
+            !session.player.expandControlFocused, !session.player.soundControlFocused,
+            session.player.sound != .asking
+        else { return false }
+        return session.canAccess()
+    }
+
+    var shouldAdvance: Bool {
+        guard let pending, ContinuousClock.now < pending.deadline, let window else { return false }
+        return focused(in: window)
+    }
+
+    func cancel() {
+        earliest = ProcessInfo.processInfo.systemUptime
+        pending = nil
+        window = nil
+    }
+
+    func release(at timestamp: TimeInterval) {
+        guard timestamp >= earliest, timestamp <= ProcessInfo.processInfo.systemUptime,
+            pending?.released == nil
+        else { return }
+        pending?.released = timestamp
+    }
+
+    func step(_ event: NSEvent, in window: SearchWindow) {
+        guard event.timestamp >= earliest else { return }
+        guard event.keyCode == 124, focused(in: window) else {
+            cancel()
+            return
+        }
+        guard !event.isARepeat else { return }
+        let now = ContinuousClock.now
+        let age = ProcessInfo.processInfo.systemUptime - event.timestamp
+        guard (0..<Self.lifetime).contains(age) else { return }
+        let pressed = now - .seconds(age)
+        if let pending {
+            guard let released = pending.released, event.timestamp >= released,
+                pressed >= pending.deadline
+            else { return }
+        }
+        guard let model = window.model, let session,
+            model.marks.selection.items(in: model.marks.rows) == session.items
+        else { return }
+        earliest = event.timestamp
+        self.window = window
+        pending = (pressed + .seconds(Self.lifetime), nil)
+    }
+}
+
 extension SearchPanelModel {
     func showTimeline(
         _ items: [SearchItem],
@@ -33,7 +105,9 @@ extension SearchPanelModel {
         guard !items.isEmpty else { return }
         timeline?.player.stop()
         player.audio = { [weak self] in self?.audioCapture ?? .unknown }
-        timeline = TimelineSession(items: items, canAccess: canAccess, player: player)
+        let session = TimelineSession(items: items, canAccess: canAccess, player: player)
+        if !marks.selection.isEmpty { player.opening = TimelineOpening(session, marks: marks) }
+        timeline = session
     }
 
     @discardableResult
@@ -56,6 +130,7 @@ extension SearchPanelModel {
             guard let self else { return false }
             guard self.timeline === session else { return false }
             if session.canAccess() && access() { return true }
+            session.player.opening?.cancel()
             if session.isRecent {
                 Task { @MainActor [weak self] in
                     guard let self, self.timeline === session else { return }

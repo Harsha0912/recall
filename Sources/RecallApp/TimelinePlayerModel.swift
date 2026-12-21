@@ -47,8 +47,16 @@ final class TimelinePlayerModel {
     private var soundSelection: SoundRequest?
     var soundPlan: SoundPlan? { soundSelection?.plan }
     var pendingSound: SoundRequest? { sound == .asking ? soundSelection : nil }
-    @ObservationIgnored var soundControlFocused = false
-    @ObservationIgnored var backControlFocused = false
+    @ObservationIgnored var opening: TimelineOpening?
+    @ObservationIgnored var soundControlFocused = false {
+        didSet { if soundControlFocused != oldValue { opening?.cancel() } }
+    }
+    @ObservationIgnored var backControlFocused = false {
+        didSet { if backControlFocused != oldValue { opening?.cancel() } }
+    }
+    @ObservationIgnored var expandControlFocused = false {
+        didSet { if expandControlFocused != oldValue { opening?.cancel() } }
+    }
     var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
     private(set) var window: RecentReplayWindow?
@@ -179,12 +187,16 @@ final class TimelinePlayerModel {
         offloaded: OffloadedMedia? = nil,
         canAccess: @escaping @MainActor () -> Bool = { true }
     ) async {
-        guard !Task.isCancelled, canAccess() else { return }
+        guard !Task.isCancelled, canAccess() else {
+            opening = nil
+            return
+        }
         if recent != nil {
             await loadRecent(context: context, offloaded: offloaded, canAccess: canAccess)
             return
         }
-        stop()
+        if self.context != nil || opening?.matches(items) != true { opening = nil }
+        reset()
         self.canAccess = canAccess
         self.items = items
         self.context = context
@@ -192,7 +204,10 @@ final class TimelinePlayerModel {
         let token = UUID()
         loadID = token
         defer {
-            if token == loadID, Task.isCancelled || !canAccess() { stop() }
+            if token == loadID {
+                opening = nil
+                if Task.isCancelled || !canAccess() { stop() }
+            }
         }
         loading = true
         message = nil
@@ -205,6 +220,7 @@ final class TimelinePlayerModel {
             localDisplays = local
             evidence = loaded
             silent = Self.silent(in: loaded)
+            if opening?.shouldAdvance == true { offset = min(1, loaded.selection.length) }
             loading = false
             showFrame()
             watchForFrames(token: token)
@@ -484,6 +500,11 @@ final class TimelinePlayerModel {
     }
 
     func stop() {
+        opening = nil
+        reset()
+    }
+
+    private func reset() {
         canAccess = { false }
         liveTask?.cancel()
         liveTask = nil
@@ -496,8 +517,11 @@ final class TimelinePlayerModel {
         if let seconds = recent?.seconds { recent = RecentReplay(seconds: seconds) }
         sound = .muted
         soundSelection = nil
-        soundControlFocused = false
-        backControlFocused = false
+        if opening == nil {
+            soundControlFocused = false
+            backControlFocused = false
+            expandControlFocused = false
+        }
         soundID = UUID()
         loadID = UUID()
         imageID = UUID()
@@ -1052,6 +1076,7 @@ extension TimelinePlayerModel {
     }
 
     func configureRecent(seconds: TimeInterval) {
+        opening = nil
         recent = RecentReplay(seconds: seconds)
     }
 
@@ -1092,6 +1117,7 @@ extension TimelinePlayerModel {
     }
 
     func setReplayCovered(_ covered: Bool) {
+        if covered { opening = nil }
         guard recent != nil, replayCovered != covered else { return }
         replayCovered = covered
         if covered {

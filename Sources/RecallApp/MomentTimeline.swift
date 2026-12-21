@@ -12,6 +12,7 @@ struct MomentTimeline: View {
     let player: TimelinePlayerModel
 
     @FocusState private var backFocused: Bool
+    @FocusState private var expandFocused: Bool
     @AccessibilityFocusState private var readingBack: Bool
 
     var body: some View {
@@ -143,6 +144,8 @@ struct MomentTimeline: View {
                 .frame(width: 30, height: 32)
             }
             .buttonStyle(.plain)
+            .focused($expandFocused)
+            .onChange(of: expandFocused) { player.expandControlFocused = expandFocused }
             .accessibilityLabel(player.expanded ? "Shrink timeline" : "Expand timeline")
             .accessibilityIdentifier("recall.search.timeline.expand")
             .help(player.expanded ? "Shrink timeline" : "Expand timeline")
