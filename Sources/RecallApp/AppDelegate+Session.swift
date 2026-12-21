@@ -59,7 +59,10 @@ extension AppDelegate {
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
         updateRemoteAccess(controller.state)
-        if lifecycleCoordinator.running, !awayGate.stopsAudio, !controller.state.control.paused {
+        if lifecycleCoordinator.running, !awayGate.stopsAudio,
+            !controller.state.control.paused || controller.state.showsVideoRemoval
+                || StorageNotes.isRemovingVideo(in: dataDirectory)
+        {
             refreshSourceLines(ifOlderThan: .seconds(4))
         }
         meetings.refresh()

@@ -714,3 +714,12 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
         }
     )
 }
+
+@Test func aPausedStatusKeepsRefreshingUntilADiscardedVideoIsGone() {
+    var state = MenuState()
+    #expect(!state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused, 1 discarded video is still being removed"]
+    #expect(state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused"]
+    #expect(!state.showsVideoRemoval)
+}
