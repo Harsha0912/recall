@@ -1,0 +1,38 @@
+{
+  "since": 1780000240,
+  "until": 1780000300,
+  "before": [
+    {"id": "e01", "at": 1780000010, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Beryl launch proposal for Tuesday.", "state": "active"},
+    {"id": "e02", "at": 1780000020, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Beryl launch final decision moved the public demonstration to Friday.", "state": "active"},
+    {"id": "e03", "at": 1780000030, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Beryl launch proposal for Tuesday.", "state": "active"},
+    {"id": "e04", "at": 1780000040, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Granite access approval names Lio as custodian.", "state": "active"},
+    {"id": "e05", "at": 1780000050, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Granite access revision replaces Lio with Vena.", "state": "active"},
+    {"id": "e06", "at": 1780000060, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Tulip dial passed the first check.", "state": "active", "stream": "mic"},
+    {"id": "e07", "at": 1780000260, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Tulip dial tutorial says everything works.", "state": "active", "stream": "system"},
+    {"id": "e08", "at": 1780000100, "kind": "screen", "app": "Vault", "title": "Journal", "text": "Lantern inventory is stored privately.", "state": "active"},
+    {"id": "e09", "at": 1780000110, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Old pebble sample was removed.", "state": "deleted"},
+    {"id": "e10", "at": 1780000120, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Slate drawing session was excluded.", "state": "excluded"},
+    {"id": "e11", "at": 1780000130, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Canary maintenance includes a new brass hinge.", "state": "active"}
+  ],
+  "delayed": [
+    {"id": "e12", "at": 1780000270, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Tulip dial retest worked briefly before reverting.", "state": "active", "stream": "mic"},
+    {"id": "e13", "at": 1780000290, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Tulip dial displays the old value after sync.", "state": "active"}
+  ],
+  "queries": [
+    {"id": "q01", "query": "Beryl launch"},
+    {"id": "q02", "query": "Beryl launch proposal"},
+    {"id": "q03", "query": "Beryl launch final decision"},
+    {"id": "q04", "query": "Granite access approval"},
+    {"id": "q05", "query": "Granite access revision"},
+    {"id": "q06", "query": "Tulip dial first"},
+    {"id": "q07", "query": "Tulip dial tutorial"},
+    {"id": "q08", "query": "Tulip dial retest"},
+    {"id": "q09", "query": "Tulip dial sync"},
+    {"id": "q10", "query": "Lantern inventory"},
+    {"id": "q11", "query": "pebble sample"},
+    {"id": "q12", "query": "Slate drawing"},
+    {"id": "q13", "query": "cobalt canoe"},
+    {"id": "q14", "query": "Canary maintenance"},
+    {"id": "q15", "query": "Tulip dial"}
+  ]
+}

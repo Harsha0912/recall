@@ -8,10 +8,11 @@ import Testing
 
 @testable import RecallApp
 
-private struct SearchDay: Decodable {
+struct SearchDay: Decodable {
     struct Event: Decodable {
         let id, kind, app, title, text, state: String
         let at: TimeInterval
+        let stream: AudioStream?
 
         var time: Date { Date(timeIntervalSince1970: at) }
 
@@ -36,7 +37,12 @@ private struct SearchDay: Decodable {
                 }
             case "audio":
                 try database.transcripts.insert(
-                    TranscriptRecord(stream: .system, startedAt: time, endedAt: end, text: text)
+                    TranscriptRecord(
+                        stream: stream ?? .system,
+                        startedAt: time,
+                        endedAt: end,
+                        text: text
+                    )
                 )
                 if state != "active" {
                     let removed = try database.transcripts.delete(from: time, to: end)
@@ -99,10 +105,14 @@ private struct SearchDay: Decodable {
         }
     }
 
-    func search(_ server: MCPServer, prompt: Query, mode: SearchMode) async throws -> [String] {
+    static func call<Response: Decodable>(
+        _ server: MCPServer,
+        _ name: String,
+        _ arguments: [String: Any]
+    ) async throws -> Response {
         let request: [String: Any] = [
             "jsonrpc": "2.0", "method": "tools/call", "id": 1,
-            "params": ["name": "search", "arguments": ["q": prompt.query, "limit": 5]],
+            "params": ["name": name, "arguments": arguments],
         ]
         let data = try JSONSerialization.data(withJSONObject: request)
         let response = try #require(await server.handle(data))
@@ -112,10 +122,19 @@ private struct SearchDay: Decodable {
         let result = try #require(reply["result"] as? [String: Any])
         try #require(result["isError"] as? Bool != true)
         let content = try #require(result["content"] as? [[String: Any]])
+        try #require(content.count == 1)
         let text = try #require(content.first?["text"] as? String)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let page = try decoder.decode(SearchReply.self, from: Data(text.utf8))
+        return try decoder.decode(Response.self, from: Data(text.utf8))
+    }
+
+    func search(_ server: MCPServer, prompt: Query, mode: SearchMode) async throws -> [String] {
+        let page: SearchReply = try await Self.call(
+            server,
+            "search",
+            ["q": prompt.query, "limit": 5]
+        )
         try #require(page.mode == mode && page.results.count <= 5)
         if page.note == SearchService.weakMatchNote { print("SEARCH_WEAK mcp \(prompt.id)") }
         return try page.results.map { hit in
