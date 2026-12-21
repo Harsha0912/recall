@@ -1741,4 +1741,32 @@ struct AskToolTests {
         )
         #expect(Set(bounded.times) == ["2026-12-21T10:03:00Z", "2026-12-21T10:04:00Z"])
     }
+
+    @Test func aStatedDecisionLeadsADecisionQuestion() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-14T15:00:00Z",
+            "Quince gala plan: proposed date Monday, proposed venue Hall B."
+        )
+        try day.screen(
+            "2026-12-15T15:00:00Z",
+            "Decision recorded: Quince gala moved to Thursday at the Atrium. Approved.",
+            title: "Decisions"
+        )
+        try day.screen(
+            "2026-12-16T15:00:00Z",
+            "Quince gala plan: proposed date Monday, proposed venue Hall B.",
+            title: "Old plan"
+        )
+        let reply = try await day.ask(
+            "What date and venue did we finally choose for the Quince gala?"
+        )
+        #expect(reply.times.first == "2026-12-15T15:00:00Z")
+        #expect(reply.results.first?["wording"] == "decision" && !reply.weak)
+        #expect(reply.results.dropFirst().allSatisfy { $0["wording"] == "proposal" })
+        #expect(!reply.note.contains("None of these results states a decision"))
+        let plain = try await day.ask("What was the proposed venue for the Quince gala?")
+        #expect(plain.results.first?["wording"] == "proposal")
+    }
 }

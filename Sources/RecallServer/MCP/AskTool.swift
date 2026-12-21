@@ -111,6 +111,7 @@ enum AskTool {
         var score = 0.0
         var weak = true
         var mentionsTime = false
+        var confirms = false
         var repeats: [Date] = []
 
         init(_ record: Record, stage: Int, order: Int) {
@@ -418,6 +419,7 @@ enum AskTool {
     }
 
     static let wordingSpan = 12
+    static let settledWording: Set<AskQuestion.Wording> = [.decision, .correction, .declined]
 
     static func starts(of term: AskQuestion.Term, in tokens: [String]) -> [Int] {
         let pieces = term.pieces
@@ -562,10 +564,14 @@ enum AskTool {
                 question.time != nil && !inside(item.record, question.time) && !item.mentionsTime
             item.weak =
                 item.missing > 0 || outside || (item.phrases.isEmpty && partial && !meaning)
+            item.confirms =
+                !item.weak && question.wording.contains(.decision)
+                && item.wording.map(settledWording.contains) == true
             return item
         }
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
+            if left.confirms != right.confirms { return left.confirms }
             if left.score != right.score { return left.score > right.score }
             if latestFirst, left.record.time != right.record.time {
                 return left.record.time > right.record.time
@@ -614,6 +620,7 @@ enum AskTool {
             return (item, best)
         }
         return kept.sorted { left, right in
+            if left.item.confirms != right.item.confirms { return left.item.confirms }
             if left.item.score != right.item.score { return left.item.score > right.item.score }
             if latestFirst, left.item.last != right.item.last {
                 return left.item.last > right.item.last
@@ -884,9 +891,8 @@ enum AskTool {
         if labelled > 0 {
             lines.append("wording comes from captured words, not confirmed status or agreement.")
         }
-        let settled: Set<AskQuestion.Wording> = [.decision, .correction, .declined]
         if question.wording.contains(.decision), !answer.shown.isEmpty,
-            !answer.shown.contains(where: { !$0.weak && $0.wording.map(settled.contains) == true })
+            !answer.shown.contains(where: \.confirms)
         {
             lines.append(
                 "None of these results states a decision, so they do not show what was chosen. Items worded proposal or undecided show what was suggested or still open."
