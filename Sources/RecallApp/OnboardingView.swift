@@ -88,7 +88,7 @@ struct OnboardingView: View {
                 if let connected {
                     Text(
                         connected
-                            ? "Added to Claude Code. No answer checked yet."
+                            ? "Added to Claude Code. Start a new session. No answer checked yet."
                             : "If the command succeeds, start a new Claude Code session."
                     )
                     .foregroundStyle(.secondary)
@@ -120,8 +120,10 @@ struct OnboardingView: View {
             )
             Text("Use Pause Recording or Delete Recent in the Recall menu.")
             Text(
-                "To remove local history, choose Settings → Storage → Open Data Folder, "
-                    + "quit Recall, then move that folder to the Trash. Other copies may remain."
+                "To remove local history, choose Settings → Storage → Open Data Folder. "
+                    + "Close connected apps and stop other Recall commands. Choose Quit & Close "
+                    + "AI Connections. Once Recall quits, move the folder to the Trash. "
+                    + "Other copies may remain."
             )
         }
         .font(.callout)

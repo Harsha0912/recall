@@ -81,6 +81,8 @@ struct OnboardingGuidanceTests {
             #expect(welcome.contains("Backups you set up separately"))
             #expect(welcome.contains("AI apps you connect"))
             #expect(welcome.contains("send results to their providers"))
+            #expect(welcome.contains("Quit & Close AI Connections"))
+            #expect(welcome.contains("Other copies may remain"))
             #expect(!welcome.contains("unless you connect Claude"))
             #expect(welcome.contains("replaces your user-level Recall entry") == (command != nil))
             if command != nil {
@@ -175,6 +177,7 @@ struct OnboardingGuidanceTests {
         #expect(guide.contains("Ask before connecting or searching"))
         #expect(guide.contains("existing approved remote connection"))
         #expect(guide.contains("custom, conflicting or unreadable entries alone"))
+        #expect(guide.contains("start a fresh Claude Code or Codex CLI session"))
         #expect(guide.contains("If paused"))
         #expect(guide.contains("second harmless word in TextEdit"))
         #expect(guide.contains("share only the first word"))

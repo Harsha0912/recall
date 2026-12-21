@@ -462,7 +462,7 @@ Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall.
 
 For help from an agent in a new chat, choose **Settings → AI Apps → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
 
-To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access, or choose **Quit & Close AI Connections** in Recall's menu to end every open session at once. Manage manual entries in the client.
+To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. **Quit & Close AI Connections** asks Recall’s registered helpers to stop. Manage manual entries in the client.
 
 ### Record private windows
 

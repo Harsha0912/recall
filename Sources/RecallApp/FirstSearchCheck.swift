@@ -25,8 +25,8 @@ struct FirstSearchCheck {
         CLI. Leave existing, custom, conflicting or unreadable entries alone. For a new entry \
         only, let me review and confirm Connect. Claude Code setup replaces its user-level \
         Recall entry, so skip it if one exists. For other clients, check their MCP settings. If \
-        unavailable, offer local search. After setup, reopen Claude Desktop or start a new \
-        Codex CLI session as appropriate. Check for the tool again.
+        unavailable, offer local search. After setup, reopen Claude Desktop or start a fresh \
+        Claude Code or Codex CLI session. Check for the tool again.
 
         4. For a fresh test, have me check Settings → Diagnostics for screen text. If paused, \
         saved history is still searchable. Resume only when ready, with consent to record. If \
