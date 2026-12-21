@@ -1685,4 +1685,60 @@ struct AskToolTests {
         #expect(plain.fields["read"]?.objectValue?["unused"] == nil)
         #expect(!plain.note.contains("not searched"))
     }
+
+    @Test func everydayShortQueriesStayPlain() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T09:00:00Z", "Q3 budget review notes.")
+        try day.screen("2026-12-21T09:10:00Z", "Drive test checklist: upload, verify, share.")
+        try day.screen("2026-12-21T09:20:00Z", "Unit test plan for the parser.")
+        let one = try await day.ask("budget")
+        #expect(one.times == ["2026-12-21T09:00:00Z"] && !one.weak)
+        #expect(one.results.first?["match"] == "all words")
+        let two = try await day.ask("drive test")
+        #expect(two.times.first == "2026-12-21T09:10:00Z" && !two.weak)
+        #expect(two.results.dropFirst().allSatisfy { $0["weak"] == .bool(true) })
+        let spoken = try await day.ask("what was on the drive test checklist")
+        #expect(spoken.times.first == "2026-12-21T09:10:00Z" && !spoken.weak)
+        #expect(spoken.fields["read"]?.objectValue?["unused"] == nil)
+    }
+
+    @Test func aLongRelevantDocumentIsQuotedNearTheAnswer() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let filler = Array(repeating: "Routine harbour log entry with nothing unusual.", count: 40)
+        let answer = "The north dock gate code changes on Friday after the inspection."
+        let text = (filler.prefix(20) + [answer] + filler.suffix(20)).joined(separator: " ")
+        try day.screen("2026-12-20T09:00:00Z", text, title: "Harbour log")
+        try day.screen("2026-12-20T10:00:00Z", "South dock lights replaced.")
+        let reply = try await day.ask("When does the north dock gate code change?")
+        let top = try #require(reply.results.first)
+        #expect(top["startedAt"] == "2026-12-20T09:00:00Z" && top["weak"] == nil)
+        let snippet = try #require(top["snippet"]?.stringValue)
+        #expect(snippet.contains("north dock gate code") && snippet.hasPrefix("…"))
+        #expect(snippet.utf8.count <= AskTool.snippetBytes + 6)
+        #expect(top["mentionsAskedTime"] == nil)
+    }
+
+    @Test func limitsAndTimeBoundsHoldExactly() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for index in 0..<25 {
+            try day.screen(
+                String(format: "2026-12-21T10:%02d:00Z", index),
+                "pier shuttle timetable \(index)"
+            )
+        }
+        #expect((try await day.ask("pier shuttle", ["limit": .integer(1)])).results.count == 1)
+        #expect((try await day.ask("pier shuttle", ["limit": .integer(20)])).results.count == 20)
+        #expect((try await day.ask("pier shuttle", ["limit": .integer(21)])).results.count == 20)
+        let bounded = try await day.ask(
+            "pier shuttle",
+            [
+                "since": "2026-12-21T10:03:00Z", "until": "2026-12-21T10:05:00Z",
+                "limit": .integer(20),
+            ]
+        )
+        #expect(Set(bounded.times) == ["2026-12-21T10:03:00Z", "2026-12-21T10:04:00Z"])
+    }
 }
