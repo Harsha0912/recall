@@ -21,6 +21,13 @@ public struct SegmentSaver: Sendable {
 
     @discardableResult
     public func save(_ segment: ClosedSegment) throws -> VideoSegment {
+        try save(segment, onDeferred: { _ in })
+    }
+
+    @discardableResult
+    func save(_ segment: ClosedSegment, onDeferred: (VideoSegment) -> Void) throws
+        -> VideoSegment
+    {
         let files = try mediaFiles.store()
         let path = try files.write(
             segment.movie,
@@ -31,7 +38,7 @@ public struct SegmentSaver: Sendable {
         let frames = segment.frames.map {
             PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
         }
-        var pending: MediaRow?
+        var pending: VideoSegment?
         do {
             let row = VideoSegment(
                 displayID: segment.displayID,
@@ -42,13 +49,14 @@ public struct SegmentSaver: Sendable {
                 width: segment.width,
                 height: segment.height
             )
-            pending = .video(row, frames: frames)
+            pending = row
             return try busyRetry.run { try database.insertVideo(row, frames: frames) }
         } catch {
             if !BusyRetry.isBusy(error) {
                 try? files.delete(path)
             } else if let pending {
-                PendingMediaRows.keepOrRecordLoss(pending, in: files)
+                PendingMediaRows.keepOrRecordLoss(.video(pending, frames: frames), in: files)
+                onDeferred(pending)
             }
             throw error
         }
@@ -62,7 +70,11 @@ package enum SavedSegment: Equatable, Sendable {
 
 extension SegmentSaver {
     @discardableResult
-    package func save(_ segment: ClosedSegment, evidence: SegmentEvidence) throws -> SavedSegment {
+    package func save(
+        _ segment: ClosedSegment,
+        evidence: SegmentEvidence,
+        onDeferred: (VideoSegment) -> Void = { _ in }
+    ) throws -> SavedSegment {
         let writer = CoverageWriter(database: database, files: mediaFiles, busyRetry: busyRetry)
         let frames = segment.frames.map {
             PendingFrame(capturedAt: $0.capturedAt, offsetMilliseconds: $0.offsetMilliseconds)
@@ -77,7 +89,7 @@ extension SegmentSaver {
             throw error
         }
         guard localOnly else {
-            let saved = try save(segment)
+            let saved = try save(segment, onDeferred: onDeferred)
             let attested = (try? writer.attest(saved, evidence: evidence)) != nil
             return .shareable(saved, attested: attested)
         }
