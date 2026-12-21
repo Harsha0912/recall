@@ -12,7 +12,7 @@ private struct GateRig {
     let gate: VisualGate
     let asked = Date().addingTimeInterval(-60)
 
-    init(wait: Duration = .zero, wall: Date? = nil, pausesAdvanceTheClock: Bool = false) {
+    init(wait: Duration = .zero, wall: Date? = nil, advancing advanced: Duration? = nil) {
         trust = TestTrust(owners: [registration: "t3"])
         var limits = VisualLimits()
         limits.wait = wait
@@ -29,7 +29,7 @@ private struct GateRig {
             clock: { now.value },
             wallClock: { wall ?? Date() },
             pause: { duration in
-                if pausesAdvanceTheClock {
+                if duration == advanced {
                     now.update { $0 = $0 + duration }
                 } else {
                     try await Task.sleep(for: duration)
@@ -617,7 +617,7 @@ struct MCPVisualGateTests {
 
     @Test func aMissingReportIsRaisedWithoutAnotherCall() async throws {
         let wall = Date()
-        let rig = GateRig(wall: wall, pausesAdvanceTheClock: true)
+        let rig = GateRig(wall: wall, advancing: VisualLimits().settle + .milliseconds(500))
         let connection = try rig.connect()
         let pending = try rig.request(on: connection)
         _ = rig.approve(pending)

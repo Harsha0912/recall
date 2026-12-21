@@ -14,13 +14,15 @@ Screen image access was a list of sessions with session codes, launcher names an
 - "Waiting for your review" appears only for a request that is actually open. The row's status is checked on the Mac and sends no screen image.
 - Results are worded for what Recall knows. A sent image is "sent. Recall can't tell whether the app received it." A declined, unprepared or cancelled request names no actor and claims no replacement.
 - Session codes, launchers per session, **End Session** and setup text are under **Setup and sessions**.
-- The panel refreshes on gate events only while the AI Apps window is open, at most once per batch. There is no timer.
+- The panel refreshes on gate events only while the AI Apps window is open, at most once per batch. There is no repeating timer.
+- A review that nobody answers, or an approved image that is never fetched, ends on its own. The gate schedules one wake at the end of each review window and each fetch window, so an open panel stops showing "waiting for your review" without another request. A wake only lets the existing deadlines close what has passed. It never approves, sends or closes a newer request.
 
 ## The test card
 
 The visual MCP server, and only that server, lists one more tool, `check_screen_image_access`. Text-only stdio and HTTP servers list neither image tool and refuse both. The text tools are unchanged. With images enabled, the visual catalog is the text catalog followed by `get_screen_image` and `check_screen_image_access`.
 
 - Called with no arguments, it returns a generated PNG with six random digits drawn in it. The digits appear only in the pixels, never in text. The card touches no recording, frame, preview or approval.
+- The digits are plain Menlo Bold numerals, a font that ships with macOS in `/System/Library/Fonts/Menlo.ttc`. They replaced seven-segment shapes that text readers misread far more often in a matched comparison. If the system does not return that exact font, no card is sent.
 - The app answers by calling the tool again with `answer` set to the digits. Only the same live connection, with the same grant, within 2 minutes, can answer. Each card takes one answer. A new card replaces the old one.
 - A card needs full access. In review mode the tool says full access is off and sends no card, so decoding cannot be confirmed before granting.
 - Cards share the 6-requests-a-minute limit with image requests, so a looping check can make real requests unavailable for up to a minute.
