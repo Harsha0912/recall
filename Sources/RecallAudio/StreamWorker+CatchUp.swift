@@ -44,10 +44,7 @@ extension StreamWorker {
                     } else if !wasDeferred {
                         var rows = TranscribedRows()
                         rows.include(saved)
-                        if earlyTranscripts.count == ChunkQueue.capacity {
-                            earlyTranscripts.removeFirst()
-                        }
-                        earlyTranscripts.append((identity, rows))
+                        earlyTranscripts[identity] = rows
                     }
                 }
             } catch TranscriptionError.noTextForSound where wasDeferred {

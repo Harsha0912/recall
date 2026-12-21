@@ -141,6 +141,40 @@ func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) asy
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
 }
 
+@Test func recoveryBeyondTheQueueStillRefinesTheOldestWaitingClip() async throws {
+    let database = try makeTestDatabase()
+    let first = try insertAudioSegment(database, stream: .mic, startedAt: start)
+    for offset in 1...40 {
+        _ = try insertAudioSegment(database, stream: .mic, startedAt: start + Double(offset))
+    }
+    let engine = echoEngine()
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in
+            FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 1, speakerID: "voice")])
+        },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    let before = try database.transcripts.segments(from: start, to: start + 41)
+    try #require(before.count == 41)
+    #expect(before.allSatisfy { $0.speaker == nil })
+    #expect(before[0].audioSegmentID == first.id)
+
+    try await pipeline.handle(
+        AudioChunk(stream: .mic, startedAt: start, samples: loudSecond, audioSegment: first)
+    )
+    await pipeline.finishStretches()
+    var expected = before
+    expected[0].speaker = "Speaker 1"
+    #expect(try database.transcripts.segments(from: start, to: start + 41) == expected)
+    #expect(await engine.calls == 41)
+    #expect(await pipeline.counts().relabeled == 1)
+}
+
 @Test func aChunkWithoutSavedAudioWaitsForRoomInsteadOfBeingDropped() async throws {
     let database = try makeTestDatabase()
     let engine = GatedEngine()

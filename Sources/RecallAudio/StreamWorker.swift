@@ -14,7 +14,7 @@ actor StreamWorker {
     var stretchGeneration = 0
     var labels: SpeakerLabels
     var fileRows: TranscribedRows?
-    var earlyTranscripts: [(source: AudioSegment.Identity, rows: TranscribedRows)] = []
+    var earlyTranscripts: [AudioSegment.Identity: TranscribedRows] = [:]
     private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []

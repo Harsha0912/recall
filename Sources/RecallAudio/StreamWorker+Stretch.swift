@@ -25,10 +25,12 @@ extension StreamWorker {
         }
         if stretch == nil { stretch = SpeechStretch(startedAt: chunk.startedAt) }
         stretch?.append(chunk)
-        if let source = chunk.audioSegment?.identity,
-            let index = earlyTranscripts.firstIndex(where: { $0.source == source })
-        {
-            stretch?.transcripts.include(earlyTranscripts.remove(at: index).rows)
+        if let source = chunk.audioSegment?.identity, !earlyTranscripts.isEmpty {
+            if let rows = earlyTranscripts.removeValue(forKey: source) {
+                stretch?.transcripts.include(rows)
+            } else {
+                earlyTranscripts = earlyTranscripts.filter { $0.key.id > source.id }
+            }
         }
         return finished
     }
