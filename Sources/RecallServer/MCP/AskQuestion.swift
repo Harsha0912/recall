@@ -68,8 +68,15 @@ struct AskQuestion: Equatable, Sendable {
         case proposal, decision, correction, declined, undecided
     }
 
+    struct Slot: Equatable, Sendable {
+        let term: Int
+        let head: Int?
+        let preposition: String?
+    }
+
     var phrases: [Term] = []
     var terms: [Term] = []
+    var slots: [Slot] = []
     var time: Time?
     var source: Source?
     var negated = false
@@ -156,10 +163,12 @@ struct AskQuestion: Equatable, Sendable {
         if wording.contains(.decision) { wording.insert(.correction) }
 
         var found: [Term] = []
+        var places: [[Int]] = []
         for (position, word) in words.enumerated() where !used.contains(position) {
             let term = Self.term(word.raw, key: word.key, first: word.first)
             guard let index = found.firstIndex(where: { $0.pieces == term.pieces }) else {
                 found.append(term)
+                places.append([position])
                 continue
             }
             let kept = found[index]
@@ -168,8 +177,10 @@ struct AskQuestion: Equatable, Sendable {
                 search: kept.search,
                 pieces: kept.pieces,
                 prefix: kept.prefix,
-                weight: max(kept.weight, term.weight)
+                weight: max(kept.weight, term.weight),
+                exact: kept.exact || term.exact
             )
+            places[index].append(position)
         }
         if found.count > Self.maxTerms {
             let ranked = found.indices.sorted {
@@ -178,10 +189,39 @@ struct AskQuestion: Equatable, Sendable {
                 return left > right
             }
             let kept = Set(ranked.prefix(Self.maxTerms))
+            places = found.indices.filter(kept.contains).map { places[$0] }
             found = found.indices.filter(kept.contains).map { found[$0] }
         }
         terms = found
+        var owner: [Int: Int] = [:]
+        for (index, positions) in places.enumerated() {
+            for position in positions { owner[position] = index }
+        }
+        for (index, positions) in places.enumerated()
+        where found[index].weight == 1 && found[index].pieces.count == 1 {
+            for position in positions {
+                if let head = owner[position + 1], head != index, found[head].weight >= 1 {
+                    slots.append(Slot(term: index, head: head, preposition: nil))
+                }
+                if position > 0, Self.prepositions.contains(keys[position - 1]) {
+                    slots.append(Slot(term: index, head: nil, preposition: keys[position - 1]))
+                }
+            }
+        }
     }
+
+    static func isContent(_ word: String) -> Bool {
+        !stopwords.contains(word) && !wordingWords.contains(word)
+            && word.contains(where: \.isLetter)
+    }
+
+    static func cased(_ text: String) -> [String] {
+        text.unicodeScalars.split { !isWordPart($0) }.map { String(String.UnicodeScalarView($0)) }
+    }
+
+    private static let prepositions: Set<String> = [
+        "in", "at", "for", "from", "to", "with", "about", "near", "of", "on", "by",
+    ]
 
     var isEmpty: Bool { phrases.isEmpty && terms.isEmpty }
 

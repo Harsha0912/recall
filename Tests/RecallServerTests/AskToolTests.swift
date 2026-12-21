@@ -1589,4 +1589,54 @@ struct AskToolTests {
         #expect(found.times.first == "2026-12-21T09:10:00Z")
         #expect(!found.weak && found.results.first?["missingExact"] == nil)
     }
+
+    @Test(arguments: [
+        "Which finish did we choose for cedar studio?",
+        "Which finish did we choose for Cedar studio?",
+        "Which finish did we choose for CEDAR studio?",
+    ])
+    func aDifferentQualifierIsACompetingAlternative(question: String) async throws {
+        let only = try AskDay()
+        defer { only.remove() }
+        try only.screen("2026-12-20T15:00:00Z", "Maple studio: we chose a matte finish.")
+        let rival = try await only.ask(question)
+        #expect(rival.weak && rival.note.hasPrefix("No close match"))
+        #expect(rival.results.first?["missingExact"] == .integer(1))
+        let both = try AskDay()
+        defer { both.remove() }
+        try both.screen("2026-12-20T15:00:00Z", "Maple studio: we chose a matte finish.")
+        try both.screen("2026-12-19T15:00:00Z", "Cedar studio: we chose a satin finish.")
+        let competing = try await both.ask(question)
+        #expect(competing.times.first == "2026-12-19T15:00:00Z" && !competing.weak)
+        #expect(competing.results.dropFirst().allSatisfy { $0["weak"] == .bool(true) })
+        let right = try AskDay()
+        defer { right.remove() }
+        try right.screen("2026-12-19T15:00:00Z", "Cedar studio: we chose a satin finish.")
+        #expect(!(try await right.ask(question)).weak)
+        let loose = try AskDay()
+        defer { loose.remove() }
+        try loose.screen("2026-12-19T15:00:00Z", "The studio finish we chose is satin.")
+        let paraphrase = try await loose.ask(question)
+        #expect(
+            paraphrase.results.first?["missingExact"]
+                == (question.contains("cedar") ? nil : .integer(1))
+        )
+    }
+
+    @Test func aDifferentNamedPlaceIsACompetingAlternative() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-20T15:00:00Z", "We booked the hotel in Bergen for the fair.")
+        let rival = try await day.ask("Which hotel did we book in oslo?")
+        #expect(rival.weak && rival.results.first?["missingExact"] == .integer(1))
+        let plain = try AskDay()
+        defer { plain.remove() }
+        try plain.speech("2026-12-20T15:00:00Z", "We booked the hotel in advance for the fair.")
+        let loose = try await plain.ask("Which hotel did we book in oslo?")
+        #expect(loose.results.first?["missingExact"] == nil)
+        try day.speech("2026-12-19T15:00:00Z", "We booked the hotel in Oslo near the station.")
+        let both = try await day.ask("Which hotel did we book in oslo?")
+        #expect(both.times.first == "2026-12-19T15:00:00Z")
+        #expect(both.results.map { $0["weak"] } == [nil, .bool(true)])
+    }
 }

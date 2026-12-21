@@ -425,6 +425,35 @@ enum AskTool {
         }
     }
 
+    static func alternatives(_ item: Found, _ question: AskQuestion, _ words: [AskQuestion.Term])
+        -> Int
+    {
+        guard !question.slots.isEmpty else { return 0 }
+        let cased = AskQuestion.cased(item.record.body)
+        guard cased.count == item.body.count else { return 0 }
+        func named(_ index: Int) -> Bool {
+            AskQuestion.isContent(item.body[index]) && cased[index].first?.isUppercase == true
+        }
+        var rivals = Set<Int>()
+        for slot in question.slots where !rivals.contains(slot.term) {
+            guard words.indices.contains(slot.term), !contains(item.tokens, words[slot.term]) else {
+                continue
+            }
+            if let head = slot.head, words.indices.contains(head),
+                starts(of: words[head], in: item.body).contains(where: { $0 > 0 && named($0 - 1) })
+            {
+                rivals.insert(slot.term)
+            } else if let preposition = slot.preposition,
+                item.body.indices.dropLast().contains(where: {
+                    item.body[$0] == preposition && named($0 + 1)
+                })
+            {
+                rivals.insert(slot.term)
+            }
+        }
+        return rivals.count
+    }
+
     static func wording(of tokens: [String], near anchors: [Int]) -> AskQuestion.Wording? {
         var range: [Int]
         if anchors.isEmpty {
@@ -495,14 +524,15 @@ enum AskTool {
                 item.matched.reduce(0) { $0 + words[$1].weight }
                 + item.phrases.reduce(0) { $0 + question.phrases[$1].weight }
             item.coverage = total > 0 ? got / total : 0
+            let rivals = alternatives(item, question, words)
             item.missing =
                 specific.filter { !item.matched.contains($0) }.count
-                + question.phrases.count - item.phrases.count
+                + question.phrases.count - item.phrases.count + rivals
             let anchors =
                 (item.matched.map { words[$0] } + item.phrases.map { question.phrases[$0] })
                 .flatMap { starts(of: $0, in: item.body) }
             item.wording = wording(of: item.body, near: anchors)
-            var score = 4 * item.coverage
+            var score = 4 * item.coverage - 0.5 * Double(rivals)
             if !item.phrases.isEmpty { score += 2 }
             score += item.stage == 0 ? 0.5 : item.stage == 1 ? 0.3 : 0
             if let rank = item.meaningRank { score += max(0, 1.2 - 0.3 * Double(rank)) }
