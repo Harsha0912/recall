@@ -23,7 +23,11 @@ public actor FrameRecorder: CaptureSource {
     let saver: SegmentSaver
     let segmentDuration: TimeInterval
     let now: @Sendable () -> Date
-    let makeEncoder: MakeVideoEncoder
+    let makeEncoder: MakeVideoEncoder?
+    let videoSpace: VideoSpace
+    let savedControl: (@Sendable () -> RecordingState)?
+    var spaceWatch: Task<Void, Never>?
+    var videoGap = VideoGap()
     let isAway: @Sendable () -> Bool
     let recentFrames: RecentFrames?
     let liveCoverage: CaptureCoverage?
@@ -70,7 +74,8 @@ public actor FrameRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         recentFrames: RecentFrames? = nil,
         reportsSurveyCounts: Bool = false,
-        liveCoverage: CaptureCoverage? = nil
+        liveCoverage: CaptureCoverage? = nil,
+        savedControl: (@Sendable () -> RecordingState)? = nil
     ) {
         let detection = BrowserDetection(config: context.config)
         self.init(
@@ -82,11 +87,12 @@ public actor FrameRecorder: CaptureSource {
             ),
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
             now: { Date() },
-            makeEncoder: makeHEVCEncoder,
+            makeEncoder: nil,
             ledger: FrameLedger(reportsSurveyCounts: reportsSurveyCounts),
             isAway: isAway,
             recentFrames: recentFrames,
-            liveCoverage: liveCoverage
+            liveCoverage: liveCoverage,
+            savedControl: savedControl
         )
     }
 
@@ -104,7 +110,7 @@ public actor FrameRecorder: CaptureSource {
             frontWindow: frontWindow,
             segmentDuration: segmentDuration,
             now: now,
-            makeEncoder: makeHEVCEncoder,
+            makeEncoder: nil,
             restartTiming: RestartTiming(),
             recentFrames: recentFrames
         )
@@ -116,7 +122,7 @@ public actor FrameRecorder: CaptureSource {
         frontWindow: any FrontWindowCheck,
         segmentDuration: TimeInterval,
         now: @escaping @Sendable () -> Date,
-        makeEncoder: @escaping MakeVideoEncoder,
+        makeEncoder: MakeVideoEncoder?,
         restartTiming: RestartTiming = RestartTiming(),
         busyRetry: BusyRetry = .standard,
         ledger: FrameLedger = FrameLedger(),
@@ -124,8 +130,12 @@ public actor FrameRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         recentFrames: RecentFrames? = nil,
         liveCoverage: CaptureCoverage? = nil,
-        earlySaveTiming: EarlySaveTiming = EarlySaveTiming()
+        earlySaveTiming: EarlySaveTiming = EarlySaveTiming(),
+        videoSpace: VideoSpace = VideoSpace(),
+        savedControl: (@Sendable () -> RecordingState)? = nil
     ) {
+        self.videoSpace = videoSpace
+        self.savedControl = savedControl
         self.recentFrames = recentFrames
         self.liveCoverage = liveCoverage
         self.earlySaveTiming = earlySaveTiming
@@ -177,6 +187,10 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
+        if state.paused && !self.state.paused && videoGap.hold != nil {
+            bufferDiscards += 1
+            discardOpenSegments()
+        }
         self.state = state
         let reason = stopReason
         await followState()
@@ -202,7 +216,10 @@ public actor FrameRecorder: CaptureSource {
             return "paused while away"
         }
         if let problem {
-            return problem
+            return problem + videoGap.summary
+        }
+        if started, let reason = videoGap.hold {
+            return "stopped (\(reason.message))" + videoGap.summary
         }
         guard capturing else { return "stopped" }
         var line = activity()
@@ -224,6 +241,7 @@ public actor FrameRecorder: CaptureSource {
         if let leftAfterDelete, lastFailure == nil {
             line += ", \(leftAfterDelete)"
         }
+        line += videoGap.summary
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
     }
@@ -249,7 +267,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     func problemLine() -> String? {
-        problem ?? lastFailure ?? leftAfterDelete
+        problem ?? videoGap.hold?.message ?? lastFailure ?? leftAfterDelete
     }
 
     var leftAfterDelete: String? {

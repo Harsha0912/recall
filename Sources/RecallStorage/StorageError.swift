@@ -1,4 +1,5 @@
 import Foundation
+import SQLCipher
 
 public enum StorageError: Error, Equatable {
     case invalidDeletionRange
@@ -16,6 +17,11 @@ public enum StorageError: Error, Equatable {
     case lockWaitTimedOut(path: String, seconds: Double)
     case databaseInUseDuringUpgrade(path: String)
     case upgradeBackupFailed(path: String, reason: String)
+
+    package var isDiskFull: Bool {
+        guard case .sqlite(let code, _) = self else { return false }
+        return code & 0xff == SQLITE_FULL
+    }
 }
 
 extension StorageError: CustomStringConvertible {
