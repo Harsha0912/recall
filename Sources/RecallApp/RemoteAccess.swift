@@ -2,7 +2,6 @@ import AppKit
 import Observation
 import RecallKit
 import RecallServer
-import SwiftUI
 import os
 
 struct RemoteGrant: Equatable, Codable, Sendable {
@@ -55,7 +54,7 @@ protocol RemoteRouting: AnyObject {
 extension RemoteFunnel: RemoteRouting {}
 
 @MainActor @Observable
-final class RemoteAccess {
+final class RemoteAccess: RemoteSetupModel {
     private let directory: URL
     private let window = VisualShareWindow()
     private var coordinator: VisualShareCoordinator?
@@ -64,7 +63,8 @@ final class RemoteAccess {
     private let makeRoute: @MainActor (String) -> any RemoteRouting
     private let proposedHost: @MainActor () async throws -> String
     private(set) var proposed: String?
-    private(set) var checking = false
+    private var routeCheck: UUID?
+    var checking: Bool { routeCheck != nil }
     private var quitting = false
     private var removalPending = false
 
@@ -86,12 +86,11 @@ final class RemoteAccess {
     }
 
     private(set) var quitBlocked = false
-    private let clipboard: @MainActor () -> NSPasteboard
+    private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
     private var panel: NSWindow?
     @ObservationIgnored private var pendingToken: String?
     private(set) var canCopy = false
-    private var pasteChange: Int?
     private var queries: (@MainActor () -> RecallQueries)?
     private var available: (@Sendable () -> Bool)?
     private let blocked = OSAllocatedUnfairLock(initialState: true)
@@ -105,7 +104,18 @@ final class RemoteAccess {
     private(set) var lastHandshake: Date?
     private(set) var ready = false
     private var generation = UUID()
-    private(set) var copyStatus = ""
+    var copyStatus: String { clipboard.authorizationStatus }
+    var urlStatus: String { clipboard.urlStatus }
+
+    var connection: RemoteSetupConnection? {
+        guard let grant else { return nil }
+        return RemoteSetupConnection(
+            host: grant.host,
+            verifiedHost: ready ? route?.host : nil,
+            images: grant.images,
+            fullImages: grant.pairing.fullImages
+        )
+    }
 
     init(
         directory: URL,
@@ -115,7 +125,7 @@ final class RemoteAccess {
         proposedHost: @escaping @MainActor () async throws -> String = {
             try await RemoteFunnel.proposedHost()
         },
-        clipboard: @escaping @MainActor () -> NSPasteboard = { .general }
+        clipboard: RemoteClipboard = RemoteClipboard()
     ) {
         self.makeRoute = makeRoute
         self.proposedHost = proposedHost
@@ -152,6 +162,8 @@ final class RemoteAccess {
             coordinator?.sessionChanged(locked: true)
         }
         if suspended {
+            if checking || proposed != nil { status = "Off" }
+            resetProposal()
             clearCopy()
             panel?.orderOut(nil)
         }
@@ -159,19 +171,28 @@ final class RemoteAccess {
     }
 
     func checkRoute() async {
-        guard !checking, grant == nil, !quitting, !suspended else { return }
-        let current = generation
-        checking = true
-        defer { checking = false }
+        guard !checking, grant == nil, !invalid, !stopping, !quitting, !suspended else { return }
+        resetProposal()
+        let check = UUID()
+        routeCheck = check
+        status = "Checking Tailscale…"
+        defer { if routeCheck == check { routeCheck = nil } }
         do {
             let host = try await proposedHost()
-            guard current == generation, !quitting, !suspended else { return }
+            guard routeCheck == check else { return }
+            guard FunnelServer(host) != nil else { throw FunnelProblem.changed }
             proposed = host
-            status = "Proposed URL • https://\(host):8443/mcp"
+            status = "Proposed URL"
         } catch {
-            guard current == generation else { return }
+            guard routeCheck == check else { return }
             status = (error as? FunnelProblem ?? .changed).message
         }
+    }
+
+    private func resetProposal() {
+        routeCheck = nil
+        proposed = nil
+        clipboard.resetURLStatus()
     }
 
     func pair(images: Bool, full: Bool) {
@@ -181,6 +202,7 @@ final class RemoteAccess {
         else { return }
         let (pairing, token) = RemotePairing.create(fullImages: full)
         let saved = RemoteGrant(version: 1, host: proposed, pairing: pairing, images: images)
+        resetProposal()
         do {
             try saved.save(in: directory)
         } catch {
@@ -188,7 +210,6 @@ final class RemoteAccess {
             status = "Couldn’t save the pairing. Check the library folder."
             return
         }
-        self.proposed = nil
         pendingToken = token
         canCopy = true
         grant = saved
@@ -200,24 +221,29 @@ final class RemoteAccess {
         }
     }
 
-    func copyAuthorization() {
-        guard ready, let token = pendingToken, let saved = grant, !suspended, available?() == true,
-            !stopping, RemoteGrant.load(in: directory) == saved
-        else { return }
-        let board = clipboard()
-        board.prepareForNewContents(with: .currentHostOnly)
-        let item = NSPasteboardItem()
-        item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-        item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
-        item.setString("Bearer " + token, forType: .string)
-        guard board.writeObjects([item]) else {
-            copyStatus = "Couldn’t copy the header. Try again."
+    func copyURL(_ expected: FunnelServer) {
+        guard !quitting, server == expected, available?() != false,
+            grant == nil || RemoteGrant.load(in: directory) == grant
+        else {
+            clipboard.urlUnavailable()
             return
         }
-        pasteChange = board.changeCount
+        clipboard.copyURL(expected)
+    }
+
+    func copyAuthorization() {
+        guard let token = pendingToken, let saved = grant else { return }
+        let item = NSPasteboardItem()
+        guard !quitting, ready, server != nil, available?() == true,
+            RemoteGrant.load(in: directory) == saved,
+            item.setString("Bearer " + token, forType: .string)
+        else {
+            clipboard.authorizationUnavailable()
+            return
+        }
+        guard clipboard.copyAuthorization(item) else { return }
         pendingToken = nil
         canCopy = false
-        copyStatus = "Authorization value copied once. Paste within 90 seconds."
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(90))
             guard self?.grant == saved else { return }
@@ -228,11 +254,7 @@ final class RemoteAccess {
     private func clearCopy() {
         pendingToken = nil
         canCopy = false
-        copyStatus = ""
-        guard let pasteChange else { return }
-        let board = clipboard()
-        if board.changeCount == pasteChange { board.clearContents() }
-        self.pasteChange = nil
+        clipboard.clearAuthorization()
     }
 
     private func start() {
@@ -287,12 +309,20 @@ final class RemoteAccess {
                 let funnel = makeRoute(grant.host)
                 route = funnel
                 funnel.start(port: port) { [weak self, weak funnel] message in
-                    guard let self, let funnel, self.route === funnel else { return }
+                    guard let self, let funnel, self.route === funnel,
+                        self.generation == generation
+                    else { return }
                     let dns = funnel.host == grant.host ? grant.host : nil
                     host.withLock { $0 = dns }
                     self.ready = dns != nil
-                    if dns == nil { self.endpoint?.invalidateSessions() }
-                    self.status = message
+                    if dns == nil {
+                        self.clipboard.resetURLStatus()
+                        self.endpoint?.invalidateSessions()
+                        self.status =
+                            funnel.host == nil ? message : FunnelProblem.differentHost.message
+                    } else {
+                        self.status = "Route ready"
+                    }
                 }
             } catch {
                 if endpoint === remote { status = "Couldn’t open the local listener. Retry." }
@@ -320,6 +350,7 @@ final class RemoteAccess {
     }
 
     private func disconnect(keepCopy: Bool = false) -> Task<Bool, Never> {
+        resetProposal()
         if !keepCopy { clearCopy() }
         if let teardown { return teardown }
         generation = UUID()
@@ -368,119 +399,20 @@ final class RemoteAccess {
     }
 
     func retry() {
-        guard !quitting else { return }
+        guard !quitting, !stopping, grant != nil else { return }
+        status = "Retrying connection…"
         let task = disconnect(keepCopy: true)
         Task { if await task.value, !quitting { start() } }
     }
 
     func show() {
+        clipboard.resetURLStatus()
+        clipboard.refreshOwnership()
         if panel == nil {
-            let frame = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 490, height: 540),
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
-            frame.isReleasedWhenClosed = false
-            frame.title = "Remote MCP"
-            frame.sharingType = .none
-            frame.contentView = NSHostingView(rootView: RemoteAccessView(access: self))
+            let frame = makePanel()
             frame.center()
             panel = frame
         }
         panel?.makeKeyAndOrderFront(nil)
-    }
-}
-
-struct RemoteAccessView: View {
-    let access: RemoteAccess
-    @State private var images = false
-    @State private var full = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Personal remote access").font(.title2.bold())
-            Text(access.status).textSelection(.enabled)
-            if access.suspended && !access.quitBlocked {
-                Text(
-                    "Access paused. Resume recording and unlock this Mac. If Recall cannot confirm the session, lock and unlock once while Recall is running."
-                )
-            }
-            if access.quitBlocked {
-                Text("Keep Recall open until cleanup succeeds.")
-            } else if let grant = access.grant {
-                if let last = access.lastHandshake {
-                    Text("Last authenticated setup \(last.formatted())").font(.callout)
-                } else if access.ready {
-                    Text("Route ready. Waiting for the first client handshake.").font(.callout)
-                }
-                Text(
-                    grant.images
-                        ? (grant.pairing.fullImages
-                            ? "Full saved images" : "Review each image request") : "Text only"
-                )
-                if grant.images && !access.imagesEnabled {
-                    Text("Screen Images for AI Apps is off. Only text is available.")
-                }
-                if access.canCopy && access.ready {
-                    Text(
-                        "Copy the URL first. Copy the header once within five minutes. Save it in your password manager for additional clients."
-                    )
-                    Button("Copy Authorization Value") { access.copyAuthorization() }
-                        .disabled(access.suspended || access.stopping)
-                }
-                if !access.copyStatus.isEmpty { Text(access.copyStatus).bold() }
-                Text(
-                    "Use Streamable HTTP with the Authorization header. If you lost the value, stop and pair again. Retry keeps the same key."
-                )
-                Text(
-                    "All clients share this access across launches. Stop revokes the key for every client."
-                )
-            } else if !access.invalid {
-                Text(
-                    "Open a public HTTPS endpoint with Tailscale Funnel. Anyone with the copied header can search all shared history, including screen text and speech transcripts, until you stop access here. This persists across launches."
-                )
-                Text(
-                    "This Mac must stay online and awake. Recall hosts no cloud copy. Provider charges may apply."
-                )
-                .font(.callout)
-                Toggle("Include eligible saved screen images", isOn: $images)
-                    .disabled(!access.imagesEnabled)
-                    .onChange(of: access.imagesEnabled) { _, enabled in
-                        if !enabled { images = false; full = false }
-                    }
-                if !access.imagesEnabled {
-                    Text("Enable Screen Images for AI Apps to include images.").font(.caption)
-                }
-                if images {
-                    Toggle("Allow full images without asking each time", isOn: $full)
-                    Text(
-                        "Images can contain visible secrets. Text masking does not apply to pixels."
-                    )
-                    .font(.caption)
-                }
-                Text("Paste the value into a trusted client. Clipboard managers may retain it.")
-                    .font(.caption)
-            }
-            Spacer()
-            HStack {
-                if access.quitBlocked {
-                    Button("Retry Quit") { NSApp.terminate(nil) }
-                } else if access.grant != nil || access.invalid {
-                    Button("Stop and Revoke", role: .destructive) { access.stop() }
-                    if access.grant != nil { Button("Retry Connection") { access.retry() } }
-                } else if access.proposed == nil {
-                    Button(access.checking ? "Checking…" : "Check Tailscale") {
-                        Task { await access.checkRoute() }
-                    }.disabled(access.suspended || access.checking)
-                } else {
-                    Button("Start Personal Funnel") {
-                        access.pair(images: images, full: images && full)
-                        images = false
-                        full = false
-                    }.disabled(access.suspended || (images && !access.imagesEnabled))
-                }
-            }.disabled(access.stopping)
-        }.padding(24).frame(width: 490, height: 540)
     }
 }

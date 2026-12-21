@@ -1,0 +1,442 @@
+import AppKit
+import Observation
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+private final class RemoteSelectionProbe: NSView {
+    var receivedCopy = false
+    override var acceptsFirstResponder: Bool { true }
+
+    @objc func copy(_ sender: Any?) {
+        receivedCopy = true
+    }
+}
+
+@MainActor
+private struct SetupNode {
+    let object: AnyObject
+
+    var role: NSAccessibility.Role? {
+        let read: (() -> NSAccessibility.Role?)? = object.accessibilityRole
+        return read?() ?? nil
+    }
+
+    var label: String? {
+        let read: (() -> String?)? = object.accessibilityLabel
+        return read?() ?? nil
+    }
+
+    var value: String? {
+        let read: (() -> Any?)? = object.accessibilityValue
+        return (read?() ?? nil) as? String
+    }
+
+    var frame: NSRect? {
+        let read: (() -> NSRect)? = object.accessibilityFrame
+        return read?()
+    }
+
+    var descendants: [Self] {
+        let read: (() -> [any NSAccessibilityElementProtocol]?)? =
+            object.accessibilityChildrenInNavigationOrder
+        return ((read?() ?? nil) ?? []).flatMap {
+            let child = Self(object: $0 as AnyObject)
+            return [child] + child.descendants
+        }
+    }
+
+    func press() -> Bool {
+        let act: (() -> Bool)? = object.accessibilityPerformPress
+        return act?() ?? false
+    }
+}
+
+@MainActor
+private struct SetupPanel {
+    let window: NSWindow
+    let nodes: [SetupNode]
+
+    init(_ model: any RemoteSetupModel, frame: String, appearance: NSAppearance.Name = .darkAqua)
+        throws
+    {
+        _ = NSApplication.shared.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+            with: NSNumber(value: true),
+            with: "AXEnhancedUserInterface"
+        )
+        let window = model.makePanel()
+        self.window = window
+        window.appearance = NSAppearance(named: appearance)
+        let host = try #require(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        #expect(!window.isVisible)
+        #expect(window.sharingType == .readOnly)
+        if let dir = ProcessInfo.processInfo.environment["RECALL_REMOTE_PANEL_EVIDENCE"] {
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try #require(rep.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent(frame + ".png"))
+        }
+        nodes = SetupNode(object: host).descendants
+        for node in nodes where node.role == .button || node.role == .staticText {
+            guard let frame = node.frame, !frame.isEmpty else { continue }
+            let bounds = host.convert(window.convertFromScreen(frame), from: nil)
+            #expect(host.bounds.insetBy(dx: -1, dy: -1).contains(bounds))
+        }
+    }
+
+    func contains(_ text: String) -> Bool {
+        !text.isEmpty && nodes.contains { $0.value == text || $0.label == text }
+    }
+
+    func hasButton(_ title: String) -> Bool {
+        nodes.contains { $0.role == .button && $0.label == title }
+    }
+
+    func press(_ title: String) -> Bool {
+        nodes.first { $0.role == .button && $0.label == title }?.press() == true
+    }
+
+    func commandC(_ modifiers: NSEvent.ModifierFlags = .command, repeated: Bool = false) throws
+        -> Bool
+    {
+        let key = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: "c",
+                charactersIgnoringModifiers: "c",
+                isARepeat: repeated,
+                keyCode: 8
+            )
+        )
+        return window.performKeyEquivalent(with: key)
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct RemoteSetupTests {
+    private let name =
+        String(repeating: "a", count: 63) + "." + String(repeating: "b", count: 63) + ".ts.net"
+
+    @Test func remoteSetupCopyAndSharing() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        let access = RemoteAccess(
+            directory: directory,
+            proposedHost: { name },
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        access.update(suspended: false, images: false)
+        await access.checkRoute()
+        try #require(access.proposed == name)
+        let expected = "https://\(name):8443/mcp"
+        let panel = try SetupPanel(access, frame: "proposed")
+        #expect(panel.hasButton("Start Personal Funnel"))
+        #expect(panel.contains(expected))
+        try #require(panel.press("Copy URL"))
+        #expect(board.string(forType: .string) == expected)
+        board.clearContents()
+        let responder = RemoteSelectionProbe()
+        let window = panel.window
+        window.contentView?.addSubview(responder)
+        try #require(window.makeFirstResponder(responder))
+        try #require(window.firstResponder === responder)
+        let version = board.changeCount
+        #expect(try !panel.commandC([.command, .shift]))
+        #expect(try panel.commandC(repeated: true))
+        #expect(board.changeCount == version)
+        #expect(try panel.commandC())
+        #expect(board.string(forType: .string) == expected)
+        #expect(!responder.receivedCopy)
+        #expect(!window.isVisible)
+    }
+
+    @Test func aFailedRecheckClearsTheProposedAddress() async {
+        var attempt = 0
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: {
+                attempt += 1
+                if attempt > 1 { throw FunnelProblem.offline }
+                return name
+            }
+        )
+        access.update(suspended: false, images: false)
+        await access.checkRoute()
+        #expect(access.proposed == name)
+        await access.checkRoute()
+        #expect(access.proposed == nil)
+    }
+
+    @Test func recheckingRecoversWithoutCopyingAnOldHost() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var attempt = 0
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: {
+                attempt += 1
+                if attempt == 2 { throw FunnelProblem.permission }
+                return attempt == 1 ? "old.example.ts.net" : "desk.example.ts.net"
+            },
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        access.update(suspended: false, images: true)
+        let start = try SetupPanel(access, frame: "start")
+        #expect(start.hasButton("Check Tailscale"))
+        #expect(!start.hasButton("Copy URL"))
+        await access.checkRoute()
+        let old = try #require(access.server)
+        access.copyURL(old)
+        #expect(!access.urlStatus.isEmpty)
+        let previous = board.changeCount
+        await access.checkRoute()
+        #expect(access.urlStatus.isEmpty)
+        let denied = try SetupPanel(access, frame: "unavailable")
+        #expect(denied.contains(FunnelProblem.permission.message))
+        #expect(!denied.hasButton("Start Personal Funnel"))
+        #expect(!denied.hasButton("Copy URL"))
+        await access.checkRoute()
+        let recovered = try SetupPanel(access, frame: "proposed-normal")
+        #expect(recovered.contains("https://desk.example.ts.net:8443/mcp"))
+        access.copyURL(old)
+        #expect(board.changeCount == previous)
+        try #require(recovered.press("Copy URL"))
+        #expect(board.string(forType: .string) == "https://desk.example.ts.net:8443/mcp")
+        let copied = try SetupPanel(access, frame: "proposed-copied")
+        #expect(copied.contains(access.urlStatus))
+        access.update(suspended: true, images: true)
+        access.update(suspended: false, images: true)
+        #expect(access.proposed == nil)
+        #expect(access.urlStatus.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCheckCannotCrossAPauseAndResume() async {
+        var resume: CheckedContinuation<String, Never>?
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: { await withCheckedContinuation { resume = $0 } }
+        )
+        access.update(suspended: false, images: false)
+        let check = Task { await access.checkRoute() }
+        while resume == nil { await Task.yield() }
+        access.update(suspended: true, images: false)
+        access.update(suspended: false, images: false)
+        resume?.resume(returning: name)
+        await check.value
+        #expect(access.proposed == nil)
+    }
+}
+
+@MainActor @Observable
+private final class ReturningSetup: RemoteSetupModel {
+    let clipboard: RemoteClipboard
+    var connection: RemoteSetupConnection?
+    var proposed: String?
+    var status = "Route ready"
+    var checking = false
+    var suspended = false
+    var imagesEnabled = true
+    var stopping = false
+    var invalid = false
+    var quitBlocked = false
+    var lastHandshake: Date?
+    var canCopy = true
+    var urlStatus: String { clipboard.urlStatus }
+    var copyStatus: String { clipboard.authorizationStatus }
+
+    init(host: String, clipboard: RemoteClipboard) {
+        self.clipboard = clipboard
+        connection = RemoteSetupConnection(
+            host: host,
+            verifiedHost: host,
+            images: false,
+            fullImages: false
+        )
+    }
+
+    func copyURL(_ expected: FunnelServer) {
+        guard expected == server else { return }
+        clipboard.copyURL(expected)
+    }
+
+    func copyAuthorization() {
+        let item = NSPasteboardItem()
+        guard canCopy, server != nil,
+            item.setData(Data(), forType: .init("test.generated.marker")),
+            clipboard.copyAuthorization(item)
+        else { return }
+        canCopy = false
+    }
+
+    func retry() { stopping = true }
+    func stop() { connection = nil }
+    func checkRoute() async { Issue.record("Unexpected route check") }
+    func pair(images: Bool, full: Bool) { Issue.record("Unexpected pairing") }
+}
+
+extension RemoteSetupTests {
+    @Test func readyAndReturningSetupKeepTheURLSeparate() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = RemoteClipboard(pasteboard: { board })
+        let model = ReturningSetup(host: "desk.example.ts.net", clipboard: clipboard)
+        let expected = "https://desk.example.ts.net:8443/mcp"
+        let ready = try SetupPanel(model, frame: "ready")
+        try #require(ready.contains(expected))
+        try #require(ready.press("Copy URL"))
+        #expect(board.string(forType: .string) == expected)
+        try #require(model.canCopy)
+        let copied = try SetupPanel(model, frame: "url-copied")
+        #expect(copied.contains(model.urlStatus))
+        try #require(copied.press("Copy Authorization Value"))
+        let version = board.changeCount
+        #expect(!model.canCopy)
+        let protected = try SetupPanel(model, frame: "authorization-copied")
+        #expect(!protected.hasButton("Copy Authorization Value"))
+        try #require(protected.press("Copy URL"))
+        #expect(try protected.commandC())
+        #expect(board.changeCount == version)
+        let warning = try SetupPanel(model, frame: "protected")
+        #expect(warning.contains(model.urlStatus))
+        #expect(model.urlStatus.contains("Paste or save"))
+        #expect(warning.contains(model.copyStatus))
+        board.clearContents()
+        try #require(board.setString("new sample", forType: .string))
+        clipboard.refreshOwnership()
+        #expect(model.urlStatus.isEmpty)
+        #expect(model.copyStatus.isEmpty)
+        model.lastHandshake = Date(timeIntervalSince1970: 1_700_000_000)
+        let returning = try SetupPanel(model, frame: "reopened", appearance: .aqua)
+        #expect(returning.contains(expected))
+        #expect(!returning.hasButton("Copy Authorization Value"))
+        #expect(try returning.commandC())
+        clipboard.clearAuthorization()
+        #expect(board.string(forType: .string) == expected)
+    }
+
+    @Test func noCopyForUnverifiedPausedOrRevokedConnections() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = ReturningSetup(
+            host: "desk.example.ts.net",
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        let verified = model.connection
+        let version = board.changeCount
+        func verifyHidden(_ frame: String) throws {
+            let panel = try SetupPanel(model, frame: frame)
+            #expect(model.server == nil)
+            #expect(!panel.hasButton("Copy URL"))
+            #expect(!panel.hasButton("Copy Authorization Value"))
+            #expect(!panel.contains("https://desk.example.ts.net:8443/mcp"))
+            #expect(try !panel.commandC())
+            #expect(board.changeCount == version)
+        }
+        model.suspended = true
+        try verifyHidden("paused")
+        model.suspended = false
+        model.connection = RemoteSetupConnection(
+            host: "desk.example.ts.net",
+            verifiedHost: "other.example.ts.net",
+            images: true,
+            fullImages: false
+        )
+        model.status = FunnelProblem.differentHost.message
+        try verifyHidden("changed")
+        model.connection = RemoteSetupConnection(
+            host: "desk.example.ts.net",
+            verifiedHost: nil,
+            images: false,
+            fullImages: false
+        )
+        model.status = FunnelProblem.offline.message
+        try verifyHidden("failed")
+        model.connection = verified
+        model.status = "Retrying connection…"
+        model.retry()
+        try verifyHidden("retrying")
+        model.stopping = false
+        try #require(model.server != nil)
+        model.stop()
+        model.status = "Off"
+        try verifyHidden("revoked")
+    }
+
+    @Test func malformedOrStaleHostCannotReachClipboard() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let good = "desk.example.ts.net"
+        let invalid = [
+            good + "/extra", good + "?query", good + "#fragment", "https://" + good,
+            good + ":8443", good + "\n", "name@" + good,
+            String(repeating: "x", count: 64) + ".example.ts.net",
+        ]
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        )
+        let clipboard = RemoteClipboard(pasteboard: { board })
+        let stale = try #require(FunnelServer(good))
+        let version = board.changeCount
+        for host in invalid + ["other.example.ts.net"] {
+            let access = RemoteAccess(
+                directory: directory,
+                proposedHost: { host },
+                clipboard: clipboard
+            )
+            access.update(suspended: false, images: false)
+            await access.checkRoute()
+            #expect((access.server == nil) == invalid.contains(host))
+            access.copyURL(stale)
+            #expect(board.changeCount == version)
+        }
+    }
+
+    @Test func longReadyAddressWithWarningsFitsAndCanRetryCopy() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var writes = 0
+        let clipboard = RemoteClipboard(pasteboard: { board }) { board, item in
+            writes += 1
+            return writes > 1 && board.writeObjects([item])
+        }
+        let model = ReturningSetup(host: name, clipboard: clipboard)
+        model.connection = RemoteSetupConnection(
+            host: name,
+            verifiedHost: name,
+            images: true,
+            fullImages: true
+        )
+        model.imagesEnabled = false
+        let ready = try SetupPanel(model, frame: "ready-long")
+        try #require(ready.press("Copy URL"))
+        let failure = try SetupPanel(model, frame: "failed-copy", appearance: .aqua)
+        #expect(failure.contains(model.urlStatus))
+        #expect(model.urlStatus.contains("Try Copy URL again"))
+        try #require(failure.press("Copy URL"))
+        #expect(board.string(forType: .string) == "https://\(name):8443/mcp")
+        model.copyAuthorization()
+        model.copyURL(try #require(model.server))
+        let protected = try SetupPanel(model, frame: "protected-long", appearance: .aqua)
+        #expect(protected.contains(model.urlStatus))
+        #expect(protected.contains(model.copyStatus))
+        #expect(protected.hasButton("Stop and Revoke"))
+    }
+}

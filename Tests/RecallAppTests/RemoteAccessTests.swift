@@ -44,8 +44,8 @@ private final class GeneratedRoute: RemoteRouting {
             changed("Route busy. Check Tailscale and retry.")
             return
         }
-        host = "example.invalid"
-        changed("https://example.invalid:8443/mcp")
+        host = "generated.example.ts.net"
+        changed("https://generated.example.ts.net:8443/mcp")
     }
 
     func stop() async -> Bool {
@@ -68,8 +68,8 @@ extension RemoteAccessTests {
             let access = RemoteAccess(
                 directory: directory,
                 makeRoute: { _ in route },
-                proposedHost: { "example.invalid" },
-                clipboard: { board }
+                proposedHost: { "generated.example.ts.net" },
+                clipboard: RemoteClipboard(pasteboard: { board })
             )
             access.update(suspended: false, images: true)
             access.configure(
@@ -108,21 +108,32 @@ extension RemoteAccessTests {
         #expect(route.attempts == 0)
         try render(first, "01-setup")
         await first.checkRoute()
+        let proposed = try #require(first.server)
+        #expect(proposed.url == "https://generated.example.ts.net:8443/mcp")
         try render(first, "01b-proposed")
         first.pair(images: true, full: false)
         try await waitFor { route.attempts == 1 }
+        #expect(first.server == nil)
         try render(first, "02-recovery")
         first.retry()
+        #expect(first.server == nil)
         try await waitFor { route.attempts == 2 }
+        #expect(first.server == proposed)
         try render(first, "03-ready")
+        first.copyURL(proposed)
+        #expect(board.string(forType: .string) == proposed.url)
         #expect(first.canCopy)
         first.copyAuthorization()
-        let header = try #require(board.string(forType: .string))
-        #expect(header.hasPrefix("Bearer "))
+        let copied = board.changeCount
+        #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
         #expect(!first.canCopy)
+        first.copyAuthorization()
+        first.copyURL(proposed)
+        #expect(board.changeCount == copied)
         try render(first, "04-copied")
         first.update(suspended: true, images: true)
-        #expect(board.string(forType: .string) == nil)
+        #expect(first.server == nil)
+        #expect(board.types?.isEmpty != false)
         try render(first, "05-paused")
         let saved = try #require(first.grant)
         route.held = true
@@ -136,9 +147,11 @@ extension RemoteAccessTests {
         let second = launch()
         try await waitFor { route.attempts == 3 }
         #expect(second.grant == saved)
+        #expect(second.server == proposed)
         #expect(!second.canCopy)
         try render(second, "06-returning")
         second.stop()
+        #expect(second.server == nil)
         try await waitFor { !second.stopping }
         #expect(route.stops == 3)
         #expect(RemoteGrant.load(in: directory) == nil)
