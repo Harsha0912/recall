@@ -17,20 +17,40 @@ enum FunnelProblem: Error {
     }
 }
 
-struct FunnelAddress: Equatable, Sendable {
+struct FunnelServer: Equatable, Sendable {
     let host: String
-    let target: String
-
     var authority: String { "\(host):8443" }
     var url: String { "https://\(authority)/mcp" }
 
+    init?(_ host: String) {
+        guard
+            host.wholeMatch(
+                of:
+                    #/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net/#
+            ) != nil
+        else { return nil }
+        self.host = host
+    }
+}
+
+struct FunnelAddress: Equatable, Sendable {
+    private let server: FunnelServer
+    let target: String
+    var host: String { server.host }
+    var authority: String { server.authority }
+    var url: String { server.url }
+
     init(status: Data, port: UInt16) throws {
         guard port >= 1024 else { throw FunnelProblem.changed }
-        host = try Self.checkedHost(status)
+        server = try Self.checkedServer(status)
         target = "http://127.0.0.1:\(port)"
     }
 
     static func checkedHost(_ status: Data) throws -> String {
+        try checkedServer(status).host
+    }
+
+    private static func checkedServer(_ status: Data) throws -> FunnelServer {
         guard let info = try JSONSerialization.jsonObject(with: status) as? [String: Any],
             info["BackendState"] as? String == "Running",
             let node = info["Self"] as? [String: Any], node["Online"] as? Bool == true,
@@ -40,11 +60,7 @@ struct FunnelAddress: Equatable, Sendable {
         let capabilities = (node["CapMap"] as? [String: Any])?.keys.map { $0 } ?? []
         let all = Set(capabilities + (node["Capabilities"] as? [String] ?? []))
         let prefix = "https://tailscale.com/cap/funnel-ports?ports="
-        guard
-            name.wholeMatch(
-                of:
-                    #/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net/#
-            ) != nil,
+        guard let server = FunnelServer(name),
             (info["CertDomains"] as? [String])?.contains(name) == true,
             all.isSuperset(of: ["https", "funnel"]),
             all.contains(where: {
@@ -52,7 +68,7 @@ struct FunnelAddress: Equatable, Sendable {
                     && $0.dropFirst(prefix.count).split(separator: ",").contains("8443")
             })
         else { throw FunnelProblem.permission }
-        return name
+        return server
     }
 }
 
