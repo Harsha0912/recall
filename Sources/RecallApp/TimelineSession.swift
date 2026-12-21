@@ -9,6 +9,7 @@ final class TimelineSession {
     let items: [SearchItem]
     let canAccess: @MainActor () -> Bool
     let player: TimelinePlayerModel
+    var requestSelectionFrames: (@MainActor () -> Void)?
 
     init(
         items: [SearchItem],

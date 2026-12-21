@@ -50,6 +50,7 @@ final class SearchPanelModel: ObservableObject {
         searchStarted = true
         self.settings = nil
         timeline?.player.setReplayCovered(false)
+        visibleTimeline?.requestSelectionFrames?()
         focus += 1
     }
 

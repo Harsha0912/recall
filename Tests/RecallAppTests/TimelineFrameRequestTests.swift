@@ -195,3 +195,47 @@ func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
     #expect(saves.entries == [[at(0)...at(30)], [at(0)...at(30)]])
     #expect(await saves.checks[1]())
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws {
+    let panel = SearchPanelModel()
+    let frames = TimelineFrameSaves()
+    let saves = HeldSaves()
+    defer { saves.release() }
+    var accessible = true
+    panel.showTimeline([screen()], canAccess: { accessible })
+    defer { panel.closeTimeline() }
+    let session = try #require(panel.timeline)
+    panel.requestSelectionFrames(
+        using: frames,
+        ranges: { _ in [at(0)...at(30)] },
+        allowed: { true },
+        save: { await saves.save($0, $1) }
+    )
+    try await waitFor(1, in: saves)
+    let page = SettingsModel(
+        dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString
+        ),
+        usage: { nil },
+        handle: { _ in Issue.record("Unexpected settings action") }
+    )
+    panel.showSettings(page, starting: false)
+    #expect(await !saves.checks[0]())
+    saves.release()
+    panel.returnToSearch()
+    try await waitFor(2, in: saves)
+    #expect(panel.timeline === session)
+    #expect(saves.entries == [[at(0)...at(30)], [at(0)...at(30)]])
+    #expect(await !saves.checks[0]())
+    #expect(await saves.checks[1]())
+    panel.showSettings(page, starting: false)
+    accessible = false
+    panel.returnToSearch()
+    #expect(await !saves.checks[1]())
+    accessible = true
+    panel.showTimeline([screen()])
+    session.requestSelectionFrames?()
+    #expect(await !saves.checks[1]())
+    #expect(saves.entries.count == 2)
+}
