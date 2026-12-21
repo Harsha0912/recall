@@ -167,7 +167,7 @@ private struct Reply {
 }
 
 private struct ConceptEngine: EmbeddingEngine {
-    let modelID = "concept-test"
+    var modelID = "concept-test"
     let dimensions = 32
     let maxCharacters = 400
 
@@ -197,14 +197,17 @@ private struct ConceptEngine: EmbeddingEngine {
 }
 
 extension AskDay {
-    static func concept() throws -> AskDay {
-        try AskDay(searcher: { ServiceSearch(database: $0, engine: ConceptEngine()) })
+    static func concept(model: String = "concept-test") throws -> AskDay {
+        try AskDay(searcher: {
+            ServiceSearch(database: $0, engine: ConceptEngine(modelID: model))
+        })
     }
 
-    func index() async throws {
-        let indexer = EmbeddingIndexer(database: database, engine: ConceptEngine(), battery: .never)
+    func index(model: String = "concept-test") async throws {
+        let engine = ConceptEngine(modelID: model)
+        let indexer = EmbeddingIndexer(database: database, engine: engine, battery: .never)
         _ = try await indexer.indexAll(now: { utc("2027-06-01T00:00:00Z") })
-        let counts = try database.embeddings.counts(model: ConceptEngine().modelID)
+        let counts = try database.embeddings.counts(model: model)
         try #require(counts.indexedMoments == (try database.moments.count()))
         try #require(counts.indexedTranscripts == (try database.transcripts.count()))
     }
@@ -1638,5 +1641,30 @@ struct AskToolTests {
         let both = try await day.ask("Which hotel did we book in oslo?")
         #expect(both.times.first == "2026-12-19T15:00:00Z")
         #expect(both.results.map { $0["weak"] } == [nil, .bool(true)])
+    }
+
+    @Test func meaningHitsBelowTheModelFloorNeverCountAsStrong() async throws {
+        let model = EmbeddingModel.bgeSmallEnglish.id
+        let day = try AskDay.concept(model: model)
+        defer { day.remove() }
+        try day.screen("2026-12-21T09:00:00Z", "Lunch menu for Friday.", title: "Board")
+        try day.speech("2026-12-21T10:00:00Z", "kaizen board review moved")
+        try await day.index(model: model)
+        let reply = try await day.ask("What was the continuous improvement method called?")
+        let screen = try #require(reply.results.first { $0["kind"] == "screen" })
+        #expect(screen["weak"] == .bool(true) && screen["match"] == "related meaning")
+        let audio = try #require(reply.results.first { $0["kind"] == "audio" })
+        #expect(audio["weak"] == nil && audio["match"] == "related meaning")
+        #expect(reply.times.first == "2026-12-21T10:00:00Z")
+    }
+
+    @Test func aMatchOnlyInALabelSaysSo() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T09:00:00Z", "Notes for the week ahead.", title: "ZX-41 board")
+        let reply = try await day.ask("What about ZX-41?")
+        let top = try #require(reply.results.first)
+        #expect(top["match"] == "label only" && top["weak"] == .bool(true))
+        #expect(top["missingExact"] == .integer(1))
     }
 }

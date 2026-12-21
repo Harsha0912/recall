@@ -102,6 +102,7 @@ enum AskTool {
         var tokens: [String]
         var body: [String]
         var meaningRank: Int?
+        var related = false
         var matched: [Int] = []
         var phrases: [Int] = []
         var coverage = 0.0
@@ -307,11 +308,13 @@ enum AskTool {
             )
             meaningCalls = 1
             var hits: [Record?] = []
+            var floors: [Bool] = []
             var note: String?
             do {
                 if let service = queries.searcher as? ServiceSearch {
                     let response = try await service.localSearch(request)
                     note = response.note
+                    floors = response.items.map(\.belowFloor)
                     hits = response.items.map { item in
                         switch item.source {
                         case .screen(let moment): .screen(moment)
@@ -332,7 +335,8 @@ enum AskTool {
             }
             let trusted = note == nil
             meaningNote = note == SearchService.weakMatchNote ? nil : note
-            for (rank, hit) in hits.enumerated() {
+            var rank = 0
+            for (position, hit) in hits.enumerated() {
                 guard let record = hit else {
                     withheld += 1
                     continue
@@ -342,9 +346,11 @@ enum AskTool {
                     found[record.key] = Found(record, stage: 4, order: order)
                     order += 1
                 }
-                if trusted, found[record.key]?.meaningRank == nil {
-                    found[record.key]?.meaningRank = rank
-                }
+                found[record.key]?.related = true
+                let floored = floors.indices.contains(position) && floors[position]
+                guard trusted, !floored, found[record.key]?.meaningRank == nil else { continue }
+                found[record.key]?.meaningRank = rank
+                rank += 1
             }
         }
         return Answer(
@@ -750,8 +756,10 @@ enum AskTool {
             match = "all words"
         } else if item.coverage >= 0.5 {
             match = "most words"
-        } else if item.matched.isEmpty, item.meaningRank != nil {
+        } else if item.matched.isEmpty, item.related {
             match = "related meaning"
+        } else if item.matched.isEmpty {
+            match = "label only"
         } else {
             match = "some words"
         }

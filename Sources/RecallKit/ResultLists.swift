@@ -46,6 +46,8 @@ struct ResultLists {
         let ranked = RankFusion.fuse(lists).compactMap { entry -> SearchItem? in
             guard var item = items[entry.key] else { return nil }
             item.score = entry.score
+            item.belowFloor =
+                weakMatches.contains(entry.key) && !item.foundBy.contains(.keyword)
             return item
         }
         return Array(Diversify.apply(ranked).prefix(limit))
