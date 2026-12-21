@@ -1,6 +1,8 @@
 import AppKit
 import RecallKit
 
+FunnelDriver.runWorkerIfNeeded()
+
 guard VerificationLaunch.current != nil else { exit(EXIT_FAILURE) }
 
 _ = MenuState.runningBuild
