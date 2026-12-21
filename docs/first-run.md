@@ -40,7 +40,9 @@ The TextEdit exercise below requires Accessibility and an active recording. If y
 
 Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
-When you see **Recording requested**, check the Recall menu for the recording status. Before trying the TextEdit exercise, check **Settings → Diagnostics** to see whether screen text is recording.
+When you see **Recording requested**, check the Recall menu for active sources. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
+
+If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Diagnostics** for recording status.
 
 ## 4. Make a harmless moment
 
@@ -62,11 +64,19 @@ From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, c
 
 ### Optional check with a connected app
 
-Local search works without AI. To check a connected app, open **Settings → AI Apps → Check your first answer**. A connected app may send results to its model provider.
+Choose **Check your first answer** after setup, or find it later in **Settings → AI Apps**. A connected app may send results to its model provider. If your agent already has Recall tools, ask it directly. You don’t need to copy a setup prompt.
 
 1. Type a unique made-up word followed by a different harmless word in TextEdit. Wait 10 seconds, then hide TextEdit.
 2. Search locally for the first word. Continue only if a TextEdit result shows both words at the expected time.
 3. Close search. In a new chat, give only the first word and ask the app to use Recall to find the next word, app and time. Check all three against the local result. Ignore matches from this guide or the chat.
+
+### Instructions for your agent
+
+Need help starting from a blank chat? Choose **Settings → AI Apps → Save Instructions…**. Attach the text file to your agent’s chat and ask it to guide you. The file contains only setup and test steps. Saving it leaves your clipboard and connections alone. Keep passwords, tokens and connection links out of chat.
+
+The agent should check for a working connection first. Leave custom or unreadable entries intact. Claude Code’s **Connect** replaces the user-level Recall entry, so skip it if one exists. For a new connection, review what you will share before confirming.
+
+**Configured** means an entry exists. **Recent session** means the app started a session. Only the matching word, app and time verify this lookup. If a result is missing, check the selected client, start a fresh session and review **Hidden Apps**. You can keep using local search.
 
 ### Optional Terminal check for source installs
 

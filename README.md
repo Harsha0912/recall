@@ -120,11 +120,13 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 | Microphone | Records your voice | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Use Calendar Suggestions…** | Enter a title and names yourself |
 
-Each step in the welcome window has a button that asks macOS or opens the right page of System Settings. A step turns green once its switch is on. "Connect" in the Connect to Claude Code row runs the `claude mcp add` command for you, as `recall connect` does. It looks for `claude` on the app's PATH, in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find or run it, it copies the command and shows it in the window, ready to paste into Terminal. If Claude Code asks to use Recall, approve only if you want to share the results. The command first removes an older `recall` entry, so connecting again after a reinstall points Claude Code at the new app.
+Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** replaces the user-level `recall` entry in Claude Code. If you already have one, keep it and [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If automatic setup fails, Recall shows the command and tries to copy it.
 
-On first launch, Recall stays paused until you choose **Start recording**. When you see **Recording requested**, check the Recall menu to see which sources are active. **Open search** opens the same local search panel as the menu and shortcut. You can use it without connecting an AI app. If you skip or close the first welcome window before starting, Recall stays paused until you choose **Resume Recording** in the menu. A missing permission only turns off that part of Recall. The window comes back only if a permission you had not skipped goes missing. Choose **Settings… > Permissions > Request Missing Permissions…** to ask again at any time, and `recall permissions` lists the steps.
+On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 
-Screen Recording takes effect after macOS quits and reopens Recall. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
+**Skip for now** and closing the welcome window leave the recording state unchanged. If paused, choose **Resume Recording** in the menu when ready. The window comes back if a permission you had not skipped goes missing. To ask again, choose **Settings → Permissions → Request Missing Permissions…**. On source installs, `recall permissions` lists the steps.
+
+If macOS asks you to **Quit & Reopen** after allowing screen recording, do so and recheck the Recall menu. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
 ### Start at login
 
@@ -456,7 +458,9 @@ What the tier changes:
 
 Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
 
-**Configured** means Recall saved the local MCP entry. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted, then click **Check** within five minutes. **Connected** means Recall verified a recent session from that app at the last check. After five minutes a new check can show **Configured** even while the session still has access.
+**Configured** means a local MCP entry exists. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted and you want to share, then click **Check** within five minutes. **Recent session** means that app started a session. To verify a result, use **Settings → AI Apps → Check your first answer**. After five minutes a new check can show **Configured** even while the session still has access.
+
+For help from an agent in a new chat, choose **Settings → AI Apps → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
 
 To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access, or choose **Quit & Close AI Connections** in Recall's menu to end every open session at once. Manage manual entries in the client.
 

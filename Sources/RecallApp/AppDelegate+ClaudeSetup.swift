@@ -7,8 +7,9 @@ extension AppDelegate {
         let alert = NSAlert()
         alert.messageText = "Connect Recall to Claude Code"
         alert.informativeText =
-            "Run this command in Terminal once to add Recall. Claude Code can send results "
-            + "to its model provider. Start a new session, then go to \(FirstSearchCheck.location)."
+            "This Terminal command replaces the user-level Recall entry. If you already have "
+            + "one, cancel and check it first. Claude Code can send results to its provider. "
+            + "After setup, start a new session and go to \(FirstSearchCheck.location)."
         let command = NSTextField(wrappingLabelWithString: setup.command)
         command.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         command.preferredMaxLayoutWidth = 320

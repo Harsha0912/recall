@@ -88,7 +88,7 @@ extension AIApp {
         case .registered:
             "No recent verification. Access may still be active. \(restart) Approve if prompted, then click Check within five minutes."
         case .connected:
-            "Check verified a recent session only. Try \(FirstSearchCheck.location)."
+            "Check verified a recent session only. To test an answer, go to \(FirstSearchCheck.location)."
         case .unmanaged:
             "You manage this Recall entry in \(displayName). Recall will leave it in place."
         case .conflict:
@@ -106,7 +106,7 @@ extension AIAppState {
         case .detected: "Detected"
         case .available: "Available"
         case .registered: "Configured"
-        case .connected: "Connected"
+        case .connected: "Recent session"
         case .unmanaged: "Managed manually"
         case .conflict: "Conflict"
         case .unavailable: "Unavailable"
@@ -164,12 +164,7 @@ private struct AIAppsView: View {
                     HStack {
                         Text(app.displayName).font(.headline)
                         if let state = model.states[app] {
-                            if state == .connected {
-                                Label(state.label, systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                            } else {
-                                Text(state.label).foregroundStyle(.secondary)
-                            }
+                            Text(state.label).foregroundStyle(.secondary)
                         }
                     }
                     if let guidance = model.guidance(for: app) {
