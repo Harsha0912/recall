@@ -675,13 +675,15 @@ enum AskTool {
     ) throws -> String {
         var answer = answer
         let formats = Formats(zone: zone)
+        let rendered = answer.shown.map { result($0, answer, formats: formats) }
+        let reading = read(answer.question, formats: formats)
         while true {
             var fields: [String: JSONValue] = [
                 "asOf": .string(formats.stamp(now)),
                 "timeZone": .string(zone.identifier),
-                "results": .array(answer.shown.map { result($0, answer, formats: formats) }),
+                "results": .array(Array(rendered.prefix(answer.shown.count))),
                 "weak": .bool(answer.weak),
-                "read": read(answer.question, formats: formats),
+                "read": reading,
             ]
             let labelled = answer.shown.filter { $0.wording != nil }
             if labelled.count >= 2 {
