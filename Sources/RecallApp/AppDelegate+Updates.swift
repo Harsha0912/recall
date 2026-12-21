@@ -13,6 +13,9 @@ extension AppDelegate {
                 await done(status)
             }
         }
+        updater.libraryUnavailable = { [unowned self] in
+            controller.state.openFailure != nil && context == nil
+        }
         updater.measureLibrary = { [unowned self] cutoff, done in
             guard let database = context?.database else {
                 done(nil)

@@ -78,7 +78,7 @@ final class UpdateNowRouter {
             mode = .express
             switch owner.updateNowFound(offer) {
             case .install:
-                mode = offer.downloaded ? .installing : .express
+                mode = offer.installing ? .installing : .express
                 windows.dismissUpdateInstallation()
                 relay.send(.install)
             case .attend:
@@ -143,7 +143,7 @@ final class UpdateNowRouter {
             }
             switch owner.updateNowFound(offer) {
             case .install:
-                if offer.downloaded { mode = .installing }
+                if offer.installing { mode = .installing }
                 relay.send(.install)
                 return (.handled, relay)
             case .attend:

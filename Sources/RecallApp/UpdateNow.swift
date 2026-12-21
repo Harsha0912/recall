@@ -7,8 +7,6 @@ enum UpdateNowOrigin: Equatable, Sendable {
 }
 
 struct UpdateLibraryProof: Equatable, Sendable {
-    static let shownFor: TimeInterval = 60
-
     var schema: Int
     var history: Bool
 }
@@ -84,9 +82,9 @@ enum UpdateNowResult: Equatable, Sendable {
         case .libraryUnready:
             "Recall couldn’t confirm that its library is open and readable, so it didn’t start the update. Try again when Recall has finished starting."
         case .libraryFailed(nil):
-            "Recall couldn’t open its library, so it didn’t start the update. Quit Recall, then open it again."
+            "Recall can’t update while its library is unavailable, so it didn’t start the update. Follow Recall’s steps for the library first."
         case .libraryFailed(let version?):
-            "Recall couldn’t open its library, so it didn’t install Recall \(version). Quit Recall, then open it again. The downloaded update may install when Recall quits."
+            "Recall can’t update while its library is unavailable, so it didn’t install Recall \(version). Follow Recall’s steps for the library first. The downloaded update may install when Recall quits."
         case .busy:
             "Recall is already checking for or downloading an update. Try again in a minute."
         case .notSigned:
@@ -133,6 +131,7 @@ struct UpdateOffer: Equatable, Sendable {
     var downloaded: Bool
     var informationOnly: Bool
     var majorUpgrade: Bool
+    var installing = false
 
     var neededBytes: Int64 {
         guard !downloaded else { return Self.margin }

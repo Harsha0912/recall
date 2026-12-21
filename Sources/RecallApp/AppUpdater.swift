@@ -23,6 +23,10 @@ final class AppUpdater: UpdateNowOwner {
     static let restartNotice: TimeInterval = 10
     static let restartWatch: TimeInterval = 60
     static let answersKept = 8
+    static let changedLine =
+        "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
+    static let lateLine =
+        "Recall got this request too late, so it didn’t act on it. Run the command again."
 
     private(set) var availability: UpdateAvailability
     private(set) var consent = UpdateConsent.undecided
@@ -34,9 +38,7 @@ final class AppUpdater: UpdateNowOwner {
     private(set) var nowStep: UpdateNowStep? = nil
     private(set) var nowResult: UpdateNowResult? = nil
     private(set) var nowResultAt: Date? = nil
-    private(set) var answers: [Date] = []
-    private(set) var readiness: AppUpdateReport.Readiness? = nil
-    private(set) var readinessAt: Date? = nil
+    private(set) var answers: [AppUpdateReport.Answer] = []
     private(set) var signing: SignedUpdateIdentity.Status? = nil
     private(set) var nowOrigin: UpdateNowOrigin? = nil
     private(set) var nowSession: UUID? = nil
@@ -57,6 +59,7 @@ final class AppUpdater: UpdateNowOwner {
             $1(nil)
         }
     @ObservationIgnored var freeBytes: () -> Int64? = { nil }
+    @ObservationIgnored var libraryUnavailable: () -> Bool = { false }
     @ObservationIgnored var after:
         (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = {
             delay,
@@ -119,10 +122,13 @@ final class AppUpdater: UpdateNowOwner {
         proceedIfSafe()
     }
 
-    var answered: Date? { answers.last }
-
     func checkForUpdates() {
         releaseDeferral()
+        if nowStep == nil, restartDeferred, relaunch != nil || install != nil,
+            case .canceled? = nowResult
+        {
+            nowResultAt = clock()
+        }
         let fresh = !isStarted
         guard start(force: true), let engine, fresh || engine.canCheckForUpdates else { return }
         engine.checkForUpdates()
@@ -137,29 +143,130 @@ final class AppUpdater: UpdateNowOwner {
         }
     }
 
-    func checkReadiness(answering request: Date, historyBefore: Date? = nil) {
-        let cutoff = historyBefore ?? request
+    func handle(_ request: UpdateNowRequest) {
+        switch request.action {
+        case .check: checkReadiness(request)
+        case .start: start(request)
+        case .join: join(request)
+        case .cancel: cancel(request)
+        }
+    }
+
+    func refuseLate(_ request: UpdateNowRequest) {
+        record(request, .refused, line: Self.lateLine)
+    }
+
+    private func checkReadiness(_ request: UpdateNowRequest) {
+        let cutoff = request.historyBefore ?? request.requestedAt
         verifySigning { [weak self] status in
             guard let self else { return }
             self.signing = status
             self.measureLibrary(cutoff) { [weak self] proof in
                 guard let self else { return }
                 let signed = if case .eligible = status { true } else { false }
-                self.readiness = AppUpdateReport.Readiness(
-                    request: request,
-                    signed: signed,
-                    schema: proof?.schema,
-                    history: proof?.history,
-                    historyBefore: cutoff
+                self.record(
+                    request,
+                    .checked,
+                    readiness: AppUpdateReport.Readiness(
+                        signed: signed,
+                        schema: proof?.schema,
+                        history: proof?.history,
+                        historyBefore: cutoff
+                    )
                 )
-                self.readinessAt = self.clock()
-                self.remember(request)
             }
         }
     }
 
-    func updateNow(from origin: UpdateNowOrigin, answering request: Date? = nil) {
-        if let request { remember(request) }
+    private func start(_ request: UpdateNowRequest) {
+        if case .unavailable(let reason) = availability {
+            let line = ([reason.explanation] + [reason.nextStep].compactMap { $0 })
+                .joined(separator: " ")
+            record(request, .refused, line: line)
+            return
+        }
+        guard nowStep == nil, nowSession == request.session else {
+            record(request, .refused, line: Self.changedLine)
+            return
+        }
+        let previous = nowSession
+        updateNow(from: .command)
+        guard nowSession != previous else {
+            record(request, .refused, line: nowResult?.line ?? Self.changedLine)
+            return
+        }
+        record(request, .started)
+    }
+
+    private func join(_ request: UpdateNowRequest) {
+        guard let session = request.session, session == nowSession else {
+            record(request, .refused, line: Self.changedLine)
+            return
+        }
+        guard nowStep != nil else {
+            record(request, .idle, line: nowResult?.line ?? "No update is running.")
+            return
+        }
+        record(request, .joined)
+    }
+
+    private func cancel(_ request: UpdateNowRequest) {
+        if let step = nowStep, case .handedOff = step {
+            record(request, .tooLate, line: step.line)
+            return
+        }
+        guard nowStep != nil else {
+            let ended = request.session != nil && request.session == nowSession
+            if let held = heldLine {
+                record(request, .held, line: held)
+                return
+            }
+            record(
+                request,
+                .idle,
+                line: ended
+                    ? nowResult?.line ?? "The update already ended." : "No update was in progress."
+            )
+            return
+        }
+        guard request.session == nil || request.session == nowSession else {
+            record(
+                request,
+                .refused,
+                line:
+                    "The update this command meant to cancel already ended, and another one is running. Run `recall update-now --cancel` again to stop it."
+            )
+            return
+        }
+        let session = nowSession
+        cancelUpdateNow()
+        record(request, .canceled, session: session)
+    }
+
+    private func record(
+        _ request: UpdateNowRequest,
+        _ outcome: AppUpdateReport.Answer.Outcome,
+        session: UUID? = nil,
+        line: String? = nil,
+        readiness: AppUpdateReport.Readiness? = nil
+    ) {
+        let answer = AppUpdateReport.Answer(
+            request: request.id,
+            outcome: outcome,
+            at: clock(),
+            session: session ?? nowSession,
+            running: nowStep != nil,
+            line: line ?? (outcome == .canceled ? nowResult?.line : nil),
+            readiness: readiness
+        )
+        answers.removeAll { $0.request == request.id }
+        answers.append(answer)
+        if answers.count > Self.answersKept {
+            answers.removeFirst(answers.count - Self.answersKept)
+        }
+    }
+
+    func updateNow(from origin: UpdateNowOrigin) {
         guard isAvailable else { return }
         if let step = nowStep {
             if origin == .menu, nowOrigin == .command, step.isStaged {
@@ -194,7 +301,7 @@ final class AppUpdater: UpdateNowOwner {
                 guard let self, self.session == current, self.nowStep == .checking else { return }
                 guard proof != nil else {
                     self.log("update now refused: the library could not be confirmed")
-                    guard self.appWait() == .startupFailed else {
+                    guard self.libraryUnavailable() else {
                         self.finish(.libraryUnready)
                         return
                     }
@@ -207,20 +314,33 @@ final class AppUpdater: UpdateNowOwner {
         }
     }
 
-    func cancelUpdateNow(answering request: Date? = nil) {
-        if let request { remember(request) }
+    func cancelUpdateNow() {
         if case .handedOff(let version) = nowStep {
             log("update now: too late to cancel, \(version) is already installing")
             return
         }
         guard nowStep != nil else { return }
+        log("update now canceled")
+        stop { .canceled(installsOnQuit: $0) }
+    }
+
+    private var heldLine: String? {
+        if let version = waitsForQuit {
+            return
+                "Nothing is running to cancel. Recall \(version) may install when you quit Recall."
+        }
+        guard install != nil || relaunch != nil, let version = pendingVersion else { return nil }
+        return
+            "Nothing is running to cancel. Recall \(version) is downloaded and may install when you quit Recall."
+    }
+
+    private func stop(_ result: (String?) -> UpdateNowResult) {
         session += 1
         engine?.cancelUpdateNow()
         let staged = install != nil || relaunch != nil
         restartDeferred = staged || engine?.holdsUpdateNowSession == true
         installRequested = false
-        log("update now canceled")
-        finish(.canceled(installsOnQuit: staged ? pendingVersion : nil))
+        finish(result(staged ? pendingVersion : nil))
         proceedIfSafe()
     }
 
@@ -291,17 +411,9 @@ final class AppUpdater: UpdateNowOwner {
         restartDeferred = false
     }
 
-    private func remember(_ request: Date) {
-        answers.removeAll { $0 == request }
-        answers.append(request)
-        if answers.count > Self.answersKept {
-            answers.removeFirst(answers.count - Self.answersKept)
-        }
-    }
-
     private func beginUpdateNow() {
-        restartDeferred = false
         if install != nil || relaunch != nil {
+            restartDeferred = false
             nowStep = .waiting(pendingVersion ?? "")
             installRequested = true
             lastInstall = nil
@@ -425,6 +537,11 @@ final class AppUpdater: UpdateNowOwner {
 
     private func proceedIfSafe() {
         if case .handedOff = nowStep { return }
+        if nowStep != nil, libraryUnavailable() {
+            log("update now stopped: the library is unavailable")
+            stop { .libraryFailed(installsOnQuit: $0) }
+            return
+        }
         if let relaunch {
             let wait =
                 restartDeferred ? .restartChoice : currentWait(requested: nowOrigin != .command)

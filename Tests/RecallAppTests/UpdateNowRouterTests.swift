@@ -72,6 +72,7 @@ private final class Session {
 
     func found(
         downloaded: Bool = false,
+        installing: Bool = false,
         userInitiated: Bool = true
     ) -> (UpdateNowRouter.Route, UpdateChoiceRelay) {
         router.found(
@@ -80,7 +81,8 @@ private final class Session {
                 bytes: 1_000,
                 downloaded: downloaded,
                 informationOnly: false,
-                majorUpgrade: false
+                majorUpgrade: false,
+                installing: installing
             ),
             userInitiated: userInitiated
         ) { self.replies.append($0) }
@@ -263,10 +265,27 @@ struct UpdateNowRouterTests {
         #expect(session.owner.ended.isEmpty)
     }
 
-    @Test func anAlreadyDownloadedOfferIsStagedStraightAway() {
+    @Test func aDownloadedOfferStillExtractsAndACancelIsDeclinedAtReady() {
         let session = Session()
         #expect(session.begin())
         #expect(session.found(downloaded: true).0 == .handled)
+        #expect(session.replies == [.install])
+        #expect(session.router.mode == .express)
+        #expect(session.router.extracting() == .handled)
+        session.router.cancel()
+        #expect(session.router.mode == .stopping)
+        let (route, _) = session.ready()
+        #expect(route == .handled)
+        #expect(session.replies == [.install, .skip])
+        session.router.dismissed()
+        #expect(session.router.mode == .idle)
+        #expect(session.owner.closed == 1)
+    }
+
+    @Test func aResumedInstallIsStagedStraightAway() {
+        let session = Session()
+        #expect(session.begin())
+        #expect(session.found(downloaded: true, installing: true).0 == .handled)
         #expect(session.router.mode == .installing)
         session.router.cancel()
         #expect(session.router.mode == .installing)

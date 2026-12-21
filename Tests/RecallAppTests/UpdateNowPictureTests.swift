@@ -114,6 +114,25 @@ func updateSettingsDrawOffscreenForGeneratedStates() async throws {
             }
         ),
         (
+            "15-library-lost-while-waiting-for-call",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.waiting = .restartChoice
+                $0.nowResult = .libraryFailed(installsOnQuit: "1.0.1")
+                $0.nowResultAt = now
+            }
+        ),
+        (
+            "16-canceled-then-check-for-updates",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.waiting = .restartChoice
+                $0.consent = .notify
+                $0.nowResult = .canceled(installsOnQuit: "1.0.1")
+                $0.nowResultAt = now.addingTimeInterval(-1)
+            }
+        ),
+        (
             "8-rc4-preview",
             AppUpdateMenuState(
                 availability: .unavailable(.notConfigured),
@@ -122,10 +141,15 @@ func updateSettingsDrawOffscreenForGeneratedStates() async throws {
             )
         ),
     ]
+    let libraryLost: Set = [
+        "12-failed-startup", "13-failed-startup-after-request",
+        "15-library-lost-while-waiting-for-call",
+    ]
     for (name, update) in states {
         var state = MenuState()
         state.isDatabaseOpen = true
         state.lastTick = .recording
+        if libraryLost.contains(name) { state.markDatabaseLost() }
         state.appUpdate = update
         let model = SettingsModel(
             login: LoginItem(service: FakeLoginItemService(afterRegister: .enabled)),

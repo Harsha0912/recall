@@ -175,7 +175,7 @@ enum MenuModel {
             )
         }
         entries += [.submenu("Delete Recent", deletes), .separator]
-        if let update = state.appUpdate, update.isReady {
+        if let update = state.updateView, update.isReady {
             let reachable = !state.isAway && !state.isAsleep
             entries += update.menuLines(at: now).map { .info($0) }
             entries += update.nowButtons(reachable: reachable).map { .button($0) }

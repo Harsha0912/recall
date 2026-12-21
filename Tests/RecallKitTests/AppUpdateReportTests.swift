@@ -30,8 +30,24 @@ private func folder() throws -> URL {
         phase: .restarting,
         line: "Recall restarts in a few seconds to install 2.1.",
         version: "2.1",
-        answered: written.addingTimeInterval(-3),
-        session: UUID()
+        session: UUID(),
+        cancelable: true,
+        requests: AppUpdateReport.requestsVersion,
+        answers: [
+            AppUpdateReport.Answer(
+                request: UUID(),
+                outcome: .checked,
+                at: written.addingTimeInterval(-3),
+                session: UUID(),
+                running: true,
+                readiness: AppUpdateReport.Readiness(
+                    signed: true,
+                    schema: 10,
+                    history: true,
+                    historyBefore: written.addingTimeInterval(-4)
+                )
+            )
+        ]
     )
 
     try AppStatusFile.write(sent, in: directory)
@@ -66,7 +82,9 @@ private func folder() throws -> URL {
     var object = try #require(
         try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
     )
-    object["appUpdate"] = ["phase": "teleporting", "line": 7, "answered": "yesterday"]
+    object["appUpdate"] = [
+        "phase": "teleporting", "line": 7, "answers": "yesterday", "requests": "many",
+    ]
     try JSONSerialization.data(withJSONObject: object).write(to: url)
 
     let read = try #require(try AppStatusFile.read(in: directory))
@@ -78,7 +96,11 @@ private func folder() throws -> URL {
     try staged { app in
         let inspect = { (url: URL) in try UpdateIdentity(check: signed).inspect(bundle: url) }
         #expect(
-            SignedUpdateIdentity.check(bundle: app.root, inspect: inspect, developerID: { _ in true })
+            SignedUpdateIdentity.check(
+                bundle: app.root,
+                inspect: inspect,
+                developerID: { _ in true }
+            )
                 == .eligible(team: "TEST")
         )
         #expect(
@@ -95,7 +117,11 @@ private func folder() throws -> URL {
         unstamped.info.removeValue(forKey: "RecallRevision")
         try unstamped.save()
         #expect(
-            SignedUpdateIdentity.check(bundle: app.root, inspect: inspect, developerID: { _ in true })
+            SignedUpdateIdentity.check(
+                bundle: app.root,
+                inspect: inspect,
+                developerID: { _ in true }
+            )
                 == .unverified
         )
     }

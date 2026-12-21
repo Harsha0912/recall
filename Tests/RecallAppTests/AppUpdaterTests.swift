@@ -27,6 +27,7 @@ private final class FakeEngine: UpdateEngine {
     var cancels = 0
     var acceptsUpdateNow = true
     var live = false
+    private var begun = false
 
     var holdsUpdateNowSession: Bool { live }
 
@@ -41,12 +42,15 @@ private final class FakeEngine: UpdateEngine {
 
     func beginUpdateNow() -> Bool {
         begins += 1
-        if acceptsUpdateNow { live = true }
-        return acceptsUpdateNow
+        guard acceptsUpdateNow, !live else { return false }
+        begun = true
+        return true
     }
 
     func cancelUpdateNow() {
         cancels += 1
+        if begun { live = true }
+        begun = false
     }
 }
 
@@ -64,6 +68,7 @@ private final class Rig {
     var signing = SignedUpdateIdentity.Status.eligible(team: "TEST")
     var freeBytes: Int64? = 8 * 1024 * 1024 * 1024
     var library: UpdateLibraryProof? = UpdateLibraryProof(schema: 12, history: true)
+    var libraryUnavailable = false
     var cutoffs: [Date] = []
     var scheduled: [(at: Date, work: @MainActor @Sendable () -> Void)] = []
     var lines: [String] = []
@@ -85,8 +90,9 @@ private final class Rig {
         updater.freeBytes = { self.freeBytes }
         updater.measureLibrary = { cutoff, done in
             self.cutoffs.append(cutoff)
-            done(self.wait == .startupFailed ? nil : self.library)
+            done(self.libraryUnavailable ? nil : self.library)
         }
+        updater.libraryUnavailable = { self.libraryUnavailable }
         updater.after = { delay, work in self.scheduled.append((self.now + delay, work)) }
         updater.log = { self.lines.append($0) }
         return updater
@@ -99,10 +105,28 @@ private final class Rig {
         for item in due { item.work() }
     }
 
+    func close(_ updater: AppUpdater) {
+        engine.live = false
+        updater.updateNowSessionClosed()
+    }
+
     func download(_ updater: AppUpdater, version: String = "2.0") {
         let accepted = updater.installReady(version: version, install: { self.installs += 1 })
         #expect(accepted)
     }
+}
+
+private func request(
+    _ action: UpdateNowRequest.Action,
+    session: UUID? = nil,
+    at date: Date = Date(timeIntervalSince1970: 1_800_000_000)
+) -> UpdateNowRequest {
+    UpdateNowRequest(action: action, requestedAt: date, launchID: UUID(), session: session)
+}
+
+@MainActor
+private func answer(_ updater: AppUpdater, _ sent: UpdateNowRequest) -> AppUpdateReport.Answer? {
+    updater.answers.last { $0.request == sent.id }
 }
 
 private enum UpdaterFixture {
@@ -574,12 +598,13 @@ struct AppUpdaterTests {
         #expect(rig.installs == 1)
     }
 
-    @Test func failedStartupNeverInstallsAndSaysToQuitAndReopen() {
+    @Test func failedStartupNeverInstallsAndPointsToTheLibrarySteps() {
         let rig = Rig()
         let updater = rig.make()
         updater.setConsent(.automatic)
         rig.download(updater)
         rig.wait = .startupFailed
+        rig.libraryUnavailable = true
         rig.idle = 999
         updater.tick()
         rig.now += 120
@@ -590,13 +615,14 @@ struct AppUpdaterTests {
         #expect(shown.nowButtons(reachable: true).isEmpty)
         #expect(shown.statusLine == "Recall 2.0 is downloaded.")
         #expect(shown.menuLines(at: rig.now).first == "Recall 2.0 is downloaded.")
-        #expect(shown.waitLine?.contains("Quit Recall, then open it again.") == true)
+        #expect(shown.waitLine?.contains("Follow Recall’s steps for the library first.") == true)
         #expect(shown.waitLine?.contains("may install when Recall quits") == true)
+        #expect(shown.waitLine?.contains("open it again") == false)
         #expect(shown.waitLine?.contains("Update Now") == false)
 
-        let asked = Date(timeIntervalSince1970: 1_800_000_000)
         updater.updateNow(from: .menu)
-        updater.updateNow(from: .command, answering: asked)
+        let sent = request(.start, session: updater.nowSession)
+        updater.handle(sent)
         rig.advance(AppUpdater.restartNotice)
         rig.advance(AppUpdater.restartWatch)
         updater.tick()
@@ -604,29 +630,48 @@ struct AppUpdaterTests {
         #expect(rig.engine.begins == 0)
         #expect(updater.nowStep == nil)
         #expect(updater.nowResult == .libraryFailed(installsOnQuit: "2.0"))
+        #expect(answer(updater, sent)?.outcome == .started)
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
-        #expect(report.acknowledges(asked))
         #expect(report.phase == .stopped)
-        #expect(report.line.contains("Quit Recall, then open it again."))
+        #expect(report.line.contains("Follow Recall’s steps for the library first."))
         #expect(report.line.contains("may install when Recall quits"))
         #expect(updater.consent == .automatic)
 
+        updater.setConsent(.notify)
+        updater.tick()
+        #expect(updater.waitingFor == .restartChoice)
+        var state = MenuState()
+        state.openFailure = MenuState.databaseChanged
+        state.appUpdate = AppUpdateMenuState(updater, info: [:])
+        let view = state.updateView
+        #expect(view?.nowButtons(reachable: true).isEmpty == true)
+        #expect(view?.waitLine == UpdateWait.startupFailed.explanation)
+        let titles = MenuModel.entries(for: state).compactMap { entry -> String? in
+            if case .button(let button) = entry { button.title } else { nil }
+        }
+        #expect(!titles.contains("Update Now"))
+
         rig.wait = nil
+        rig.libraryUnavailable = false
         updater.updateNow(from: .menu)
         #expect(updater.nowStep == .restarting("2.0"))
         rig.advance(AppUpdater.restartNotice)
         #expect(rig.installs == 1)
     }
 
-    @Test func failedStartupWithNothingDownloadedSaysToQuitAndReopen() {
+    @Test func failedStartupWithNothingDownloadedPointsToTheLibrarySteps() {
         let rig = Rig()
         rig.wait = .startupFailed
+        rig.libraryUnavailable = true
         let updater = rig.make()
         updater.updateNow(from: .menu)
         #expect(rig.engine.begins == 0)
         #expect(updater.nowResult == .libraryFailed(installsOnQuit: nil))
-        #expect(updater.nowResult?.line.contains("Quit Recall, then open it again.") == true)
+        #expect(
+            updater.nowResult?.line.contains("Follow Recall’s steps for the library first.") == true
+        )
         rig.wait = .busy
+        rig.libraryUnavailable = false
         rig.library = nil
         updater.updateNow(from: .menu)
         #expect(updater.nowResult == .libraryUnready)
@@ -718,14 +763,16 @@ struct UpdateNowTests {
         bytes: UInt64 = 120_000_000,
         downloaded: Bool = false,
         informationOnly: Bool = false,
-        majorUpgrade: Bool = false
+        majorUpgrade: Bool = false,
+        installing: Bool = false
     ) -> UpdateOffer {
         UpdateOffer(
             version: version,
             bytes: bytes,
-            downloaded: downloaded,
+            downloaded: downloaded || installing,
             informationOnly: informationOnly,
-            majorUpgrade: majorUpgrade
+            majorUpgrade: majorUpgrade,
+            installing: installing
         )
     }
 
@@ -933,20 +980,22 @@ struct UpdateNowTests {
         }
     }
 
-    @Test func unavailableBuildsAnswerWithTheirNextStepAndStartNothing() {
+    @Test func unavailableBuildsTakeNoRequestsAndSayTheirNextStep() {
         let rig = Rig()
         let updater = rig.make(.unavailable(.notConfigured))
-        let asked = Date(timeIntervalSince1970: 1_800_000_000)
-        updater.updateNow(from: .command, answering: asked)
+        let sent = request(.start)
+        updater.handle(sent)
         #expect(rig.made == 0)
         #expect(updater.nowStep == nil)
+        #expect(answer(updater, sent)?.outcome == .refused)
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
         #expect(report.phase == .unavailable)
-        #expect(report.answered == asked)
+        #expect(!report.takesRequests)
         #expect(report.line.contains(UpdateAvailability.Reason.notConfigured.explanation))
         #expect(
             report.line.contains(UpdateAvailability.Reason.notConfigured.nextStep ?? "missing")
         )
+        #expect(answer(updater, sent)?.line == report.line)
     }
 
     @Test func lowSpaceAndIncompatibleOffersAreNotInstalled() {
@@ -963,6 +1012,7 @@ struct UpdateNowTests {
         updater.updateNow(from: .menu)
         #expect(updater.updateNowFound(offer()) == .install)
         updater.cancelUpdateNow()
+        rig.close(updater)
 
         for incompatible in [offer(majorUpgrade: true), offer(informationOnly: true)] {
             updater.updateNow(from: .menu)
@@ -1011,18 +1061,25 @@ struct UpdateNowTests {
     @Test func eachUpdateKeepsOneSessionAcrossJoinsAndCancel() {
         let rig = Rig()
         let updater = rig.make()
-        let first = Date(timeIntervalSince1970: 1_800_000_001)
-        updater.updateNow(from: .command, answering: first)
+        let started = request(.start)
+        updater.handle(started)
         let session = updater.nowSession
         #expect(session != nil)
-        updater.updateNow(from: .command, answering: first + 1)
+        #expect(answer(updater, started)?.outcome == .started)
+        #expect(answer(updater, started)?.session == session)
+        let joined = request(.join, session: session)
+        updater.handle(joined)
         #expect(updater.nowSession == session)
-        #expect(updater.answered == first + 1)
-        updater.cancelUpdateNow(answering: first + 2)
+        #expect(answer(updater, joined)?.outcome == .joined)
+        let canceled = request(.cancel, session: session)
+        updater.handle(canceled)
+        #expect(answer(updater, canceled)?.outcome == .canceled)
+        #expect(answer(updater, canceled)?.line == "Update canceled.")
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
         #expect(report.session == session)
         #expect(report.phase == .canceled)
-        #expect(report.answered == first + 2)
+        #expect(report.answer(to: canceled.id)?.outcome == .canceled)
+        rig.close(updater)
         updater.updateNow(from: .menu)
         #expect(updater.nowSession != session)
         #expect(AppUpdateMenuState(updater, info: [:]).report(at: rig.now).session != session)
@@ -1032,11 +1089,64 @@ struct UpdateNowTests {
         let rig = Rig()
         let updater = rig.make()
         updater.updateNow(from: .menu)
-        updater.updateNow(from: .command, answering: Date(timeIntervalSince1970: 1))
+        let joined = request(.join, session: updater.nowSession)
+        updater.handle(joined)
         updater.updateNow(from: .menu)
         #expect(rig.engine.begins == 1)
-        #expect(updater.answered == Date(timeIntervalSince1970: 1))
+        #expect(answer(updater, joined)?.outcome == .joined)
         #expect(updater.nowOrigin == .menu)
+    }
+
+    @Test func commandRequestsActOnlyOnTheSessionTheyName() {
+        let rig = Rig()
+        let updater = rig.make()
+        let first = request(.start)
+        updater.handle(first)
+        let running = updater.nowSession
+
+        let second = request(.start)
+        updater.handle(second)
+        #expect(answer(updater, second)?.outcome == .refused)
+        #expect(answer(updater, second)?.line == AppUpdater.changedLine)
+        let stale = request(.start, session: running)
+        updater.handle(stale)
+        #expect(answer(updater, stale)?.outcome == .refused)
+        #expect(rig.engine.begins == 1)
+
+        let wrong = request(.join, session: UUID())
+        updater.handle(wrong)
+        #expect(answer(updater, wrong)?.outcome == .refused)
+        let elsewhere = request(.cancel, session: UUID())
+        updater.handle(elsewhere)
+        #expect(answer(updater, elsewhere)?.outcome == .refused)
+        #expect(updater.nowStep == .checking)
+        #expect(rig.engine.cancels == 0)
+
+        updater.cancelUpdateNow()
+        let late = request(.join, session: running)
+        updater.handle(late)
+        #expect(answer(updater, late)?.outcome == .idle)
+        #expect(answer(updater, late)?.line == "Update canceled.")
+        let after = request(.cancel, session: running)
+        updater.handle(after)
+        #expect(answer(updater, after)?.outcome == .idle)
+        #expect(answer(updater, after)?.line == "Update canceled.")
+        let nothing = request(.cancel)
+        updater.handle(nothing)
+        #expect(answer(updater, nothing)?.outcome == .idle)
+        #expect(answer(updater, nothing)?.line == "No update was in progress.")
+        #expect(updater.nowStep == nil)
+
+        let busy = request(.start, session: running)
+        updater.handle(busy)
+        #expect(answer(updater, busy)?.outcome == .started)
+        #expect(updater.nowResult == .busy)
+        rig.close(updater)
+        let again = request(.start, session: updater.nowSession)
+        updater.handle(again)
+        #expect(answer(updater, again)?.outcome == .started)
+        #expect(updater.nowStep == .checking)
+        #expect(rig.engine.begins == 3)
     }
 
     @Test func aRestartThatNeverHappensIsReported() {
@@ -1141,6 +1251,7 @@ struct UpdateNowTests {
         staged(rig, updater)
         updater.cancelUpdateNow()
         #expect(updater.nowResult == .canceled(installsOnQuit: "2.1"))
+        rig.engine.live = false
         updater.updateNowFailed("The installer couldn’t finish.")
         #expect(updater.nowResult == .stopped("The installer couldn’t finish."))
         updater.updateNow(from: .menu)
@@ -1173,14 +1284,14 @@ struct UpdateNowTests {
                 rig.engine.answer, rig.engine.automaticallyChecksForUpdates,
                 rig.engine.automaticallyDownloadsUpdates
             )
-            let asked = Date(timeIntervalSince1970: 1_800_000_000)
 
-            updater.checkReadiness(answering: asked)
+            updater.handle(request(.check))
             staged(rig, updater)
-            updater.cancelUpdateNow(answering: asked + 1)
+            updater.handle(request(.cancel, session: updater.nowSession))
             updater.checkForUpdates()
-            updater.updateNow(from: .command, answering: asked + 2)
+            updater.handle(request(.start, session: updater.nowSession))
             updater.updateNowCanRetry {}
+            rig.engine.live = false
             updater.updateNowFailed("Stopped.")
             updater.updateNow(from: .menu)
             #expect(updater.updateNowFound(offer()) == .install)
@@ -1188,6 +1299,8 @@ struct UpdateNowTests {
             rig.freeBytes = nil
             updater.updateNow(from: .menu)
             _ = updater.updateNowFound(offer())
+            rig.libraryUnavailable = true
+            updater.updateNow(from: .menu)
 
             #expect(updater.consent == choice)
             #expect(rig.engine.answer == settings.0)
@@ -1206,40 +1319,42 @@ struct UpdateNowTests {
             measure.append(done)
         }
         let asked = Date(timeIntervalSince1970: 1_800_000_010)
-        updater.checkReadiness(answering: asked)
+        let first = request(.check, at: asked)
+        updater.handle(first)
         #expect(updater.answers.isEmpty)
-        #expect(updater.readiness == nil)
         measure.removeFirst()(UpdateLibraryProof(schema: 12, history: true))
-        #expect(updater.answers == [asked])
         #expect(cutoffs == [asked])
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
-        #expect(report.acknowledges(asked))
+        let checked = report.answer(to: first.id)
+        #expect(checked?.outcome == .checked)
+        #expect(checked?.running == false)
+        #expect(checked?.session == nil)
         #expect(
-            report.readiness
+            checked?.readiness
                 == AppUpdateReport.Readiness(
-                    request: asked,
                     signed: true,
                     schema: 12,
                     history: true,
                     historyBefore: asked
                 )
         )
-        #expect(report.readiness?.isComplete == true)
-        let later = rig.now + UpdateLibraryProof.shownFor
-        #expect(AppUpdateMenuState(updater, info: [:]).report(at: later).readiness == nil)
-        #expect(AppUpdateMenuState(updater, info: [:]).report(at: rig.now - 1).readiness == nil)
+        #expect(checked?.readiness?.isComplete == true)
+        let later = rig.now + AppUpdateMenuState.answersShownFor
+        #expect(AppUpdateMenuState(updater, info: [:]).report(at: later).answers == nil)
+        #expect(AppUpdateMenuState(updater, info: [:]).report(at: rig.now - 1).answers == nil)
         #expect(rig.engine.starts == 0)
         #expect(rig.engine.begins == 0)
 
         let before = Date(timeIntervalSince1970: 1_799_990_000)
-        updater.checkReadiness(answering: asked + 1, historyBefore: before)
+        var second = request(.check, at: asked + 1)
+        second.historyBefore = before
+        updater.handle(second)
         #expect(cutoffs.last == before)
         measure.removeFirst()(nil)
-        let closed = AppUpdateMenuState(updater, info: [:]).report(at: rig.now).readiness
+        let closed = answer(updater, second)?.readiness
         #expect(
             closed
                 == AppUpdateReport.Readiness(
-                    request: asked + 1,
                     signed: true,
                     schema: nil,
                     history: nil,
@@ -1249,13 +1364,17 @@ struct UpdateNowTests {
         #expect(closed?.isComplete == false)
 
         rig.signing = .notDeveloperID
-        updater.checkReadiness(answering: asked + 2)
+        let third = request(.check, at: asked + 2)
+        updater.handle(third)
         measure.removeFirst()(UpdateLibraryProof(schema: 12, history: false))
-        let unsigned = AppUpdateMenuState(updater, info: [:]).report(at: rig.now).readiness
-        #expect(unsigned?.signed == false)
-        #expect(unsigned?.isComplete == false)
+        #expect(answer(updater, third)?.readiness?.signed == false)
+        #expect(answer(updater, third)?.readiness?.isComplete == false)
         #expect(
-            AppUpdateReport.Readiness(request: asked, signed: true, schema: 3, history: false)
+            AppUpdateReport.Readiness(signed: true, schema: 3, history: false, historyBefore: asked)
+                .isComplete
+        )
+        #expect(
+            !AppUpdateReport.Readiness(signed: true, schema: 3, history: false, historyBefore: nil)
                 .isComplete
         )
     }
@@ -1326,11 +1445,10 @@ struct UpdateNowTests {
         let updater = rig.make()
         rig.idle = 999
         updater.updateNow(from: .menu)
-        #expect(rig.engine.live)
         updater.cancelUpdateNow()
+        #expect(rig.engine.live)
         #expect(updater.nowResult == .canceled(installsOnQuit: nil))
-        rig.engine.live = false
-        updater.updateNowSessionClosed()
+        rig.close(updater)
         var standard = updater.postponeRelaunch(version: "2.2") { rig.relaunches += 1 }
         #expect(!standard)
         #expect(updater.waitingFor == nil)
@@ -1368,14 +1486,15 @@ struct UpdateNowTests {
         )
         #expect(shown.activityLabel == "Restarting")
 
-        let asked = Date(timeIntervalSince1970: 1_800_000_000)
-        updater.cancelUpdateNow(answering: asked)
+        let sent = request(.cancel, session: updater.nowSession)
+        updater.handle(sent)
         updater.cancelUpdateNow()
         #expect(updater.nowStep == .handedOff("2.1"))
         #expect(updater.nowResult == nil)
         #expect(rig.engine.cancels == 0)
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
-        #expect(report.acknowledges(asked))
+        #expect(report.answer(to: sent.id)?.outcome == .tooLate)
+        #expect(report.answer(to: sent.id)?.line == report.line)
         #expect(report.phase == .restarting)
         #expect(report.cancelable == false)
         #expect(report.line.contains("too late to cancel"))
@@ -1432,22 +1551,60 @@ struct UpdateNowTests {
         #expect(updater.nowResult == .canceled(installsOnQuit: nil))
     }
 
-    @Test func requestsInTheSameMomentAreEachAcknowledged() {
+    @Test func requestsInTheSameMomentAreEachAnsweredByTheirOwnID() {
         let rig = Rig()
         let updater = rig.make()
-        let first = Date(timeIntervalSince1970: 1_800_000_020)
-        updater.updateNow(from: .command, answering: first)
-        updater.updateNow(from: .command, answering: first + 1)
-        updater.cancelUpdateNow(answering: first + 2)
+        let moment = Date(timeIntervalSince1970: 1_800_000_020)
+        let first = request(.start, at: moment)
+        let second = request(.join, at: moment)
+        let third = request(.cancel, at: moment)
+        updater.handle(first)
+        updater.handle(
+            UpdateNowRequest(
+                id: second.id,
+                action: .join,
+                requestedAt: moment,
+                launchID: second.launchID,
+                session: updater.nowSession
+            )
+        )
+        updater.handle(third)
         let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
-        #expect(report.answered == first + 2)
-        #expect([first, first + 1, first + 2].allSatisfy(report.acknowledges))
-        for offset in 3..<20 {
-            updater.updateNow(from: .command, answering: first + Double(offset))
+        #expect(report.answer(to: first.id)?.outcome == .started)
+        #expect(report.answer(to: second.id)?.outcome == .joined)
+        #expect(report.answer(to: third.id)?.outcome == .canceled)
+        var sent: [UpdateNowRequest] = []
+        for offset in 0..<20 {
+            let next = request(.check, at: moment + Double(offset))
+            sent.append(next)
+            updater.handle(next)
         }
         #expect(updater.answers.count == AppUpdater.answersKept)
-        #expect(updater.answers.last == first + 19)
-        #expect(!AppUpdateMenuState(updater, info: [:]).report(at: rig.now).acknowledges(first))
+        #expect(updater.answers.last?.request == sent.last?.id)
+        #expect(
+            AppUpdateMenuState(updater, info: [:]).report(at: rig.now).answer(to: first.id) == nil
+        )
+    }
+
+    @Test func aCancelWithNothingRunningSaysWhatIsStillDownloaded() {
+        let rig = Rig()
+        let updater = rig.make()
+        staged(rig, updater)
+        updater.cancelUpdateNow()
+        let held = request(.cancel)
+        updater.handle(held)
+        #expect(answer(updater, held)?.outcome == .held)
+        #expect(
+            answer(updater, held)?.line
+                == "Nothing is running to cancel. Recall 2.1 is downloaded and may install when you quit Recall."
+        )
+        let shownAt = updater.nowResultAt
+        rig.now += 30
+        updater.checkForUpdates()
+        #expect(updater.nowResultAt == rig.now)
+        #expect(updater.nowResultAt != shownAt)
+        #expect(updater.nowResult == .canceled(installsOnQuit: "2.1"))
+        #expect(rig.engine.checks == 1)
     }
 
     @Test func aNewLaunchStartsWithNothingPending() {
@@ -1459,7 +1616,7 @@ struct UpdateNowTests {
         rig.advance(AppUpdater.restartNotice)
         #expect(second.nowStep == nil)
         #expect(second.pendingVersion == nil)
-        #expect(second.answered == nil)
+        #expect(second.answers.isEmpty)
         #expect(rig.relaunches == 1)
     }
 
@@ -1478,11 +1635,11 @@ struct UpdateNowTests {
     @Test func resultsAndReportsExpireAndStayTruthful() {
         let rig = Rig()
         let updater = rig.make()
-        let asked = Date(timeIntervalSince1970: 1_800_000_100)
-        updater.updateNow(from: .command, answering: asked)
+        let sent = request(.start)
+        updater.handle(sent)
         var shown = AppUpdateMenuState(updater, info: [:])
         #expect(shown.report(at: rig.now).phase == .checking)
-        #expect(shown.report(at: rig.now).answered == asked)
+        #expect(shown.report(at: rig.now).answer(to: sent.id)?.outcome == .started)
         updater.updateNowEnded(.upToDate)
         shown = AppUpdateMenuState(updater, info: [:])
         #expect(shown.menuLines(at: rig.now) == ["Recall is up to date."])
@@ -1490,6 +1647,109 @@ struct UpdateNowTests {
         let later = rig.now + UpdateNowResult.shownFor
         #expect(shown.menuLines(at: later).isEmpty)
         #expect(shown.report(at: later).phase == .available)
+        #expect(shown.report(at: later).answers == nil)
         #expect(shown.report(at: rig.now - 1).phase == .available)
     }
+
+}
+
+@MainActor
+@Test func onlyACopyThatCanInstallWatchesOrClearsUpdateRequests() throws {
+    let data = FileManager.default.temporaryDirectory
+        .appendingPathComponent("update-desk-" + UUID().uuidString.prefix(8), isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: data,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    defer { try? FileManager.default.removeItem(at: data) }
+    let box = UpdateNowBox(dataDirectory: data)
+    let leftover = UpdateNowRequest(action: .start, requestedAt: Date(), launchID: UUID())
+    try box.post(leftover)
+    try Data("kept".utf8).write(to: box.folder.appendingPathComponent("notes.txt"))
+    func names() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: box.folder.path)) ?? []).sorted()
+    }
+
+    let unable = AppUpdater(availability: .unavailable(.notConfigured)) { _ in FakeEngine() }
+    #expect(UpdateNowDesk.open(in: data, launch: UUID(), for: unable) == nil)
+    #expect(names() == [leftover.id.uuidString + ".json", "notes.txt"])
+    let refused = AppUpdateMenuState(unable, info: [:]).report(at: Date())
+    #expect(refused.phase == .unavailable)
+    #expect(!refused.takesRequests)
+    #expect(refused.answers == nil)
+
+    let able = AppUpdater(availability: .ready(feed: UpdaterFixture.feed)) { _ in FakeEngine() }
+    let desk = try #require(UpdateNowDesk.open(in: data, launch: UUID(), for: able))
+    #expect(desk.box.folder == box.folder)
+    #expect(names() == [UpdateNowBox.lockName, "notes.txt"].sorted())
+    #expect(AppUpdateMenuState(able, info: [:]).report(at: Date()).takesRequests)
+}
+
+@MainActor
+@Test func aRequestTakenTooLateIsRefusedUnderItsOwnID() throws {
+    let data = FileManager.default.temporaryDirectory
+        .appendingPathComponent("update-desk-" + UUID().uuidString.prefix(8), isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: data,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    defer { try? FileManager.default.removeItem(at: data) }
+    let engine = FakeEngine()
+    let updater = AppUpdater(availability: .ready(feed: UpdaterFixture.feed)) { _ in engine }
+    let launch = UUID()
+    let desk = try #require(UpdateNowDesk.open(in: data, launch: launch, for: updater))
+    let now = Date()
+    let late = UpdateNowRequest(
+        action: .start,
+        requestedAt: now.addingTimeInterval(-UpdateNowRequest.lifetime - 1),
+        launchID: launch
+    )
+    try desk.box.post(late)
+
+    let taken = desk.poll(updater: updater) { now }
+
+    #expect(taken.expired == [late])
+    #expect(taken.fresh.isEmpty)
+    #expect(answer(updater, late)?.outcome == .refused)
+    #expect(answer(updater, late)?.line == AppUpdater.lateLine)
+    #expect(updater.nowStep == nil)
+    #expect(engine.begins == 0)
+}
+
+@MainActor
+@Test func aRequestThatGoesStaleBetweenClaimAndDispatchIsRefused() throws {
+    let data = FileManager.default.temporaryDirectory
+        .appendingPathComponent("update-desk-" + UUID().uuidString.prefix(8), isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: data,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    defer { try? FileManager.default.removeItem(at: data) }
+    let engine = FakeEngine()
+    let updater = AppUpdater(availability: .ready(feed: UpdaterFixture.feed)) { _ in engine }
+    let launch = UUID()
+    let desk = try #require(UpdateNowDesk.open(in: data, launch: launch, for: updater))
+    let asked = Date()
+    let start = UpdateNowRequest(action: .start, requestedAt: asked, launchID: launch)
+    try desk.box.post(start)
+    var reads = 0
+
+    let taken = desk.poll(updater: updater) {
+        reads += 1
+        return asked.addingTimeInterval(reads == 1 ? 1 : UpdateNowRequest.lifetime + 1)
+    }
+
+    #expect(taken.fresh.isEmpty)
+    #expect(taken.expired == [start])
+    #expect(answer(updater, start)?.line == AppUpdater.lateLine)
+    #expect(updater.nowStep == nil)
+    #expect(updater.nowSession == nil)
+    #expect(engine.begins == 0)
+
+    let next = UpdateNowRequest(action: .check, requestedAt: Date(), launchID: launch)
+    try desk.box.post(next)
+    #expect(desk.poll(updater: updater).fresh == [next])
 }

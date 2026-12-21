@@ -210,9 +210,8 @@ struct AppUpdateMenuState: Equatable {
     var nowStep: UpdateNowStep?
     var nowResult: UpdateNowResult?
     var nowResultAt: Date?
-    var answers: [Date] = []
-    var readiness: AppUpdateReport.Readiness?
-    var readinessAt: Date?
+    var answers: [AppUpdateReport.Answer] = []
+    var libraryUnavailable = false
     var mayUpdateNow = true
     var commandStarted = false
     var session: UUID?
@@ -244,12 +243,18 @@ extension AppUpdateMenuState {
             nowResult: updater.nowResult,
             nowResultAt: updater.nowResultAt,
             answers: updater.answers,
-            readiness: updater.readiness,
-            readinessAt: updater.readinessAt,
             mayUpdateNow: updater.mayUpdateNow,
             commandStarted: updater.nowOrigin == .command,
             session: updater.nowSession
         )
+    }
+}
+
+extension MenuState {
+    var updateView: AppUpdateMenuState? {
+        guard var update = appUpdate else { return nil }
+        update.libraryUnavailable = openFailure != nil && !isDatabaseOpen
+        return update
     }
 }
 

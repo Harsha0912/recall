@@ -1,34 +1,33 @@
 import Foundation
-import RecallCore
+import RecallKit
 
 @MainActor
 struct UpdateNowDesk {
-    private var inbox: UpdateNowInbox
-    private let launch: UUID
+    let box: UpdateNowBox
+    let launch: UUID
 
-    init(alreadyThere request: UpdateNowRequest?, launch: UUID) {
-        inbox = UpdateNowInbox(alreadyThere: request)
-        self.launch = launch
+    static func open(in dataDirectory: URL, launch: UUID, for updater: AppUpdater) -> UpdateNowDesk?
+    {
+        guard updater.isAvailable else { return nil }
+        let desk = UpdateNowDesk(box: UpdateNowBox(dataDirectory: dataDirectory), launch: launch)
+        desk.box.clear()
+        return desk
     }
 
     @discardableResult
-    mutating func follow(
-        _ state: RecordingState,
-        now: Date,
-        updater: AppUpdater
-    ) -> UpdateNowRequest? {
-        guard let request = inbox.take(state.updateNow, now: now, launch: launch) else {
-            return nil
+    func poll(updater: AppUpdater, clock: () -> Date = Date.init) -> UpdateNowBox.Taken {
+        let taken = box.take(launch: launch, clock: clock)
+        var dispatched = UpdateNowBox.Taken(expired: taken.expired)
+        for request in taken.expired { updater.refuseLate(request) }
+        for request in taken.fresh {
+            if request.isFresh(at: clock()) {
+                updater.handle(request)
+                dispatched.fresh.append(request)
+            } else {
+                updater.refuseLate(request)
+                dispatched.expired.append(request)
+            }
         }
-        switch request.action {
-        case .check:
-            updater.checkReadiness(
-                answering: request.requestedAt,
-                historyBefore: request.historyBefore
-            )
-        case .install: updater.updateNow(from: .command, answering: request.requestedAt)
-        case .cancel: updater.cancelUpdateNow(answering: request.requestedAt)
-        }
-        return request
+        return dispatched
     }
 }

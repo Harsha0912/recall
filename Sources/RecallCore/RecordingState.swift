@@ -11,7 +11,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var simulation: SimulationRequest?
     public var request: AppRequest?
     public var updateStop: UpdateStopRequest?
-    public var updateNow: UpdateNowRequest?
     public var isAway = false
     public var screenAway = false
     private var trial: VisualTrial?
@@ -51,7 +50,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
         simulation = try container.decodeIfPresent(SimulationRequest.self, forKey: .simulation)
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
         updateStop = try? container.decodeIfPresent(UpdateStopRequest.self, forKey: .updateStop)
-        updateNow = try? container.decodeIfPresent(UpdateNowRequest.self, forKey: .updateNow)
         visualTrial = (try? container.decodeIfPresent(VisualTrial.self, forKey: .trial)) ?? .off
     }
 
@@ -72,7 +70,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
-        case simulation, request, updateStop, updateNow
+        case simulation, request, updateStop
         case trial = "visualTrial"
     }
 }

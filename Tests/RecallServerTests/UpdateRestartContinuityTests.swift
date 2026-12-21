@@ -25,7 +25,11 @@ private struct GeneratedLaunch {
             dataDirectory: folder,
             mediaFiles: LazyMediaFiles { throw CocoaError(.featureUnsupported) }
         )
-        let server = HTTPServer(queries: queries, dataDirectory: folder, claudeHidden: ShareFilter())
+        let server = HTTPServer(
+            queries: queries,
+            dataDirectory: folder,
+            claudeHidden: ShareFilter()
+        )
         var bound: UInt16?
         var failure: (any Error)?
         for _ in 0..<40 {
@@ -81,7 +85,13 @@ private func pageToken(_ launch: GeneratedLaunch) async throws -> String {
     let fragment = try #require(try launch.server.searchPageURL()?.fragment)
     let ticket = String(fragment.dropFirst("ticket=".count))
     let body = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
-    let reply = try await request(launch.port, "/v1/ui/session", method: "POST", token: nil, body: body)
+    let reply = try await request(
+        launch.port,
+        "/v1/ui/session",
+        method: "POST",
+        token: nil,
+        body: body
+    )
     #expect(reply.status == 200)
     return try #require(reply.json?["token"] as? String)
 }
@@ -92,7 +102,10 @@ private func pageToken(_ launch: GeneratedLaunch) async throws -> String {
     defer { try? FileManager.default.removeItem(at: folder) }
     let keys = InMemoryKeyStore()
     let control = RecordingControl(dataDirectory: folder)
-    let paused = RecordingState(paused: true, pausedUntil: Date(timeIntervalSince1970: 1_900_000_000))
+    let paused = RecordingState(
+        paused: true,
+        pausedUntil: Date(timeIntervalSince1970: 1_900_000_000)
+    )
 
     var port: UInt16 = 0
     var token = ""

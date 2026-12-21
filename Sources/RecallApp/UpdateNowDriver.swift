@@ -38,7 +38,8 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
             bytes: item.contentLength,
             downloaded: stage != .notDownloaded,
             informationOnly: item.isInformationOnlyUpdate,
-            majorUpgrade: item.isMajorUpgrade
+            majorUpgrade: item.isMajorUpgrade,
+            installing: stage == .installing
         )
     }
 

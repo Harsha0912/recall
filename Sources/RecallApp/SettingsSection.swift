@@ -57,7 +57,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     entries += updateItems(updates, state: state, now: now)
                 }
             }
-            if let update = state.appUpdate {
+            if let update = state.updateView {
                 entries += Self.appUpdateEntries(update, state: state, now: now)
             }
         case .recording:
@@ -324,7 +324,7 @@ extension AppUpdateMenuState {
     var hasRestart: Bool { pendingVersion != nil || waiting != nil }
 
     func pendingLine(_ version: String) -> String {
-        waiting == .startupFailed
+        libraryUnavailable || waiting == .startupFailed
             ? "Recall \(version) is downloaded." : "Recall \(version) is ready to install."
     }
 
@@ -364,10 +364,11 @@ extension AppUpdateMenuState {
     func nowButtons(reachable: Bool) -> [MenuButton] {
         guard isReady, mayUpdateNow else { return [] }
         let update = MenuButton(title: "Update Now", action: .updateAppNow, isEnabled: reachable)
-        guard let step = nowStep else { return waiting == .startupFailed ? [] : [update] }
+        let blocked = libraryUnavailable || waiting == .startupFailed
+        guard let step = nowStep else { return blocked ? [] : [update] }
         if case .handedOff = step { return [] }
         let cancel = MenuButton(title: "Cancel Update", action: .cancelAppUpdate)
-        return commandStarted && step.isStaged ? [update, cancel] : [cancel]
+        return commandStarted && step.isStaged && !blocked ? [update, cancel] : [cancel]
     }
 
     var activityLabel: String? {
@@ -380,14 +381,12 @@ extension AppUpdateMenuState {
 
     func report(at now: Date) -> AppUpdateReport {
         var report = summary(at: now)
-        report.answered = answers.last
-        report.answers = answers.isEmpty ? nil : answers
-        report.session = session
-        if let readinessAt, now >= readinessAt,
-            now.timeIntervalSince(readinessAt) < UpdateLibraryProof.shownFor
-        {
-            report.readiness = readiness
+        let recent = answers.filter {
+            now >= $0.at && now.timeIntervalSince($0.at) < Self.answersShownFor
         }
+        report.answers = recent.isEmpty ? nil : recent
+        report.session = session
+        if case .ready = availability { report.requests = AppUpdateReport.requestsVersion }
         return report
     }
 
@@ -426,7 +425,12 @@ extension AppUpdateMenuState {
         )
     }
 
+    static let answersShownFor: TimeInterval = 60
+
     var waitLine: String? {
+        if libraryUnavailable, pendingVersion != nil || nowStep != nil {
+            return UpdateWait.startupFailed.explanation
+        }
         var reasons: [String] = []
         for hold in heldBy where !reasons.contains(hold.settingsPhrase) {
             reasons.append(hold.settingsPhrase)

@@ -2,6 +2,12 @@ import Foundation
 import RecallCore
 
 package struct UpdateNowClient {
+    package enum Mode: Equatable, Sendable {
+        case update
+        case follow
+        case cancel
+    }
+
     package struct Outcome: Equatable, Sendable {
         package let succeeded: Bool
         package let line: String
@@ -12,6 +18,19 @@ package struct UpdateNowClient {
         }
     }
 
+    private enum Intent {
+        case start(after: UUID?)
+        case join(UUID)
+    }
+
+    private enum Reply {
+        case answered(UpdateNowRequest, AppUpdateReport.Answer, AppUpdateReport)
+        case withdrawn
+        case unconfirmed
+    }
+
+    private struct Unsent: Error {}
+
     private struct Followed {
         var last: AppStatus
         var target: String?
@@ -19,6 +38,7 @@ package struct UpdateNowClient {
     }
 
     package static let answerLimit: TimeInterval = 20
+    package static let claimLimit: TimeInterval = 10
     package static let returnLimit: TimeInterval = 120
 
     package static let notRunning =
@@ -31,12 +51,17 @@ package struct UpdateNowClient {
         "Recall hasn’t finished setting up this data folder. Open Recall and finish setup first."
     package static let noAnswer =
         "Recall didn’t answer, so nothing was requested. It may be busy. Run `recall status`, then try again."
-    package static let startedElsewhere =
-        "Recall didn’t confirm this request, but an update is running. Run `recall update-now` again to follow it."
+    package static let unsent =
+        "Recall’s private folder for update requests isn’t usable, so nothing was requested. Run `recall status`."
+    package static let unconfirmedRequest =
+        "Recall didn’t confirm this request and may still act on it. Run `recall update-now --follow` to see whether an update is running."
     package static let unready =
         "Recall couldn’t confirm that this copy is signed for updates and that its library is open, so nothing was requested. Run `recall status`."
+    package static let changed =
+        "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
+    package static let nothingToFollow = "No update is running."
     package static let replaced =
-        "Another update request started a new update before this one finished. Run `recall update-now` again to follow it."
+        "Another update request started a new update before this one finished. Run `recall update-now --follow` to follow it."
     package static let quitEarly =
         "Recall quit before its restart notice for the update. Open Recall from the Applications folder, then run `recall status`."
     package static let notBack =
@@ -63,16 +88,21 @@ package struct UpdateNowClient {
     }
 
     package func run(
-        _ action: UpdateNowRequest.Action,
+        _ mode: Mode,
         wait: TimeInterval,
         say: (String) -> Void
     ) throws -> Outcome {
-        let outcome = try request(action, wait: wait, say: say)
+        let outcome: Outcome
+        do {
+            outcome = try request(mode, wait: wait, say: say)
+        } catch is Unsent {
+            outcome = refuse(Self.unsent)
+        }
         say(outcome.line)
         return outcome
     }
 
-    private var control: RecordingControl { RecordingControl(dataDirectory: directory) }
+    private var box: UpdateNowBox { UpdateNowBox(dataDirectory: directory) }
 
     private func fresh() -> AppStatus? {
         guard let status = readStatus(directory),
@@ -86,114 +116,171 @@ package struct UpdateNowClient {
         return Self.canonical(path) == Self.canonical(thisCopy)
     }
 
+    private func refuse(_ line: String) -> Outcome { Outcome(succeeded: false, line: line) }
+
     private func request(
-        _ action: UpdateNowRequest.Action,
+        _ mode: Mode,
         wait: TimeInterval,
         say: (String) -> Void
     ) throws -> Outcome {
-        guard let app = fresh() else { return Outcome(succeeded: false, line: Self.notRunning) }
-        guard let launch = app.launchID, let build, app.buildStamp == build,
-            app.version == version, isThisCopy(app)
-        else { return Outcome(succeeded: false, line: Self.otherCopy) }
-        guard let before = app.appUpdate else {
-            return Outcome(succeeded: false, line: Self.oldBuild)
+        guard let app = fresh() else { return refuse(Self.notRunning) }
+        guard app.launchID != nil, let build, app.buildStamp == build, app.version == version,
+            isThisCopy(app)
+        else { return refuse(Self.otherCopy) }
+        guard let before = app.appUpdate else { return refuse(Self.oldBuild) }
+        if before.phase == .unavailable { return refuse(before.line) }
+        guard before.takesRequests else { return refuse(Self.oldBuild) }
+        guard
+            FileManager.default.fileExists(
+                atPath: RecordingControl(dataDirectory: directory).fileURL.path
+            )
+        else { return refuse(Self.noControl) }
+        if mode == .cancel { return try cancel(app: app, before: before) }
+        let intent: Intent
+        if before.isRunning, let session = before.session {
+            intent = .join(session)
+        } else if mode == .follow {
+            return refuse(
+                [Self.nothingToFollow, before.line].filter { !$0.isEmpty }.joined(separator: " ")
+            )
+        } else {
+            intent = .start(after: before.session)
         }
-        guard FileManager.default.fileExists(atPath: control.fileURL.path) else {
-            return Outcome(succeeded: false, line: Self.noControl)
+        let checked: (UpdateNowRequest, AppUpdateReport.Answer, AppUpdateReport)
+        switch try ask(.check, of: app) {
+        case .answered(let request, let answer, let report): checked = (request, answer, report)
+        case .withdrawn, .unconfirmed: return refuse(Self.unready)
         }
-        if action == .cancel {
-            guard let answer = try ask(.cancel, of: app) else {
-                return Outcome(succeeded: false, line: Self.noAnswer)
+        guard checked.1.outcome == .checked, let ready = checked.1.readiness,
+            ready.historyBefore == checked.0.historyBefore, ready.isComplete
+        else { return refuse(Self.unready) }
+        let reply: Reply
+        switch intent {
+        case .join(let session):
+            guard checked.1.session == session, checked.1.running == true else {
+                return ended(session, report: checked.2)
             }
-            return canceled(before: before, answer: answer.report)
+            reply = try ask(.join, of: app, session: session)
+        case .start(let after):
+            guard checked.1.session == after, checked.1.running == false else {
+                return refuse(Self.changed)
+            }
+            reply = try ask(.start, of: app, session: after)
         }
-        if before.phase == .unavailable {
-            return Outcome(succeeded: false, line: before.line)
+        switch reply {
+        case .withdrawn: return refuse(Self.noAnswer)
+        case .unconfirmed: return refuse(Self.unconfirmedRequest)
+        case .answered(_, let answer, let report):
+            switch answer.outcome {
+            case .started, .joined:
+                guard let session = answer.session else { return refuse(Self.changed) }
+                return follow(
+                    from: app,
+                    ready: ready,
+                    session: session,
+                    report: report,
+                    wait: wait,
+                    say: say
+                )
+            case .idle:
+                guard case .join(let session) = intent else {
+                    return refuse(answer.line ?? Self.changed)
+                }
+                return ended(session, report: report, line: answer.line)
+            default:
+                return refuse(answer.line ?? Self.changed)
+            }
         }
-        guard let checked = try ask(.check, of: app),
-            let ready = checked.report.readiness, ready.request == checked.asked,
-            ready.historyBefore == checked.asked, ready.isComplete
-        else {
-            return Outcome(succeeded: false, line: Self.unready)
+    }
+
+    private func ended(
+        _ session: UUID,
+        report: AppUpdateReport,
+        line: String? = nil
+    ) -> Outcome {
+        guard report.session == session, !report.isRunning else { return refuse(Self.changed) }
+        return Outcome(succeeded: report.phase == .upToDate, line: line ?? report.line)
+    }
+
+    private func cancel(app: AppStatus, before: AppUpdateReport) throws -> Outcome {
+        let target = before.isRunning ? before.session : nil
+        switch try ask(.cancel, of: app, session: target) {
+        case .withdrawn: return refuse(Self.noAnswer)
+        case .unconfirmed: return refuse(Self.unconfirmedRequest)
+        case .answered(_, let answer, _):
+            switch answer.outcome {
+            case .canceled:
+                return Outcome(succeeded: true, line: answer.line ?? "Update canceled.")
+            case .idle where target == nil:
+                return Outcome(succeeded: true, line: answer.line ?? "No update was in progress.")
+            case .idle:
+                return refuse(
+                    "The update finished before it could be canceled. \(answer.line ?? "")"
+                        .trimmingCharacters(in: .whitespaces)
+                )
+            default:
+                return refuse(answer.line ?? Self.noAnswer)
+            }
         }
-        guard let answer = try ask(.install, of: app) else {
-            let now = fresh()
-            let running = now?.launchID == launch && now?.appUpdate?.isRunning == true
-            return Outcome(succeeded: false, line: running ? Self.startedElsewhere : Self.noAnswer)
-        }
-        return follow(from: app, ready: ready, answer: answer.report, wait: wait, say: say)
     }
 
     private func ask(
         _ action: UpdateNowRequest.Action,
         of app: AppStatus,
+        session: UUID? = nil,
         historyBefore: Date? = nil
-    ) throws -> (asked: Date, report: AppUpdateReport)? {
-        guard let launch = app.launchID else { return nil }
-        var asked = Date(timeIntervalSince1970: clock().timeIntervalSince1970.rounded(.down))
-        try control.update { state in
-            if let last = state.updateNow?.requestedAt, last >= asked {
-                asked = Date(timeIntervalSince1970: last.timeIntervalSince1970.rounded(.down) + 1)
-            }
-            state.updateNow = UpdateNowRequest(
-                action: action,
-                requestedAt: asked,
-                launchID: launch,
-                historyBefore: action == .check ? historyBefore ?? asked : nil
-            )
+    ) throws -> Reply {
+        guard let launch = app.launchID else { return .withdrawn }
+        let asked = clock()
+        let second = Date(timeIntervalSince1970: asked.timeIntervalSince1970.rounded(.down))
+        let request = UpdateNowRequest(
+            action: action,
+            requestedAt: asked,
+            launchID: launch,
+            session: session,
+            historyBefore: action == .check ? historyBefore ?? second : nil
+        )
+        do { try box.post(request) } catch { throw Unsent() }
+        if let reply = waitForAnswer(request, launch: launch, pid: app.pid, for: Self.answerLimit) {
+            return reply
         }
-        let deadline = clock().addingTimeInterval(Self.answerLimit)
-        while clock() < deadline, isRunning(app.pid) {
-            if let report = acknowledged(asked, launch: launch) { return (asked, report) }
+        guard box.withdraw(request.id) != .withdrawn else { return .withdrawn }
+        return waitForAnswer(request, launch: launch, pid: app.pid, for: Self.claimLimit)
+            ?? .unconfirmed
+    }
+
+    private func waitForAnswer(
+        _ request: UpdateNowRequest,
+        launch: UUID,
+        pid: Int32,
+        for limit: TimeInterval
+    ) -> Reply? {
+        let deadline = clock().addingTimeInterval(limit)
+        while true {
+            if let status = fresh(), status.launchID == launch, let report = status.appUpdate,
+                let answer = report.answer(to: request.id)
+            {
+                return .answered(request, answer, report)
+            }
+            guard clock() < deadline, isRunning(pid) else { return nil }
             pause(0.25)
         }
-        try control.update { state in
-            if state.updateNow?.requestedAt == asked, state.updateNow?.launchID == launch {
-                state.updateNow = nil
-            }
-        }
-        return acknowledged(asked, launch: launch).map { (asked, $0) }
-    }
-
-    private func acknowledged(_ asked: Date, launch: UUID) -> AppUpdateReport? {
-        guard let status = fresh(), status.launchID == launch, let report = status.appUpdate,
-            report.acknowledges(asked)
-        else { return nil }
-        return report
-    }
-
-    private func canceled(before: AppUpdateReport, answer: AppUpdateReport) -> Outcome {
-        if answer.isRunning, answer.cancelable == false {
-            return Outcome(succeeded: false, line: answer.line)
-        }
-        if answer.phase == .canceled, answer.session == before.session, before.isRunning {
-            return Outcome(succeeded: true, line: answer.line)
-        }
-        if before.isRunning, answer.session == before.session, !answer.isRunning {
-            return Outcome(
-                succeeded: false,
-                line: "The update finished before it could be canceled. \(answer.line)"
-            )
-        }
-        return Outcome(succeeded: true, line: "No update was in progress.")
     }
 
     private func follow(
         from app: AppStatus,
         ready: AppUpdateReport.Readiness,
-        answer: AppUpdateReport,
+        session: UUID,
+        report first: AppUpdateReport,
         wait: TimeInterval,
         say: (String) -> Void
     ) -> Outcome {
         let deadline = clock().addingTimeInterval(max(wait, 0))
-        let session = answer.session
-        var report = answer
+        var report = first
         var followed = Followed(last: app)
         var said = ""
         while true {
-            guard report.session == session else {
-                return Outcome(succeeded: false, line: Self.replaced)
-            }
+            guard report.session == session else { return refuse(Self.replaced) }
             if let line = finalLine(report) {
                 return Outcome(succeeded: report.phase == .upToDate, line: line)
             }
@@ -208,24 +295,25 @@ package struct UpdateNowClient {
                 said = report.line
             }
             guard isRunning(app.pid) else {
-                guard followed.sawRestart else {
-                    return Outcome(succeeded: false, line: Self.quitEarly)
-                }
+                guard followed.sawRestart else { return refuse(Self.quitEarly) }
                 return returned(from: app, followed: followed, ready: ready)
             }
-            guard clock() < deadline else {
-                return Outcome(
-                    succeeded: false,
-                    line:
-                        "Still updating: \(report.line) Recall keeps going and shows a 10-second notice before it restarts. To stop it, run `recall update-now --cancel`."
-                )
-            }
+            guard clock() < deadline else { return refuse(stillGoing(report)) }
             pause(0.5)
             if let status = fresh(), status.launchID == app.launchID, let next = status.appUpdate {
                 followed.last = status
                 report = next
             }
         }
+    }
+
+    private func stillGoing(_ report: AppUpdateReport) -> String {
+        guard report.cancelable != false else {
+            return
+                "Still restarting: \(report.line) Run `recall status` in a minute to see the new version."
+        }
+        return
+            "Still updating: \(report.line) Recall keeps going and shows a 10-second notice before it restarts. To keep following it, run `recall update-now --follow`. To stop it, run `recall update-now --cancel`."
     }
 
     private func finalLine(_ report: AppUpdateReport) -> String? {
@@ -249,9 +337,9 @@ package struct UpdateNowClient {
             }
             pause(0.5)
         }
-        guard let next = seen else { return Outcome(succeeded: false, line: Self.notBack) }
+        guard let next = seen else { return refuse(Self.notBack) }
         return (try? verify(next, against: app, followed: followed, ready: ready))
-            ?? Outcome(succeeded: false, line: Self.unconfirmed)
+            ?? refuse(Self.unconfirmed)
     }
 
     private func verify(
@@ -263,16 +351,15 @@ package struct UpdateNowClient {
         if let refusal = judge(next, against: app, followed: followed, first: next) {
             return refusal
         }
-        guard let cutoff = ready.historyBefore,
-            let checked = try ask(.check, of: next, historyBefore: cutoff),
-            let after = checked.report.readiness, after.request == checked.asked,
+        guard next.appUpdate?.takesRequests == true, let cutoff = ready.historyBefore,
+            case .answered(_, let answer, _) = try ask(.check, of: next, historyBefore: cutoff),
+            answer.outcome == .checked, let after = answer.readiness,
             after.historyBefore == cutoff, let schema = after.schema, let history = after.history,
             let latest = fresh(), latest.launchID == next.launchID, isRunning(latest.pid)
-        else { return Outcome(succeeded: false, line: Self.unconfirmed) }
+        else { return refuse(Self.unconfirmed) }
         if let refusal = judge(latest, against: app, followed: followed, first: next) {
             return refusal
         }
-        func refuse(_ line: String) -> Outcome { Outcome(succeeded: false, line: line) }
         if after.signed != true {
             return refuse(
                 "Recall \(latest.version) started, but it didn’t pass the signature check for updates. Run `recall status`."
@@ -305,7 +392,6 @@ package struct UpdateNowClient {
         followed: Followed,
         first: AppStatus
     ) -> Outcome? {
-        func refuse(_ line: String) -> Outcome { Outcome(succeeded: false, line: line) }
         guard isThisCopy(next) else {
             return refuse(
                 "A different copy of Recall started after the update. Run `recall status` to see which copy is running."

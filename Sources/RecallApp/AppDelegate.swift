@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
-    private var updateNowDesk = UpdateNowDesk(alreadyThere: nil, launch: UpdateLaunchID.current)
+    private var updateRequestPoll: Timer?
     var handledUpdateStop: Date?
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         allowSessionsAfterQuit()
         watchControlFile()
+        watchUpdateRequests()
         searchPanel.openSettings = { [weak self] in self?.handle(.settings(.general)) }
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
@@ -129,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetingNotes.close()
         contextRange.shutdown()
         housekeeping?.invalidate()
+        updateRequestPoll?.invalidate()
         if closesConnectionsOnQuit { askSessionsToClose() }
         visualSharing.quit()
         lifecycleCoordinator.detach()
@@ -322,17 +324,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
-                self?.followUpdateNow(state)
                 self?.followUpdateStop(state)
                 self?.refreshSourceLines()
             }
         }
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
-        updateNowDesk = UpdateNowDesk(
-            alreadyThere: observation.initial.updateNow,
-            launch: UpdateLaunchID.current
-        )
         handledUpdateStop = observation.initial.updateStop?.requestedAt
         controller.controlChanged(observation.initial)
     }
@@ -349,13 +346,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func followUpdateNow(_ state: RecordingState) {
-        guard let request = updateNowDesk.follow(state, now: Date(), updater: appUpdater) else {
-            return
+    private func watchUpdateRequests() {
+        guard
+            let desk = UpdateNowDesk.open(
+                in: dataDirectory,
+                launch: UpdateLaunchID.current,
+                for: appUpdater
+            )
+        else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { [weak self] in
+                guard let self else { return }
+                guard appUpdater.isAvailable else {
+                    updateRequestPoll?.invalidate()
+                    updateRequestPoll = nil
+                    return
+                }
+                let taken = desk.poll(updater: appUpdater)
+                for request in taken.fresh {
+                    logger.log(
+                        "update request from the recall command: \(request.action.rawValue, privacy: .public)"
+                    )
+                }
+                if !taken.expired.isEmpty {
+                    logger.log("refused \(taken.expired.count) late update requests")
+                }
+            }
         }
-        logger.log(
-            "update request from the recall command: \(request.action.rawValue, privacy: .public)"
-        )
+        timer.tolerance = 0.25
+        RunLoop.main.add(timer, forMode: .common)
+        updateRequestPoll = timer
     }
 
     func noteMenuBarItem() {

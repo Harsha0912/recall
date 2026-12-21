@@ -28,6 +28,7 @@ private final class SparkleStandIn: UpdateEngine {
     func checkForUpdates() {}
 
     func beginUpdateNow() -> Bool {
+        guard !live else { return false }
         begins += 1
         step = 1
         live = true
@@ -36,12 +37,16 @@ private final class SparkleStandIn: UpdateEngine {
 
     func cancelUpdateNow() {
         cancels += 1
-        step = 0
+        step = -1
     }
 
     func advance(relaunch: @escaping () -> Void) {
         guard let owner else { return }
         switch step {
+        case -1:
+            step = 0
+            live = false
+            owner.updateNowSessionClosed()
         case 1:
             let offer = UpdateOffer(
                 version: target,
@@ -69,7 +74,7 @@ private final class Machine {
         let stamp: AppBuildStamp?
         let updater: AppUpdater
         let engine: SparkleStandIn
-        var desk: UpdateNowDesk
+        let desk: UpdateNowDesk
     }
 
     let data: URL
@@ -87,6 +92,8 @@ private final class Machine {
     var relaunchAt: Date?
     var quitAfter: TimeInterval = 0
     var quitAt: Date?
+    var idle: TimeInterval = 999
+    var whenChecked: (() -> Void)?
     var nextLibrary: RecallDatabase?
     var launch: Launch?
     var all: [Launch] = []
@@ -118,7 +125,7 @@ private final class Machine {
         engine.owner = updater
         updater.mayStart = { true }
         updater.appWait = { nil }
-        updater.idleSeconds = { 999 }
+        updater.idleSeconds = { [unowned self] in self.idle }
         updater.interacting = { false }
         updater.verifySigning = { $0(.eligible(team: "TEST")) }
         updater.freeBytes = { 8 * 1024 * 1024 * 1024 }
@@ -136,7 +143,8 @@ private final class Machine {
             self.scheduled.append((self.now + delay, work))
         }
         let id = UUID()
-        let initial = try? RecordingControl(dataDirectory: data).read().updateNow
+        let desk = UpdateNowDesk(box: UpdateNowBox(dataDirectory: data), launch: id)
+        desk.box.clear()
         let opened = Launch(
             pid: pid,
             id: id,
@@ -144,7 +152,7 @@ private final class Machine {
             stamp: stamp,
             updater: updater,
             engine: engine,
-            desk: UpdateNowDesk(alreadyThere: initial, launch: id)
+            desk: desk
         )
         launch = opened
         all.append(opened)
@@ -171,7 +179,7 @@ private final class Machine {
 
     func tick(_ seconds: TimeInterval) {
         now += seconds
-        guard var current = launch else { return }
+        guard let current = launch else { return }
         if !alive.contains(current.pid) {
             guard let at = relaunchAt, now >= at else { return }
             relaunchAt = nil
@@ -188,10 +196,7 @@ private final class Machine {
         let due = scheduled.filter { $0.at <= now }
         scheduled.removeAll { $0.at <= now }
         for item in due { item.work() }
-        if let state = try? RecordingControl(dataDirectory: data).read() {
-            current.desk.follow(state, now: now, updater: current.updater)
-            launch?.desk = current.desk
-        }
+        let taken = current.desk.poll(updater: current.updater) { [unowned self] in self.now }
         let pid = current.pid
         current.engine.advance { [unowned self] in
             guard self.quitAfter > 0 else {
@@ -203,6 +208,11 @@ private final class Machine {
         }
         current.updater.tick()
         try? write()
+        if taken.fresh.contains(where: { $0.action == .check }), let hook = whenChecked {
+            whenChecked = nil
+            hook()
+            try? write()
+        }
     }
 
     func client() -> UpdateNowClient {
@@ -241,7 +251,7 @@ struct UpdateNowEndToEndTests {
         machine.nextLibrary = database
         var said: [String] = []
 
-        let outcome = try machine.client().run(.install, wait: 600) { said.append($0) }
+        let outcome = try machine.client().run(.update, wait: 600) { said.append($0) }
 
         #expect(outcome.succeeded)
         #expect(
@@ -269,7 +279,7 @@ struct UpdateNowEndToEndTests {
         machine.nextLibrary = database
         machine.quitAfter = 5
 
-        let started = try machine.client().run(.install, wait: 0) { _ in }
+        let started = try machine.client().run(.update, wait: 0) { _ in }
         #expect(!started.succeeded)
         #expect(started.line.hasPrefix("Still updating"))
         let limit = machine.now + 60
@@ -297,15 +307,18 @@ struct UpdateNowEndToEndTests {
         let machine = try Machine(library: nil)
         defer { machine.remove() }
 
-        let outcome = try machine.client().run(.install, wait: 600) { _ in }
+        let outcome = try machine.client().run(.update, wait: 600) { _ in }
 
         #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unready))
         #expect(machine.all.count == 1)
         #expect(machine.all[0].engine.begins == 0)
         #expect(machine.all[0].updater.nowStep == nil)
         #expect(machine.all[0].updater.answers.count == 1)
+        #expect(try RecordingControl(dataDirectory: machine.data).read() == RecordingState())
         #expect(
-            try RecordingControl(dataDirectory: machine.data).read().updateNow?.action == .check
+            (try? FileManager.default.contentsOfDirectory(
+                atPath: UpdateNowBox(dataDirectory: machine.data).folder.path
+            ))?.filter { $0 != UpdateNowBox.lockName } == []
         )
         #expect(machine.alive.count == 1)
     }
@@ -324,10 +337,102 @@ struct UpdateNowEndToEndTests {
         defer { machine.remove() }
         machine.nextLibrary = try library(at: fresh, recordedAt: Date().addingTimeInterval(60))
 
-        let outcome = try machine.client().run(.install, wait: 600) { _ in }
+        let outcome = try machine.client().run(.update, wait: 600) { _ in }
 
         #expect(!outcome.succeeded)
         #expect(outcome.line.contains("no longer shows history recorded before the update"))
         #expect(machine.all.count == 2)
+    }
+
+    @Test(arguments: [UpdateNowClient.Mode.update, .follow], [false, true])
+    func aSecondRequestNeverUndoesACancelThatLandsWhileItAsks(
+        mode: UpdateNowClient.Mode,
+        throughTheCommand: Bool
+    ) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        machine.idle = 0
+
+        let first = try machine.client().run(.update, wait: 5) { _ in }
+        #expect(first.line.hasPrefix("Still updating"))
+        let app = machine.all[0]
+        #expect(app.updater.nowStep == .waiting(target))
+        let canceledLine = UpdateNowResult.canceled(installsOnQuit: target).line
+        var nested: UpdateNowClient.Outcome?
+        machine.whenChecked = {
+            if throughTheCommand {
+                nested = try? machine.client().run(.cancel, wait: 600) { _ in }
+            } else {
+                app.updater.cancelUpdateNow()
+            }
+        }
+
+        let second = try machine.client().run(mode, wait: 600) { _ in }
+
+        #expect(second == UpdateNowClient.Outcome(succeeded: false, line: canceledLine))
+        if throughTheCommand {
+            #expect(nested == UpdateNowClient.Outcome(succeeded: true, line: canceledLine))
+        }
+        machine.idle = 999
+        for _ in 0..<85 { machine.tick(0.5) }
+        #expect(machine.all.count == 1)
+        #expect(machine.alive.contains(app.pid))
+        #expect(app.engine.begins == 1)
+        #expect(app.updater.nowStep == nil)
+        #expect(app.updater.waitingFor == .restartChoice)
+
+        let again = try machine.client().run(.update, wait: 600) { _ in }
+
+        #expect(again.succeeded)
+        #expect(machine.all.count == 2)
+        #expect(app.engine.begins == 1)
+    }
+
+    @Test func twoCommandsAskingAtOnceStartOnlyOneUpdate() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        machine.idle = 0
+        var other: UpdateNowClient.Outcome?
+        machine.whenChecked = {
+            other = try? machine.client().run(.update, wait: 2) { _ in }
+        }
+
+        let outcome = try machine.client().run(.update, wait: 600) { _ in }
+
+        #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: AppUpdater.changedLine))
+        #expect(other?.line.hasPrefix("Still updating") == true)
+        #expect(machine.all[0].engine.begins == 1)
+        #expect(machine.all[0].updater.nowStep == .waiting(target))
+    }
+
+    @Test func aTimeoutAfterTheHandoffNeverOffersToCancel() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        machine.quitAfter = 20
+
+        let outcome = try machine.client().run(.update, wait: 12) { _ in }
+
+        #expect(machine.all[0].updater.nowStep == .handedOff(target))
+        #expect(!outcome.succeeded)
+        #expect(
+            outcome.line
+                == "Still restarting: Recall is restarting now to install \(target). It’s too late to cancel. Run `recall status` in a minute to see the new version."
+        )
+        #expect(!outcome.line.contains("--cancel"))
     }
 }

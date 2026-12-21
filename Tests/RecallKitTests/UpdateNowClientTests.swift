@@ -15,6 +15,8 @@ private let nextBuild = AppBuildStamp(
     verificationRevision: nil
 )
 private let start = Date(timeIntervalSince1970: 1_800_000_000.4)
+private let changedLine =
+    "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
 
 private struct Folder {
     let data: URL
@@ -28,6 +30,13 @@ private struct Folder {
             attributes: [.posixPermissions: 0o700]
         )
         try RecordingControl(dataDirectory: data).write(RecordingState())
+    }
+
+    var box: UpdateNowBox { UpdateNowBox(dataDirectory: data) }
+
+    var pending: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: box.folder.path)) ?? [])
+            .filter { $0.hasSuffix(".json") }
     }
 
     func remove() {
@@ -64,14 +73,18 @@ private final class FakeApp {
     var historyReadable = true
     var signed: Bool? = true
     var answersChecks = true
+    var takesRequests = true
     var libraryAt: Date?
     var report: AppUpdateReport? = AppUpdateReport(phase: .available, line: "")
-    var readiness: AppUpdateReport.Readiness?
-    var inbox = UpdateNowInbox(alreadyThere: nil)
     var respondsAfter: TimeInterval = 0
+    var answerDelay: TimeInterval = 0
+    var pendingSince: Date?
     var plan: [AppUpdateReport] = []
     var session: UUID?
-    var answers: [Date] = []
+    var sessionsStarted = 0
+    var held: String?
+    var answers: [AppUpdateReport.Answer] = []
+    var delayed: [(at: Date, answer: AppUpdateReport.Answer)] = []
     var requests: [UpdateNowRequest] = []
     var launches: [[UpdateNowRequest.Action]] = [[]]
     var comesBack: Launch? = Launch()
@@ -79,6 +92,7 @@ private final class FakeApp {
     var alsoAnswer: UpdateNowRequest.Action?
     var duringCheck: [Int: (FakeApp) -> Void] = [:]
     var afterCheck: [Int: (FakeApp) -> Void] = [:]
+    var beforeTake: ((FakeApp) -> Void)?
     var checked = false
     var ticks = 0
 
@@ -101,19 +115,26 @@ private final class FakeApp {
         )
         status.launchID = launch
         status.buildStamp = stamp
-        report?.answered = answers.last
-        report?.answers = answers.isEmpty ? nil : answers
         report?.session = session
-        report?.readiness = readiness
+        report?.requests = takesRequests ? AppUpdateReport.requestsVersion : nil
+        report?.answers = answers.isEmpty ? nil : answers
         status.appUpdate = report
         try AppStatusFile.write(status, in: folder.data)
     }
 
-    func send(_ action: UpdateNowRequest.Action, after seconds: TimeInterval = 5) {
-        let asked = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down) + seconds)
-        _ = try? control.update {
-            $0.updateNow = UpdateNowRequest(action: action, requestedAt: asked, launchID: launch)
-        }
+    func send(
+        _ action: UpdateNowRequest.Action,
+        session: UUID? = nil,
+        earlier: TimeInterval = 0
+    ) {
+        try? folder.box.post(
+            UpdateNowRequest(
+                action: action,
+                requestedAt: now.addingTimeInterval(-earlier),
+                launchID: launch,
+                session: session
+            )
+        )
     }
 
     func tick(_ seconds: TimeInterval) {
@@ -128,24 +149,37 @@ private final class FakeApp {
             alive.remove(pid)
             return
         }
-        let waiting = (try? control.read())?.updateNow
         checked = false
-        if let waiting,
-            respondsAfter == 0 || now.timeIntervalSince(waiting.requestedAt) >= respondsAfter,
-            let request = inbox.take(waiting, now: now, launch: launch)
-        {
-            handle(request)
-            if let extra = alsoAnswer {
-                alsoAnswer = nil
-                handle(
-                    UpdateNowRequest(
-                        action: extra,
-                        requestedAt: request.requestedAt + 0.5,
-                        launchID: launch
-                    )
+        let ready = delayed.filter { $0.at <= now }
+        delayed.removeAll { $0.at <= now }
+        answers += ready.map(\.answer)
+        if folder.pending.isEmpty { pendingSince = nil } else { pendingSince = pendingSince ?? now }
+        var handled = false
+        if let since = pendingSince, now.timeIntervalSince(since) >= respondsAfter {
+            beforeTake?(self)
+            beforeTake = nil
+            let taken = folder.box.take(launch: launch, now: now)
+            for request in taken.expired {
+                answers.append(
+                    AppUpdateReport.Answer(request: request.id, outcome: .refused, at: now)
                 )
             }
-        } else if session != nil, report?.isRunning == true, !plan.isEmpty {
+            for request in taken.fresh {
+                handle(request)
+                handled = true
+                if let extra = alsoAnswer {
+                    alsoAnswer = nil
+                    handle(
+                        UpdateNowRequest(
+                            action: extra,
+                            requestedAt: request.requestedAt,
+                            launchID: launch
+                        )
+                    )
+                }
+            }
+        }
+        if !handled, session != nil, report?.isRunning == true, !plan.isEmpty {
             report = plan.removeFirst()
         }
         try? write()
@@ -155,13 +189,23 @@ private final class FakeApp {
     private func handle(_ request: UpdateNowRequest) {
         requests.append(request)
         launches[launches.count - 1].append(request.action)
+        let running = report?.isRunning == true
+        var answer = AppUpdateReport.Answer(
+            request: request.id,
+            outcome: .refused,
+            at: now,
+            session: session,
+            running: running,
+            line: changedLine
+        )
         switch request.action {
         case .check:
             guard answersChecks else { return }
             let cutoff = request.historyBefore ?? request.requestedAt
             let readable = opened && historyReadable
-            readiness = AppUpdateReport.Readiness(
-                request: request.requestedAt,
+            answer.outcome = .checked
+            answer.line = nil
+            answer.readiness = AppUpdateReport.Readiness(
                 signed: signed,
                 schema: opened ? schema : nil,
                 history: readable ? earliest.map { $0 < cutoff } ?? false : nil,
@@ -169,18 +213,51 @@ private final class FakeApp {
             )
             checked = true
             duringCheck.removeValue(forKey: launches.count - 1)?(self)
+        case .start:
+            if !running, request.session == session {
+                session = UUID()
+                sessionsStarted += 1
+                if !plan.isEmpty { report = plan.removeFirst() }
+                answer.outcome = .started
+                answer.session = session
+                answer.running = true
+                answer.line = nil
+            }
+        case .join:
+            if request.session == session, running {
+                answer.outcome = .joined
+                answer.line = nil
+            } else if request.session == session {
+                answer.outcome = .idle
+                answer.line = report?.line
+            }
         case .cancel:
-            if report?.isRunning == true, report?.cancelable != false {
+            if running, report?.cancelable == false {
+                answer.outcome = .tooLate
+                answer.line = report?.line
+            } else if running, request.session == nil || request.session == session {
                 report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
                 plan = []
-            }
-        case .install:
-            if report?.isRunning != true {
-                session = UUID()
-                if !plan.isEmpty { report = plan.removeFirst() }
+                answer.outcome = .canceled
+                answer.running = false
+                answer.line = "Update canceled."
+            } else if !running, let held {
+                answer.outcome = .held
+                answer.line = held
+            } else if !running {
+                answer.outcome = .idle
+                answer.line =
+                    request.session != nil && request.session == session
+                    ? report?.line : "No update was in progress."
+            } else {
+                answer.line = "The update this command meant to cancel already ended."
             }
         }
-        answers.append(request.requestedAt)
+        if answerDelay > 0 {
+            delayed.append((now.addingTimeInterval(answerDelay), answer))
+        } else {
+            answers.append(answer)
+        }
     }
 
     private func relaunch() {
@@ -189,7 +266,7 @@ private final class FakeApp {
         alive.insert(pid)
         launch = UUID()
         launches.append([])
-        inbox = UpdateNowInbox(alreadyThere: (try? control.read())?.updateNow)
+        folder.box.clear()
         version = next.version
         stamp = next.stamp
         appPath = next.appPath
@@ -202,14 +279,14 @@ private final class FakeApp {
         let paused = (try? control.read().paused) == true
         state = next.state ?? (paused ? .paused : .recording)
         report = AppUpdateReport(phase: .available, line: "")
-        readiness = nil
         session = nil
         answers = []
         try? write()
     }
 
-    func client() -> UpdateNowClient {
-        var client = UpdateNowClient(directory: folder.data, thisCopy: thisCopy, build: build)
+    func client(as stamp: AppBuildStamp? = build, version: String? = nil) -> UpdateNowClient {
+        var client = UpdateNowClient(directory: folder.data, thisCopy: thisCopy, build: stamp)
+        if let version { client.version = version }
         client.clock = { self.now }
         client.pause = { self.tick($0) }
         client.isRunning = { self.alive.contains($0) }
@@ -219,11 +296,11 @@ private final class FakeApp {
 
 private func run(
     _ app: FakeApp,
-    _ action: UpdateNowRequest.Action = .install,
+    _ mode: UpdateNowClient.Mode = .update,
     wait: TimeInterval = 600
 ) throws -> (UpdateNowClient.Outcome, [String]) {
     var said: [String] = []
-    let outcome = try app.client().run(action, wait: wait) { said.append($0) }
+    let outcome = try app.client().run(mode, wait: wait) { said.append($0) }
     return (outcome, said)
 }
 
@@ -242,7 +319,7 @@ private let installing = [checking, downloading, downloading, restarting]
 
 @Test(arguments: [
     "absent", "stale", "otherCopy", "otherBuild", "otherVersion", "noPath", "oldBuild",
-    "unavailable", "noControl",
+    "noRequests", "unavailable", "unavailableWithoutRequests", "noControl",
 ])
 func updateNowRefusesWhatItCannotTieToThisSignedCopy(scenario name: String) throws {
     let folder = try Folder()
@@ -254,32 +331,61 @@ func updateNowRefusesWhatItCannotTieToThisSignedCopy(scenario name: String) thro
     case "otherVersion": app.version = "0.9.0"
     case "noPath": app.appPath = nil
     case "oldBuild": app.report = nil
-    case "unavailable":
+    case "noRequests": app.takesRequests = false
+    case "unavailable", "unavailableWithoutRequests":
         app.report = AppUpdateReport(
             phase: .unavailable,
             line: "This build of Recall does not include signed updates."
         )
+        app.takesRequests = name == "unavailable"
     default: break
     }
     if name != "absent" { try app.write() }
     if name == "stale" { app.now += 600 }
     if name == "noControl" { try FileManager.default.removeItem(at: app.control.fileURL) }
     let before = try? Data(contentsOf: app.control.fileURL)
-
-    let (outcome, _) = try run(app)
-
-    #expect(!outcome.succeeded)
-    #expect((try? Data(contentsOf: app.control.fileURL)) == before)
     let expected: String =
         switch name {
         case "absent", "stale": UpdateNowClient.notRunning
-        case "oldBuild": UpdateNowClient.oldBuild
-        case "unavailable": app.report?.line ?? ""
+        case "oldBuild", "noRequests": UpdateNowClient.oldBuild
+        case "unavailable", "unavailableWithoutRequests": app.report?.line ?? ""
         case "noControl": UpdateNowClient.noControl
         default: UpdateNowClient.otherCopy
         }
-    #expect(outcome.line == expected)
+
+    for mode in [UpdateNowClient.Mode.update, .follow, .cancel] {
+        let (outcome, said) = try run(app, mode)
+
+        #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: expected))
+        #expect(said == [expected])
+        #expect(app.ticks == 0)
+    }
+    #expect((try? Data(contentsOf: app.control.fileURL)) == before)
     #expect(app.requests.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: folder.box.folder.path))
+}
+
+@Test func anUnusableRequestFolderIsReportedAndLeftAlone() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    try FileManager.default.createDirectory(
+        at: folder.box.folder,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o755]
+    )
+    let theirs = folder.box.folder.appendingPathComponent(UUID().uuidString + ".json")
+    try Data("kept".utf8).write(to: theirs)
+    try app.write()
+    app.plan = installing
+
+    for mode in [UpdateNowClient.Mode.update, .cancel] {
+        let (outcome, _) = try run(app, mode)
+        #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unsent))
+    }
+    #expect(app.requests.isEmpty)
+    #expect(app.session == nil)
+    #expect(try Data(contentsOf: theirs) == Data("kept".utf8))
 }
 
 @Test(arguments: ["unsigned", "unknownSigning", "libraryClosed", "noHistoryAnswer", "silent"])
@@ -302,7 +408,7 @@ func noInstallIsRequestedWithoutACompleteReadinessCheck(scenario name: String) t
     #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unready))
     #expect(app.requests.map(\.action) == [.check])
     #expect(app.session == nil)
-    #expect(try app.control.read().updateNow?.action != .install)
+    #expect(folder.pending.isEmpty)
     #expect(app.alive.contains(app.pid))
 }
 
@@ -321,7 +427,7 @@ func noInstallIsRequestedWithoutACompleteReadinessCheck(scenario name: String) t
 
     #expect(outcome.succeeded)
     #expect(outcome.line.contains("Its library reopened on schema 10."))
-    #expect(!outcome.line.contains("still has history"))
+    #expect(!outcome.line.contains("still holds history"))
 }
 
 @Test(arguments: ["pausedBefore", "pausedWhileWaiting", "recording"])
@@ -355,7 +461,7 @@ func aVerifiedUpdateIsTheSameCopyTheTargetBuildTheLibraryAndTheSameState(
     #expect(outcome.line == expected + " " + UpdateNowClient.reconnect)
     #expect(!outcome.line.contains("approval"))
     #expect(said.prefix(3) == [checking.line, downloading.line, restarting.line])
-    #expect(app.launches == [[.check, .install], [.check]])
+    #expect(app.launches == [[.check, .start], [.check]])
     let control = try app.control.read()
     #expect(control.paused == (name != "recording"))
     if name == "pausedBefore" { #expect(control.pausedUntil == until) }
@@ -377,7 +483,7 @@ func aVerifiedUpdateIsTheSameCopyTheTargetBuildTheLibraryAndTheSameState(
     var client = app.client()
     client.version = "1.0.0-rc.4"
 
-    let outcome = try client.run(.install, wait: 600) { _ in }
+    let outcome = try client.run(.update, wait: 600) { _ in }
 
     #expect(outcome.succeeded)
     #expect(outcome.line.hasPrefix("Recall 1.0.0 is running from the same copy."))
@@ -514,7 +620,7 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
         default: "reports a problem"
         }
     #expect(outcome.line.contains(fragment))
-    #expect(app.launches == [[.check, .install], [.check]])
+    #expect(app.launches == [[.check, .start], [.check]])
 }
 
 @Test func finalAnswersAreReportedHonestly() throws {
@@ -551,13 +657,13 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     let app = FakeApp(folder)
     try app.write()
     app.plan = installing
-    app.respondsAfter = UpdateNowRequest.lifetime + 3
+    app.respondsAfter = UpdateNowClient.answerLimit + 3
     #expect(UpdateNowClient.answerLimit > UpdateNowRequest.lifetime)
 
     let (outcome, _) = try run(app)
 
     #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unready))
-    #expect(try app.control.read().updateNow == nil)
+    #expect(folder.pending.isEmpty)
     for _ in 0..<200 { app.tick(0.5) }
     #expect(app.requests.isEmpty)
     #expect(app.session == nil)
@@ -568,6 +674,84 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     slow.plan = [checking, AppUpdateReport(phase: .upToDate, line: "Recall is up to date.")]
     slow.respondsAfter = UpdateNowRequest.lifetime - 3
     #expect(try run(slow).0.succeeded)
+
+    let expired = FakeApp(folder)
+    try expired.write()
+    expired.plan = installing
+    expired.respondsAfter = UpdateNowRequest.lifetime + 2
+    let (refused, _) = try run(expired)
+    #expect(refused == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unready))
+    #expect(expired.requests.isEmpty)
+    #expect(expired.answers.count == 1)
+    #expect(expired.answers.first?.outcome == .refused)
+}
+
+@Test(arguments: [UpdateNowClient.Mode.update, .cancel])
+func aWithdrawalThatCannotBeConfirmedNeverSaysNothingWasRequested(
+    mode: UpdateNowClient.Mode
+) throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    if mode == .cancel {
+        app.session = UUID()
+        app.report = downloading
+    }
+    try app.write()
+    app.plan = mode == .cancel ? [downloading] : installing
+    var held: Int32 = -1
+    let stall: (FakeApp) -> Void = { app in
+        held = open(
+            app.folder.box.folder.appendingPathComponent(UpdateNowBox.lockName).path,
+            O_RDWR | O_CREAT,
+            0o600
+        )
+        flock(held, LOCK_EX)
+    }
+    if mode == .cancel { app.events[1] = stall } else { app.afterCheck[0] = stall }
+
+    let (outcome, _) = try run(app, mode)
+
+    #expect(
+        outcome
+            == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unconfirmedRequest)
+    )
+    #expect(outcome.line.contains("may still act on it"))
+    #expect(held >= 0)
+    flock(held, LOCK_UN)
+    close(held)
+    app.tick(0.5)
+    #expect(app.sessionsStarted == 0)
+    #expect(app.answers.last?.outcome == .refused)
+    #expect(folder.pending.isEmpty)
+}
+
+@Test func aRequestTheAppTookIsAwaitedRatherThanDisowned() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    try app.write()
+    app.plan = [checking, AppUpdateReport(phase: .upToDate, line: "Recall is up to date.")]
+    app.answerDelay = UpdateNowClient.answerLimit + 4
+
+    let (outcome, _) = try run(app)
+
+    #expect(outcome.succeeded)
+    #expect(app.requests.map(\.action) == [.check, .start])
+
+    let silent = FakeApp(folder)
+    try silent.write()
+    silent.plan = [checking, downloading]
+    silent.afterCheck[0] = {
+        $0.answerDelay = UpdateNowClient.answerLimit + UpdateNowClient.claimLimit + 5
+    }
+    let (unconfirmed, _) = try run(silent)
+    #expect(
+        unconfirmed
+            == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unconfirmedRequest)
+    )
+    #expect(silent.sessionsStarted == 1)
+    #expect(unconfirmed.line.contains("recall update-now --follow"))
 }
 
 @Test func aSecondCommandInTheSameMomentNeverMisleadsTheFirst() throws {
@@ -582,24 +766,110 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
 
     #expect(outcome.succeeded)
     #expect(app.answers.count >= 3)
-    #expect(app.requests.map(\.action).prefix(3) == [.check, .cancel, .install])
+    #expect(app.requests.map(\.action).prefix(3) == [.check, .cancel, .start])
+    #expect(Set(app.requests.map(\.id)).count == app.requests.count)
 }
 
-@Test func anInstallOverwrittenByAnotherCommandSaysAnUpdateStartedElsewhere() throws {
+@Test func aStartThatCrossesAnotherStartIsRefusedAndNeverDoubled() throws {
     let folder = try Folder()
     defer { folder.remove() }
     let app = FakeApp(folder)
     try app.write()
     app.plan = [checking, downloading]
-    app.events[2] = { $0.send(.install, after: 9) }
+    app.events[2] = { $0.send(.start, earlier: 1) }
 
     let (outcome, _) = try run(app)
 
+    #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: changedLine))
+    #expect(app.requests.map(\.action) == [.check, .start, .start])
+    #expect(app.sessionsStarted == 1)
+}
+
+@Test(arguments: ["afterCheck", "beforeCheck"])
+func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) throws {
+    for mode in [UpdateNowClient.Mode.follow, .update] {
+        let folder = try Folder()
+        defer { folder.remove() }
+        let app = FakeApp(folder)
+        app.session = UUID()
+        app.sessionsStarted = 1
+        app.report = AppUpdateReport(
+            phase: .waiting,
+            line: "Recall 1.0.1 is ready to install. Waiting for a short break.",
+            version: "1.0.1"
+        )
+        app.plan = [restarting]
+        try app.write()
+        let cancel: (FakeApp) -> Void = { app in
+            app.report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
+            app.plan = []
+        }
+        if name == "afterCheck" {
+            app.afterCheck[0] = cancel
+        } else {
+            app.beforeTake = cancel
+        }
+
+        let (outcome, _) = try run(app, mode)
+
+        #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: "Update canceled."))
+        #expect(app.sessionsStarted == 1)
+        #expect(!app.requests.contains { $0.action == .start })
+        #expect(app.report?.phase == .canceled)
+        #expect(app.alive.contains(app.pid))
+        #expect(folder.pending.isEmpty)
+    }
+}
+
+@Test func followNeverStartsAndFollowsOnlyTheRunningUpdate() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let idle = FakeApp(folder)
+    idle.report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
+    idle.session = UUID()
+    try idle.write()
+    let (nothing, _) = try run(idle, .follow)
     #expect(
-        outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.startedElsewhere)
+        nothing
+            == UpdateNowClient.Outcome(
+                succeeded: false,
+                line: UpdateNowClient.nothingToFollow + " Update canceled."
+            )
     )
-    #expect(app.requests.map(\.action) == [.check, .install])
-    #expect(app.session != nil)
+    #expect(idle.requests.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: folder.box.folder.path))
+
+    let other = try Folder()
+    defer { other.remove() }
+    let running = FakeApp(other)
+    running.session = UUID()
+    running.sessionsStarted = 1
+    running.report = downloading
+    running.plan = [downloading, restarting]
+    try running.write()
+    let (followed, said) = try run(running, .follow)
+    #expect(followed.succeeded)
+    #expect(said.contains(restarting.line))
+    #expect(running.launches == [[.check, .join], [.check]])
+    #expect(running.sessionsStarted == 1)
+}
+
+@Test func anExplicitNewUpdateAfterAConfirmedCancelStarts() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    let canceled = UUID()
+    app.session = canceled
+    app.sessionsStarted = 1
+    app.report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
+    try app.write()
+    app.plan = installing
+
+    let (outcome, _) = try run(app)
+
+    #expect(outcome.succeeded)
+    #expect(app.sessionsStarted == 2)
+    #expect(app.requests.first { $0.action == .start }?.session == canceled)
 }
 
 @Test func anotherCancelEndsTheFirstWaiterWithoutStrandingIt() throws {
@@ -613,7 +883,7 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     let (outcome, _) = try run(app)
 
     #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: "Update canceled."))
-    #expect(app.requests.map(\.action) == [.check, .install, .cancel])
+    #expect(app.requests.map(\.action) == [.check, .start, .cancel])
     #expect(app.alive.contains(app.pid))
 }
 
@@ -623,10 +893,10 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     let joined = FakeApp(folder)
     try joined.write()
     joined.plan = installing
-    joined.events[5] = { $0.send(.install) }
+    joined.events[5] = { $0.send(.join, session: $0.session) }
     let (together, _) = try run(joined)
     #expect(together.succeeded)
-    #expect(joined.launches.first == [.check, .install, .install])
+    #expect(joined.launches.first == [.check, .start, .join])
 
     let other = try Folder()
     defer { other.remove() }
@@ -639,9 +909,10 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     }
     let (outcome, _) = try run(replaced)
     #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.replaced))
+    #expect(outcome.line.contains("recall update-now --follow"))
 }
 
-@Test func aTimeoutLeavesAVisibleUpdateTheUserCanStop() throws {
+@Test func aTimeoutLeavesAVisibleUpdateTheUserCanFollowOrStop() throws {
     let folder = try Folder()
     defer { folder.remove() }
     let app = FakeApp(folder)
@@ -658,8 +929,30 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     #expect(!outcome.succeeded)
     #expect(outcome.line.hasPrefix("Still updating: " + held.line))
     #expect(outcome.line.contains("10-second notice"))
+    #expect(outcome.line.contains("recall update-now --follow"))
     #expect(outcome.line.contains("recall update-now --cancel"))
     #expect(app.alive.contains(app.pid))
+}
+
+@Test func aTimeoutAfterTheHandoffNeverSuggestsCancel() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    try app.write()
+    let handedOff = AppUpdateReport(
+        phase: .restarting,
+        line: "Recall is restarting now to install 1.0.1. It’s too late to cancel.",
+        version: "1.0.1",
+        cancelable: false
+    )
+    app.plan = [checking] + Array(repeating: handedOff, count: 40)
+
+    let (outcome, _) = try run(app, wait: 5)
+
+    #expect(!outcome.succeeded)
+    #expect(outcome.line.hasPrefix("Still restarting: " + handedOff.line))
+    #expect(!outcome.line.contains("--cancel"))
+    #expect(!outcome.line.contains("10-second notice"))
 }
 
 @Test func cancelSaysExactlyWhatHappenedAndNeedsNoReadinessCheck() throws {
@@ -674,15 +967,49 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
 
     let (canceled, _) = try run(app, .cancel)
     #expect(canceled == UpdateNowClient.Outcome(succeeded: true, line: "Update canceled."))
-    #expect(app.requests.map(\.action) == [.check, .install, .cancel])
+    #expect(app.requests.map(\.action) == [.check, .start, .cancel])
+    #expect(app.requests.last?.session == app.session)
     let times = app.requests.map(\.requestedAt)
     #expect(times == times.sorted())
-    #expect(Set(times).count == times.count)
-    #expect(times.allSatisfy { $0.timeIntervalSince1970 == $0.timeIntervalSince1970.rounded() })
+    #expect(Set(app.requests.map(\.id)).count == app.requests.count)
     #expect(try app.control.read().paused)
 
     let (again, _) = try run(app, .cancel)
     #expect(again == UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress."))
+    #expect(app.requests.last?.session == nil)
+}
+
+@Test func aCancelWithAnUpdateHeldFailsAndSaysWhatMayStillInstall() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    app.held =
+        "Nothing is running to cancel. Recall 1.0.1 is downloaded and may install when you quit Recall."
+    try app.write()
+
+    let (outcome, _) = try run(app, .cancel)
+
+    #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: app.held ?? ""))
+}
+
+@Test func aCancelAimedAtAnEndedUpdateNeverStopsANewOne() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    app.session = UUID()
+    app.report = downloading
+    app.plan = [downloading]
+    try app.write()
+    app.beforeTake = { app in
+        app.session = UUID()
+        app.report = checking
+    }
+
+    let (outcome, _) = try run(app, .cancel)
+
+    #expect(!outcome.succeeded)
+    #expect(outcome.line == "The update this command meant to cancel already ended.")
+    #expect(app.report?.phase == .checking)
 }
 
 @Test func aCancelThatComesTooLateIsRefused() throws {
@@ -713,42 +1040,98 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     #expect(app.report?.phase == .restarting)
 }
 
-@Test func readinessDecodesAcrossVersions() throws {
+@Test func reportsDecodeAcrossVersions() throws {
     let asked = Date(timeIntervalSince1970: 1_800_000_000)
+    let id = UUID()
     let report = AppUpdateReport(
         phase: .available,
         line: "",
-        answered: asked,
-        answers: [asked - 1, asked],
-        readiness: AppUpdateReport.Readiness(request: asked, signed: true, schema: 9, history: true)
+        session: UUID(),
+        cancelable: true,
+        requests: AppUpdateReport.requestsVersion,
+        answers: [
+            AppUpdateReport.Answer(
+                request: id,
+                outcome: .checked,
+                at: asked,
+                running: false,
+                readiness: AppUpdateReport.Readiness(
+                    signed: true,
+                    schema: 9,
+                    history: true,
+                    historyBefore: asked
+                )
+            )
+        ]
     )
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let data = try encoder.encode(report)
-    #expect(try decoder.decode(AppUpdateReport.self, from: data) == report)
+    let decoded = try decoder.decode(AppUpdateReport.self, from: data)
+    #expect(decoded == report)
+    #expect(decoded.answer(to: id)?.readiness?.isComplete == true)
+    #expect(decoded.takesRequests)
 
     let older = Data(#"{"phase":"available","line":"","answered":"2027-01-15T08:00:00Z"}"#.utf8)
-    let decoded = try decoder.decode(AppUpdateReport.self, from: older)
-    #expect(decoded.cancelable == nil)
-    #expect(decoded.answers == nil)
-    #expect(decoded.readiness == nil)
-    #expect(decoded.acknowledges(asked))
-    #expect(!decoded.acknowledges(asked + 1))
+    let old = try decoder.decode(AppUpdateReport.self, from: older)
+    #expect(!old.takesRequests)
+    #expect(old.answers == nil)
+    #expect(old.cancelable == nil)
 
-    let damaged = Data(
-        #"{"phase":"available","line":"","answers":"x","readiness":{"request":"2027-01-15T08:00:00Z","signed":"yes","schema":"9","history":1,"later":true}}"#
+    let mixed = Data(
+        """
+        {"phase":"available","line":"","requests":7,"answers":[
+          {"request":"\(id.uuidString)","outcome":"later","at":"2027-01-15T08:00:00Z","readiness":{"signed":"yes","schema":"9","history":1}},
+          {"outcome":"checked"},
+          "x"
+        ]}
+        """.utf8
+    )
+    let partial = try decoder.decode(AppUpdateReport.self, from: mixed)
+    #expect(partial.takesRequests)
+    #expect(partial.answers?.count == 1)
+    #expect(partial.answer(to: id)?.outcome == .unknown)
+    #expect(
+        partial.answer(to: id)?.readiness
+            == AppUpdateReport.Readiness(signed: nil, schema: nil, history: nil, historyBefore: nil)
+    )
+    #expect(partial.answer(to: id)?.readiness?.isComplete == false)
+}
+
+@Test func updateNowNeverRewritesTheControlFileEvenAcrossARestart() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    let raw = Data(
+        #"{"callMode":true,"futureSwitch":{"kept":[1,2]},"paused":true,"visualRecordEnabled":false}"#
             .utf8
     )
-    let partial = try decoder.decode(AppUpdateReport.self, from: damaged)
-    #expect(partial.answers == nil)
-    #expect(
-        partial.readiness
-            == AppUpdateReport.Readiness(request: asked, signed: nil, schema: nil, history: nil)
-    )
-    #expect(partial.readiness?.isComplete == false)
+    try raw.write(to: app.control.fileURL)
+    app.state = .paused
+    try app.write()
+    app.plan = installing
 
-    let noRequest = Data(#"{"phase":"available","line":"","readiness":{"signed":true}}"#.utf8)
-    #expect(try decoder.decode(AppUpdateReport.self, from: noRequest).readiness == nil)
+    let (updated, _) = try run(app)
+    #expect(updated.succeeded)
+    #expect(updated.line.contains("Recording stays paused, as before."))
+    #expect(app.launches.count == 2)
+    #expect(try Data(contentsOf: app.control.fileURL) == raw)
+
+    let after = app.client(as: nextBuild, version: "1.0.1")
+    var outcomes: [UpdateNowClient.Outcome] = []
+    for mode in [UpdateNowClient.Mode.follow, .cancel, .update] {
+        app.plan = [checking, AppUpdateReport(phase: .upToDate, line: "Recall is up to date.")]
+        outcomes.append(try after.run(mode, wait: 600) { _ in })
+        #expect(try Data(contentsOf: app.control.fileURL) == raw)
+    }
+    #expect(
+        outcomes == [
+            UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.nothingToFollow),
+            UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress."),
+            UpdateNowClient.Outcome(succeeded: true, line: "Recall is up to date."),
+        ]
+    )
+    #expect(app.launches[1] == [.check, .cancel, .check, .start])
 }

@@ -54,7 +54,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func show(_ newState: MenuState) {
         state = newState
-        let label = newState.appUpdate?.activityLabel
+        let label = newState.updateView?.activityLabel
         if updateLabel != label {
             updateLabel = label
             updateActivity()

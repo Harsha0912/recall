@@ -26,9 +26,15 @@ A download that Sparkle already finished, or an Install and Relaunch that was po
 
 A request from `recall update-now` also waits for a 90-second break from the keyboard and mouse with no Recall window open, so it never restarts Recall while someone is using the Mac. Choosing Update Now in the menu skips that wait. The command is for an agent to run only when the person asks. Recall does not offer it as an MCP tool.
 
-## When the library failed to open
+## When the library is unavailable
 
-Every one-click request needs the library check, including one for an update that was already downloaded. When Recall couldn't open its library, Update Now is not offered for a downloaded update, and a request from the menu or the command is refused. Nothing installs on its own in that state. The menu says to quit Recall and open it again, and that the downloaded update may install when Recall quits. Sparkle's documentation says such an update may still be installed after the app terminates, so the wording says "may". With nothing downloaded, the same refusal says to quit and reopen. The standard updater window keeps its existing behavior.
+Every one-click request needs the library check, including one for an update that was already downloaded. When Recall couldn't open its library, or lost it after opening, Update Now fails closed:
+
+- Update Now is not offered, whatever the update choice or the current wait, including a wait for a call or for the person's choice.
+- A request from the menu or the command is refused.
+- A one-click update that is already waiting stops as soon as the library becomes unavailable, before its notice, and its restart is held.
+
+The menu and the command say to follow Recall's steps for the library first, and that a downloaded update may install when Recall quits. They never suggest quitting and reopening, because Recall's own recovery steps warn that trying again can create an empty library when the original is missing. Sparkle's documentation says such an update may still be installed after the app terminates, so the wording says "may". The standard updater window keeps its existing behavior.
 
 ## After the restart begins
 
@@ -39,23 +45,43 @@ If Recall is still running a minute after the restart began, the menu says so. W
 **Cancel Update**, or `recall update-now --cancel`, works until the 10-second notice ends:
 
 - While checking or downloading, Recall stops Sparkle's session.
-- While Sparkle is extracting the download, which it cannot interrupt, Recall remembers the cancel and declines the update when Sparkle says it is ready. The version is not marked as skipped.
-- When Sparkle installs an update that was already downloaded, it skips the ready step. A cancel then holds the restart that Sparkle asks for next.
+- While Sparkle is extracting the download, which it cannot interrupt, Recall remembers the cancel and declines the update when Sparkle says it is ready. The version is not marked as skipped. This includes an update Sparkle had already downloaded, which it extracts again before the ready step.
+- When Sparkle resumes an install it had already begun, it skips the ready step. A cancel then holds the restart that Sparkle asks for next.
 - After the update is staged, Recall holds the restart. The menu says the downloaded update may install when Recall quits, and Update Now installs it after a new notice.
+
+`recall update-now --cancel` succeeds with "No update was in progress." only when nothing is running and nothing is downloaded. When a downloaded update is held, it fails and says that update may install when Recall quits. Check for Updates… while a canceled update is held shows that line again, then opens Sparkle's window.
 
 Once the notice ends and Recall hands the restart to Sparkle, cancel is refused. The menu drops Cancel Update and says it is too late to cancel. The command gets the same line and fails, and its report marks the update as not cancelable.
 
-A cancel holds restarts only while something is staged or the canceled Sparkle session is still open. Neither Check for Updates… nor a late reply from Sparkle can release that hold. Once the canceled session closes with nothing staged, the hold ends, so a later update chosen in Sparkle's own window installs as before. An error after the update is staged ends the session with that error and drops the held restart.
+A cancel holds restarts only while something is staged or the canceled Sparkle session is still open. Neither Check for Updates…, a late reply from Sparkle, nor another Update Now that Sparkle turns away while the canceled session is still open can release that hold. Once the canceled session closes with nothing staged, the hold ends, so a later update chosen in Sparkle's own window installs as before. An error after the update is staged ends the session with that error and drops the held restart.
 
 ## How the command reaches the app
 
-The command never opens the library, reads the Keychain or starts a second database connection. It only exchanges small requests and answers with the running app.
+The command never opens the library, reads the Keychain or starts a second database connection. It never writes `control.json`, so it cannot race the recording switches that live there. It only exchanges small request files and answers with the running app.
 
-The command writes an `updateNow` field to `control.json`. Older builds ignore that field. It does not reuse the `request` kind: an older app reads an unknown request kind as an unreadable control file, and an unreadable control file means paused. Each request names the running copy's launch ID, lasts 15 seconds, and is ignored if it was already present when the app started. The command only writes one when the running app is this same copy, build and version, and `control.json` already exists. If no answer comes within 20 seconds, the command withdraws its request, so a late answer can never act on it.
+Requests go in their own folder, `update-requests` in the data folder:
 
-1. **Check.** The command asks the app for a readiness proof. The app answers with whether this copy passes the signature checks, the schema version of its open library, and whether that library holds any history recorded before the moment of the request. The answer is tied to that request and stays in the status for one minute. It contains no counts, times, names or content.
-2. **Install.** Only when the proof is complete does the command ask for the install. A failed, partial or missing proof means no install request is written.
-3. **Follow.** The app reports progress in the `appUpdate` field of `app-status.json`. Each update has a session ID, and the app keeps the last eight request times it answered, so two commands in the same moment each see their own answer. A second request joins the running session. A cancel ends it for everyone waiting. A new session that starts after it is reported as a different request. If another command's request replaced this one before the app saw it, the command says an update started elsewhere.
+- The folder must be a real folder owned by the user with no access for anyone else. Otherwise neither side uses it, and the command says it couldn't send the request.
+- Each request is one file named by its own ID. The command writes it under a temporary name, flushes it and renames it into place, so the app never reads half a request.
+- Each request names the running copy's launch ID and lasts 15 seconds. The app takes it by renaming it, reads it without following links, and checks its size, owner, ID and launch.
+- The app judges whether a request is still fresh at the moment it takes that file, and again just before it acts on it. A request that is too old at either point is answered as refused and never acted on. A request for another launch is dropped.
+- At startup and while taking requests, the app removes only files with the names it creates, and leftover parts only once they are stale. Any other file or link in that folder is left alone.
+- Only a copy that can install watches the folder, once a second on the main run loop. Other copies don't watch or clean it. Their status already says why they can't update, and the command repeats that line at once without writing anything.
+- An app from before this change has no request marker in its status. The command says so and writes nothing.
+
+If no answer comes within 20 seconds, the command withdraws its request. Taking and withdrawing are serialized by an advisory lock on a `lock` file in the same folder, which is never removed:
+
+- The app only tries the lock. If the lock is busy, it takes nothing on that pass and tries again a second later, so the app never waits on it.
+- The command waits up to 2 seconds for the lock, then removes its request while holding it. If the removal succeeds, the app never took the request and never will, and the command says nothing was requested.
+- If the request is already gone, the app took it. The command waits up to 10 more seconds for the answer.
+- If the command can't get the lock, or the removal fails for another reason, the outcome is uncertain. The command waits for an answer the same way.
+- When no answer comes after the app took the request, or the outcome is uncertain, the command says Recall didn't confirm the request and may still act on it, and suggests `recall update-now --follow`. It never says nothing was requested.
+
+The lock is needed because the file system alone did not choose exactly one winner. In testing on this macOS, removing and renaming the same file within microseconds of each other both reported success about one time in a hundred. With the lock, 2,400 deliberately overlapped rounds alongside other file activity had exactly one winner each time. The 15-second lifetime and the 20-second answer limit remain a second safeguard.
+
+1. **Check.** The command asks the app for a readiness proof. The app answers with whether this copy passes the signature checks, the schema version of its open library, and whether that library holds any history recorded before the moment of the request. It contains no counts, times, names or content.
+2. **Start or join.** If an update is running when the command begins, it joins that session and never starts another. If nothing is running, it asks for a new update, and the app starts one only if nothing is running and the last session is still the one the command saw. Another command, a cancel or a menu action in between makes the app refuse, and the command says nothing was started. A new request after a confirmed cancel starts a new update. `recall update-now --follow` only joins a running update and never starts one.
+3. **Follow.** Every answer names the request ID it answers and stays in `app-status.json` for one minute. The app keeps the last eight. The command reads only the answer to its own request, so two commands in the same moment never mistake each other's answers. A cancel ends the session for everyone following it. A new session that starts after it is reported as a different update.
 4. **Verify.** After the restart, the command asks the new launch for the same proof, using the moment of the first check as the cutoff for history.
 
 The command reports success only when all of these hold:
@@ -69,7 +95,7 @@ The command reports success only when all of these hold:
 - Its recording state matches the last state the command saw before Recall quit. Paused must stay paused. Recording must stay recording. A switch to needing permission, or to paused, is reported on its own line.
 - The final decision uses a fresh read of the same live launch after its proof, so a change during the proof, a quit, or a different copy is never reported as success.
 
-Anything else is reported as not verified, with the next step. If the command's wait runs out, it says that Recall keeps going, will show its 10-second notice, and can be stopped with `recall update-now --cancel`.
+Anything else is reported as not verified, with the next step. If the command's wait runs out before the notice ends, it says that Recall keeps going, will show its 10-second notice, and can be followed with `recall update-now --follow` or stopped with `recall update-now --cancel`. If the wait runs out after Recall handed the restart to Sparkle, it says Recall is restarting, that it is too late to cancel, and to run `recall status` in a minute.
 
 ## What stays the same
 
@@ -79,12 +105,12 @@ Anything else is reported as not verified, with the next step. If the command's 
 
 ## Kept across the restart
 
-Sparkle replaces the bundle in place, and the release tools keep the team, designated requirement and schema 10. In the data folder, Update Now writes only its request field in `control.json` and its report in `app-status.json`. It does not change:
+Sparkle replaces the bundle in place, and the release tools keep the team, designated requirement and schema 10. In the data folder, Update Now writes only its own request files in `update-requests` and its report in `app-status.json`. It does not change:
 
 - The database.
 - The server address or token file.
 - Image grants and revocations.
-- The selected pause.
+- The selected pause, or anything else in `control.json`, including fields a newer build added.
 - Keychain items.
 
 Tests check that grants, revocations and their identity scoping are unchanged by the files the update writes. Whether an app may use a grant after the restart is still decided by the existing identity checks, and a different launcher identity never inherits a grant. Open AI connections need to reconnect to use the new version. Search page sessions start again.
@@ -97,8 +123,8 @@ Because the signer differs, macOS may ask for permissions again and Keychain acc
 
 ## Limits
 
-- No Developer ID release exists yet, so no real update has run through this path. Sparkle's callbacks are exercised through a router with fakes, and the command through the real updater and a generated library.
+- No Developer ID release exists yet, so no real update has run through this path. Sparkle's callbacks are exercised through the real router with a fake Sparkle, and the command through the real updater, the real request folder and a generated library.
 - The free-space estimate is coarse. Sparkle still reports any real failure, and Recall shows it.
 - Lines about a finished update stay for 10 minutes.
 
-See `AppUpdater.updateNow`, `UpdateNowRouter`, `UpdateNowDesk`, `UpdateNowClient`, `SignedUpdateIdentity` and `Tests/RecallAppTests/UpdateNowEndToEndTests.swift`.
+See `AppUpdater.updateNow`, `UpdateNowRouter`, `UpdateNowDesk`, `UpdateNowBox`, `UpdateNowClient`, `SignedUpdateIdentity`, `Tests/RecallAppTests/UpdateNowEndToEndTests.swift` and `Tests/RecallAppTests/UpdateNowRoutedTests.swift`.
