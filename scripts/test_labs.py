@@ -1,0 +1,298 @@
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import lab_cases as cases
+import lab_ci
+import lab_evidence as evidence
+import labs
+
+
+SOURCE = {"revision": "a" * 40, "tree": "b" * 40, "clean": True}
+GOOD = {"sourceLater": 1, "hits": 1, "exact": 1, "later": 0}
+RESTORE = "RELIABILITY_V1 " + json.dumps(GOOD)
+RELIABILITY = cases.expected(["reliability"])
+
+
+def log(tests, failure=None):
+    rows = ["Test Suite 'Selected tests' started at 2026-01-01", "◇ Test run started."]
+    for name, count in tests.items():
+        rows.append(f"◇ Test {name} started.")
+        suffix = "" if count == 1 else f" with {count} test cases"
+        if count > 1:
+            for n in range(count):
+                rows.append(f"◇ Test case passing 1 argument index → {n} to {name} started.")
+        if name == failure:
+            rows.append(f"✘ Test {name} recorded an issue at Test.swift:1:1: Expectation failed")
+            rows.append(f"✘ Test {name}{suffix} failed after 0.002 seconds with 1 issue.")
+        else:
+            rows.append(f"✔ Test {name}{suffix} passed after 0.003 seconds.")
+    summary = "failed after 0.1 seconds with 1 issue." if failure else "passed after 0.1 seconds."
+    rows.append(f"Test run with {len(tests)} tests in 1 suite " + summary)
+    return "\n".join(rows) + "\n"
+
+
+def meeting():
+    from meeting_lab_controls import correct, grade
+    from meeting_lab_score import references
+
+    rows = [correct(name, ref) for name, ref in references().items()]
+    return grade(b"\n".join(json.dumps(row).encode() for row in rows))
+
+
+def meeting_log(row):
+    return log({"generatedMeetings()": 1}) + "MEETING_LAB_RESULT " + json.dumps(row)
+
+
+def search():
+    return dict(status="pass", split="base", peak_rss_bytes=100, failures=[],
+                paths={k: dict(total=v, correct=v, duplicates=0, unknown=0, unsafe=0, empty=1,
+                               positives=1, first=1, top5=1)
+                       for k, v in {"panel": 30, "mcp": 30, "mic": 2}.items()})
+
+
+class LabEvidence(unittest.TestCase):
+    def test_known_hit_miss_and_damaged_answers(self):
+        self.assertEqual(len(evidence.controls()), 5)
+        self.assertEqual(evidence.restore_score(json.dumps(GOOD))["status"], "pass")
+        for changes in ({"exact": 0}, {"later": 1}, {"hits": 2}, {"hits": 0, "exact": 0}):
+            row = json.dumps(dict(GOOD, **changes))
+            self.assertEqual(evidence.restore_score(row)["status"], "fail")
+
+    def test_bad_fixture_is_unscored(self):
+        for raw in ("", "{}", "[]", "null", '{"hits":0,"hits":1}', '{"n":NaN}', '{"n":1e999}',
+                    json.dumps(dict(GOOD, later=False)), json.dumps(dict(GOOD, sourceLater=0)),
+                    json.dumps(dict(GOOD, hits=-1)), json.dumps(dict(GOOD, stale=True))):
+            with self.assertRaises(evidence.Inconclusive):
+                evidence.restore_score(raw)
+        for output in ("", RESTORE + "\n" + RESTORE, " " + RESTORE, RESTORE.replace("V1", "V2")):
+            with self.assertRaises(evidence.Inconclusive):
+                evidence.witness(output, "RELIABILITY")
+
+    def test_exact_inventory_and_shared_cases(self):
+        combined = cases.expected(cases.SWIFT)
+        self.assertEqual((len(RELIABILITY), sum(RELIABILITY.values())), (23, 35))
+        self.assertEqual(sum(cases.expected(["onboarding"]).values()), 80)
+        self.assertEqual(sum(combined.values()), 104)
+        command = labs.swift_command(combined)
+        self.assertIn("--no-parallel", command)
+        self.assertEqual(command[command.index("-j") + 1], "6")
+        selected = re.compile(command[command.index("--filter") + 1])
+        for test in combined:
+            self.assertRegex("RecallAppTests.Suite/" + test, selected)
+        for other in ("theWelcomeWindowSaysWhenTheMenuBarIconIsNotShowing()",
+                      "initialCaptureGuardTests()", "newTheMenuOpensNativeSearch()",
+                      "theMenuOpensNativeSearchWithLiveAccess()", "aiSetupReconnectsAfterRecallMoves()"):
+            self.assertNotRegex("RecallAppTests." + other, selected)
+
+    def test_disagreement_or_missing_execution_cannot_pass(self):
+        sample = {"alpha()": 1, "beta(_:)": 3}
+        complete = log(sample)
+        for text in ("", log({}), complete + complete, log({"other()": 1}), complete[:-8],
+                     complete.replace("alpha() started.", "alpha() skipped."),
+                     complete.replace("beta(_:) started.", "alpha() started."),
+                     complete.replace("with 2 tests", "with 1 test"),
+                     complete + "warning: No matching test cases were run\n",
+                     complete.replace("0.003 seconds", "nan seconds"), log(sample, "alpha()")):
+            with self.subTest(text=text[-80:]), self.assertRaises(evidence.Inconclusive):
+                evidence.swift_results(0, text, sample)
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(1, complete, sample)
+
+    def test_missing_case_only_blocks_its_lab(self):
+        combined = cases.expected(["onboarding", "reliability"])
+        for count in (None, 1, 3):
+            sample = combined.copy()
+            key = "codexFailedMoveRestoresOriginalConnection(interruption:)"
+            if count is None:
+                del sample[key]
+            else:
+                sample[key] = count
+            results = evidence.swift_results(0, log(sample), combined)
+            self.assertEqual(evidence.swift_report("onboarding", results)["status"], "pass")
+            result = evidence.swift_report("reliability", results)
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["missing_or_wrong_count"], [key])
+
+    def test_search_measurement_and_incomplete_evidence(self):
+        row = search()
+        self.assertEqual(evidence.search_score(0, row)["observed_cases"], 62)
+        row["paths"]["mcp"]["unsafe"] = 1
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.search_score(0, row)
+        row["paths"]["mcp"]["unsafe"] = 0
+        row["paths"]["mic"]["correct"] -= 1
+        row.update(status="fail", failures=[dict(path="mic", phase="after", id="window")])
+        self.assertEqual(evidence.search_score(1, row)["status"], "fail")
+        for bad in (dict(row, split="held"), dict(row, failures=[]), dict(row, paths={}),
+                    dict(row, failures=row["failures"] * 2), dict(row, peak_rss_bytes=True),
+                    dict(row, failures=[dict(path="mic", phase="after", id="q01")])):
+            with self.assertRaises(evidence.Inconclusive):
+                evidence.search_score(1, bad)
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.search_score(0, row)
+
+
+class LabIntegration(unittest.TestCase):
+    def test_one_batch_runs_the_actual_graders_against_generated_answers(self):
+        from test_score_search_memory import example, find, line
+
+        example_data, _ = example()
+        find(example_data, "mic", "after", "window")["hits"] = []
+        observed = log(cases.expected(cases.SWIFT)) + RESTORE + "\n" + line(example_data).decode()
+        observed += "MEETING_LAB_RESULT " + json.dumps(meeting()) + "\n"
+        invoke = labs.invoke
+        swift_calls = []
+
+        def run(command, *args):
+            if command[0] == "/usr/bin/swift":
+                swift_calls.append(command)
+                return 0, observed
+            self.assertEqual(command[0:2], ["/usr/bin/python3", "-IB"])
+            return invoke(command, *args)
+
+        report = {"labs": {}}
+        with tempfile.TemporaryDirectory() as scratch, patch.object(labs, "invoke", side_effect=run):
+            env = dict(labs.BASE_ENV, HOME=scratch, TMPDIR=scratch)
+            labs.swift_labs(list(cases.SWIFT), report, [], env)
+        self.assertEqual(len(swift_calls), 1)
+        self.assertEqual(report["swift_batch"]["observed_cases"], 104)
+        self.assertEqual({k: v["status"] for k, v in report["labs"].items()},
+                         dict(onboarding="pass", reliability="pass", search="fail", meeting="pass"))
+        self.assertEqual(set(report["labs"]["search"]["score"]["controls"]), cases.SEARCH_CONTROLS)
+
+    def test_meeting_failures_are_measurements(self):
+        row = meeting()
+        self.assertEqual(evidence.meeting_score(meeting_log(row))["observed_cases"], 5)
+        row["cases"][1]["metrics"]["false_me"] = 1
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.meeting_score(meeting_log(row))
+        row["cases"][1].update(failures=["false_me"], status="fail")
+        row["status"] = "fail"
+        result = evidence.meeting_score(meeting_log(row))
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["cases"]["mixed"]["failures"], ["false_me"])
+
+    def test_meeting_requires_matching_tests_controls_cases_and_timing(self):
+        row = meeting()
+        for bad in (dict(row, schema_version=True), dict(row, lab="other"), dict(row, synthetic=False),
+                    dict(row, driver="other"), dict(row, processing_us=0), dict(row, limitations=[]),
+                    dict(row, cases=[]), dict(row, cases=row["cases"][:-1] + row["cases"][:1]),
+                    dict(row, controls=dict(row["controls"], count=0)),
+                    dict(row, controls=dict(row["controls"], passed=["missing_turns"] * 35))):
+            with self.assertRaises(evidence.Inconclusive):
+                evidence.meeting_score(meeting_log(bad))
+
+    def test_filtered_ci_observations_require_the_right_groups_and_markers(self):
+        from test_score_search_memory import example, line
+
+        sample, _ = example()
+        core = log({**lab_ci.CORE, "unrelatedCore()": 1}) + RESTORE + "\n"
+        app = log({**lab_ci.APP, "unrelatedApp()": 1}) + line(sample).decode()
+        app += "MEETING_LAB_RESULT " + json.dumps(meeting()) + "\n"
+        observations = lab_ci.extract(core, app)
+        self.assertNotIn("status", observations)
+        self.assertEqual(observations["search"]["status"], "pass")
+        self.assertEqual(observations["meeting"]["status"], "pass")
+        self.assertNotIn("unrelated", json.dumps(observations))
+        for first, last in ((core, app + RESTORE), (core + core, app), (app, core),
+                            (core, app.replace("generatedMeetings()", "unrelated()")),
+                            (core, app.replace("SEARCH_MEMORY_V1 ", "SEARCH_MEMORY_V2 ")),
+                            (core.replace("with 10 test cases", "with 9 test cases"), app),
+                            (core, app + line(sample).decode())):
+            with self.assertRaises(evidence.Inconclusive):
+                lab_ci.extract(first, last)
+
+    def test_ci_success_does_not_hide_a_wrong_search_answer(self):
+        from test_score_search_memory import example, find, line
+
+        sample, _ = example()
+        find(sample, "mcp", "after", "q03")["hits"] = []
+        core = log(lab_ci.CORE) + RESTORE
+        app = log(lab_ci.APP) + line(sample).decode() + "MEETING_LAB_RESULT " + json.dumps(meeting())
+        result = lab_ci.extract(core, app)
+        self.assertEqual(result["swift"]["search"]["status"], "pass")
+        self.assertEqual(result["search"]["status"], "fail")
+        self.assertEqual(result["search"]["failures"], [dict(path="mcp", phase="after", id="q03")])
+
+
+class LabCommand(unittest.TestCase):
+    def batch(self, code, output, selected=("reliability",)):
+        report = {"labs": {}}
+        with patch.object(labs, "invoke", return_value=(code, output)) as child:
+            labs.swift_labs(list(selected), report, [], {})
+        child.assert_called_once()
+        return report["labs"]
+
+    def test_successful_swift_needs_a_correct_restore(self):
+        for tag, outcome in ((RESTORE, "pass"), ("", "inconclusive"),
+                             (RESTORE + "\n" + RESTORE, "inconclusive"),
+                             (RESTORE.replace('"later": 0', '"later": 1'), "fail")):
+            result = self.batch(0, "ignored private log\n" + log(RELIABILITY) + tag)
+            self.assertEqual(result["reliability"]["status"], outcome)
+            self.assertNotIn("ignored private log", json.dumps(result))
+
+    def test_measured_failure_survives_other_missing_labs(self):
+        chosen = ["onboarding", "reliability"]
+        tests = cases.expected(chosen)
+        first = "aFailedCopyChangesNothingAndLeavesNoHalfBackup()"
+        output = log(tests, first) + RESTORE
+        result = self.batch(1, output, chosen)
+        self.assertEqual(result["onboarding"]["status"], "pass")
+        self.assertEqual(result["reliability"]["failed_tests"], [first])
+        self.assertEqual(evidence.status([result["reliability"]["status"], "inconclusive"]), "fail")
+        self.assertEqual(self.batch(1, "error: build failed")["reliability"]["status"], "inconclusive")
+
+    def test_clean_source_and_cleanup(self):
+        paths = []
+
+        def simulate(selected, report, temp):
+            paths.append(temp)
+            (temp / "generated").write_bytes(b"temporary")
+            report["labs"].update({lab: {"status": "pass"} for lab in selected})
+
+        with patch.object(labs, "execute", side_effect=simulate) as work:
+            with patch.object(labs, "snapshot", return_value=dict(SOURCE, clean=False)):
+                self.assertEqual(labs.run("all")["status"], "inconclusive")
+                work.assert_not_called()
+            with patch.object(labs, "snapshot", return_value=SOURCE):
+                result = labs.run("all")
+                self.assertEqual(result["status"], "pass")
+                self.assertEqual(set(result["labs"]), set(labs.SOURCES))
+            with patch.object(labs, "snapshot", side_effect=[SOURCE, dict(SOURCE, tree="c" * 40)]):
+                result = labs.run("all")
+                self.assertEqual(result["status"], "inconclusive")
+                self.assertFalse(result["source_verified"])
+                self.assertTrue(all(row["status"] == "inconclusive" for row in result["labs"].values()))
+        self.assertTrue(all(not p.exists() for p in paths))
+
+    def test_missing_dependency_does_not_run_an_unfiltered_command(self):
+        with patch.object(labs, "snapshot", return_value=SOURCE), \
+                patch.object(labs, "SOURCES", {"meeting": ("absent.fixture",)}), \
+                patch.object(labs, "invoke") as child:
+            result = labs.run("meeting")
+            child.assert_not_called()
+        self.assertEqual(result["labs"]["meeting"]["status"], "inconclusive")
+
+    def test_bounded_child_and_controlled_environment(self):
+        command = [sys.executable, "-IB", "-c", "print('a' * 500)"]
+        with patch.object(labs, "LIMIT", 128), self.assertRaises(evidence.Inconclusive):
+            labs.invoke(command, labs.BASE_ENV, 5)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, RECALL_SECRET="hidden"), \
+                patch.object(labs, "invoke", return_value=(0, "/private/var/folders/example/T/")):
+            prefix, env = labs.offline(Path(temp))
+        self.assertNotIn("RECALL_SECRET", env)
+        self.assertEqual(env["HOME"], temp)
+        self.assertIn("deny network-outbound", prefix[-1])
+        self.assertIn("deny device-camera device-microphone", prefix[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()
