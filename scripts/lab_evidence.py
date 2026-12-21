@@ -70,6 +70,8 @@ def controls():
 SIGNATURE = r"(\w+\([\w:]*\))"
 DURATION = r"([0-9]{1,8}(?:\.[0-9]{1,9})?) seconds?(?: with \d+ issues?)?\."
 START = re.compile(r"Test " + SIGNATURE + r" started\.")
+SKIP = re.compile(r"Test " + SIGNATURE + r" skipped(?:\.|: .+)")
+FAILED = {"failed", "unscored"}
 END = re.compile(r"Test " + SIGNATURE + r"(?: with (\d{1,6}) test cases?)? (passed|failed) after " + DURATION)
 SUMMARY = re.compile(r"Test run with (\d{1,6}) tests?(?: in \d+ suites?)? (passed|failed) after " + DURATION)
 ARGUMENTS = re.compile(r"(?:Test case passing|Passing) ([1-9]\d?) arguments? (.+) to "
@@ -107,7 +109,7 @@ def issue_matches(name, detail, observed):
 
 
 def swift_results(code, output, tests, *, other_group=None):
-    started = set()
+    announced = set()
     results = {}
     cases = {}
     issues = set()
@@ -134,7 +136,7 @@ def swift_results(code, output, tests, *, other_group=None):
             if other_group is not None and name not in tests:
                 require(name not in other_group, "case in wrong Swift group")
                 continue
-            require(running and name in started and name not in results
+            require(running and name in announced and name not in results
                     and int(arity) == name.count(":") and arguments.count(" → ") == int(arity),
                     "unexpected Swift arguments")
             cases.setdefault(name, []).append(arguments)
@@ -147,14 +149,17 @@ def swift_results(code, output, tests, *, other_group=None):
                 if target[1] not in tests:
                     continue
             begin = START.fullmatch(line)
+            skip = SKIP.fullmatch(line)
             end = END.fullmatch(line)
-            if begin:
-                name = begin[1]
-                require(running and name in tests and name not in started, "unexpected test start")
-                started.add(name)
+            if begin or skip:
+                name = (begin or skip)[1]
+                require(running and name in tests and name not in announced, "unexpected test start or skip")
+                announced.add(name)
+                if skip:
+                    results[name] = (0, "skipped", 0)
             elif end:
                 name, count, outcome, seconds = end.groups()
-                require(running and name in started and name not in results, "unexpected test result")
+                require(running and name in announced and name not in results, "unexpected test result")
                 require(outcome == "failed" or " issue" not in line, "issue on successful Swift test")
                 observed = cases.get(name, [])
                 if ":" in name:
@@ -170,7 +175,7 @@ def swift_results(code, output, tests, *, other_group=None):
                 results[name] = (total, outcome, round(float(seconds) * 1000))
             elif " recorded an issue" in line:
                 issue = re.match(r"Test " + SIGNATURE + r" recorded an issue", line)
-                require(running and issue and issue[1] in started and issue[1] not in results,
+                require(running and issue and issue[1] in announced and issue[1] not in results,
                         "unattributed Swift issue")
                 name = issue[1]
                 issues.add(name)
@@ -184,18 +189,18 @@ def swift_results(code, output, tests, *, other_group=None):
                         r"(?:Expectation failed|Issue recorded)(?::|$)", diagnostic[1]):
                     assertions.add(name)
             else:
-                raise Inconclusive("skipped or unrecognized Swift test")
-    require(summary and results and started == results.keys(), "incomplete Swift run")
+                raise Inconclusive("unrecognized Swift test")
+    require(summary and results and announced == results.keys(), "incomplete Swift run")
     if other_group is None:
         require(int(summary[1]) == len(results), "unexpected Swift test total")
     else:
         require(int(summary[1]) >= len(results) and results.keys() == tests.keys()
                 and all(results[name][0] == count for name, count in tests.items()),
                 "missing or mismatched Swift group tests")
-    failed = any(row[1] != "passed" for row in results.values())
+    failed = any(row[1] in FAILED for row in results.values())
     require(code == int(failed) and (summary[2] == "failed") == failed,
             "Swift summary and exit disagree")
-    require(all(results[name][1] != "passed" for name in issues), "unexpected Swift issue")
+    require(all(results[name][1] in FAILED for name in issues), "unexpected Swift issue")
     return results
 
 
@@ -203,7 +208,8 @@ def swift_report(lab, results, measurement=None):
     tests = expected([lab])
     seen = {name: results[name][0] for name in tests if name in results}
     missing = [name for name, count in tests.items() if seen.get(name) != count]
-    failed = [name for name in seen if results[name][1] != "passed"]
+    failed = [name for name in seen if results[name][1] in FAILED]
+    skipped = [name for name in seen if results[name][1] == "skipped"]
     unscored = [name for name in failed if results[name][1] == "unscored"]
     outcomes = {name: "inconclusive" if name in missing or name in unscored
                 else "fail" if name in failed else "pass" for name in tests}
@@ -217,7 +223,8 @@ def swift_report(lab, results, measurement=None):
     report = {
         "status": status(groups.values()), "journeys": groups, "test_ids": seen,
         "expected_cases": sum(tests.values()), "observed_cases": sum(seen.values()),
-        "failed_tests": failed, "unscored_errors": unscored, "missing_or_wrong_count": missing,
+        "failed_tests": failed, "skipped_tests": skipped, "unscored_errors": unscored,
+        "missing_or_wrong_count": missing,
         "test_ms": sum(results[name][2] for name in seen),
     }
     if measurement is not None:

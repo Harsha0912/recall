@@ -35,7 +35,9 @@ Three tests with 13 cases cover registration in both onboarding and reliability.
 | 1 | `fail` | A direct expectation failed or the scorer found a wrong result. Check `failed_tests` and `score` in the affected lab. |
 | 2 | `inconclusive` | A prerequisite or evidence is missing, the source changed, or a check could not finish. Read `reason`, `unscored_errors` and `missing_or_wrong_count`. |
 
-For a verified checkout, a measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
+For a verified checkout, a measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. A test in `skipped_tests` contributes zero cases and leaves its check inconclusive. Other tests keep their results.
+
+The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
 
 A thrown error alone cannot tell us whether the fixture or the product failed. The report keeps that test in `unscored_errors`. A failure to create a simulated key event also leaves the shortcut untested. If the checkout changes during the run, the command returns 2 and retains any earlier verdict in `unverified_status`.
 

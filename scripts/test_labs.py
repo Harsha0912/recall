@@ -21,9 +21,12 @@ RESTORE = "RELIABILITY_V1 " + json.dumps(GOOD)
 RELIABILITY = cases.expected(["reliability"])
 
 
-def log(tests, failure=None):
+def log(tests, failure=None, skipped=None):
     rows = ["Test Suite 'Selected tests' started at 2026-01-01", "◇ Test run started."]
     for name, count in tests.items():
+        if name == skipped:
+            rows.append(f'➜ Test {name} skipped: "fixture unavailable"')
+            continue
         rows.append(f"◇ Test {name} started.")
         suffix = "" if count == 1 else f" with {count} test cases"
         if count > 1:
@@ -141,6 +144,22 @@ class LabEvidence(unittest.TestCase):
             self.assertEqual(result["status"], "inconclusive")
             self.assertEqual(result["missing_or_wrong_count"], [key])
 
+    def test_skipped_tests_never_count_as_executed_or_failed(self):
+        for key in ("codexFailedMoveRestoresOriginalConnection(interruption:)", cases.DRIVERS["reliability"]):
+            complete = log(RELIABILITY, skipped=key)
+            for output in (complete, complete.replace('skipped: "fixture unavailable"', 'skipped.')):
+                rows = evidence.swift_results(0, output, RELIABILITY)
+                report = evidence.swift_report("reliability", rows)
+                self.assertEqual(report["status"], "inconclusive")
+                self.assertEqual(report["skipped_tests"], [key])
+                self.assertEqual(report["failed_tests"], [])
+                self.assertEqual(report["observed_cases"], 35 - RELIABILITY[key])
+                self.assertNotIn("fixture unavailable", json.dumps(report))
+            for wrong in (complete.replace(key, "other()"),
+                          complete.replace("skipped:", f"skipped.\n➜ Test {key} skipped:")):
+                with self.assertRaises(evidence.Inconclusive):
+                    evidence.swift_results(0, wrong, RELIABILITY)
+
     def test_case_totals_need_distinct_argument_records(self):
         key = "aiSetupReconnectsAfterRecallMoves(_:age:)"
         complete = log(RELIABILITY)
@@ -246,7 +265,8 @@ class LabIntegration(unittest.TestCase):
         self.assertEqual(result["cases"]["mixed"]["failures"], ["false_me"])
 
     def test_wrong_speakers_fail_a_successful_swift_batch_with_incomplete_search(self):
-        output = log(cases.expected(cases.SWIFT)) + RESTORE + "\n"
+        skipped = "aFailedCopyChangesNothingAndLeavesNoHalfBackup()"
+        output = log(cases.expected(cases.SWIFT), skipped=skipped) + RESTORE + "\n"
         output += "MEETING_LAB_RESULT " + json.dumps(meeting(wrong_speakers=9))
 
         def execute(selected, report, temp):
@@ -257,6 +277,11 @@ class LabIntegration(unittest.TestCase):
                 patch.object(labs, "execute", side_effect=execute):
             result = labs.run("all")
         self.assertEqual(result["swift_batch"]["exit"], 0)
+        self.assertEqual(result["swift_batch"]["observed_cases"], 103)
+        self.assertEqual(result["labs"]["reliability"]["status"], "inconclusive")
+        self.assertEqual(result["labs"]["reliability"]["skipped_tests"], [skipped])
+        self.assertEqual(result["labs"]["reliability"]["score"]["status"], "pass")
+        self.assertEqual(result["labs"]["onboarding"]["status"], "pass")
         self.assertEqual(result["labs"]["search"]["status"], "inconclusive")
         self.assertEqual(result["labs"]["meeting"]["status"], "fail")
         measured = result["labs"]["meeting"]["score"]["cases"].values()
