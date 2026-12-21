@@ -1321,8 +1321,9 @@ struct AskToolTests {
         #expect(weakness(contradicted) == [proposal: false, decision: true])
         #expect(contradicted.times.first == proposal)
         let decided = try await day.ask("What did we decide for the Orchid launch?")
-        #expect(weakness(decided) == [proposal: true, decision: false])
+        #expect(weakness(decided) == [proposal: false, decision: false])
         #expect(decided.times.first == decision)
+        #expect(!decided.note.contains("None of these results states a decision"))
         let proposed = try await day.ask("What was proposed for the Orchid launch?")
         #expect(weakness(proposed)[proposal] == false)
     }
@@ -1496,5 +1497,96 @@ struct AskToolTests {
         let day = AskQuestion("What did we ship yesterday at 3pm?", now: now, zone: chicago)
         #expect(day.time?.since == utc("2026-12-20T20:00:00Z"))
         #expect(day.time?.until == utc("2026-12-20T22:00:00Z"))
+    }
+
+    @Test(arguments: [
+        ("We haven't decided on the quarry launch date yet.", "undecided"),
+        ("Nothing was decided about the quarry roof.", "undecided"),
+        ("The quarry budget hasn't been approved.", "undecided"),
+        ("Quarry roof pending approval.", "undecided"),
+        ("Quarry roof approval is pending.", "undecided"),
+        ("We have not decided where to move the quarry gate.", "undecided"),
+        ("Quarry gate price is estimated at 9 tokens.", "undecided"),
+        ("The quarry gate move will be decided on Monday.", "undecided"),
+        ("The board rejected the quarry gate move.", "declined"),
+        ("We decided against moving the quarry gate.", "declined"),
+        ("Quarry gate move approved.", "decision"),
+        ("Final decision: quarry gate moves north.", "decision"),
+        ("Correction: the quarry gate moves south instead.", "correction"),
+        ("Maybe move the quarry gate north?", "proposal"),
+        ("The quarry gate is north of the road.", nil),
+    ])
+    func recordWordingKeepsOpenAndRefusedApart(text: String, expected: String?) {
+        let wording = AskTool.wording(of: AskQuestion.fold(text), near: [])
+        #expect(wording?.rawValue == expected, "\(text)")
+    }
+
+    @Test func pendingAnswersStayRelevantWithoutClaimingADecision() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-14T15:00:00Z",
+            "Ferry pass price is estimated at 12 tokens. Still awaiting a final decision."
+        )
+        let open = try await day.ask("What was the final price of the ferry pass?")
+        let only = try #require(open.results.first)
+        #expect(only["wording"] == "undecided" && only["weak"] == nil)
+        #expect(open.note.contains("None of these results states a decision"))
+        try day.screen("2026-12-15T15:00:00Z", "Ferry pass price approved at 14 tokens.")
+        let both = try await day.ask("What was the final price of the ferry pass?")
+        #expect(both.times == ["2026-12-15T15:00:00Z", "2026-12-14T15:00:00Z"])
+        #expect(both.results.map { $0["wording"] } == ["decision", "undecided"])
+        #expect(both.results.allSatisfy { $0["weak"] == nil })
+        #expect(!both.note.contains("None of these results states a decision"))
+        let station = try AskDay()
+        defer { station.remove() }
+        try station.speech(
+            "2026-12-18T15:00:00Z",
+            "We have not decided where to move the depot entrance."
+        )
+        let unsettled = try await station.ask("What did we decide for the depot entrance?")
+        let item = try #require(unsettled.results.first)
+        #expect(item["wording"] == "undecided" && item["weak"] == nil)
+        #expect(!unsettled.text.contains("declined"))
+        #expect(unsettled.note.contains("None of these results states a decision"))
+    }
+
+    @Test func wordingCuesComeFromNearTheMatchedWords() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let filler = Array(repeating: "status line steady", count: 10).joined(separator: " ")
+        try day.screen(
+            "2026-12-21T09:00:00Z",
+            "Quarry gate notes. \(filler). Approved: cafeteria menu."
+        )
+        try day.screen("2026-12-21T09:05:00Z", "Quarry gate move approved. \(filler).")
+        let reply = try await day.ask("quarry gate")
+        let far = try #require(reply.results.first { $0["startedAt"] == "2026-12-21T09:00:00Z" })
+        let near = try #require(reply.results.first { $0["startedAt"] == "2026-12-21T09:05:00Z" })
+        #expect(far["wording"] == nil)
+        #expect(near["wording"] == "decision")
+    }
+
+    @Test func numbersAndIdentifiersMustAppearInTheQuotedText() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-21T09:00:00Z", "We should review the contract version again.")
+        try day.screen(
+            "2026-12-21T09:05:00Z",
+            "Review the contract version notes.",
+            title: "Contract 2 notes",
+            url: "https://docs.example/contract-2"
+        )
+        let missing = try await day.ask("Did anyone mention version 2 of the contract?")
+        #expect(missing.weak && missing.results.count == 2)
+        #expect(
+            missing.results.allSatisfy {
+                $0["missingExact"] == .integer(1) && $0["weak"] == .bool(true)
+            }
+        )
+        try day.screen("2026-12-21T09:10:00Z", "We should review version 2 of the contract.")
+        let found = try await day.ask("Did anyone mention version 2 of the contract?")
+        #expect(found.times.first == "2026-12-21T09:10:00Z")
+        #expect(!found.weak && found.results.first?["missingExact"] == nil)
     }
 }

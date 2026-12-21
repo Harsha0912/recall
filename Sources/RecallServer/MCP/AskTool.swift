@@ -411,18 +411,70 @@ enum AskTool {
         return got / total
     }
 
-    static func wording(of tokens: [String]) -> AskQuestion.Wording? {
-        for (kind, set) in AskQuestion.recordWording {
-            for (index, token) in tokens.enumerated() where set.contains(token) {
-                let before = tokens[max(0, index - 2)..<index]
-                let refused = before.contains {
-                    ["not", "no", "never", "didn", "wasn", "isn"].contains($0)
-                }
-                if kind == .decision && refused { return .declined }
-                return kind
+    static let wordingSpan = 12
+
+    static func starts(of term: AskQuestion.Term, in tokens: [String]) -> [Int] {
+        let pieces = term.pieces
+        guard !pieces.isEmpty, tokens.count >= pieces.count else { return [] }
+        return (0...(tokens.count - pieces.count)).filter { start in
+            pieces.enumerated().allSatisfy { offset, piece in
+                let token = tokens[start + offset]
+                return token == piece
+                    || (offset == pieces.count - 1 && term.prefix && token.hasPrefix(piece))
             }
         }
-        return nil
+    }
+
+    static func wording(of tokens: [String], near anchors: [Int]) -> AskQuestion.Wording? {
+        var range: [Int]
+        if anchors.isEmpty {
+            guard tokens.count <= 2 * wordingSpan else { return nil }
+            range = Array(tokens.indices)
+        } else {
+            var picked = Set<Int>()
+            for anchor in anchors {
+                picked.formUnion(
+                    max(0, anchor - wordingSpan)...min(tokens.count - 1, anchor + wordingSpan)
+                )
+            }
+            range = picked.sorted()
+        }
+        func held(_ index: Int) -> Bool {
+            for back in 1...4 where index - back >= 0 {
+                let token = tokens[index - back]
+                if AskQuestion.holdingCues.contains(token) { return true }
+                if token == "t", index - back > 0, tokens[index - back - 1].hasSuffix("n") {
+                    return true
+                }
+            }
+            for ahead in 1...2 where index + ahead < tokens.count {
+                if AskQuestion.trailingCues.contains(tokens[index + ahead]) { return true }
+            }
+            return false
+        }
+        var found = Set<AskQuestion.Wording>()
+        for index in range {
+            let token = tokens[index]
+            if AskQuestion.correctionWords.contains(token) {
+                found.insert(.correction)
+            } else if AskQuestion.refusalWords.contains(token) {
+                found.insert(held(index) ? .undecided : .declined)
+            } else if AskQuestion.decisionWords.contains(token) {
+                if token == "decided", index + 1 < tokens.count, tokens[index + 1] == "against" {
+                    found.insert(.declined)
+                } else {
+                    found.insert(held(index) ? .undecided : .decision)
+                }
+            } else if AskQuestion.openWords.contains(token) {
+                found.insert(.undecided)
+            } else if AskQuestion.proposalWords.contains(token) {
+                found.insert(.proposal)
+            }
+        }
+        let order: [AskQuestion.Wording] = [
+            .correction, .declined, .decision, .undecided, .proposal,
+        ]
+        return order.first(where: found.contains)
     }
 
     static func score(_ items: [Found], _ question: AskQuestion, words: [AskQuestion.Term])
@@ -433,7 +485,9 @@ enum AskTool {
         let specific = words.indices.filter { words[$0].weight >= 1.5 }
         var scored: [Found] = items.map { item in
             var item = item
-            item.matched = words.indices.filter { contains(item.tokens, words[$0]) }
+            item.matched = words.indices.filter {
+                contains(words[$0].exact ? item.body : item.tokens, words[$0])
+            }
             item.phrases = question.phrases.indices.filter {
                 contains(item.body, question.phrases[$0])
             }
@@ -444,7 +498,10 @@ enum AskTool {
             item.missing =
                 specific.filter { !item.matched.contains($0) }.count
                 + question.phrases.count - item.phrases.count
-            item.wording = wording(of: item.body)
+            let anchors =
+                (item.matched.map { words[$0] } + item.phrases.map { question.phrases[$0] })
+                .flatMap { starts(of: $0, in: item.body) }
+            item.wording = wording(of: item.body, near: anchors)
             var score = 4 * item.coverage
             if !item.phrases.isEmpty { score += 2 }
             score += item.stage == 0 ? 0.5 : item.stage == 1 ? 0.3 : 0
@@ -456,19 +513,19 @@ enum AskTool {
             if let source = question.source, item.record.source == source { score += 0.3 }
             if let wording = item.wording, question.wording.contains(wording) {
                 score += 0.8
-            } else if question.wording.contains(.decision), item.wording == .proposal {
+            } else if question.wording.contains(.decision),
+                item.wording == .proposal || item.wording == .undecided
+            {
                 score -= 0.4
             }
             item.score = score
             let partial = item.coverage < 0.5 || (words.count >= 3 && item.matched.count <= 1)
             let related = item.matched.isEmpty && item.phrases.isEmpty
             let meaning = item.meaningRank.map { related ? $0 == 0 : $0 < 3 } ?? false
-            let contradicted = question.wording.contains(.decision) && item.wording == .proposal
             let outside =
                 question.time != nil && !inside(item.record, question.time) && !item.mentionsTime
             item.weak =
-                item.missing > 0 || outside || contradicted
-                || (item.phrases.isEmpty && partial && !meaning)
+                item.missing > 0 || outside || (item.phrases.isEmpty && partial && !meaning)
             return item
         }
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
@@ -745,7 +802,7 @@ enum AskTool {
     static func notes(_ answer: Answer, scope: Scope) -> String {
         let question = answer.question
         let reasons =
-            "lack a name, number, quoted phrase or asked time from the question, share only some of its words, or read as a proposal when the question asks what was decided"
+            "lack a name, number, quoted phrase or asked time from the question, or share only some of its words"
         var lines: [String] = []
         if answer.shown.isEmpty {
             if question.isEmpty {
@@ -773,6 +830,14 @@ enum AskTool {
         let labelled = answer.shown.filter { $0.wording != nil }.count
         if labelled > 0 {
             lines.append("wording comes from captured words, not confirmed status or agreement.")
+        }
+        let settled: Set<AskQuestion.Wording> = [.decision, .correction, .declined]
+        if question.wording.contains(.decision), !answer.shown.isEmpty,
+            !answer.shown.contains(where: { !$0.weak && $0.wording.map(settled.contains) == true })
+        {
+            lines.append(
+                "None of these results states a decision, so they do not show what was chosen. Items worded proposal or undecided show what was suggested or still open."
+            )
         }
         if labelled > 1 {
             lines.append(

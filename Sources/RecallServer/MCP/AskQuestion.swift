@@ -7,6 +7,7 @@ struct AskQuestion: Equatable, Sendable {
         let pieces: [String]
         let prefix: Bool
         let weight: Double
+        var exact = false
     }
 
     struct Time: Equatable, Sendable {
@@ -64,7 +65,7 @@ struct AskQuestion: Equatable, Sendable {
     }
 
     enum Wording: String, CaseIterable, Sendable {
-        case proposal, decision, correction, declined
+        case proposal, decision, correction, declined, undecided
     }
 
     var phrases: [Term] = []
@@ -213,7 +214,14 @@ struct AskQuestion: Equatable, Sendable {
         let proper = letters && !first && raw.first?.isUppercase == true
         guard letters, !identifier, !proper else {
             let weight: Double = identifier ? 3 : proper ? 2 : 1.5
-            return Term(shown: raw, search: raw, pieces: pieces, prefix: false, weight: weight)
+            return Term(
+                shown: raw,
+                search: raw,
+                pieces: pieces,
+                prefix: false,
+                weight: weight,
+                exact: !proper
+            )
         }
         let weight: Double = wordingWords.contains(key) ? 0.5 : 1
         var stem = key
@@ -641,36 +649,44 @@ struct AskQuestion: Equatable, Sendable {
             ]
         ),
         (.declined, ["rejected", "declined", "vetoed", "refused"]),
+        (.undecided, ["undecided", "pending", "unresolved", "unconfirmed"]),
     ]
 
     private static let wordingWords = Set(questionWording.flatMap(\.1))
 
-    static let recordWording: [(Wording, Set<String>)] = [
-        (
-            .correction,
-            [
-                "corrected", "correction", "corrects", "revised", "revision", "replaced",
-                "replaces", "superseded", "supersedes", "withdrawn", "withdrew", "retracted",
-                "reverted", "instead", "rescheduled", "amended", "erratum",
-            ]
-        ),
-        (.declined, ["rejected", "declined", "vetoed", "refused"]),
-        (
-            .decision,
-            [
-                "decided", "decision", "agreed", "approved", "approval", "confirmed", "final",
-                "finalized", "settled", "chose", "chosen", "accepted", "ratified",
-            ]
-        ),
-        (
-            .proposal,
-            [
-                "proposal", "propose", "proposed", "proposes", "suggest", "suggested",
-                "suggestion", "draft", "maybe", "tentative", "idea", "pitch", "pitched",
-                "considering", "recommend", "recommended", "recommends", "recommendation",
-            ]
-        ),
+    static let correctionWords: Set<String> = [
+        "corrected", "correction", "corrects", "revised", "revision", "replaced", "replaces",
+        "superseded", "supersedes", "withdrawn", "withdrew", "retracted", "reverted", "instead",
+        "rescheduled", "amended", "erratum",
     ]
+
+    static let refusalWords: Set<String> = ["rejected", "declined", "vetoed", "refused"]
+
+    static let decisionWords: Set<String> = [
+        "decided", "decision", "agreed", "approved", "approval", "confirmed", "final",
+        "finalized", "settled", "chose", "chosen", "accepted", "ratified",
+    ]
+
+    static let openWords: Set<String> = [
+        "undecided", "unresolved", "pending", "tbd", "unconfirmed", "undetermined", "estimated",
+        "estimate", "provisional", "provisionally",
+    ]
+
+    static let proposalWords: Set<String> = [
+        "proposal", "propose", "proposed", "proposes", "suggest", "suggested", "suggestion",
+        "draft", "maybe", "tentative", "idea", "pitch", "pitched", "considering", "recommend",
+        "recommended", "recommends", "recommendation",
+    ]
+
+    static let holdingCues: Set<String> = [
+        "not", "no", "never", "nothing", "none", "nobody", "neither", "nor", "without", "awaiting",
+        "await", "awaits", "waiting", "pending", "until", "unless", "if", "once", "needs", "need",
+        "requires", "require", "subject", "still", "yet", "tbd", "expected", "estimated",
+        "provisional", "tentative", "tentatively", "may", "might", "could", "should", "would",
+        "will",
+    ]
+
+    static let trailingCues: Set<String> = ["pending", "yet", "tbd", "awaited", "outstanding"]
 
     private static let stopwords: Set<String> = [
         "a", "an", "the", "of", "to", "in", "on", "at", "for", "from", "by", "with", "about",
