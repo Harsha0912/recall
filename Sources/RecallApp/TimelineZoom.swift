@@ -159,6 +159,7 @@ struct TimelineZoomSurface: NSViewRepresentable {
         var zoomed = false
         var gesture: @MainActor (TimelineZoomGesture) -> Void = { _ in }
         private(set) var edge: CGFloat = 0
+        private var lastScrubX: CGFloat?
         private var monitor: Any?
         private var edgeTask: Task<Void, Never>?
 
@@ -171,6 +172,7 @@ struct TimelineZoomSurface: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
             guard window != nil else {
+                lastScrubX = nil
                 stopEdge()
                 return
             }
@@ -206,6 +208,9 @@ struct TimelineZoomSurface: NSViewRepresentable {
 
         override func mouseUp(with event: NSEvent) {
             stopEdge()
+            let x = clamped(location(of: event))
+            if let lastScrubX, x != lastScrubX { gesture(.scrub(x)) }
+            lastScrubX = nil
             gesture(.hold(false))
         }
 
@@ -247,10 +252,15 @@ struct TimelineZoomSurface: NSViewRepresentable {
             convert(event.locationInWindow, from: nil).x
         }
 
+        private func clamped(_ x: CGFloat) -> CGFloat {
+            min(max(x, 0), bounds.width)
+        }
+
         private func drag(to x: CGFloat) {
-            let width = bounds.width
-            edge = x < 0 ? x : x > width ? x - width : 0
-            gesture(.scrub(min(max(x, 0), width)))
+            let position = clamped(x)
+            edge = x - position
+            lastScrubX = position
+            gesture(.scrub(position))
             guard edge != 0, zoomed else {
                 stopEdge()
                 return
