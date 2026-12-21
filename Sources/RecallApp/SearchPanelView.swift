@@ -82,6 +82,7 @@ struct SearchPanelView: View {
                 MomentDetail(
                     item: item,
                     context: context,
+                    request: model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
                     offloaded: model.search?.offloaded,
