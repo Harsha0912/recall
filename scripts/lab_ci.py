@@ -1,14 +1,14 @@
 import re
 
-from lab_cases import IDS, SWIFT, expected
+from lab_cases import CI_LABS, IDS, expected
 from lab_evidence import (
     ARGUMENTS, Inconclusive, controls, document, meeting_score, require, restore_score, search_score,
     swift_report, swift_results, witness,
 )
 
 
-APP = {key: n for key, n in expected(SWIFT).items() if IDS[key].startswith("RecallAppTests.")}
-CORE = {key: n for key, n in expected(SWIFT).items() if key not in APP}
+APP = {key: n for key, n in expected(CI_LABS).items() if IDS[key].startswith("RecallAppTests.")}
+CORE = {key: n for key, n in expected(CI_LABS).items() if key not in APP}
 
 
 def group_results(output, tests, other, rejoined):
@@ -60,7 +60,7 @@ def extract(core, app):
     return {
         "kind": "CI observations requiring independent source and job verification",
         "rejoined_case_starts": rejoined,
-        "swift": {name: swift_report(name, results) for name in SWIFT},
+        "swift": {name: swift_report(name, results) for name in CI_LABS},
         "restore_controls": controls(),
         "reliability": restore,
         "meeting": meeting_score(app),

@@ -45,6 +45,14 @@ def log(tests, failure=None, skipped=None):
     return "\n".join(rows) + "\n"
 
 
+def split(tests, failure=None, marks=None):
+    groups = {}
+    for name, count in tests.items():
+        groups.setdefault(cases.IDS[name].split(".", 1)[0], {})[name] = count
+    return "".join(log(group, failure if failure in group else None)
+                   + (marks or {}).get(target, "") for target, group in groups.items())
+
+
 def meeting(wrong_speakers=0):
     from meeting_lab_controls import correct, grade
     from meeting_lab_score import references
@@ -94,12 +102,12 @@ class LabEvidence(unittest.TestCase):
         combined = cases.expected(cases.SWIFT)
         self.assertEqual((len(RELIABILITY), sum(RELIABILITY.values())), (23, 35))
         self.assertEqual(sum(cases.expected(["onboarding"]).values()), 80)
-        self.assertEqual(sum(combined.values()), 104)
+        self.assertEqual(sum(combined.values()), 122)
         command = labs.swift_command(combined)
         self.assertIn("--no-parallel", command)
         self.assertEqual(command[command.index("-j") + 1], "6")
         selected = re.compile(command[command.index("--filter") + 1])
-        self.assertEqual(len(cases.IDS), 79)
+        self.assertEqual(len(cases.IDS), 96)
         for test in combined:
             self.assertRegex(cases.IDS[test], selected)
             self.assertRegex(cases.IDS[test] + "/Tests.swift:10:2", selected)
@@ -284,10 +292,11 @@ class LabIntegration(unittest.TestCase):
             env = dict(labs.BASE_ENV, HOME=scratch, TMPDIR=scratch)
             labs.swift_labs(list(cases.SWIFT), report, [], env)
         self.assertEqual(len(swift_calls), 1)
-        self.assertEqual(report["swift_batch"]["observed_cases"], 104)
+        self.assertEqual(report["swift_batch"]["observed_cases"], 122)
         self.assertEqual(report["swift_batch"]["selected"], sorted(cases.IDS.values()))
         self.assertEqual({k: v["status"] for k, v in report["labs"].items()},
-                         dict(onboarding="pass", reliability="pass", search="fail", meeting="pass"))
+                         dict(onboarding="pass", reliability="pass", search="fail", meeting="pass",
+                              replay="pass"))
         self.assertEqual(set(report["labs"]["search"]["score"]["controls"]), cases.SEARCH_CONTROLS)
 
     def test_meeting_failures_are_measurements(self):
@@ -315,11 +324,12 @@ class LabIntegration(unittest.TestCase):
                 patch.object(labs, "execute", side_effect=execute):
             result = labs.run("all")
         self.assertEqual(result["swift_batch"]["exit"], 0)
-        self.assertEqual(result["swift_batch"]["observed_cases"], 103)
+        self.assertEqual(result["swift_batch"]["observed_cases"], 121)
         self.assertEqual(result["labs"]["reliability"]["status"], "inconclusive")
         self.assertEqual(result["labs"]["reliability"]["skipped_tests"], [skipped])
         self.assertEqual(result["labs"]["reliability"]["score"]["status"], "pass")
         self.assertEqual(result["labs"]["onboarding"]["status"], "pass")
+        self.assertEqual(result["labs"]["replay"]["status"], "pass")
         self.assertEqual(result["labs"]["search"]["status"], "inconclusive")
         self.assertEqual(result["labs"]["meeting"]["status"], "fail")
         measured = result["labs"]["meeting"]["score"]["cases"].values()
@@ -361,6 +371,13 @@ class LabIntegration(unittest.TestCase):
         self.assertEqual(both["held_search"]["status"], "pass")
         self.assertEqual(observations["meeting"]["status"], "pass")
         self.assertNotIn("unrelated", json.dumps(observations))
+        self.assertEqual(set(observations["swift"]), set(cases.CI_LABS))
+        with self.assertRaises(evidence.Inconclusive) as raised:
+            lab_ci.extract(split(lab_ci.CORE) + RESTORE + "\n", app)
+        self.assertEqual(str(raised.exception), "duplicate Swift run")
+        replay = log({**lab_ci.APP, **cases.expected(["replay"]), "unrelatedApp()": 1})
+        replay += app[app.index("Test run with "):].split("\n", 1)[1]
+        self.assertEqual(lab_ci.extract(core, replay)["swift"], observations["swift"])
         for first, last in ((core, app + RESTORE), (core + core, app), (app, core),
                             (core, app.replace("generatedMeetings()", "unrelated()")),
                             (core, app.replace("SEARCH_MEMORY_V1 ", "SEARCH_MEMORY_V2 ")),
@@ -486,6 +503,87 @@ class LabCommand(unittest.TestCase):
                                    ("window.performKeyEquivalent(with: event)", "fail")):
             text = report.replace("Expectation failed", "Expectation failed: " + expression)
             self.assertEqual(self.batch(1, text, ["onboarding"])["onboarding"]["status"], status)
+
+    def test_replay_needs_every_pointer_and_back_case(self):
+        tests = cases.expected(["replay"])
+        self.assertEqual((len(tests), sum(tests.values())), (17, 18))
+        result = self.batch(0, log(tests), ["replay"])["replay"]
+        self.assertEqual((result["status"], result["observed_cases"]), ("pass", 18))
+        self.assertEqual(set(result["journeys"]), set(cases.REPLAY))
+        drag = "timelineZoomKeepsTheDefaultScrubAndExactEdges()"
+        back = "anExpandedTimelineReturnsToTheSearchSizeAndScrollOnEscapeOrBack(atEnd:)"
+        failed = self.batch(1, log(tests, drag), ["replay"])["replay"]
+        self.assertEqual(failed["status"], "fail")
+        self.assertEqual(failed["failed_tests"], [drag])
+        self.assertEqual(failed["journeys"]["pointer and keys"], "fail")
+        self.assertEqual(failed["journeys"]["back to search"], "pass")
+        missing = dict(tests)
+        del missing[drag]
+        absent = self.batch(0, log(missing), ["replay"])["replay"]
+        self.assertEqual(absent["status"], "inconclusive")
+        self.assertEqual(absent["missing_or_wrong_count"], [drag])
+        for wrong in (log(tests).replace("atEnd → true", "atEnd → false"),
+                      log(tests).replace("atEnd → true", "atEnd → nil"),
+                      log(tests, skipped=back)):
+            result = self.batch(0, wrong, ["replay"])["replay"]
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["missing_or_wrong_count"], [back])
+        key = "openingTimelineRequiresOneFreshUnmodifiedForwardPress()"
+        for expression, status in (("NSEvent.keyEvent(with: .keyDown) → nil", "inconclusive"),
+                                   ("player.offset == 6.6", "fail")):
+            text = log(tests, key).replace("Expectation failed", "Expectation failed: " + expression)
+            self.assertEqual(self.batch(1, text, ["replay"])["replay"]["status"], status)
+        selected = re.compile(labs.swift_command(tests)[-1])
+        self.assertRegex("RecallAppTests.SearchDragTests/" + back, selected)
+        for other in ("RecallAppTests." + back, "RecallAppTests.TimelineZoomTests/" + drag,
+                      "RecallAppTests." + drag.replace("()", "WithLiveScreen()")):
+            self.assertNotRegex(other, selected)
+
+    def test_split_targets_need_one_complete_run_each(self):
+        restore = {"RecallStorageTests": RESTORE + "\n"}
+        text = split(RELIABILITY, marks=restore)
+        self.assertEqual(text.count("Test run started."), 4)
+        result = self.batch(0, text)["reliability"]
+        self.assertEqual((result["status"], result["observed_cases"]), ("pass", 35))
+        both = self.batch(0, split(cases.expected(["onboarding", "reliability"]), marks=restore),
+                          ["onboarding", "reliability"])
+        self.assertEqual({k: v["status"] for k, v in both.items()},
+                         dict(onboarding="pass", reliability="pass"))
+        storage = "aFailedCopyChangesNothingAndLeavesNoHalfBackup()"
+        failed = self.batch(1, split(RELIABILITY, storage, restore))["reliability"]
+        self.assertEqual((failed["status"], failed["failed_tests"]), ("fail", [storage]))
+        self.assertEqual(failed["score"]["status"], "pass")
+        drive = "aDownloadThatDoesNotMatchLeavesNothingBehind()"
+        absent = dict(RELIABILITY)
+        del absent[drive]
+        result = self.batch(0, split(absent, marks=restore), ["onboarding", "reliability"])
+        self.assertEqual(result["reliability"]["missing_or_wrong_count"], [drive])
+        self.assertEqual(result["reliability"]["status"], "inconclusive")
+        self.assertEqual(result["onboarding"]["status"], "inconclusive")
+        storage_tests = {k: v for k, v in RELIABILITY.items() if cases.IDS[k].startswith("RecallStorageTests.")}
+        rest = {k: v for k, v in RELIABILITY.items() if k not in storage_tests}
+        first, *later = sorted(storage_tests)
+        repeated = log({first: 1}) + log({k: 1 for k in later}) + RESTORE + "\n" + split(rest)
+        kit = next(k for k in rest if cases.IDS[k].startswith("RecallKitTests.") and rest[k] == 1)
+        mixed = log({**storage_tests, kit: 1}) + RESTORE + "\n" + split({k: v for k, v in rest.items() if k != kit})
+        for wrong, code in ((repeated, 0), (mixed, 0), (text + log({"alpha()": 1}), 0),
+                            (split(RELIABILITY, storage, restore), 0),
+                            (text.replace("passed after 0.1", "failed after 0.1", 1), 1),
+                            (text.replace("Test run with 8 tests", "Test run with 7 tests"), 0),
+                            (text[:text.rindex("Test run with")], 0),
+                            (text.replace(f"✔ Test {storage} passed after 0.003 seconds.\n", ""), 0),
+                            (text.replace("◇ Test run started.", "◇ Test run started.\n◇ Test run started.", 2), 0)):
+            with self.subTest(wrong=wrong[-60:]):
+                result = self.batch(code, wrong)["reliability"]
+                self.assertEqual(result["status"], "inconclusive")
+                self.assertNotIn("score", result)
+        sample = {"alpha()": 1, "beta()": 1}
+        self.assertEqual(len(evidence.swift_results(0, log(sample), sample)), 2)
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(0, log({"alpha()": 1}) + log({"beta()": 1}), sample)
+        moved = split(RELIABILITY, marks={"RecallKitTests": RESTORE + "\n"})
+        result = self.batch(0, moved)["reliability"]
+        self.assertEqual((result["status"], result["score"]["status"]), ("inconclusive", "inconclusive"))
 
     def test_wrong_source_cannot_receive_a_product_verdict(self):
         def simulate(selected, report, temp):

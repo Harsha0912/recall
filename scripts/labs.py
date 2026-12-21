@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from lab_cases import DRIVERS, IDS, SEARCH_CONTROLS, SEARCH_TOTALS, expected
 from lab_evidence import (
-    EXITS, Inconclusive, controls, document, meeting_score, require, restore_score, search_score,
-    status, swift_report, swift_results, witness,
+    EXITS, Inconclusive, controls, document, driver_run, meeting_score, require, restore_score,
+    search_score, status, swift_report, swift_results, witness,
 )
 
 
@@ -31,6 +31,12 @@ SOURCES = {
     "meeting": ("scripts/meeting_lab.py", "scripts/meeting_lab_controls.py",
                 "scripts/meeting_lab_score.py", "Tests/RecallAppTests/MeetingLabTests.swift"),
     "reliability": ("Tests/RecallStorageTests/OfflineReliabilityTests.swift",),
+    "replay": ("Tests/RecallAppTests/TimelineOpeningTests.swift",
+               "Tests/RecallAppTests/TimelineZoomTests.swift",
+               "Tests/RecallAppTests/TimelinePlayerTests.swift",
+               "Tests/RecallAppTests/TimelineSelectionTests.swift",
+               "Tests/RecallAppTests/SearchTimelineSafetyTests.swift",
+               "Tests/RecallAppTests/SearchRangeTimelineTests.swift"),
 }
 LIMIT = 8 * 1024 * 1024
 BASE_ENV = {
@@ -132,11 +138,15 @@ ERRORS = (Inconclusive, OSError, subprocess.SubprocessError, ValueError, Overflo
 
 
 def score(lab, output, prefix, env):
+    owned = driver_run(output, DRIVERS[lab])
     if lab == "reliability":
-        return restore_score(witness(output, "RELIABILITY"))
+        witness(output, "RELIABILITY")
+        return restore_score(witness(owned, "RELIABILITY"))
     if lab == "meeting":
-        return meeting_score(output)
-    line = witness(output, "SEARCH_MEMORY")
+        witness(output, "MEETING_LAB", "_RESULT")
+        return meeting_score(owned)
+    witness(output, "SEARCH_MEMORY")
+    line = witness(owned, "SEARCH_MEMORY")
     data = document(line)
     require(data.get("split") == "base" and type(data.get("rows")) is list
             and len(data["rows"]) == sum(SEARCH_TOTALS.values()), "wrong search fixture or row count")
