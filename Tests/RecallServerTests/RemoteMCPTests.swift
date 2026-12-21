@@ -7,7 +7,7 @@ import Testing
 @testable import RecallServer
 
 private struct RemoteClient: VisualEndpoint {
-    let port: UInt16
+    var port: UInt16
     let token: String
     var session: String?
 
@@ -31,6 +31,17 @@ private struct RemoteClient: VisualEndpoint {
         let (_, response) = try await send(body)
         let id = try #require(response.value(forHTTPHeaderField: "Mcp-Session-Id"))
         return Self(port: port, token: token, session: id)
+    }
+
+    func connectedForText() async throws -> Self {
+        let body = Data(
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
+                .utf8
+        )
+        let (_, response) = try await send(body)
+        #expect(response.statusCode == 200)
+        #expect(response.value(forHTTPHeaderField: "Mcp-Session-Id") == nil)
+        return self
     }
 
     func handle(_ message: Data) async -> Data? {
@@ -316,5 +327,224 @@ extension RemoteMCPTests {
             let text = try await RemoteClient(port: port, token: token).connected()
             #expect(try await visualToolNames(text) == MCPTools.names)
         }
+    }
+}
+
+private struct TextRestart {
+    let fixture: VisualFixture
+    let token: String
+    let saved: Data
+    let open = VisualLocks(true)
+    let handshakes = VisualLocks(0)
+    static let list = Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8)
+    static let notify = Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)
+
+    init(fullImages: Bool = false) async throws {
+        fixture = try await VisualFixture.make()
+        let (pairing, token) = RemotePairing.create(fullImages: fullImages)
+        self.token = token
+        saved = try JSONEncoder().encode(pairing)
+    }
+
+    func launch(
+        images: Bool = false,
+        host: (@Sendable () -> String?)? = nil
+    ) throws -> RemoteMCP {
+        let remote = RemoteMCP(
+            queries: fixture.queries(),
+            pairing: try JSONDecoder().decode(RemotePairing.self, from: saved),
+            available: { [open] in open.value },
+            origin: images ? fixture.origin : nil,
+            publicHost: host,
+            initialized: { [handshakes] in handshakes.update { $0 += 1 } },
+            approvalWait: .milliseconds(50),
+            onEvent: fixture.user.handle
+        )
+        if images { fixture.user.gate.update { $0 = remote.gate } }
+        return remote
+    }
+}
+
+extension RemoteMCPTests {
+    @Test func aTextPairingKeepsWorkingAfterARestartWithoutANewHandshake() async throws {
+        let trial = try await TextRestart()
+        defer { trial.fixture.remove() }
+        let old = try trial.launch()
+        let port = try await old.start(port: 0)
+        let client = RemoteClient(port: port, token: trial.token)
+        var app = try await client.connectedForText()
+        #expect(try await app.send(TextRestart.notify).1.statusCode == 202)
+        #expect(trial.handshakes.value == 1)
+        let before = try await app.send(TextRestart.list)
+        #expect(before.1.statusCode == 200)
+        old.stop()
+
+        let new = try trial.launch()
+        defer { new.stop() }
+        app.port = try await new.start(port: 0)
+        let after = try await app.send(TextRestart.list)
+        #expect(after.1.statusCode == 200)
+        let decoder = JSONDecoder()
+        #expect(
+            try decoder.decode(JSONValue.self, from: after.0)
+                == decoder.decode(JSONValue.self, from: before.0)
+        )
+        #expect(try await visualToolNames(app) == MCPTools.names)
+
+        let stale = RemoteClient(port: app.port, token: trial.token, session: UUID().uuidString)
+        #expect(try await stale.send(TextRestart.list).1.statusCode == 404)
+        #expect(try await stale.send(Data(), method: "DELETE").1.statusCode == 404)
+        let again = try await app.connectedForText()
+        #expect(try await again.send(TextRestart.list).1.statusCode == 200)
+    }
+
+    @Test func aTextPairingStillRefusesTheWrongKeyAndARevokedOneAfterARestart() async throws {
+        let trial = try await TextRestart()
+        defer { trial.fixture.remove() }
+        let old = try trial.launch()
+        let port = try await old.start(port: 0)
+        var app = try await RemoteClient(port: port, token: trial.token).connectedForText()
+        old.stop()
+
+        let new = try trial.launch()
+        defer { new.stop() }
+        app.port = try await new.start(port: 0)
+        let other = RemoteClient(port: app.port, token: RemotePairing.create(fullImages: true).1)
+        let initialize = Data(
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.utf8
+        )
+        for body in [TextRestart.list, TextRestart.notify, initialize] {
+            #expect(try await other.send(body).1.statusCode == 401)
+        }
+        #expect(trial.handshakes.value == 0)
+        #expect(try await app.send(TextRestart.list).1.statusCode == 200)
+        new.revoke()
+        for body in [TextRestart.list, TextRestart.notify, initialize] {
+            #expect(try await app.send(body).1.statusCode == 401)
+        }
+        #expect(trial.handshakes.value == 0)
+    }
+
+    @Test func aPausedTextPairingAnswersNothingUntilItResumes() async throws {
+        let trial = try await TextRestart()
+        defer { trial.fixture.remove() }
+        let remote = try trial.launch()
+        let port = try await remote.start(port: 0)
+        defer { remote.stop() }
+        let app = try await RemoteClient(port: port, token: trial.token).connectedForText()
+        let ready = await remote.respond(
+            HTTPRequest(
+                method: "POST",
+                path: "/mcp",
+                headers: [
+                    "host": "127.0.0.1:\(port)", "content-type": "application/json",
+                    "authorization": "Bearer " + trial.token,
+                ],
+                body: TextRestart.list
+            )
+        )
+        let held = try #require(ready.delivery)
+        #expect(held.allowed())
+        trial.open.update { $0 = false }
+        remote.invalidateSessions()
+        #expect(!held.allowed())
+        #expect(try await app.send(TextRestart.list).1.statusCode == 503)
+        #expect(try await app.send(TextRestart.notify).1.statusCode == 503)
+        #expect(trial.handshakes.value == 0)
+        trial.open.update { $0 = true }
+        #expect(!held.allowed())
+        #expect(try await app.send(TextRestart.list).1.statusCode == 200)
+        let control = RecordingControl(dataDirectory: trial.fixture.folder)
+        try control.update { $0.paused = true }
+        try control.update { $0.paused = false }
+        #expect(try await app.send(TextRestart.list).1.statusCode == 200)
+    }
+
+    @Test func aTextPairingStillAnswersOnlyAtItsOwnHost() async throws {
+        let trial = try await TextRestart()
+        defer { trial.fixture.remove() }
+        let host = VisualLocks<String?>("desk.example")
+        let remote = try trial.launch(host: { host.value })
+        defer { remote.stop() }
+        var request = HTTPRequest(
+            method: "POST",
+            path: "/mcp",
+            headers: [
+                "host": "desk.example:8443", "content-type": "application/json",
+                "authorization": "Bearer " + trial.token,
+            ],
+            body: TextRestart.list
+        )
+        let reply = await remote.respond(request)
+        #expect(reply.status == 200)
+        let held = try #require(reply.delivery)
+        host.update { $0 = "other.example" }
+        #expect(!held.allowed())
+        #expect(await remote.respond(request).status == 403)
+        host.update { $0 = nil }
+        #expect(await remote.respond(request).status == 403)
+        host.update { $0 = "desk.example" }
+        request.headers["origin"] = "https://desk.example"
+        #expect(await remote.respond(request).status == 403)
+    }
+
+    @Test(arguments: [false, true])
+    func anImagePairingStillNeedsANewSessionAfterARestart(_ full: Bool) async throws {
+        let trial = try await TextRestart(fullImages: full)
+        defer { trial.fixture.remove() }
+        let old = try trial.launch(images: true)
+        let port = try await old.start(port: 0)
+        var client = RemoteClient(port: port, token: trial.token)
+        #expect(try await client.send(TextRestart.notify).1.statusCode == 202)
+        #expect(trial.handshakes.value == 0)
+        var app = try await client.connected()
+        let held = VisualLocks(true)
+        defer { held.update { $0 = false } }
+        if !full {
+            trial.fixture.user.before.update {
+                $0 = { _ in
+                    while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+                }
+            }
+        }
+        let first = try await screenImage(app, ["at": trial.fixture.at(2)])
+        #expect(full ? first.images.count == 1 : first.isAwaiting)
+        old.stop()
+
+        let new = try trial.launch(images: true)
+        defer { new.stop() }
+        client.port = try await new.start(port: 0)
+        app.port = client.port
+        #expect(try await app.send(TextRestart.list).1.statusCode == 404)
+        #expect(try await visualToolNames(client) == MCPTools.names)
+        let next = try await client.connected()
+        #expect(next.session != app.session)
+        if let request = first.request {
+            #expect(try await screenImage(next, ["request": request]).isUnavailable)
+        }
+    }
+
+    @Test func aTextClientGetsNoImagesWhenItsPairingLaterAllowsThem() async throws {
+        let trial = try await TextRestart(fullImages: true)
+        defer { trial.fixture.remove() }
+        let old = try trial.launch()
+        let port = try await old.start(port: 0)
+        var app = try await RemoteClient(port: port, token: trial.token).connectedForText()
+        old.stop()
+
+        let new = try trial.launch(images: true)
+        defer { new.stop() }
+        app.port = try await new.start(port: 0)
+        #expect(try await visualToolNames(app) == MCPTools.names)
+        let refused = try await visualRPC(
+            app,
+            method: "tools/call",
+            params: ["name": VisualTool.name, "arguments": ["at": trial.fixture.at(2)]]
+        ).reply
+        #expect(refused["result"] == nil)
+        let problem = try #require(refused["error"] as? [String: Any])
+        #expect(problem["code"] as? Int == -32_602)
+        let session = try await app.connected()
+        #expect(try await screenImage(session, ["at": trial.fixture.at(2)]).images.count == 1)
     }
 }

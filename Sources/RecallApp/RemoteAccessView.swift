@@ -10,6 +10,12 @@ struct RemoteSetupConnection {
     let fullImages: Bool
 
     var verified: Bool { verifiedHost == host }
+
+    var waitingLine: String {
+        images
+            ? "Route ready. Waiting for the first client handshake."
+            : "Route ready. Clients with the current authorization can connect."
+    }
 }
 
 @MainActor
@@ -114,7 +120,7 @@ struct RemoteAccessView: View {
                 if let last = access.lastHandshake {
                     Text("Last authenticated setup \(last.formatted())").font(.callout)
                 } else if access.server != nil {
-                    Text("Route ready. Waiting for the first client handshake.").font(.callout)
+                    Text(connection.waitingLine).font(.callout)
                 }
                 Text(
                     connection.images
