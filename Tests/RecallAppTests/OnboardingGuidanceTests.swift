@@ -42,7 +42,18 @@ struct OnboardingGuidanceTests {
         }.joined(separator: "\n")
     }
 
-    @Test func welcomeExplainsSharingWithoutAClaudeCommand() {
+    private func press(_ title: String, in window: NSWindow) throws {
+        let button = try #require(
+            elements(in: window).first { element in
+                let label: (() -> String?)? = element.accessibilityLabel
+                return label?() == title
+            }
+        )
+        let action: (() -> Bool)? = button.accessibilityPerformPress
+        #expect(action?() == true)
+    }
+
+    @Test func welcomeExplainsSharingAndOffersManualCopyOnlyOnFailure() async throws {
         let model = OnboardingModel(
             loginItem: LoginItem(service: FakeLoginItemService()),
             check: {
@@ -72,6 +83,17 @@ struct OnboardingGuidanceTests {
             #expect(welcome.contains("send results to their providers"))
             #expect(!welcome.contains("unless you connect Claude"))
             #expect(welcome.contains("replaces your user-level Recall entry") == (command != nil))
+            if command != nil {
+                try press("Connect", in: window)
+                for _ in 0..<80 where !text(in: window).contains("Setup couldn’t finish") {
+                    try await Task.sleep(for: .milliseconds(10))
+                    window.contentView?.layoutSubtreeIfNeeded()
+                }
+                let failed = text(in: window)
+                #expect(failed.contains("For a new entry only"))
+                #expect(failed.contains("Control-click and choose Copy"))
+                #expect(!failed.contains("Added to Claude Code"))
+            }
         }
     }
 
@@ -90,14 +112,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("without AI"))
         #expect(done.contains("compare its answer with a local result"))
         #expect(done.contains("Settings → Diagnostics"))
-        let button = try #require(
-            elements(in: window).first { element in
-                let label: (() -> String?)? = element.accessibilityLabel
-                return label?() == FirstSearchCheck.title
-            }
-        )
-        let press: (() -> Bool)? = button.accessibilityPerformPress
-        #expect(press?() == true)
+        try press(FirstSearchCheck.title, in: window)
         for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(actions == [.settings(.aiApps)])
         let settings = SettingsModel(
@@ -163,6 +178,8 @@ struct OnboardingGuidanceTests {
         #expect(guide.contains("If paused"))
         #expect(guide.contains("second harmless word in TextEdit"))
         #expect(guide.contains("share only the first word"))
+        #expect(guide.contains("mode=keyword, kind=screen, app=TextEdit, since=5m, limit=1"))
+        #expect(guide.contains("stop without searching"))
         #expect(guide.contains("authentication or a session alone cannot verify an answer"))
         #expect(!guide.contains("velnora"))
         #expect(!guide.contains("meadow"))
@@ -176,25 +193,48 @@ struct OnboardingGuidanceTests {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }
         let context = fixture.context
+        let folder = context.dataDirectory.resolvingSymlinksInPath()
+        let registration = UUID()
+        try JSONEncoder().encode(registration).write(
+            to: folder.appendingPathComponent("mcp-codex.json")
+        )
+        let receipt = folder.appendingPathComponent("mcp-codex-initialized.json")
         let server = MCPServer(
             queries: RecallQueries(
                 database: context.database,
                 searcher: ServiceSearch(database: context.database, engine: nil),
                 control: RecordingControl(dataDirectory: context.dataDirectory),
                 dataDirectory: context.dataDirectory
-            )
+            ),
+            activity: MCPActivity(dataDirectory: folder, registration: registration)
         )
-        let initialize = #"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#
+        let initialize =
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","#
+            + #""params":{"clientInfo":{"name":"codex"}}}"#
         let ready = try #require(await server.handle(Data(initialize.utf8)))
         #expect(String(decoding: ready, as: UTF8.self).contains("capabilities"))
-        let request = SearchRequest(query: "velnora")
+        #expect(!FileManager.default.fileExists(atPath: receipt.path))
+        let initialized = #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+        _ = await server.handle(Data(initialized.utf8))
+        #expect(FileManager.default.fileExists(atPath: receipt.path))
+        let request = SearchRequest(
+            query: "velnora",
+            mode: .keyword,
+            kind: .screen,
+            app: "TextEdit",
+            since: Date.now.addingTimeInterval(-300),
+            limit: 1
+        )
+        let time = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down) - 15)
+        let offset = time.timeIntervalSince(fixture.start)
+        try fixture.screen(offset - 600, app: "TextEdit", text: "velnora earlier")
+        try fixture.screen(offset + 3, app: "Notes", text: "velnora elsewhere")
         let empty = try await fixture.search.results(request)
         #expect(empty.items.isEmpty)
         let before = try await searchTool(server)
         #expect(before.results.isEmpty)
 
-        try fixture.screen(10, app: "TextEdit", text: "velnora meadow")
-        try fixture.screen(12, app: "Notes", text: "unrelated sample")
+        try fixture.screen(offset, app: "TextEdit", text: "velnora meadow")
         let result = try await fixture.search.results(request)
         #expect(result.items.count == 1)
         let hit = try #require(result.items.first)
@@ -203,10 +243,11 @@ struct OnboardingGuidanceTests {
             return
         }
         #expect(moment.appName == "TextEdit")
-        #expect(hit.time == fixture.start.addingTimeInterval(10))
+        #expect(hit.time == time)
         let row = SearchPanelRow(item: hit, query: request.query, selected: true)
         #expect(row.summary.contains("velnora meadow"))
         let answer = try await searchTool(server)
+        #expect(answer.mode == .keyword)
         #expect(answer.results.count == 1)
         let match = try #require(answer.results.first)
         #expect(match.app == moment.appName)
@@ -217,7 +258,8 @@ struct OnboardingGuidanceTests {
     private func searchTool(_ server: MCPServer) async throws -> SearchReply {
         let lookup =
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","#
-            + #""params":{"name":"search","arguments":{"q":"velnora","limit":5}}}"#
+            + #""params":{"name":"search","arguments":{"q":"velnora","mode":"keyword","#
+            + #""kind":"screen","app":"TextEdit","since":"5m","limit":1}}}"#
         let raw = try #require(await server.handle(Data(lookup.utf8)))
         let reply = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
         let result = try #require(reply["result"] as? [String: Any])

@@ -66,9 +66,9 @@ From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, c
 
 Choose **Check your first answer** after setup, or find it later in **Settings → AI Apps**. A connected app may send results to its model provider. If your agent already has Recall tools, ask it directly. You don’t need to copy a setup prompt.
 
-1. Type a unique made-up word followed by a different harmless word in TextEdit. Wait 10 seconds, then hide TextEdit.
+1. In a new, empty TextEdit document, type a unique made-up word followed by a different harmless word. Wait 10 seconds, then hide TextEdit.
 2. Search locally for the first word. Continue only if a TextEdit result shows both words at the expected time.
-3. Close search. In a new chat, give only the first word and ask the app to use Recall to find the next word, app and time. Check all three against the local result. Ignore matches from this guide or the chat.
+3. Close search. In a new chat, give only the first word. Ask the agent to use Recall keyword search for one TextEdit screen result from the last five minutes. If it cannot apply all those filters, stop. Check the next word, app and time against the local result. Ignore matches from this guide or the chat.
 
 ### Instructions for your agent
 

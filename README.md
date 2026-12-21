@@ -120,7 +120,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 | Microphone | Records your voice | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Use Calendar Suggestions…** | Enter a title and names yourself |
 
-Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** replaces the user-level `recall` entry in Claude Code. If you already have one, keep it and [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If automatic setup fails, Recall shows the command and tries to copy it.
+Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** replaces the user-level `recall` entry in Claude Code. If you already have one, keep it and [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
 On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 

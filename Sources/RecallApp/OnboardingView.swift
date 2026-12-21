@@ -1,4 +1,3 @@
-import AppKit
 import RecallKit
 import SwiftUI
 
@@ -78,8 +77,8 @@ struct OnboardingView: View {
                 )
                 if connected == false {
                     Text(
-                        "Setup couldn’t finish. Check for an existing Recall entry before "
-                            + "running this command in Terminal."
+                        "Setup couldn’t finish. For a new entry only, select the command "
+                            + "below, then Control-click and choose Copy for Terminal."
                     )
                     .foregroundStyle(.secondary)
                     Text(claudeCommand)
@@ -102,12 +101,7 @@ struct OnboardingView: View {
             Button(connected == true ? "Added" : "Connect") {
                 connecting = true
                 Task {
-                    let worked = await runConnect()
-                    if !worked {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(claudeCommand, forType: .string)
-                    }
-                    connected = worked
+                    connected = await runConnect()
                     connecting = false
                 }
             }
