@@ -270,7 +270,7 @@ func lateWordsPreserveMaskingAndText(example: (String, String, String, String, S
 
     let saved = try database.transcripts.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.map(\.text) == ["still here"])
-    #expect(saved.first?.speaker == SpeakerLabels.me)
+    #expect(saved.map(\.speaker) == [nil])
 }
 
 @Test func anEngineFailureLeavesSavedAudioPending() async throws {

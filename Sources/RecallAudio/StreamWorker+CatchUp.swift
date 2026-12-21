@@ -31,12 +31,22 @@ extension StreamWorker {
                 return true
             }
             do {
-                try await transcribeAndSave(
+                let generation = stretchGeneration
+                let saved = try await transcribeAndSave(
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
                     audioSegment: segment
                 )
+                if relabeler != nil, !saved.isEmpty, generation == stretchGeneration {
+                    if stretch?.sources.contains(where: { $0.identity == identity }) == true {
+                        stretch?.transcripts.include(saved)
+                    } else if !wasDeferred {
+                        var rows = TranscribedRows()
+                        rows.include(saved)
+                        earlyTranscripts[identity] = rows
+                    }
+                }
             } catch TranscriptionError.noTextForSound where wasDeferred {
                 skippedSegments.insert(identity)
                 recovered(identity)

@@ -36,6 +36,7 @@ private func echoEngine() -> ScriptedEngine {
         Set(saved.compactMap(\.audioSegmentID)) == Set([first.id, second.id].compactMap { $0 })
     )
     #expect(saved.first?.startedAt == start)
+    #expect(saved.map(\.speaker) == [nil, nil])
 }
 
 @Test func catchUpSkipsSegmentsThatAreAlreadyTranscribed() async throws {
@@ -64,18 +65,27 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await engine.calls == 0)
 }
 
-@Test func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice() async throws {
+@Test(arguments: [false, true])
+func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) async throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, startedAt: start)
     let engine = echoEngine()
     let pipeline = TranscriptionPipeline(
         engine: engine,
         makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in
+            FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 1, speakerID: "voice")])
+        },
         database: database,
         storedAudio: FakeStoredAudio()
     )
     await pipeline.catchUp()
     await pipeline.waitUntilIdle()
+    let before = try database.transcripts.segments(from: start, to: start + 1)
+    var expected = try #require(before.first)
+    #expect(expected.audioSegmentID == segment.id)
+    #expect(expected.speaker == nil)
+    if discardFirst { await pipeline.discardBuffered() }
 
     let chunk = AudioChunk(
         stream: .system,
@@ -88,6 +98,10 @@ private func echoEngine() -> ScriptedEngine {
 
     #expect(await engine.calls == 1)
     #expect(try database.transcripts.count() == 1)
+    await pipeline.finishStretches()
+    if !discardFirst { expected.speaker = "Speaker 1" }
+    #expect(try database.transcripts.segments(from: start, to: start + 1) == [expected])
+    #expect(await pipeline.counts().relabeled == (discardFirst ? 0 : 1))
 }
 
 @Test func aFullQueueLeavesSavedChunksOnDiskAndCatchesUpLater() async throws {
@@ -125,6 +139,40 @@ private func echoEngine() -> ScriptedEngine {
     #expect(counts.transcribed == 3)
     #expect(counts.caughtUp == 2)
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
+}
+
+@Test func recoveryBeyondTheQueueStillRefinesTheOldestWaitingClip() async throws {
+    let database = try makeTestDatabase()
+    let first = try insertAudioSegment(database, stream: .mic, startedAt: start)
+    for offset in 1...40 {
+        _ = try insertAudioSegment(database, stream: .mic, startedAt: start + Double(offset))
+    }
+    let engine = echoEngine()
+    let pipeline = TranscriptionPipeline(
+        engine: engine,
+        makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in
+            FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 1, speakerID: "voice")])
+        },
+        database: database,
+        storedAudio: FakeStoredAudio()
+    )
+    await pipeline.catchUp()
+    await pipeline.waitUntilIdle()
+    let before = try database.transcripts.segments(from: start, to: start + 41)
+    try #require(before.count == 41)
+    #expect(before.allSatisfy { $0.speaker == nil })
+    #expect(before[0].audioSegmentID == first.id)
+
+    try await pipeline.handle(
+        AudioChunk(stream: .mic, startedAt: start, samples: loudSecond, audioSegment: first)
+    )
+    await pipeline.finishStretches()
+    var expected = before
+    expected[0].speaker = "Speaker 1"
+    #expect(try database.transcripts.segments(from: start, to: start + 41) == expected)
+    #expect(await engine.calls == 41)
+    #expect(await pipeline.counts().relabeled == 1)
 }
 
 @Test func aChunkWithoutSavedAudioWaitsForRoomInsteadOfBeingDropped() async throws {

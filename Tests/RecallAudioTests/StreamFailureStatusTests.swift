@@ -118,6 +118,9 @@ func retryingTheFailedClipFromDiskRestoresTheMicStatus(heardWords: Bool) async t
             return heardWords ? [TranscriptSegment(start: 0, end: 1, text: "recovered")] : []
         },
         makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in
+            FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 1, speakerID: "voice")])
+        },
         database: database,
         storedAudio: FakeStoredAudio()
     )
@@ -137,6 +140,16 @@ func retryingTheFailedClipFromDiskRestoresTheMicStatus(heardWords: Bool) async t
     #expect(try database.transcripts.pendingAudioSegments().isEmpty)
     let status = heardWords ? "1 chunks transcribed" : "0 chunks transcribed, 1 empty with sound"
     #expect(await pipeline.statusLine() == status)
+
+    let before = try database.transcripts.segments(from: start, to: start + 1)
+    var expected = try #require(before.first)
+    #expect(expected.audioSegmentID == segment.id)
+    #expect(expected.speaker == nil)
+    #expect(expected.text == (heardWords ? "recovered" : ""))
+    await pipeline.finishStretches()
+    if heardWords { expected.speaker = "Speaker 1" }
+    #expect(try database.transcripts.segments(from: start, to: start + 1) == [expected])
+    #expect(await pipeline.counts().relabeled == (heardWords ? 1 : 0))
 }
 
 @Test func catchingUpAnotherClipCannotClearAnUnreadableClipWarning() async throws {

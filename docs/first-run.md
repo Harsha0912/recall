@@ -58,7 +58,7 @@ Click the ring icon and choose **Search Recall…** or press Option-F. Type `pur
 
 To change the shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
-The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match shows as audio with the speaker "Me" after it is transcribed. The first transcription can take longer while the speech model downloads.
+The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match appears as audio after transcription. Look for the words you said. You may see a label such as "Speaker 1" or no speaker label. The first transcription can take longer while the speech model downloads.
 
 From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
 

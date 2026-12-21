@@ -8,14 +8,12 @@ public enum SpeakerRelabel {
         stretchStart: Date,
         labels: inout SpeakerLabels
     ) -> [TranscriptRecord] {
-        let segments = records.map {
-            TranscriptSegment(
-                start: $0.startedAt.timeIntervalSince(stretchStart),
-                end: $0.endedAt.timeIntervalSince(stretchStart),
-                text: ""
-            )
+        let records = records.filter { record in
+            guard let label = record.speaker else { return true }
+            return SpeakerLabels.isNumbered(label)
         }
-        let offlineIDs = SpeakerAssignment.speakerIDs(for: segments, turns: turns)
+        guard !records.isEmpty, !turns.isEmpty else { return [] }
+        let offlineIDs = speakerIDs(for: records, turns: turns, stretchStart: stretchStart)
         let names = newNames(
             records: records,
             offlineIDs: offlineIDs,
@@ -32,6 +30,38 @@ public enum SpeakerRelabel {
             changed.append(updated)
         }
         return changed
+    }
+
+    private static func speakerIDs(
+        for records: [TranscriptRecord],
+        turns: [SpeakerTurn],
+        stretchStart: Date
+    ) -> [String?] {
+        var turnOffsets: [TimeInterval: TimeInterval] = [:]
+        for turn in turns {
+            for offset in [turn.start, turn.end] {
+                let timestamp = (stretchStart + offset).timeIntervalSince1970
+                turnOffsets[timestamp] = min(turnOffsets[timestamp] ?? offset, offset)
+            }
+        }
+        func offset(of date: Date) -> TimeInterval {
+            turnOffsets[date.timeIntervalSince1970] ?? date.timeIntervalSince(stretchStart)
+        }
+        let alignedTurns = turns.map {
+            SpeakerTurn(
+                start: offset(of: stretchStart + $0.start),
+                end: offset(of: stretchStart + $0.end),
+                speakerID: $0.speakerID
+            )
+        }
+        let segments = records.map {
+            TranscriptSegment(
+                start: offset(of: $0.startedAt),
+                end: offset(of: $0.endedAt),
+                text: ""
+            )
+        }
+        return SpeakerAssignment.speakerIDs(for: segments, turns: alignedTurns)
     }
 
     private static func newNames(

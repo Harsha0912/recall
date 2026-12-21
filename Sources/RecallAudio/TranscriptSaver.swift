@@ -27,6 +27,22 @@ public struct TranscriptSaver: Sendable {
         startedAt: Date,
         endedAt: Date
     ) throws {
+        _ = try saveReturningRows(
+            records,
+            stream: stream,
+            audioSegment: audioSegment,
+            startedAt: startedAt,
+            endedAt: endedAt
+        )
+    }
+
+    func saveReturningRows(
+        _ records: [TranscriptRecord],
+        stream: AudioStream,
+        audioSegment: AudioSegment?,
+        startedAt: Date,
+        endedAt: Date
+    ) throws -> [TranscriptRecord] {
         let audioSegmentID = audioSegment?.id
         guard records.allSatisfy({ $0.audioSegmentID == audioSegmentID && $0.stream == stream }),
             audioSegment == nil || audioSegment?.stream == stream
@@ -43,8 +59,8 @@ public struct TranscriptSaver: Sendable {
                 )
             ]
         }
-        guard !rows.isEmpty else { return }
-        try database.inTransaction {
+        guard !rows.isEmpty else { return [] }
+        return try database.inTransaction {
             try requireSource(audioSegment)
             if let audioSegmentID, records.contains(where: { !$0.text.isEmpty }) {
                 try database.transcripts.deleteEmptyTranscripts(
@@ -60,11 +76,9 @@ public struct TranscriptSaver: Sendable {
                     to: endedAt
                 )
             {
-                return
+                return []
             }
-            for row in rows {
-                try database.transcripts.insert(row)
-            }
+            return try rows.map { try database.transcripts.insert($0) }
         }
     }
 

@@ -262,7 +262,7 @@ recall search budget                                         # hybrid: words and
 recall search 'meet*' --mode keyword --app Safari            # * matches the start of a word; quote it in zsh
 recall search "when does my plane leave for New York"        # finds "SFO to JFK" by meaning
 recall search "teeth cleaning" --mode meaning --since 7d     # meaning only
-recall search "the launch date" --kind audio --speaker me    # only what you said
+recall search "the launch date" --kind audio --speaker me    # only rows already labelled Me
 recall search invoice --since yesterday --until today --limit 5 --json
 recall search github.com                                     # punctuation inside a word is fine
 recall status                                                # data folder, moment count, what the app is doing
@@ -339,13 +339,14 @@ RECALL_LIVE_EMBEDDINGS=1 swift test --filter LiveMeaningSearch
 
 ## Transcripts and speaker labels
 
-Recall turns recorded audio into text on the Mac with NVIDIA's Parakeet TDT 0.6B v2 (English), run by [FluidAudio](https://github.com/FluidInference/FluidAudio) on the Neural Engine, and labels who spoke with FluidAudio's speaker models. Both tiers use the same speech model. `"audio": {"multilingual": true}` in `config.json` switches the app to Parakeet v3, which knows 25 European languages but is weaker in English. The models download once from Hugging Face on first use, about 490 MB, into `~/Library/Application Support/FluidAudio/Models`.
+Recall turns recorded audio into text on the Mac with NVIDIA's Parakeet TDT 0.6B v2 (English), run by [FluidAudio](https://github.com/FluidInference/FluidAudio) on the Neural Engine, and groups speech by voice with FluidAudio's speaker models. Both tiers use the same speech model. `"audio": {"multilingual": true}` in `config.json` switches the app to Parakeet v3, which knows 25 European languages but is weaker in English. The models download once from Hugging Face on first use, about 490 MB, into `~/Library/Application Support/FluidAudio/Models`.
 
 Audio is cut into chunks of about 30 seconds. Each chunk is saved as an encrypted AAC file and then transcribed. A chunk that is plainly silent is not saved. Nothing inside a chunk is ever cut out. Opening Replay can save the first part of a chunk early, at a pause in speech. The same audio is saved, in two clips instead of one.
 
 ```sh
 recall transcript                                 # what was said in the last 30 minutes
-recall transcript --since 2h --speaker Me         # only what you said
+recall transcript --since 2h --speaker "Speaker 1" # matches this label on either stream
+recall transcript --since 7d --speaker Me         # only rows already labelled Me
 recall transcript search budget                   # find words in everything said
 recall transcribe meeting.m4a                     # who said what, with times from the start of the file
 recall transcribe meeting.m4a --json              # the same as JSON
@@ -355,9 +356,13 @@ recall transcribe meeting.m4a --multilingual      # Parakeet v3
 recall transcribe --pending                       # transcribe recorded audio that has no text yet
 ```
 
-On the microphone the first voice is "Me". Other voices are "Speaker 2", "Speaker 3" and so on, on system audio "Speaker 1" onwards. Names start over when the app restarts. After a direct introduction such as "My name is Maya", `recall transcript` and `recall transcribe` may print "Speaker 2 (possibly Maya)" until five minutes of silence. JSON output and `--speaker` use the stored label.
+New transcripts use "Speaker 1", "Speaker 2" and so on, even for the first voice on the microphone. The microphone and system audio each start at 1. Numbers start over when the app restarts or you transcribe another file. Two people can have the same number on different streams. If Recall cannot match speech to a voice, it keeps the words and shows "Unknown speaker" in the terminal.
 
-On the heavy tier, Recall labels each stretch of speech again with a slower, more accurate pass when the stretch ends (a pause, 10 minutes, or recording stops), so a name can change up to 10 minutes after it was said. The light tier skips that pass and keeps the live names, because the pass peaked near 1.1 GB of memory on the M5 Max.
+Recall leaves earlier transcripts alone. `--speaker Me` matches only lines already labelled "Me". Older versions guessed who you were from the microphone, so check the words before relying on that label. To ask an assistant for recent microphone speech, use `get_transcript` with `micOnly=true`. That includes other people near the microphone.
+
+After a direct introduction such as "My name is Maya", `recall transcript` and `recall transcribe` may print "Speaker 2 (possibly Maya)" until five minutes of silence. This is a suggestion. JSON output and `--speaker` use the stored label.
+
+On the heavy tier, Recall checks each stretch of speech again when the stretch ends (a pause, 10 minutes, or recording stops). This slower pass can change a group number or add one to speech that had no match. The light tier keeps the live labels because the extra pass peaked near 1.1 GB of memory on the M5 Max.
 
 Transcripts go through the same masking as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
 

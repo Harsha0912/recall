@@ -12,6 +12,7 @@ extension StreamWorker {
     func discardBuffered() {
         stretchGeneration &+= 1
         dropQueue()
+        earlyTranscripts.removeAll()
         stretch = nil
     }
 
@@ -24,6 +25,13 @@ extension StreamWorker {
         }
         if stretch == nil { stretch = SpeechStretch(startedAt: chunk.startedAt) }
         stretch?.append(chunk)
+        if let source = chunk.audioSegment?.identity, !earlyTranscripts.isEmpty {
+            if let rows = earlyTranscripts.removeValue(forKey: source) {
+                stretch?.transcripts.include(rows)
+            } else {
+                earlyTranscripts = earlyTranscripts.filter { $0.key.id > source.id }
+            }
+        }
         return finished
     }
 
@@ -33,12 +41,16 @@ extension StreamWorker {
             let records = try relabeler.records(for: finished)
             let turns = try await relabeler.turns(for: finished)
             guard generation == stretchGeneration else { return }
-            counts.relabeled += try relabeler.apply(
+            let result = try relabeler.apply(
                 records,
                 turns: turns,
                 to: finished,
                 labels: &labels
             )
+            counts.relabeled += result.updated
+            if result.updated == result.changes.count {
+                fileRows?.include(result.changes)
+            }
             counts.relabeledStretches += 1
         } catch is TranscriptSaver.SourceChanged {
             return

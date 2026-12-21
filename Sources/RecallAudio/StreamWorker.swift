@@ -13,6 +13,8 @@ actor StreamWorker {
 
     var stretchGeneration = 0
     var labels: SpeakerLabels
+    var fileRows: TranscribedRows?
+    var earlyTranscripts: [AudioSegment.Identity: TranscribedRows] = [:]
     private var lastSpoken: TranscriptRedactor.Spoken?
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
@@ -57,6 +59,10 @@ actor StreamWorker {
     }
 
     var queuedCount: Int { queue.count }
+
+    func collectFileRows() {
+        fileRows = TranscribedRows()
+    }
 
     func submit(_ chunk: AudioChunk) async {
         while queue.count >= capacity {
@@ -147,12 +153,14 @@ actor StreamWorker {
             {
                 return
             }
-            try await transcribeAndSave(
+            let saved = try await transcribeAndSave(
                 chunk.samples,
                 startedAt: chunk.startedAt,
                 endedAt: chunk.endedAt,
                 audioSegment: chunk.audioSegment
             )
+            stretch?.transcripts.include(saved)
+            fileRows?.include(saved)
             counts.transcribed += 1
             counts.lastError = nil
             currentFailure = nil
@@ -173,7 +181,7 @@ actor StreamWorker {
         startedAt: Date,
         endedAt: Date,
         audioSegment: AudioSegment?
-    ) async throws {
+    ) async throws -> [TranscriptRecord] {
         let heard = try await transcriber.listen(to: samples)
         let priorLabels = labels
         let priorSpoken = lastSpoken
@@ -201,7 +209,7 @@ actor StreamWorker {
             }
         }
         do {
-            try saver.save(
+            return try saver.saveReturningRows(
                 records,
                 stream: stream,
                 audioSegment: audioSegment,

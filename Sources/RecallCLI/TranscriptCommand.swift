@@ -16,7 +16,9 @@ struct TranscriptFilters: ParsableArguments {
     @Option(help: "Only speech after: 30m, 2h, 3d, today, yesterday or \"2026-11-28 14:05\".")
     var since: String?
 
-    @Option(help: "Only this speaker, such as Me or \"Speaker 2\". Case does not matter.")
+    @Option(
+        help: "Match a saved label like \"Speaker 1\" or an existing \"Me\", ignoring case."
+    )
     var speaker: String?
 
     @Flag(help: "Print JSON instead of text.")

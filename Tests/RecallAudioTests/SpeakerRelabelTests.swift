@@ -6,12 +6,16 @@ import Testing
 
 private let stretchStart = Date(timeIntervalSince1970: 2_000)
 
-private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speaker: String?)
-    -> TranscriptRecord
-{
+private func row(
+    _ id: Int64,
+    _ from: TimeInterval,
+    _ to: TimeInterval,
+    _ speaker: String?,
+    stream: AudioStream = .system
+) -> TranscriptRecord {
     TranscriptRecord(
         id: id,
-        stream: .system,
+        stream: stream,
         startedAt: stretchStart.addingTimeInterval(from),
         endedAt: stretchStart.addingTimeInterval(to),
         speaker: speaker,
@@ -68,7 +72,7 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
 
 @Test func rowsTheOfflineDiarizerMissedKeepTheirNames() {
     var labels = SpeakerLabels(stream: .mic)
-    let rows = [row(1, 0, 2, "Me"), row(2, 10, 12, "Speaker 2")]
+    let rows = [row(1, 0, 2, "Me", stream: .mic), row(2, 10, 12, "Speaker 2", stream: .mic)]
     let turns = [SpeakerTurn(start: 0, end: 2, speakerID: "A")]
 
     let changed = SpeakerRelabel.changedRecords(
@@ -81,9 +85,101 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     #expect(changed.isEmpty)
 }
 
+@Test func offlineRefinementLeavesAnOverlappingLineWithoutItsOwnTurnUnknown() {
+    var labels = SpeakerLabels(stream: .mic)
+    let first = row(1, 0, 8, nil, stream: .mic)
+    let second = row(2, 2, 10, nil, stream: .mic)
+    let changed = SpeakerRelabel.changedRecords(
+        [first, second],
+        turns: [SpeakerTurn(start: 2, end: 10, speakerID: "voice")],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    var expected = second
+    expected.speaker = "Speaker 1"
+    #expect(changed == [expected])
+    #expect(labels.speakerCount == 1)
+}
+
+@Test func offlineTurnsMatchFractionalTimesAfterStorageInBothDirections() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000.9876)
+    func saved(_ id: Int64, _ from: Double, _ to: Double) -> TranscriptRecord {
+        TranscriptRecord(
+            id: id,
+            audioSegmentID: 42,
+            stream: .mic,
+            startedAt: Date(timeIntervalSince1970: (start + from).timeIntervalSince1970),
+            endedAt: Date(timeIntervalSince1970: (start + to).timeIntervalSince1970),
+            text: "Line \(id)"
+        )
+    }
+    let first = saved(1, 0, 0.8)
+    let second = saved(2, 0.2, 1)
+    for (turn, matched) in [
+        (SpeakerTurn(start: 0, end: 0.8, speakerID: "voice"), first),
+        (SpeakerTurn(start: 0.2, end: 1, speakerID: "voice"), second),
+    ] {
+        var labels = SpeakerLabels(stream: .mic)
+        var expected = matched
+        expected.speaker = "Speaker 1"
+        let changed = SpeakerRelabel.changedRecords(
+            [first, second],
+            turns: [turn],
+            stretchStart: start,
+            labels: &labels
+        )
+        #expect(changed == [expected])
+    }
+}
+
+@Test func offlineTurnsShareASavedBoundaryButKeepADistinctSample() {
+    let first = row(1, 0, 0.8, nil)
+    let next = row(2, 0.2, 1, nil)
+    let turn = SpeakerTurn(start: 0, end: 0.8, speakerID: "voice")
+    let same = SpeakerTurn(start: 0, end: 0.8.nextDown, speakerID: "voice")
+    var labels = SpeakerLabels(stream: .system)
+    let changed = SpeakerRelabel.changedRecords(
+        [first, next],
+        turns: [turn, same],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(changed.map(\.id) == [1])
+
+    let sample = 1 / Double(AudioChunk.transcriptionSampleRate)
+    let shorter = row(1, 0, 0.8 - sample, nil)
+    let shared = SpeakerRelabel.changedRecords(
+        [shorter, next],
+        turns: [turn],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(shared.map(\.id) == [1, 2])
+}
+
+@Test func matchingStoredTimesDoesNotBreakAnExactTieBetweenOfflineVoices() {
+    let rows = [row(1, 0, 0.5, nil), row(2, 1, 2, "Speaker 7")]
+    let turns = [
+        SpeakerTurn(start: 0, end: 0.2, speakerID: "B"),
+        SpeakerTurn(start: 0.2, end: 0.4, speakerID: "A"),
+        SpeakerTurn(start: 1, end: 2, speakerID: "A"),
+    ]
+    var labels = SpeakerLabels(stream: .system)
+    let changed = SpeakerRelabel.changedRecords(
+        rows,
+        turns: turns,
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(changed.map(\.id) == [1])
+    #expect(changed.first?.speaker == "Speaker 7")
+}
+
 @Test func onTheMicANewVoiceNeverBecomesASecondMe() {
     var labels = SpeakerLabels(stream: .mic)
-    let rows = [row(1, 0, 5, "Me"), row(2, 5, 7, "Me")]
+    let live = labels.label(for: "live")
+    #expect(live == "Speaker 1")
+    let rows = [row(1, 0, 5, live, stream: .mic), row(2, 5, 7, live, stream: .mic)]
     let turns = [
         SpeakerTurn(start: 0, end: 5, speakerID: "A"),
         SpeakerTurn(start: 5, end: 7, speakerID: "B"),
@@ -99,6 +195,34 @@ private func row(_ id: Int64, _ from: TimeInterval, _ to: TimeInterval, _ speake
     #expect(changed.count == 1)
     #expect(changed.first?.id == 2)
     #expect(changed.first?.speaker != "Me")
+    #expect(changed.first?.speaker == "Speaker 2")
+}
+
+@Test(arguments: ["Me", "Guest"])
+func offlineGroupsNeitherReplaceNorCopyStoredNames(name: String) {
+    var labels = SpeakerLabels(stream: .mic)
+    let rows = [
+        row(1, 0, 5, name, stream: .mic),
+        row(2, 5, 7, name, stream: .mic),
+        row(3, 7, 8, nil, stream: .mic),
+        row(4, 8, 9, nil, stream: .mic),
+        row(5, 9, 10, nil, stream: .mic),
+    ]
+    let turns = [
+        SpeakerTurn(start: 0, end: 5, speakerID: "A"),
+        SpeakerTurn(start: 5, end: 8, speakerID: "B"),
+        SpeakerTurn(start: 8, end: 9, speakerID: ""),
+    ]
+    let changed = SpeakerRelabel.changedRecords(
+        rows,
+        turns: turns,
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    var expected = rows[2]
+    expected.speaker = "Speaker 1"
+    #expect(changed == [expected])
+    #expect(labels.speakerCount == 1)
 }
 
 @Test func aBreakBetweenChunksRelabelsTheStretchBeforeIt() async throws {

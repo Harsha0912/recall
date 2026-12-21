@@ -56,6 +56,7 @@ public struct FileTranscriber: Sendable {
             database: database,
             storedAudio: nil
         )
+        await pipeline.collectFileRows(for: stream)
         let rate = AudioChunk.transcriptionSampleRate
         let chunkLength = max(rate, Int(chunkSeconds * Double(rate)))
         var first = 0
@@ -86,8 +87,9 @@ public struct FileTranscriber: Sendable {
             )
         }
         let end = startedAt.addingTimeInterval(Double(samples.count) / Double(rate))
+        let saved = await pipeline.fileRows(for: stream)
         return try database.transcripts.segments(from: startedAt, to: end)
-            .filter { $0.stream == stream && !$0.text.isEmpty }
+            .filter(saved.contains)
     }
 }
 
