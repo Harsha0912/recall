@@ -167,7 +167,8 @@ struct MCPVisualRegionTests {
         #expect(refused.isError)
         #expect(refused.images.isEmpty)
         #expect(
-            refused.text == "Unknown parameter region. Allowed: at, since, until, display, request."
+            refused.text
+                == "Unknown parameter region. Allowed: at, since, until, display, request, endpoints."
         )
         let region = try #require(VisualRegion(RegionBoard.region))
         let direct = board.gate.request(
@@ -201,7 +202,10 @@ struct MCPVisualRegionTests {
         let before = try plain(VisualTool.definition)
         let schema = try #require(tool["inputSchema"] as? [String: Any])
         let properties = try #require(schema["properties"] as? [String: Any])
-        #expect(Set(properties.keys) == ["at", "since", "until", "display", "request", "region"])
+        #expect(
+            Set(properties.keys)
+                == ["at", "since", "until", "display", "request", "endpoints", "region"]
+        )
         #expect(schema["additionalProperties"] as? Bool == false)
         #expect((properties["region"] as? [String: Any])?["type"] as? String == "string")
         #expect(tool["name"] as? String == VisualTool.name)

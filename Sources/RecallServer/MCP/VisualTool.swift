@@ -24,7 +24,8 @@ enum VisualTool {
             "Retrieves recorded screen images at an exact time or up to "
                 + "\(RecallQueries.visualStillLimit) in an exact interval. Full image access returns "
                 + "eligible images directly. Otherwise the user previews and approves once in Recall. "
-                + "Only wait if the result says awaiting_approval. Not continuous playback."
+                + "Only wait if the result says awaiting_approval. Not continuous playback. "
+                + "With endpoints, an interval returns only its first and last still."
         ),
         "inputSchema": .object([
             "type": "object",
@@ -47,6 +48,7 @@ enum VisualTool {
                     "type": "string",
                     "description": "The request from an earlier reply, to fetch it once approved.",
                 ]),
+                "endpoints": endpointsSchema,
             ]),
             "required": .array([]),
             "additionalProperties": .bool(false),
@@ -71,8 +73,11 @@ enum VisualTool {
     ) async -> Reply {
         let call: VisualCall
         let region: VisualRegion?
+        let ends: Bool
         do {
-            (call, region) = try request(arguments, regions: channel.gate.limits.regions)
+            let narrowed = try endpoints(in: arguments)
+            (call, region) = try request(narrowed.rest, regions: channel.gate.limits.regions)
+            ends = narrowed.wanted
         } catch {
             let message = (error as? APIError)?.message ?? "\(error)"
             return Reply(result: MCPTools.errorResult(message), contextBytes: message.utf8.count)
@@ -107,7 +112,7 @@ enum VisualTool {
                 let pending = gate.request(
                     ask,
                     display: display,
-                    candidates: found,
+                    candidates: ends ? endpoints(of: found) : found,
                     region: region,
                     reservation: reservation
                 )
@@ -229,7 +234,7 @@ enum VisualTool {
 
     static func request(_ arguments: [String: JSONValue]) throws -> VisualCall {
         let parameters = QueryParameters(try MCPTools.strings(from: arguments))
-        try parameters.requireOnly(["at", "since", "until", "display", "request"])
+        try parameters.requireOnly(["at", "since", "until", "display", "request", "endpoints"])
         if let request = try parameters.string("request") {
             guard arguments.count == 1, let id = UUID(uuidString: request) else {
                 throw APIError.badRequest(
