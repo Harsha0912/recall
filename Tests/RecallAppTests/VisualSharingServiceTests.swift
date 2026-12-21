@@ -1,3 +1,4 @@
+import os
 import Foundation
 import RecallKit
 import RecallStorage
@@ -62,6 +63,20 @@ private final class Rig {
 @MainActor
 @Suite(.serialized)
 struct VisualSharingServiceTests {
+    @Test func everyGateEventReachesTheCoordinatorAndRefreshesTheAccessPanel() {
+        let seen = OSAllocatedUnfairLock(initialState: [VisualEvent]())
+        let refreshes = OSAllocatedUnfairLock(initialState: 0)
+        let forward = VisualSharingService.events(
+            { event in seen.withLock { $0.append(event) } },
+            changed: { refreshes.withLock { $0 += 1 } }
+        )
+        let event = VisualEvent.changed(attempt: UUID(), status: .expired, at: Date())
+        forward(event)
+        forward(event)
+        #expect(seen.withLock { $0 } == [event, event])
+        #expect(refreshes.withLock { $0 } == 2)
+    }
+
     @Test func nothingRunsUntilTheSwitchIsOnAndOnlyOnceAfter() throws {
         let rig = Rig()
         let service = try #require(rig.service)

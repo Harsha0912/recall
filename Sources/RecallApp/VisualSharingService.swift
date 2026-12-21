@@ -95,7 +95,7 @@ final class VisualSharingService {
                 locked: isLocked,
                 limits: Self.limits,
                 sessionsChanged: sessionsChanged,
-                onEvent: onEvent
+                onEvent: Self.events(onEvent, changed: sessionsChanged)
             )
             let glue = VisualPeerGlue(
                 gate: gate,
@@ -124,9 +124,22 @@ final class VisualSharingService {
                     recall: recall,
                     permissionChanged: { gate.permissionChanged(registration: $0) },
                     endSession: endSession,
-                    lookupIssues: { gate.lookupIssues }
+                    lookupIssues: { gate.lookupIssues },
+                    outcomes: { gate.outcomes },
+                    checks: { gate.checkResults },
+                    pending: { gate.awaitingReview }
                 )
             )
+        }
+    }
+
+    nonisolated static func events(
+        _ onEvent: @escaping @Sendable (VisualEvent) -> Void,
+        changed: @escaping @Sendable () -> Void
+    ) -> @Sendable (VisualEvent) -> Void {
+        { event in
+            onEvent(event)
+            changed()
         }
     }
 

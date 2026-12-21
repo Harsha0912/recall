@@ -6,8 +6,15 @@ import Testing
 
 @testable import RecallServer
 
+private let imageToolOracle = ["get_screen_image", "check_screen_image_access"]
+
+private func catalogEntry(_ value: JSONValue) throws -> NSDictionary {
+    let data = try JSONEncoder().encode(value)
+    return try #require(try JSONSerialization.jsonObject(with: data) as? NSDictionary)
+}
+
 struct MCPVisualTests {
-    @Test func withoutAnAttestedConnectionTheServerKeepsNineToolsAndRefusesScreenImages()
+    @Test func withoutAnAttestedConnectionTheServerKeepsItsTextCatalogAndRefusesImageTools()
         async throws
     {
         let fixture = try await VisualFixture.make()
@@ -17,55 +24,72 @@ struct MCPVisualTests {
 
         let names = try await visualToolNames(plain)
         #expect(names == MCPTools.names)
-        #expect(names.count == 9)
-        let asked = try await visualRPC(
-            plain,
-            method: "tools/call",
-            params: [
-                "name": VisualTool.name,
-                "arguments": [
+        #expect(Set(names).isDisjoint(with: imageToolOracle))
+        let listed = MCPTools.names.joined(separator: ", ")
+        let attempts: [(String, [String: Any])] = [
+            (
+                "get_screen_image",
+                [
                     "at": fixture.at(2), "approved": true,
                     "registration": fixture.registration.uuidString,
-                ],
-            ]
-        )
-        let error = try #require(asked.reply["error"] as? [String: Any])
-        let listed = MCPTools.names.joined(separator: ", ")
-        #expect(error["code"] as? Int == -32_602)
-        #expect(
-            error["message"] as? String == "Unknown tool \"get_screen_image\". Tools: \(listed)."
-        )
-        #expect(asked.reply["result"] == nil)
+                ]
+            ),
+            ("check_screen_image_access", [:]),
+        ]
+        for (name, arguments) in attempts {
+            let asked = try await visualRPC(
+                plain,
+                method: "tools/call",
+                params: ["name": name, "arguments": arguments]
+            )
+            let error = try #require(asked.reply["error"] as? [String: Any])
+            #expect(error["code"] as? Int == -32_602)
+            #expect(error["message"] as? String == "Unknown tool \"\(name)\". Tools: \(listed).")
+            #expect(asked.reply["result"] == nil)
+        }
         #expect(fixture.opens.value == 0)
         #expect(fixture.user.requests.value.isEmpty)
+        #expect(fixture.gate.checkResults.isEmpty)
 
         let enabled = try fixture.server()
-        #expect(try await visualToolNames(enabled) == MCPTools.names + [VisualTool.name])
         let before = try await visualRPC(plain, method: "tools/list").reply["result"]
         let after = try await visualRPC(enabled, method: "tools/list").reply["result"]
         let plainTools = try #require((before as? [String: Any])?["tools"] as? [NSDictionary])
         let enabledTools = try #require((after as? [String: Any])?["tools"] as? [NSDictionary])
-        #expect(Array(enabledTools.prefix(9)) == plainTools)
-        let hints = try #require(enabledTools.last?["annotations"] as? [String: Bool])
+        #expect(Array(enabledTools.prefix(plainTools.count)) == plainTools)
+        let added = Array(enabledTools.dropFirst(plainTools.count))
+        #expect(added.compactMap { $0["name"] as? String } == imageToolOracle)
+        #expect(
+            added == [
+                try catalogEntry(VisualTool.definition),
+                try catalogEntry(VisualCheckTool.definition),
+            ]
+        )
+        let image = try #require(added.first)
+        let hints = try #require(image["annotations"] as? [String: Bool])
         #expect(
             hints == [
                 "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false,
                 "openWorldHint": false,
             ]
         )
-        let schema = try #require(enabledTools.last?["inputSchema"] as? [String: Any])
+        let schema = try #require(image["inputSchema"] as? [String: Any])
         #expect(schema["additionalProperties"] as? Bool == false)
         #expect(
             Set((schema["properties"] as? [String: Any] ?? [:]).keys)
                 == ["at", "since", "until", "display", "request"]
         )
+        let check = try #require(added.last)
+        let checkSchema = try #require(check["inputSchema"] as? [String: Any])
+        #expect(checkSchema["additionalProperties"] as? Bool == false)
+        #expect(Set((checkSchema["properties"] as? [String: Any] ?? [:]).keys) == ["answer"])
         let started = #"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}"#
         let plainStart = try #require(await plain.handle(Data(started.utf8)))
         let enabledStart = try #require(await enabled.handle(Data(started.utf8)))
         #expect(plainStart == enabledStart)
     }
 
-    @Test func theLocalHTTPServerKeepsNineToolsAndRefusesScreenImages() async throws {
+    @Test func theLocalHTTPServerKeepsItsTextCatalogAndRefusesImageTools() async throws {
         let test = try await TestServer.start()
         defer { test.stop() }
         func post(_ message: String) async throws -> [String: Any] {
@@ -82,13 +106,20 @@ struct MCPVisualTests {
 
         let list = try await post(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == MCPTools.names)
-        let call = try await post(
+        let names = tools.compactMap { $0["name"] as? String }
+        #expect(names == MCPTools.names)
+        #expect(Set(names).isDisjoint(with: imageToolOracle))
+        let calls = [
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_screen_image","#
-                + #""arguments":{"at":"2026-11-28T14:30:00Z"}}}"#
-        )
-        #expect((call["error"] as? [String: Any])?["code"] as? Int == -32_602)
-        #expect(call["result"] == nil)
+                + #""arguments":{"at":"2026-11-28T14:30:00Z"}}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"#
+                + #""name":"check_screen_image_access","arguments":{}}}"#,
+        ]
+        for message in calls {
+            let call = try await post(message)
+            #expect((call["error"] as? [String: Any])?["code"] as? Int == -32_602)
+            #expect(call["result"] == nil)
+        }
     }
 
     @Test func theApprovedPreviewArrivesOnceAsOneImageBlock() async throws {

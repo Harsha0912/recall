@@ -87,7 +87,7 @@ def authorize(*, admin_test=False):
     say("then revokes the test registration and removes this run’s test data.")
     say("In Welcome, grant Accessibility and Screen Recording only. Close Welcome without starting.")
     say("If macOS quits Recall, run this same check again. macOS permissions persist after the test.")
-    say("Then choose Allow Full Image Access for this test in Recall’s AI Apps settings.")
+    say("Then choose Allow Full Access in the Codex row of Recall’s AI Apps settings for this test.")
     say("Type TEST here to continue, or press Return to stop.")
     require(input() == "TEST", "operator_cancelled")
 
@@ -343,7 +343,7 @@ class Desktop:
         self.wait(self.setup_ready, 240, "finish_permissions_while_paused")
         self.wait(lambda: (self.data / "relay/mcp.sock").is_socket(), 10, "relay_not_ready")
         say("In the test Recall, open Settings → AI Apps → Manage Codex and Claude Desktop…")
-        say("Check the Codex session and choose Allow Full Image Access for this disposable test.")
+        say("Check the Codex row and choose Allow Full Access for this disposable test.")
         say("Leave this Mac untouched while the patterns are visible. Escape cancels the test.")
 
     def authorized(self):

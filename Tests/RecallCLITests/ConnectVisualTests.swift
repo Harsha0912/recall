@@ -164,7 +164,8 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     let note = ConnectCommand.visualNote(.t3)
     #expect(note.contains("T3 Code"))
     #expect(!note.contains("pair"))
-    #expect(note.contains("Allow Full Image Access"))
+    #expect(note.contains("Allow Full Access in its row"))
+    #expect(!note.contains("Allow Full Image Access"))
     #expect(ConnectCommand.revokeNote(.t3, removed: true).contains("recall-visual"))
     #expect(
         ConnectCommand.revokeNote(.claudeCode, removed: false).contains("No screen image setup")

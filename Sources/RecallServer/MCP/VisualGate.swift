@@ -32,6 +32,28 @@ package enum VisualAttemptStatus: Equatable, Sendable {
     case declined, cancelled, expired, revoked, disconnected, failed, interrupted, unconfirmed
 }
 
+package struct VisualOutcome: Equatable, Sendable {
+    package let status: VisualAttemptStatus
+    package let at: Date
+
+    package init(status: VisualAttemptStatus, at: Date) {
+        self.status = status
+        self.at = at
+    }
+}
+
+package enum VisualCheckResult: Equatable, Sendable {
+    case issued(Date), confirmed(Date), mismatched(Date), expired(Date)
+}
+
+package enum VisualCheckIssue: Equatable, Sendable {
+    case issued, review, unavailable
+}
+
+package enum VisualCheckAnswer: Equatable, Sendable {
+    case confirmed, mismatched, noCard
+}
+
 package enum VisualRelease: Equatable, Sendable {
     case whole, partial, nothing
 }
@@ -67,6 +89,7 @@ package struct VisualLimits: Sendable {
     package var requests = 6
     package var requestWindow: Duration = .seconds(60)
     package var settle: Duration = .seconds(30)
+    package var check: Duration = .seconds(120)
     package var regions = false
 
     package init() {}
@@ -193,6 +216,106 @@ package final class VisualGate: Sendable {
         return update { state, _ in state.lookupIssues }
     }
 
+    package var outcomes: [UUID: VisualOutcome] {
+        guard !locked() else { return [:] }
+        return update { state, _ in state.outcomes }
+    }
+
+    package var awaitingReview: Set<UUID> {
+        guard !locked() else { return [] }
+        return update { state, _ in
+            Set(
+                state.attempts.values.filter {
+                    $0.permission == .review && $0.status == .awaiting
+                        && state.connections[$0.connection] == $0.recipient
+                }.map(\.recipient.session)
+            )
+        }
+    }
+
+    package var checkResults: [UUID: VisualCheckResult] {
+        guard !locked() else { return [:] }
+        return update { state, _ in state.checkResults }
+    }
+
+    package func issueCheck(_ code: String, on connection: VisualConnection) -> VisualCheckIssue {
+        let recipient = connection.recipient
+        guard !locked(), standing(recipient), let permission = trust.permission(for: recipient)
+        else { return .unavailable }
+        guard case .full = permission else { return .review }
+        let issued: VisualCheckIssue = update { state, now in
+            guard state.connections[connection.id] == recipient else { return .unavailable }
+            let recent = state.asked[connection.id, default: []]
+            guard recent.count < limits.requests else { return .unavailable }
+            state.asked[connection.id] = recent + [now]
+            state.checks[connection.id] = Check(
+                code: Array(code.utf8),
+                recipient: recipient,
+                permission: permission,
+                until: now + limits.check
+            )
+            state.checkResults[recipient.session] = .issued(state.wall)
+            return .issued
+        }
+        if issued == .issued {
+            sessionsChanged()
+            expireCheck(on: connection, after: limits.check + .milliseconds(500))
+        }
+        return issued
+    }
+
+    package func dropCheck(on connection: VisualConnection) {
+        let dropped = update { state, _ in
+            guard let check = state.checks.removeValue(forKey: connection.id) else { return false }
+            state.checkResults[check.recipient.session] = nil
+            return true
+        }
+        if dropped { sessionsChanged() }
+    }
+
+    private func expireCheck(on connection: VisualConnection, after duration: Duration) {
+        let pause = pause
+        let session = connection.recipient.session
+        Task { [weak self] in
+            try? await pause(duration)
+            guard let self else { return }
+            let expired = self.update { state, _ -> Bool in
+                guard case .expired = state.checkResults[session] else { return false }
+                return true
+            }
+            if expired { self.sessionsChanged() }
+        }
+    }
+
+    package func answerCheck(_ answer: String, on connection: VisualConnection)
+        -> VisualCheckAnswer
+    {
+        let recipient = connection.recipient
+        let permission = trust.permission(for: recipient)
+        let refused = locked() || !standing(recipient)
+        var voided = false
+        let answered: VisualCheckAnswer = update { state, now in
+            guard let check = state.checks.removeValue(forKey: connection.id) else {
+                return .noCard
+            }
+            guard !refused, state.connections[connection.id] == recipient,
+                check.recipient == recipient, check.permission == permission, now < check.until
+            else {
+                voided = state.checkResults.removeValue(forKey: recipient.session) != nil
+                return .noCard
+            }
+            let given = Array(answer.utf8)
+            let same =
+                given.count == check.code.count
+                && zip(given, check.code).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+            state.checkResults[recipient.session] =
+                same ? .confirmed(state.wall) : .mismatched(state.wall)
+            return same ? .confirmed : .mismatched
+        }
+        if answered != .noCard || voided { sessionsChanged() }
+        return answered
+    }
+
     package func disconnect(_ connection: VisualConnection) {
         let closed = update { state, now in
             guard state.connections.removeValue(forKey: connection.id) != nil else { return false }
@@ -200,6 +323,13 @@ package final class VisualGate: Sendable {
             state.lookupIssues[connection.recipient.session] = nil
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 state.end(id, .disconnected, now: now)
+            }
+            state.checks[connection.id] = nil
+            if !state.connections.values.contains(where: {
+                $0.session == connection.recipient.session
+            }) {
+                state.outcomes[connection.recipient.session] = nil
+                state.checkResults[connection.recipient.session] = nil
             }
             return true
         }
@@ -213,6 +343,9 @@ package final class VisualGate: Sendable {
             }
             let open = state.connections.count
             state.lookupIssues[session] = nil
+            state.outcomes[session] = nil
+            state.checkResults[session] = nil
+            state.checks = state.checks.filter { $0.value.recipient.session != session }
             state.connections = state.connections.filter { $0.value.session != session }
             state.reservations = state.reservations.filter { state.connections[$0.key] != nil }
             return state.connections.count < open
@@ -225,6 +358,8 @@ package final class VisualGate: Sendable {
             for (id, recipient) in state.connections where recipient.registration == registration {
                 state.reservations[id] = nil
                 state.lookupIssues[recipient.session] = nil
+                state.checks[id] = nil
+                state.checkResults[recipient.session] = nil
             }
             for (id, attempt) in state.attempts where attempt.recipient.registration == registration
             {
@@ -240,6 +375,9 @@ package final class VisualGate: Sendable {
             state.connections.removeAll()
             state.reservations.removeAll()
             state.lookupIssues.removeAll()
+            state.outcomes.removeAll()
+            state.checks.removeAll()
+            state.checkResults.removeAll()
             return hadSessions
         }
         if closed { sessionsChanged() }
@@ -726,6 +864,13 @@ package final class VisualGate: Sendable {
         }
     }
 
+    struct Check: Sendable {
+        let code: [UInt8]
+        let recipient: VisualRecipient
+        let permission: VisualPermission
+        let until: ContinuousClock.Instant
+    }
+
     struct Use: Sendable {
         var status: VisualAttemptStatus
         var at: ContinuousClock.Instant
@@ -736,6 +881,9 @@ package final class VisualGate: Sendable {
         var connections: [UUID: VisualRecipient] = [:]
         var reservations: [UUID: UUID] = [:]
         var lookupIssues: [UUID: VisualLookupIssue] = [:]
+        var outcomes: [UUID: VisualOutcome] = [:]
+        var checks: [UUID: Check] = [:]
+        var checkResults: [UUID: VisualCheckResult] = [:]
         var attempts: [UUID: Attempt] = [:]
         var asked: [UUID: [ContinuousClock.Instant]] = [:]
         var submissions: [UUID: Use] = [:]
@@ -769,6 +917,9 @@ package final class VisualGate: Sendable {
             attempt.phase = .ended(status)
             attempt.endedAt = now
             attempts[id] = attempt
+            if connections.values.contains(attempt.recipient) {
+                outcomes[attempt.recipient.session] = VisualOutcome(status: status, at: time)
+            }
             if let submission = attempt.submission {
                 submissions[submission] = Use(status: status, at: now)
             }
@@ -788,6 +939,12 @@ package final class VisualGate: Sendable {
                     resolve(id, .unconfirmed, now: now, at: deadline)
                 default:
                     break
+                }
+            }
+            for (id, check) in checks where now >= check.until {
+                checks[id] = nil
+                if case .issued = checkResults[check.recipient.session] {
+                    checkResults[check.recipient.session] = .expired(wall)
                 }
             }
             let horizon = limits.review + limits.fetch + limits.attestation

@@ -781,3 +781,77 @@ struct MCPVisualGateTests {
     rig.gate.noCandidates(for: latest, issue: .withheld)
     #expect(rig.gate.lookupIssues.isEmpty)
 }
+
+@Test func sessionOutcomesReportSendsSeparatelyAndCannotOutliveTheirSession() throws {
+    let rig = GateRig()
+    let connection = try rig.connect()
+    let other = try rig.connect()
+    let session = connection.recipient.session
+    #expect(rig.gate.outcomes.isEmpty)
+
+    let pending = try rig.request(on: connection)
+    guard case .recorded = rig.approve(pending) else {
+        Issue.record("not recorded")
+        return
+    }
+    let claim = try #require(rig.gate.consume(pending.attempt, on: connection))
+    #expect(rig.gate.commit(claim, on: connection, digests: [rig.still().sha256]))
+    #expect(rig.gate.outcomes.isEmpty)
+    let sent = Date().addingTimeInterval(-1)
+    #expect(rig.settle(pending, .whole, on: connection, at: sent) == .delivered)
+    #expect(rig.gate.outcomes[session]?.status == .delivered)
+    #expect(rig.gate.outcomes[other.recipient.session] == nil)
+
+    let declined = try rig.request(on: connection)
+    rig.gate.decline(attempt: declined.attempt)
+    #expect(rig.gate.outcomes[session]?.status == .declined)
+
+    let revoked = try rig.request(on: connection)
+    rig.gate.permissionChanged(registration: rig.registration)
+    #expect(rig.status(revoked) == .revoked)
+    #expect(rig.gate.outcomes[session]?.status == .revoked)
+
+    rig.locked.update { $0 = true }
+    #expect(rig.gate.outcomes.isEmpty)
+    rig.locked.update { $0 = false }
+
+    _ = try rig.request(on: connection)
+    rig.gate.disconnect(connection)
+    #expect(rig.gate.outcomes[session] == nil)
+
+    let waiting = try rig.request(on: other)
+    rig.gate.revoke(session: other.recipient.session)
+    #expect(rig.status(waiting) == .revoked)
+    #expect(rig.gate.outcomes.isEmpty)
+
+    let last = try rig.connect()
+    let expired = try rig.request(on: last)
+    rig.advance(rig.gate.limits.review + .seconds(1))
+    #expect(rig.status(expired) == .expired)
+    #expect(rig.gate.outcomes[last.recipient.session]?.status == .expired)
+    rig.gate.revokeAll()
+    #expect(rig.gate.outcomes.isEmpty)
+}
+
+@Test func awaitingReviewListsOnlyLiveSessionsWithAnOpenReviewRequest() throws {
+    let rig = GateRig()
+    let connection = try rig.connect()
+    let other = try rig.connect()
+    #expect(rig.gate.awaitingReview.isEmpty)
+    let pending = try rig.request(on: connection)
+    #expect(rig.gate.awaitingReview == [connection.recipient.session])
+    rig.locked.update { $0 = true }
+    #expect(rig.gate.awaitingReview.isEmpty)
+    rig.locked.update { $0 = false }
+    guard case .recorded = rig.approve(pending) else {
+        Issue.record("not recorded")
+        return
+    }
+    #expect(rig.gate.awaitingReview.isEmpty)
+    _ = try rig.request(on: other)
+    rig.gate.disconnect(other)
+    #expect(rig.gate.awaitingReview.isEmpty)
+    rig.trust.access.update { $0 = .full(UUID()) }
+    _ = try rig.request(on: connection)
+    #expect(rig.gate.awaitingReview.isEmpty)
+}
