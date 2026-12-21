@@ -15,7 +15,7 @@ scripts/labs.py replay
 
 Each invocation prints one JSON object. To keep a receipt outside the checkout, use `receipt=$(mktemp -t recall-labs) && scripts/labs.py all > "$receipt"`.
 
-The runner selects tests by module, suite and function. It starts one Swift test process with six build jobs and serial tests. The first build can take longer. It uses a temporary home, generated data and in-memory keys. It blocks network connections and removes its temporary directory after the run. SwiftPM keeps its build cache.
+The runner selects tests by module, suite and function. It starts one `swift test` command with six build jobs and serial tests. Some SwiftPM versions run each test target in its own process, so one command can print several test runs. The first build can take longer. It uses a temporary home, generated data and in-memory keys. It blocks network connections and removes its temporary directory after the run. SwiftPM keeps its build cache.
 
 ## What runs
 
@@ -38,6 +38,8 @@ Three tests with 13 cases cover registration in both onboarding and reliability.
 | 2 | `inconclusive` | A prerequisite or evidence is missing, the source changed, or a check could not finish. Read `reason`, `unscored_errors` and `missing_or_wrong_count`. |
 
 For a verified checkout, a measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. A test in `skipped_tests` contributes zero cases and leaves its check inconclusive. Other tests keep their results.
+
+When the output holds several test runs, each must be complete, agree with its own summary and contain tests from one target only. A target may appear once. A repeated, nested, mixed or unfinished run leaves the whole batch inconclusive. A missing run leaves only the labs that needed its tests inconclusive. Each measurement must appear in the run of the test that produced it, or after that run and before the next one starts.
 
 The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
 

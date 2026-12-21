@@ -45,6 +45,14 @@ def log(tests, failure=None, skipped=None):
     return "\n".join(rows) + "\n"
 
 
+def split(tests, failure=None, marks=None):
+    groups = {}
+    for name, count in tests.items():
+        groups.setdefault(cases.IDS[name].split(".", 1)[0], {})[name] = count
+    return "".join(log(group, failure if failure in group else None)
+                   + (marks or {}).get(target, "") for target, group in groups.items())
+
+
 def meeting(wrong_speakers=0):
     from meeting_lab_controls import correct, grade
     from meeting_lab_score import references
@@ -364,6 +372,9 @@ class LabIntegration(unittest.TestCase):
         self.assertEqual(observations["meeting"]["status"], "pass")
         self.assertNotIn("unrelated", json.dumps(observations))
         self.assertEqual(set(observations["swift"]), set(cases.CI_LABS))
+        with self.assertRaises(evidence.Inconclusive) as raised:
+            lab_ci.extract(split(lab_ci.CORE) + RESTORE + "\n", app)
+        self.assertEqual(str(raised.exception), "duplicate Swift run")
         replay = log({**lab_ci.APP, **cases.expected(["replay"]), "unrelatedApp()": 1})
         replay += app[app.index("Test run with "):].split("\n", 1)[1]
         self.assertEqual(lab_ci.extract(core, replay)["swift"], observations["swift"])
@@ -527,6 +538,52 @@ class LabCommand(unittest.TestCase):
         for other in ("RecallAppTests." + back, "RecallAppTests.TimelineZoomTests/" + drag,
                       "RecallAppTests." + drag.replace("()", "WithLiveScreen()")):
             self.assertNotRegex(other, selected)
+
+    def test_split_targets_need_one_complete_run_each(self):
+        restore = {"RecallStorageTests": RESTORE + "\n"}
+        text = split(RELIABILITY, marks=restore)
+        self.assertEqual(text.count("Test run started."), 4)
+        result = self.batch(0, text)["reliability"]
+        self.assertEqual((result["status"], result["observed_cases"]), ("pass", 35))
+        both = self.batch(0, split(cases.expected(["onboarding", "reliability"]), marks=restore),
+                          ["onboarding", "reliability"])
+        self.assertEqual({k: v["status"] for k, v in both.items()},
+                         dict(onboarding="pass", reliability="pass"))
+        storage = "aFailedCopyChangesNothingAndLeavesNoHalfBackup()"
+        failed = self.batch(1, split(RELIABILITY, storage, restore))["reliability"]
+        self.assertEqual((failed["status"], failed["failed_tests"]), ("fail", [storage]))
+        self.assertEqual(failed["score"]["status"], "pass")
+        drive = "aDownloadThatDoesNotMatchLeavesNothingBehind()"
+        absent = dict(RELIABILITY)
+        del absent[drive]
+        result = self.batch(0, split(absent, marks=restore), ["onboarding", "reliability"])
+        self.assertEqual(result["reliability"]["missing_or_wrong_count"], [drive])
+        self.assertEqual(result["reliability"]["status"], "inconclusive")
+        self.assertEqual(result["onboarding"]["status"], "inconclusive")
+        storage_tests = {k: v for k, v in RELIABILITY.items() if cases.IDS[k].startswith("RecallStorageTests.")}
+        rest = {k: v for k, v in RELIABILITY.items() if k not in storage_tests}
+        first, *later = sorted(storage_tests)
+        repeated = log({first: 1}) + log({k: 1 for k in later}) + RESTORE + "\n" + split(rest)
+        kit = next(k for k in rest if cases.IDS[k].startswith("RecallKitTests.") and rest[k] == 1)
+        mixed = log({**storage_tests, kit: 1}) + RESTORE + "\n" + split({k: v for k, v in rest.items() if k != kit})
+        for wrong, code in ((repeated, 0), (mixed, 0), (text + log({"alpha()": 1}), 0),
+                            (split(RELIABILITY, storage, restore), 0),
+                            (text.replace("passed after 0.1", "failed after 0.1", 1), 1),
+                            (text.replace("Test run with 8 tests", "Test run with 7 tests"), 0),
+                            (text[:text.rindex("Test run with")], 0),
+                            (text.replace(f"✔ Test {storage} passed after 0.003 seconds.\n", ""), 0),
+                            (text.replace("◇ Test run started.", "◇ Test run started.\n◇ Test run started.", 2), 0)):
+            with self.subTest(wrong=wrong[-60:]):
+                result = self.batch(code, wrong)["reliability"]
+                self.assertEqual(result["status"], "inconclusive")
+                self.assertNotIn("score", result)
+        sample = {"alpha()": 1, "beta()": 1}
+        self.assertEqual(len(evidence.swift_results(0, log(sample), sample)), 2)
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(0, log({"alpha()": 1}) + log({"beta()": 1}), sample)
+        moved = split(RELIABILITY, marks={"RecallKitTests": RESTORE + "\n"})
+        result = self.batch(0, moved)["reliability"]
+        self.assertEqual((result["status"], result["score"]["status"]), ("inconclusive", "inconclusive"))
 
     def test_wrong_source_cannot_receive_a_product_verdict(self):
         def simulate(selected, report, temp):
