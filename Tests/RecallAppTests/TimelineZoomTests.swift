@@ -211,6 +211,25 @@ func timelineZoomKeepsTheDefaultScrubAndExactEdges() async throws {
     #expect(stage.player.offset == 10)
     surface.mouseUp(with: try stage.pointer(.leftMouseUp, 4_000))
 
+    let down = try stage.pointer(.leftMouseDown, 280)
+    let point = down.locationInWindow
+    let hit = stage.host.hitTest(stage.host.superview?.convert(point, from: nil) ?? point)
+    try #require(hit === surface)
+    surface.mouseDown(with: down)
+    try stage.drag(327)
+    #expect(stage.player.place?.stretch == 1)
+    surface.mouseUp(with: try stage.pointer(.leftMouseUp, 299))
+    #expect(near(stage.player.offset, 5.98) && stage.player.place?.stretch == 0)
+
+    surface.mouseDown(with: down)
+    stage.player.step(by: 1)
+    surface.mouseUp(with: try stage.pointer(.leftMouseUp, 280))
+    #expect(near(stage.player.offset, 6.6))
+
+    surface.mouseDown(with: down)
+    surface.mouseUp(with: try stage.pointer(.leftMouseUp, -10))
+    #expect(stage.player.offset == 0)
+
     try await stage.scroll(dx: -80, dy: -40)
     #expect(try stage.click(0) == 0)
     #expect(try stage.click(150) == 3)
@@ -322,6 +341,11 @@ func timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd() async throws {
     #expect(try await stage.key(24, "="))
     #expect(try await stage.key(24, "="))
     #expect(abs(try stage.click(width) - 10) < 0.05)
+
+    surface.mouseDown(with: try stage.pointer(.leftMouseDown, width - 10))
+    try stage.drag(width + 120)
+    surface.mouseUp(with: try stage.pointer(.leftMouseUp, width / 2))
+    #expect(near(stage.player.offset, 5) && surface.edge == 0)
 
     surface.mouseDown(with: try stage.pointer(.leftMouseDown, width - 10))
     try stage.drag(width + 120)
