@@ -94,6 +94,7 @@ private final class Machine {
     var quitAt: Date?
     var idle: TimeInterval = 999
     var whenChecked: (() -> Void)?
+    var beforePoll: (() -> Void)?
     var nextLibrary: RecallDatabase?
     var launch: Launch?
     var all: [Launch] = []
@@ -196,6 +197,10 @@ private final class Machine {
         let due = scheduled.filter { $0.at <= now }
         scheduled.removeAll { $0.at <= now }
         for item in due { item.work() }
+        if let hook = beforePoll {
+            beforePoll = nil
+            hook()
+        }
         let taken = current.desk.poll(updater: current.updater) { [unowned self] in self.now }
         let pid = current.pid
         current.engine.advance { [unowned self] in
@@ -434,5 +439,58 @@ struct UpdateNowEndToEndTests {
                 == "Still restarting: Recall is restarting now to install \(target). It’s too late to cancel. Run `recall status` in a minute to see the new version."
         )
         #expect(!outcome.line.contains("--cancel"))
+    }
+
+    @Test(arguments: [false, true])
+    func aCancelSentWhileIdleNeverStopsAMenuUpdateThatStartsBeforeItArrives(
+        afterACanceledUpdate: Bool
+    ) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        let app = machine.all[0]
+        var cancels = 0
+        if afterACanceledUpdate {
+            machine.idle = 0
+            let first = try machine.client().run(.update, wait: 5) { _ in }
+            #expect(first.line.hasPrefix("Still updating"))
+            let canceled = try machine.client().run(.cancel, wait: 600) { _ in }
+            #expect(canceled.succeeded)
+            cancels = 1
+            for _ in 0..<4 { machine.tick(0.5) }
+            let held = try machine.client().run(.cancel, wait: 600) { _ in }
+            #expect(
+                held
+                    == UpdateNowClient.Outcome(
+                        succeeded: false,
+                        line:
+                            "Nothing is running to cancel. Recall \(target) is downloaded and may install when you quit Recall."
+                    )
+            )
+            machine.idle = 999
+        } else {
+            let idle = try machine.client().run(.cancel, wait: 600) { _ in }
+            #expect(
+                idle == UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress.")
+            )
+        }
+        let seen = app.updater.nowSession
+        #expect(app.updater.nowStep == nil)
+        machine.beforePoll = { app.updater.updateNow(from: .menu) }
+
+        let outcome = try machine.client().run(.cancel, wait: 600) { _ in }
+
+        #expect(
+            outcome == UpdateNowClient.Outcome(succeeded: false, line: AppUpdater.otherSessionLine)
+        )
+        #expect(app.engine.cancels == cancels)
+        #expect(app.updater.nowSession != seen)
+        #expect(app.updater.nowStep != nil)
+        for _ in 0..<60 { machine.tick(0.5) }
+        #expect(machine.all.count == 2)
     }
 }

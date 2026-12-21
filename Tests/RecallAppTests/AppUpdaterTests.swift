@@ -1557,8 +1557,8 @@ struct UpdateNowTests {
         let moment = Date(timeIntervalSince1970: 1_800_000_020)
         let first = request(.start, at: moment)
         let second = request(.join, at: moment)
-        let third = request(.cancel, at: moment)
         updater.handle(first)
+        let third = request(.cancel, session: updater.nowSession, at: moment)
         updater.handle(
             UpdateNowRequest(
                 id: second.id,
@@ -1584,6 +1584,79 @@ struct UpdateNowTests {
         #expect(
             AppUpdateMenuState(updater, info: [:]).report(at: rig.now).answer(to: first.id) == nil
         )
+    }
+
+    @Test func aCancelActsOnlyOnTheSessionTheCommandSaw() {
+        let rig = Rig()
+        let updater = rig.make()
+        let sawNothing = request(.cancel)
+        updater.updateNow(from: .menu)
+        let started = updater.nowSession
+        updater.handle(sawNothing)
+        #expect(answer(updater, sawNothing)?.outcome == .refused)
+        #expect(answer(updater, sawNothing)?.line == AppUpdater.otherSessionLine)
+        #expect(updater.nowStep == .checking)
+        #expect(rig.engine.cancels == 0)
+
+        let sawIt = request(.cancel, session: started)
+        updater.handle(sawIt)
+        #expect(answer(updater, sawIt)?.outcome == .canceled)
+        #expect(rig.engine.cancels == 1)
+        rig.close(updater)
+
+        let sawCanceled = request(.cancel, session: started)
+        updater.updateNow(from: .menu)
+        #expect(updater.nowSession != started)
+        updater.handle(sawCanceled)
+        #expect(answer(updater, sawCanceled)?.outcome == .refused)
+        #expect(updater.nowStep == .checking)
+        #expect(rig.engine.cancels == 1)
+    }
+
+    @Test func aHandedOffRestartIsTooLateOnlyForTheCommandThatSawIt() {
+        let rig = Rig()
+        let updater = rig.make()
+        staged(rig, updater)
+        rig.advance(AppUpdater.restartNotice)
+        #expect(updater.nowStep == .handedOff("2.1"))
+        let other = request(.cancel, session: UUID())
+        updater.handle(other)
+        #expect(answer(updater, other)?.outcome == .refused)
+        let same = request(.cancel, session: updater.nowSession)
+        updater.handle(same)
+        #expect(answer(updater, same)?.outcome == .tooLate)
+        #expect(rig.engine.cancels == 0)
+    }
+
+    @Test(arguments: [UpdateConsent.automatic, .notify])
+    func aOneClickIntentNeverCarriesOverToALaterDownload(consent: UpdateConsent) {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.setConsent(consent)
+        rig.download(updater, version: "2.0")
+        updater.updateNow(from: .menu)
+        #expect(updater.nowStep == .restarting("2.0"))
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.installs == 1)
+        #expect(updater.nowStep == .handedOff("2.0"))
+        rig.advance(AppUpdater.restartWatch)
+        #expect(updater.nowResult == .notRestarted("2.0", canRetry: true))
+
+        rig.interacting = true
+        rig.download(updater, version: "2.1")
+        rig.advance(AppUpdater.retryGap)
+        updater.tick()
+        #expect(rig.installs == 1)
+        #expect(updater.waitingFor != nil)
+        if consent == .automatic {
+            #expect(updater.waitingFor == updater.currentWait(requested: false))
+            rig.interacting = false
+            rig.idle = 999
+            updater.tick()
+            #expect(rig.installs == 2)
+        } else {
+            #expect(updater.waitingFor == .restartChoice)
+        }
     }
 
     @Test func aCancelWithNothingRunningSaysWhatIsStillDownloaded() {

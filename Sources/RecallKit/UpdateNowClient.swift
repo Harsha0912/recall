@@ -60,6 +60,7 @@ package struct UpdateNowClient {
     package static let changed =
         "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
     package static let nothingToFollow = "No update is running."
+    package static let nothingToCancel = "No update was in progress."
     package static let replaced =
         "Another update request started a new update before this one finished. Run `recall update-now --follow` to follow it."
     package static let quitEarly =
@@ -203,16 +204,15 @@ package struct UpdateNowClient {
     }
 
     private func cancel(app: AppStatus, before: AppUpdateReport) throws -> Outcome {
-        let target = before.isRunning ? before.session : nil
-        switch try ask(.cancel, of: app, session: target) {
+        switch try ask(.cancel, of: app, session: before.session) {
         case .withdrawn: return refuse(Self.noAnswer)
         case .unconfirmed: return refuse(Self.unconfirmedRequest)
         case .answered(_, let answer, _):
             switch answer.outcome {
             case .canceled:
                 return Outcome(succeeded: true, line: answer.line ?? "Update canceled.")
-            case .idle where target == nil:
-                return Outcome(succeeded: true, line: answer.line ?? "No update was in progress.")
+            case .idle where !before.isRunning:
+                return Outcome(succeeded: true, line: Self.nothingToCancel)
             case .idle:
                 return refuse(
                     "The update finished before it could be canceled. \(answer.line ?? "")"

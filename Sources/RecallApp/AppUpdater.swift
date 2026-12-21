@@ -25,6 +25,8 @@ final class AppUpdater: UpdateNowOwner {
     static let answersKept = 8
     static let changedLine =
         "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
+    static let otherSessionLine =
+        "The update running now started after this command looked, so it wasn’t canceled. Run `recall update-now --cancel` again to stop it."
     static let lateLine =
         "Recall got this request too late, so it didn’t act on it. Run the command again."
 
@@ -211,11 +213,7 @@ final class AppUpdater: UpdateNowOwner {
     }
 
     private func cancel(_ request: UpdateNowRequest) {
-        if let step = nowStep, case .handedOff = step {
-            record(request, .tooLate, line: step.line)
-            return
-        }
-        guard nowStep != nil else {
+        guard let step = nowStep else {
             let ended = request.session != nil && request.session == nowSession
             if let held = heldLine {
                 record(request, .held, line: held)
@@ -229,13 +227,12 @@ final class AppUpdater: UpdateNowOwner {
             )
             return
         }
-        guard request.session == nil || request.session == nowSession else {
-            record(
-                request,
-                .refused,
-                line:
-                    "The update this command meant to cancel already ended, and another one is running. Run `recall update-now --cancel` again to stop it."
-            )
+        guard request.session == nowSession else {
+            record(request, .refused, line: Self.otherSessionLine)
+            return
+        }
+        if case .handedOff = step {
+            record(request, .tooLate, line: step.line)
             return
         }
         let session = nowSession
@@ -460,6 +457,7 @@ final class AppUpdater: UpdateNowOwner {
     }
 
     func installReady(version: String, install: @escaping () -> Void) -> Bool {
+        if nowStep == nil { installRequested = false }
         self.install = install
         pendingVersion = version
         offeredVersion = nil
@@ -611,6 +609,7 @@ final class AppUpdater: UpdateNowOwner {
             guard let self, self.session == current, case .handedOff(let version) = self.nowStep
             else { return }
             self.log("update now: Recall did not restart")
+            self.installRequested = false
             if let retry = self.retryRelaunch {
                 self.retryRelaunch = nil
                 self.relaunch = retry

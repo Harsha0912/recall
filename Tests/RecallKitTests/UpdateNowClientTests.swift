@@ -15,6 +15,8 @@ private let nextBuild = AppBuildStamp(
     verificationRevision: nil
 )
 private let start = Date(timeIntervalSince1970: 1_800_000_000.4)
+private let otherSessionLine =
+    "The update running now started after this command looked, so it wasn’t canceled. Run `recall update-now --cancel` again to stop it."
 private let changedLine =
     "Recall’s update state changed while this command was asking, so nothing was started. Run `recall update-now --follow` to see what is running."
 
@@ -232,16 +234,7 @@ private final class FakeApp {
                 answer.line = report?.line
             }
         case .cancel:
-            if running, report?.cancelable == false {
-                answer.outcome = .tooLate
-                answer.line = report?.line
-            } else if running, request.session == nil || request.session == session {
-                report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
-                plan = []
-                answer.outcome = .canceled
-                answer.running = false
-                answer.line = "Update canceled."
-            } else if !running, let held {
+            if !running, let held {
                 answer.outcome = .held
                 answer.line = held
             } else if !running {
@@ -249,8 +242,17 @@ private final class FakeApp {
                 answer.line =
                     request.session != nil && request.session == session
                     ? report?.line : "No update was in progress."
+            } else if request.session != session {
+                answer.line = otherSessionLine
+            } else if report?.cancelable == false {
+                answer.outcome = .tooLate
+                answer.line = report?.line
             } else {
-                answer.line = "The update this command meant to cancel already ended."
+                report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
+                plan = []
+                answer.outcome = .canceled
+                answer.running = false
+                answer.line = "Update canceled."
             }
         }
         if answerDelay > 0 {
@@ -878,7 +880,7 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
     let app = FakeApp(folder)
     try app.write()
     app.plan = [checking, downloading, downloading, downloading, downloading, restarting]
-    app.events[6] = { $0.send(.cancel) }
+    app.events[6] = { $0.send(.cancel, session: $0.session) }
 
     let (outcome, _) = try run(app)
 
@@ -976,7 +978,7 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
 
     let (again, _) = try run(app, .cancel)
     #expect(again == UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress."))
-    #expect(app.requests.last?.session == nil)
+    #expect(app.requests.last?.session == app.session)
 }
 
 @Test func aCancelWithAnUpdateHeldFailsAndSaysWhatMayStillInstall() throws {
@@ -1007,8 +1009,7 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
 
     let (outcome, _) = try run(app, .cancel)
 
-    #expect(!outcome.succeeded)
-    #expect(outcome.line == "The update this command meant to cancel already ended.")
+    #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: otherSessionLine))
     #expect(app.report?.phase == .checking)
 }
 
@@ -1134,4 +1135,31 @@ func aFollowOrSecondUpdateNeverRevivesACanceledUpdate(scenario name: String) thr
         ]
     )
     #expect(app.launches[1] == [.check, .cancel, .check, .start])
+}
+
+@Test(arguments: [false, true])
+func aCancelSentWhileIdleNeverStopsAnUpdateThatStartsLater(afterCanceled: Bool) throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    let earlier = UUID()
+    if afterCanceled {
+        app.session = earlier
+        app.sessionsStarted = 1
+        app.report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
+    }
+    try app.write()
+    app.plan = [downloading]
+    app.beforeTake = { app in
+        app.session = UUID()
+        app.sessionsStarted += 1
+        app.report = checking
+    }
+
+    let (outcome, _) = try run(app, .cancel)
+
+    #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: otherSessionLine))
+    #expect(app.requests.map(\.session) == [afterCanceled ? earlier : nil])
+    #expect(app.report?.phase == .checking)
+    #expect(app.sessionsStarted == (afterCanceled ? 2 : 1))
 }
