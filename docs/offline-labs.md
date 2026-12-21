@@ -32,12 +32,14 @@ Three tests with 13 cases cover registration in both onboarding and reliability.
 | Exit | Status | What to do |
 | ---: | --- | --- |
 | 0 | `pass` | Every selected test and measurement passed. Check the exclusions before using the result. |
-| 1 | `fail` | A direct test failed or the scorer found a wrong result. Check `failed_tests` and `score` in the affected lab. |
-| 2 | `inconclusive` | A prerequisite or evidence is missing, the source changed, or a check could not finish. Read `reason` and `missing_or_wrong_count`. |
+| 1 | `fail` | A direct expectation failed or the scorer found a wrong result. Check `failed_tests` and `score` in the affected lab. |
+| 2 | `inconclusive` | A prerequisite or evidence is missing, the source changed, or a check could not finish. Read `reason`, `unscored_errors` and `missing_or_wrong_count`. |
 
-A measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
+For a verified checkout, a measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
 
-The receipt includes the commit, tree, environment, conditions, cleanup and exclusions. `swift_batch.selected` lists the full test IDs. Each lab lists the observed signatures and case counts in `test_ids`. A parameterized test needs distinct argument records matching its reported total. Missing or repeated arguments invalidate the count.
+A thrown error alone cannot tell us whether the fixture or the product failed. The report keeps that test in `unscored_errors`. If the checkout changes during the run, the command returns 2 and retains any earlier verdict in `unverified_status`.
+
+The receipt includes the commit, tree, environment, conditions, cleanup and exclusions. `swift_batch.selected` lists the full test IDs. Each lab lists the observed signatures and case counts in `test_ids`. A parameterized test needs the exact inputs in [the case list](../scripts/lab_cases.py). Reconnection checks both clients at 1, 60, 299, 300 and 301 seconds. Missing, repeated or substituted arguments invalidate the count.
 
 `swift_batch.duration_ms` includes build time. `test_ms` adds the reported Swift test durations for each lab, so shared tests contribute to both totals. Search peak memory covers the whole test process. For comparisons use the same lab, test IDs, fixtures, machine and build state on both revisions. Run search alone for a comparable process peak. Use the separate [search comparison](../bench/search-memory.md) for the held search fixture.
 

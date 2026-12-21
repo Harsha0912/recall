@@ -1,15 +1,30 @@
 def select(prefix, *names, arguments=None):
-    cases = {name + "()": 1 for name in names}
+    cases = {name + "()": None for name in names}
     cases.update(arguments or {})
-    return {name: (prefix + name, count) for name, count in cases.items()}
+    return {name: (prefix + name, inputs) for name, inputs in cases.items()}
+
+
+def literals(parameter, *values):
+    return {f'{parameter} → "{value}"' for value in values}
+
+
+CLIENTS = {"app → .claudeDesktop", "app → .codex"}
+LISTING = """cat <<'END'
+[{"name":"recall","enabled":true,"transport":{
+    "type":"stdio","command":"/Apps/Recall Test/recall",
+    "args":["mcp","--data-dir","/Volumes/It's a test/$data"]
+}}]
+END"""
 
 
 REGISTRATION = select(
     "RecallKitTests.",
     "codexRetargetedManualProfileCannotReuseAnEarlierHandshake",
     arguments={
-        "aiSetupVerifiesOnlyCurrentClientAndRegistration(_:)": 2,
-        "aiSetupReconnectsAfterRecallMoves(_:age:)": 10,
+        "aiSetupVerifiesOnlyCurrentClientAndRegistration(_:)": CLIENTS,
+        "aiSetupReconnectsAfterRecallMoves(_:age:)": {
+            f"{app}, age → {age}" for app in CLIENTS for age in (1, 60, 299, 300, 301)
+        },
     },
 )
 
@@ -87,10 +102,17 @@ ONBOARDING = {
             "detectionDoesNotLaunchTheCodexCLI",
             "codexManualDefaultPreservesToolApprovalsAndNeverClaimsOwnership",
             arguments={
-                "aiSetupRequiresInstallation(_:)": 2,
-                "aiSetupPreservesPreexistingEntries(_:)": 2,
-                "aiSetupNeverOverwritesConflictingCodexProfiles(_:)": 3,
-                "desktopSetupRejectsMalformedProfiles(_:)": 5,
+                "aiSetupRequiresInstallation(_:)": CLIENTS,
+                "aiSetupPreservesPreexistingEntries(_:)": CLIENTS,
+                "aiSetupNeverOverwritesConflictingCodexProfiles(_:)": literals(
+                    "listing", "invalid",
+                    '[{"name":"recall","enabled":false,"transport":{"type":"stdio"}}]',
+                    '[{"name":"recall","enabled":true,"transport":{"type":"streamable_http"}}]',
+                ),
+                "desktopSetupRejectsMalformedProfiles(_:)": literals(
+                    "raw", "bad", "[]", '{"mcpServers":[]}', '{"mcpServers":{},"mcpServers":{}}',
+                    '{"a":1,}',
+                ),
             },
         ),
         **select(
@@ -98,7 +120,12 @@ ONBOARDING = {
             "codexSetupReportsMissingCLIAndFailedAdd",
             "codexSetupPassesLiteralArgumentsOnlyOnce",
             arguments={
-                "codexSetupNeverAddsOnConflictOrUnreadableList(_:)": 6,
+                "codexSetupNeverAddsOnConflictOrUnreadableList(_:)": literals(
+                    "script", "exit 1", "echo malformed",
+                    LISTING.replace("true", "false"), LISTING.replace("$data", "other"),
+                    """echo '[{"name":"recall","enabled":true,"transport":{"type":"streamable_http"}}]'""",
+                    """echo '[{"name":"recall","enabled":true,"transport":{"type":"stdio","command":"/other","args":[]}}]'""",
+                ),
             },
         ),
     },
@@ -141,8 +168,10 @@ RELIABILITY = {
         **select(
             "RecallKitTests.",
             arguments={
-                "aiSetupCancelledMoveKeepsOriginalConnection(_:)": 2,
-                "codexFailedMoveRestoresOriginalConnection(interruption:)": 2,
+                "aiSetupCancelledMoveKeepsOriginalConnection(_:)": CLIENTS,
+                "codexFailedMoveRestoresOriginalConnection(interruption:)": literals(
+                    "interruption", "reject-moved", "restore-moved",
+                ),
             },
         ),
         **select("RecallServerTests.", "twoServersAddToOneReceiptAndReconnectingKeepsIt"),
@@ -176,10 +205,11 @@ DRIVERS = {
     "reliability": "offlineRestoreSearchesOnlyTheSavedCopy()",
 }
 
-IDS = {name: test_id for lab in SWIFT.values() for group in lab.values()
-       for name, (test_id, _) in group.items()}
+TESTS = {name: value for lab in SWIFT.values() for group in lab.values() for name, value in group.items()}
+IDS = {name: test_id for name, (test_id, _) in TESTS.items()}
+INPUTS = {name: inputs for name, (_, inputs) in TESTS.items() if inputs is not None}
 
 
 def expected(labs):
-    return {name: count for lab in labs for group in SWIFT[lab].values()
-            for name, (_, count) in group.items()}
+    return {name: len(inputs) if inputs is not None else 1 for lab in labs for group in SWIFT[lab].values()
+            for name, (_, inputs) in group.items()}

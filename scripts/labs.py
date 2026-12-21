@@ -236,7 +236,8 @@ def run(scope):
     for lab in labs:
         report["labs"].setdefault(lab, unavailable(report.get("reason", "lab did not run")))
         result = report["labs"][lab]
-        if not report["source_verified"] and result["status"] == "pass":
+        if not report["source_verified"] and result["status"] != "inconclusive":
+            result["unverified_status"] = result["status"]
             result.update(unavailable(report["reason"]))
     outcomes = [result["status"] for result in report["labs"].values()]
     if "reason" in report:

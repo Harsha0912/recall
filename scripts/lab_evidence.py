@@ -1,7 +1,7 @@
 import json
 import re
 
-from lab_cases import DRIVERS, MEETINGS, MEETING_TEST, SEARCH_TOTALS, SWIFT, expected
+from lab_cases import DRIVERS, INPUTS, MEETINGS, MEETING_TEST, SEARCH_TOTALS, SWIFT, expected
 
 
 EXITS = {"pass": 0, "fail": 1, "inconclusive": 2}
@@ -74,19 +74,23 @@ END = re.compile(r"Test " + SIGNATURE + r"(?: with (\d{1,6}) test cases?)? (pass
 SUMMARY = re.compile(r"Test run with (\d{1,6}) tests?(?: in \d+ suites?)? (passed|failed) after " + DURATION)
 ARGUMENTS = re.compile(r"(?:Test case passing|Passing) ([1-9]\d?) arguments? (.+) to "
                        + SIGNATURE + r"(?: started)?\.", re.DOTALL)
+DIAGNOSTIC = re.compile(r" at [^\n]+?:\d+:\d+: (.*)")
 
 
 def events(output):
     lines = iter(output.splitlines())
     for line in lines:
         line = re.sub(r"^[^\w\s] ", "", line)
-        if line.startswith(("Test case passing ", "Passing ")):
+        passing = line.startswith(("Test case passing ", "Passing "))
+        issue = re.match(r"Test " + SIGNATURE + r" recorded an issue with \d+ arguments? ", line)
+        if passing or issue:
+            complete = ARGUMENTS.fullmatch if passing else DIAGNOSTIC.search
             for _ in range(32):
-                if ARGUMENTS.fullmatch(line):
+                if complete(line):
                     break
                 more = next(lines, None)
                 require(more is not None and not re.match(r"^[^\w\s] (?:Test|Suite|Passing) ", more)
-                        and len(line) < 8192, "incomplete Swift arguments")
+                        and len(line) < 8192, "incomplete Swift event")
                 line += "\n" + more
         yield line
 
@@ -96,6 +100,7 @@ def swift_results(code, output, tests, *, other_group=None):
     results = {}
     cases = {}
     issues = set()
+    assertions = set()
     summary = None
     running = False
     require(not re.search(r"^(?:warning: )?no matching test", output, re.I | re.M), "no matching tests")
@@ -141,14 +146,22 @@ def swift_results(code, output, tests, *, other_group=None):
                 require(outcome == "failed" or " issue" not in line, "issue on successful Swift test")
                 observed = cases.get(name, [])
                 if ":" in name:
-                    total = len(observed) if len(observed) == len(set(observed)) == int(count or 0) else 0
+                    distinct = set(observed)
+                    complete = len(observed) == len(distinct) == int(count or 0)
+                    total = len(observed) if complete and distinct == INPUTS.get(name, distinct) else 0
                 else:
                     total = 1 if count is None else 0
+                if outcome == "failed" and name not in assertions:
+                    outcome = "unscored"
                 results[name] = (total, outcome, round(float(seconds) * 1000))
             elif " recorded an issue" in line:
                 issue = re.match(r"Test " + SIGNATURE + r" recorded an issue", line)
-                require(running and issue and issue[1] in started, "unattributed Swift issue")
+                require(running and issue and issue[1] in started and issue[1] not in results,
+                        "unattributed Swift issue")
                 issues.add(issue[1])
+                diagnostic = DIAGNOSTIC.search(line)
+                if diagnostic and re.match(r"(?:Expectation failed|Issue recorded)(?::|$)", diagnostic[1]):
+                    assertions.add(issue[1])
             else:
                 raise Inconclusive("skipped or unrecognized Swift test")
     require(summary and results and started == results.keys(), "incomplete Swift run")
@@ -158,10 +171,10 @@ def swift_results(code, output, tests, *, other_group=None):
         require(int(summary[1]) >= len(results) and results.keys() == tests.keys()
                 and all(results[name][0] == count for name, count in tests.items()),
                 "missing or mismatched Swift group tests")
-    failed = any(row[1] == "failed" for row in results.values())
+    failed = any(row[1] != "passed" for row in results.values())
     require(code == int(failed) and (summary[2] == "failed") == failed,
             "Swift summary and exit disagree")
-    require(all(results[name][1] == "failed" for name in issues), "unexpected Swift issue")
+    require(all(results[name][1] != "passed" for name in issues), "unexpected Swift issue")
     return results
 
 
@@ -169,9 +182,10 @@ def swift_report(lab, results, measurement=None):
     tests = expected([lab])
     seen = {name: results[name][0] for name in tests if name in results}
     missing = [name for name, count in tests.items() if seen.get(name) != count]
-    failed = [name for name in seen if results[name][1] == "failed"]
-    outcomes = {name: "inconclusive" if name in missing else "fail" if name in failed else "pass"
-                for name in tests}
+    failed = [name for name in seen if results[name][1] != "passed"]
+    unscored = [name for name in failed if results[name][1] == "unscored"]
+    outcomes = {name: "inconclusive" if name in missing or name in unscored
+                else "fail" if name in failed else "pass" for name in tests}
     if measurement is not None:
         driver = DRIVERS[lab]
         if driver in failed and measurement["status"] == "pass":
@@ -182,7 +196,7 @@ def swift_report(lab, results, measurement=None):
     report = {
         "status": status(groups.values()), "journeys": groups, "test_ids": seen,
         "expected_cases": sum(tests.values()), "observed_cases": sum(seen.values()),
-        "failed_tests": failed, "missing_or_wrong_count": missing,
+        "failed_tests": failed, "unscored_errors": unscored, "missing_or_wrong_count": missing,
         "test_ms": sum(results[name][2] for name in seen),
     }
     if measurement is not None:

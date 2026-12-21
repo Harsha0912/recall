@@ -27,10 +27,11 @@ def log(tests, failure=None):
         rows.append(f"◇ Test {name} started.")
         suffix = "" if count == 1 else f" with {count} test cases"
         if count > 1:
+            values = sorted(cases.INPUTS.get(name, ()))
+            kind = "1 argument" if name.count(":") == 1 else "2 arguments"
             for n in range(count):
-                arguments = f"1 argument index → {n}" if name.count(":") == 1 else (
-                    f"2 arguments app → client{n % 2}, age → {n // 2}")
-                rows.append(f"◇ Test case passing {arguments} to {name} started.")
+                arguments = values[n] if n < len(values) else f"index → {n}"
+                rows.append(f"◇ Test case passing {kind} {arguments} to {name} started.")
         if name == failure:
             rows.append(f"✘ Test {name} recorded an issue at Test.swift:1:1: Expectation failed")
             rows.append(f"✘ Test {name}{suffix} failed after 0.002 seconds with 1 issue.")
@@ -41,11 +42,16 @@ def log(tests, failure=None):
     return "\n".join(rows) + "\n"
 
 
-def meeting():
+def meeting(wrong_speakers=0):
     from meeting_lab_controls import correct, grade
     from meeting_lab_score import references
 
     rows = [correct(name, ref) for name, ref in references().items()]
+    for row in rows:
+        for turn in row["records"]:
+            if wrong_speakers and turn[4] != "Me":
+                turn[4:] = ["Me", "Me"]
+                wrong_speakers -= 1
     return grade(b"\n".join(json.dumps(row).encode() for row in rows))
 
 
@@ -150,10 +156,30 @@ class LabEvidence(unittest.TestCase):
         with self.assertRaises(evidence.Inconclusive):
             evidence.swift_results(0, complete.replace("2 arguments", "1 argument"), RELIABILITY)
 
+    def test_distinct_but_wrong_inputs_cannot_replace_a_boundary(self):
+        combined = cases.expected(["onboarding", "reliability"])
+        text = log(combined)
+        self.assertEqual(text.count("age → 300 "), 2)
+        self.assertEqual(text.count("age → 301 "), 2)
+        for old, new, affected in (
+            ("age → 300 ", "age → 302 ", ["onboarding", "reliability"]),
+            ("app → .codex", "app → .other", ["onboarding", "reliability"]),
+            ('"reject-moved"', '"other"', ["reliability"]),
+            ("echo malformed", "echo other", ["onboarding"]),
+            ("mcpServers", "otherServers", ["onboarding"]),
+            ('listing → "invalid"', 'listing → "other"', ["onboarding"]),
+        ):
+            wrong = text.replace(old, new)
+            self.assertNotEqual(text, wrong)
+            results = evidence.swift_results(0, wrong, combined)
+            for lab in ("onboarding", "reliability"):
+                expected = "inconclusive" if lab in affected else "pass"
+                self.assertEqual(evidence.swift_report(lab, results)["status"], expected)
+
     def test_multiline_arguments_and_failed_case(self):
         tests = {"profile(_:)": 2}
         text = log(tests, "profile(_:)").replace("index → 0", 'script → "first\nsecond"')
-        text = text.replace("recorded an issue at", "recorded an issue with 1 argument index → 1 at")
+        text = text.replace("recorded an issue at", 'recorded an issue with 1 argument script → "first\nsecond" at')
         results = evidence.swift_results(1, text, tests)
         self.assertEqual(results["profile(_:)"], (2, "failed", 2))
         with self.assertRaises(evidence.Inconclusive):
@@ -218,6 +244,24 @@ class LabIntegration(unittest.TestCase):
         result = evidence.meeting_score(meeting_log(row))
         self.assertEqual(result["status"], "fail")
         self.assertEqual(result["cases"]["mixed"]["failures"], ["false_me"])
+
+    def test_wrong_speakers_fail_a_successful_swift_batch_with_incomplete_search(self):
+        output = log(cases.expected(cases.SWIFT)) + RESTORE + "\n"
+        output += "MEETING_LAB_RESULT " + json.dumps(meeting(wrong_speakers=9))
+
+        def execute(selected, report, temp):
+            labs.swift_labs(selected, report, [], {})
+
+        with patch.object(labs, "invoke", return_value=(0, output)), \
+                patch.object(labs, "snapshot", return_value=SOURCE), \
+                patch.object(labs, "execute", side_effect=execute):
+            result = labs.run("all")
+        self.assertEqual(result["swift_batch"]["exit"], 0)
+        self.assertEqual(result["labs"]["search"]["status"], "inconclusive")
+        self.assertEqual(result["labs"]["meeting"]["status"], "fail")
+        measured = result["labs"]["meeting"]["score"]["cases"].values()
+        self.assertEqual(sum(row["metrics"]["false_me"] for row in measured), 9)
+        self.assertEqual(evidence.EXITS[result["status"]], 1)
 
     def test_meeting_requires_matching_tests_controls_cases_and_timing(self):
         row = meeting()
@@ -334,6 +378,32 @@ class LabCommand(unittest.TestCase):
         self.assertEqual(self.batch(1, failed + wrong)["reliability"]["status"], "fail")
         unrelated = log(RELIABILITY, "aFailedCopyChangesNothingAndLeavesNoHalfBackup()")
         self.assertEqual(self.batch(1, unrelated)["reliability"]["status"], "fail")
+
+    def test_direct_exception_and_expectation_have_different_outcomes(self):
+        test = "aFailedCopyChangesNothingAndLeavesNoHalfBackup()"
+        failure = log(RELIABILITY, test) + RESTORE
+        observed = self.batch(1, failure)["reliability"]
+        self.assertEqual(observed["status"], "fail")
+        self.assertEqual(observed["unscored_errors"], [])
+        for text in ("Caught error: .outOfSpace", "Time limit exceeded", "Unknown issue"):
+            result = self.batch(1, failure.replace("Expectation failed", text))["reliability"]
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["unscored_errors"], [test])
+            self.assertEqual(result["score"]["status"], "pass")
+            self.assertNotIn(text, json.dumps(result))
+
+    def test_wrong_source_cannot_receive_a_product_verdict(self):
+        def simulate(selected, report, temp):
+            report["labs"]["search"] = {"status": "fail", "failed_tests": ["syntheticSearchMemory()"]}
+
+        with patch.object(labs, "execute", side_effect=simulate), \
+                patch.object(labs, "snapshot", side_effect=[SOURCE, dict(SOURCE, clean=False)]):
+            result = labs.run("search")
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertFalse(result["source_verified"])
+        self.assertEqual(result["labs"]["search"]["unverified_status"], "fail")
+        self.assertEqual(result["labs"]["search"]["status"], "inconclusive")
+        self.assertEqual(result["labs"]["search"]["failed_tests"], ["syntheticSearchMemory()"])
 
     def test_clean_source_and_cleanup(self):
         paths = []
