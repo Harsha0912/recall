@@ -10,8 +10,8 @@ import Testing
 private func listedImageTool(_ server: any VisualEndpoint) async throws -> NSDictionary {
     let listed = try await visualRPC(server, method: "tools/list").reply["result"]
     let tools = try #require((listed as? [String: Any])?["tools"] as? [NSDictionary])
-    #expect(tools.count == 10)
-    return try #require(tools.last)
+    #expect(tools.count == 11)
+    return try #require(tools.first { $0["name"] as? String == VisualTool.name })
 }
 
 private func plain(_ value: JSONValue) throws -> NSDictionary {

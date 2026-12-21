@@ -130,7 +130,8 @@ final class VisualSharingService {
                     permissionChanged: { gate.permissionChanged(registration: $0) },
                     endSession: endSession,
                     lookupIssues: { gate.lookupIssues },
-                    outcomes: { gate.outcomes }
+                    outcomes: { gate.outcomes },
+                    checks: { gate.checkResults }
                 )
             )
         }

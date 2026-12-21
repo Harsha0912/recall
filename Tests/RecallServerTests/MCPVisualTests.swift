@@ -40,20 +40,24 @@ struct MCPVisualTests {
         #expect(fixture.user.requests.value.isEmpty)
 
         let enabled = try fixture.server()
-        #expect(try await visualToolNames(enabled) == MCPTools.names + [VisualTool.name])
+        #expect(
+            try await visualToolNames(enabled)
+                == MCPTools.names + [VisualTool.name, VisualCheckTool.name]
+        )
         let before = try await visualRPC(plain, method: "tools/list").reply["result"]
         let after = try await visualRPC(enabled, method: "tools/list").reply["result"]
         let plainTools = try #require((before as? [String: Any])?["tools"] as? [NSDictionary])
         let enabledTools = try #require((after as? [String: Any])?["tools"] as? [NSDictionary])
         #expect(Array(enabledTools.prefix(9)) == plainTools)
-        let hints = try #require(enabledTools.last?["annotations"] as? [String: Bool])
+        let image = try #require(enabledTools.first { $0["name"] as? String == VisualTool.name })
+        let hints = try #require(image["annotations"] as? [String: Bool])
         #expect(
             hints == [
                 "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false,
                 "openWorldHint": false,
             ]
         )
-        let schema = try #require(enabledTools.last?["inputSchema"] as? [String: Any])
+        let schema = try #require(image["inputSchema"] as? [String: Any])
         #expect(schema["additionalProperties"] as? Bool == false)
         #expect(
             Set((schema["properties"] as? [String: Any] ?? [:]).keys)

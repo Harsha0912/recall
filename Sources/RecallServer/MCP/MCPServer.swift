@@ -202,8 +202,10 @@ public struct MCPServer: Sendable {
         let id = request.id
         switch request.method {
         case "tools/list":
-            let image = visual.map { VisualTool.definition(regions: $0.gate.limits.regions) }
-            let listed = MCPTools.definitions + (image.map { [$0] } ?? [])
+            let image = visual.map {
+                [VisualTool.definition(regions: $0.gate.limits.regions), VisualCheckTool.definition]
+            }
+            let listed = MCPTools.definitions + (image ?? [])
             return .ready(.success(id: id, result: .object(["tools": .array(listed)])))
         case "tools/call":
             return .callTool(tools)
@@ -277,7 +279,8 @@ public struct MCPServer: Sendable {
     private func callTool(id: JSONValue, params: [String: JSONValue], tools: MCPTools) async
         -> JSONRPCReply
     {
-        let names = MCPTools.names + (visual == nil ? [] : [VisualTool.name])
+        let names =
+            MCPTools.names + (visual == nil ? [] : [VisualTool.name, VisualCheckTool.name])
         guard let name = params["name"]?.stringValue, names.contains(name) else {
             let asked = params["name"]?.stringValue.map {
                 " " + MCPTools.quoted(String($0.prefix(100)))
@@ -302,6 +305,11 @@ public struct MCPServer: Sendable {
                 queries: tools.queries,
                 channel: visual
             )
+            activity?.calledTool(name, bytes: reply.contextBytes)
+            return reply.result
+        }
+        if let visual, name == VisualCheckTool.name {
+            let reply = VisualCheckTool.call(arguments: arguments, channel: visual)
             activity?.calledTool(name, bytes: reply.contextBytes)
             return reply.result
         }

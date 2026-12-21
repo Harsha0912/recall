@@ -136,6 +136,14 @@ struct VisualAccessSection: View {
                 Label(hint, systemImage: "info.circle")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
             }
+            if let check = model.checks[session.id] {
+                HStack(spacing: 4) {
+                    Text(VisualAccessModel.checkTime(check), style: .time)
+                    Text(VisualAccessModel.checkNote(check))
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             if let outcome = model.outcomes[session.id],
                 let note = VisualAccessModel.outcomeNote(outcome.status)
             {

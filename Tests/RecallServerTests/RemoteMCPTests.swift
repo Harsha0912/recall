@@ -283,3 +283,38 @@ extension RemoteMCPTests {
         #expect(try await screenImage(asking, ["request": request]).isUnavailable)
     }
 }
+
+extension RemoteMCPTests {
+    @Test func aRemotePairingGetsTheSameTestCardCheckOnlyWithFullImages() async throws {
+        let fixture = try await VisualFixture.make(frames: 1)
+        defer { fixture.remove() }
+        for full in [true, false] {
+            let (grant, token) = RemotePairing.create(fullImages: full)
+            let images = VisualLocks(true)
+            let remote = RemoteMCP(
+                queries: fixture.queries(),
+                pairing: grant,
+                available: { true },
+                origin: fixture.origin,
+                imagesAllowed: { images.value }
+            )
+            let port = try await remote.start(port: 0)
+            defer { remote.stop() }
+            let session = try await RemoteClient(port: port, token: token).connected()
+            #expect(try await visualToolNames(session).contains(VisualCheckTool.name))
+            let (reply, _) = try await visualRPC(
+                session,
+                method: "tools/call",
+                params: ["name": VisualCheckTool.name, "arguments": [:]]
+            )
+            let result = try #require(reply["result"] as? [String: Any])
+            let blocks = try #require(result["content"] as? [[String: Any]])
+            #expect(blocks.count == (full ? 2 : 1))
+            #expect(blocks.last?["type"] as? String == (full ? "image" : "text"))
+            images.update { $0 = false }
+            remote.invalidateSessions()
+            let text = try await RemoteClient(port: port, token: token).connected()
+            #expect(try await visualToolNames(text) == MCPTools.names)
+        }
+    }
+}

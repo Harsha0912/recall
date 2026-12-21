@@ -37,6 +37,7 @@ final class VisualAccessModel {
     private let connections: () -> [VisualRecipient]
     private let lookupIssues: () -> [UUID: VisualLookupIssue]
     private let outcomeSource: () -> [UUID: VisualOutcome]
+    private let checkSource: () -> [UUID: VisualCheckResult]
     private let permissionChanged: (UUID) -> Void
     private let registrations: VisualRegistrations
     private let recall: URL
@@ -45,6 +46,7 @@ final class VisualAccessModel {
     private(set) var outdated: [VisualSession] = []
     private(set) var imageHints: [UUID: String] = [:]
     private(set) var outcomes: [UUID: VisualOutcome] = [:]
+    private(set) var checks: [UUID: VisualCheckResult] = [:]
     private(set) var registered: [VisualClientKind: VisualRegistration] = [:]
     private(set) var setup: (kind: VisualClientKind, text: String)?
     private(set) var notice: (kind: VisualClientKind, text: String)?
@@ -56,11 +58,13 @@ final class VisualAccessModel {
         permissionChanged: @escaping (UUID) -> Void,
         endSession: @escaping (UUID) -> Void,
         lookupIssues: @escaping () -> [UUID: VisualLookupIssue] = { [:] },
-        outcomes: @escaping () -> [UUID: VisualOutcome] = { [:] }
+        outcomes: @escaping () -> [UUID: VisualOutcome] = { [:] },
+        checks: @escaping () -> [UUID: VisualCheckResult] = { [:] }
     ) {
         self.connections = connections
         self.lookupIssues = lookupIssues
         self.outcomeSource = outcomes
+        self.checkSource = checks
         self.permissionChanged = permissionChanged
         self.registrations = registrations
         self.recall = recall
@@ -80,6 +84,7 @@ final class VisualAccessModel {
         let active = Set(sessions.map(\.id))
         imageHints = lookupIssues().filter { active.contains($0.key) }.mapValues(Self.hint)
         outcomes = outcomeSource().filter { active.contains($0.key) }
+        checks = checkSource().filter { active.contains($0.key) }
     }
 
     func sessions(for kind: VisualClientKind) -> [VisualSession] {
@@ -117,9 +122,17 @@ final class VisualAccessModel {
         }
         let states = live.map(state(of:))
         if states.contains(.ready) {
+            let read = live.contains { session in
+                guard state(of: session) == .ready, case .confirmed = checks[session.id] else {
+                    return false
+                }
+                return true
+            }
             return VisualStatus(
                 title: "Ready. Image requests from \(launcher ?? "this app") get images without asking. Nothing was sent to check this.",
-                next: nil
+                next: read
+                    ? nil
+                    : "To confirm \(kind.displayName) can read images, ask it to run \(Self.checkTool)."
             )
         }
         if states.contains(.denied) {
@@ -173,6 +186,27 @@ final class VisualAccessModel {
             "The app replaced its last request with a new one."
         case .awaiting, .approved, .delivering, .sending, .disconnected:
             nil
+        }
+    }
+
+    nonisolated static let checkTool = "check_screen_image_access"
+
+    nonisolated static func checkNote(_ result: VisualCheckResult) -> String {
+        switch result {
+        case .issued:
+            "Test card issued. Not confirmed yet."
+        case .confirmed:
+            "Test card confirmed. The app read a generated card. Real images still depend on what was recorded."
+        case .mismatched:
+            "Test card not confirmed. The app’s answer didn’t match. It can ask for a new card."
+        case .expired:
+            "Test card not confirmed. The app didn’t answer in time. If it can’t view images, it can’t use screen images."
+        }
+    }
+
+    nonisolated static func checkTime(_ result: VisualCheckResult) -> Date {
+        switch result {
+        case .issued(let at), .confirmed(let at), .mismatched(let at), .expired(let at): at
         }
     }
 

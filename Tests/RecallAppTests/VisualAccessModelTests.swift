@@ -252,7 +252,7 @@ private func makeModel(
     model.allowFullAccess(session)
     #expect(model.state(of: session) == .ready)
     #expect(model.status(.t3).title.contains("Nothing was sent"))
-    #expect(model.status(.t3).next == nil)
+    #expect(model.status(.t3).next?.contains("check_screen_image_access") == true)
 
     model.end(session)
     #expect(model.status(.t3).title.contains("No session is connected"))
@@ -458,4 +458,48 @@ private func makeModel(
     #expect(VisualAccessModel.outcomeNote(.delivered)?.contains("hasn’t confirmed") == true)
     #expect(VisualAccessModel.outcomeNote(.disconnected) == nil)
     #expect(VisualAccessModel.outcomeNote(.sending) == nil)
+}
+
+@MainActor
+@Test func testCardResultsStaySeparateFromGrantsAndOnlyAConfirmedCardDropsTheAsk() throws {
+    let ended = Ended()
+    var checks: [UUID: VisualCheckResult] = [:]
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let model = VisualAccessModel(
+        connections: { ended.connections },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { _ in },
+        endSession: { id in ended.connections.removeAll { $0.session == id } },
+        checks: { checks }
+    )
+    let entry = try store.register(.t3, now: .now)
+    let id = ended.connect(entry)
+    checks = [id: .confirmed(.now), UUID(): .confirmed(.now)]
+    model.refresh()
+    #expect(Set(model.checks.keys) == [id])
+    let session = try #require(model.sessions.first)
+    #expect(model.status(.t3).next?.contains("Allow Full Access") == true)
+
+    model.allowFullAccess(session)
+    #expect(model.status(.t3).next == nil)
+    for result: VisualCheckResult in [.issued(.now), .mismatched(.now), .expired(.now)] {
+        checks = [id: result]
+        model.refresh()
+        #expect(model.status(.t3).next?.contains("check_screen_image_access") == true)
+        #expect(VisualAccessModel.checkNote(result).hasPrefix("Test card"))
+        #expect(VisualAccessModel.checkNote(result).contains("Not confirmed") || VisualAccessModel.checkNote(result).contains("not confirmed"))
+    }
+    #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Real images still depend"))
+    #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
+
+    let other = ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")
+    ended.connections.removeAll { $0.session == id }
+    checks = [other: .confirmed(.now)]
+    model.refresh()
+    #expect(model.status(.t3).title.contains("Access denied"))
 }
