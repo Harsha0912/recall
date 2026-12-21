@@ -12,7 +12,8 @@ private struct RemoteClient: VisualEndpoint {
     var session: String?
 
     func send(_ data: Data, method: String = "POST") async throws -> (Data, HTTPURLResponse) {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/mcp")!)
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = data
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
