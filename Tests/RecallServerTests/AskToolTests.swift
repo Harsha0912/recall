@@ -2224,8 +2224,78 @@ struct AskToolTests {
         )
         #expect(!reply.note.lowercased().contains("renewal"))
         #expect(!reply.times.contains("2026-06-11T15:00:00Z"))
+        #expect(
+            reply.times.first == "2026-06-10T15:00:00Z"
+                && reply.times.contains("2026-04-10T15:00:00Z")
+        )
         let exact = try await day.ask("What did we decide about the ferry pass?")
         #expect(exact.times.first == "2026-06-10T15:00:00Z" && !exact.note.contains("key word"))
+    }
+
+    @Test(arguments: ["screen", "audio"])
+    func ordinaryExtraWordsStillFindTheLaterRefusal(kind: String) async throws {
+        func add(_ day: AskDay, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        let older = "2026-04-10T15:00:00Z"
+        let newer = "2026-06-10T15:00:00Z"
+        for question in [
+            "What did the team decide about the ferry pass?",
+            "What did we decide in the end about the ferry pass?",
+            "What did we ultimately decide about the ferry pass?",
+        ] {
+            for later in ["We rejected the ferry pass.", "We rejected the pass for the ferry."] {
+                let day = try AskDay()
+                defer { day.remove() }
+                try day.screen(older, "We decided on the ferry pass.")
+                try add(day, newer, later)
+                let reply = try await day.ask(question)
+                #expect(
+                    reply.times.first == newer && reply.times.contains(older),
+                    "\(question) \(later)"
+                )
+                #expect(reply.results.first?["wording"] == "declined" && !reply.weak, "\(question)")
+            }
+        }
+        for other in ["We rejected the team bus.", "We rejected the ferry schedule."] {
+            let day = try AskDay()
+            defer { day.remove() }
+            try day.screen(older, "We decided on the ferry pass.")
+            try add(day, newer, other)
+            let reply = try await day.ask("What did the team decide about the ferry pass?")
+            #expect(reply.times.first == older && !reply.times.contains(newer), "\(other)")
+        }
+    }
+
+    @Test(arguments: ["screen", "audio"])
+    func decisionWordsInTheQuestionDoNotWeakenASettledRecord(kind: String) async throws {
+        func add(_ day: AskDay, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        let older = "2026-04-10T15:00:00Z"
+        let newer = "2026-06-10T15:00:00Z"
+        for question in [
+            "What did we finally decide about the budget?",
+            "What was the final decision on the budget?",
+        ] {
+            let day = try AskDay()
+            defer { day.remove() }
+            try day.screen(older, "We decided on the budget.")
+            try add(day, newer, "We rejected the budget.")
+            let reply = try await day.ask(question)
+            #expect(reply.times.first == newer && reply.times.contains(older), "\(question)")
+            #expect(reply.results.first?["wording"] == "declined", "\(question)")
+            #expect(reply.results.first?["weak"] == nil && !reply.weak, "\(question)")
+            for later in ["We proposed a new budget.", "We haven't decided on the budget yet."] {
+                let held = try AskDay()
+                defer { held.remove() }
+                try held.screen(older, "We decided on the budget.")
+                try add(held, newer, later)
+                let open = try await held.ask(question)
+                #expect(open.times.first == older, "\(question) \(later)")
+                #expect(open.results.first?["wording"] == "decision", "\(question) \(later)")
+            }
+        }
     }
 
     @Test func aWordPairSplitAcrossResultsIsNoted() async throws {

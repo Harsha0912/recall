@@ -305,6 +305,14 @@ enum AskTool {
         let subject = words.filter { $0.weight >= 1 }
         if question.wording.contains(.decision), !subject.isEmpty, subject.count < words.count {
             try run(joined(subject), phrase: false, stage: 2)
+            let unmatched = subject.filter { word in
+                word.weight < 1.5
+                    && !found.values.contains { contains(word.exact ? $0.body : $0.tokens, word) }
+            }
+            let kept = subject.filter { !unmatched.contains($0) }
+            if !unmatched.isEmpty, !kept.isEmpty {
+                try run(joined(kept), phrase: false, stage: 2)
+            }
         }
         var meaningNote: String?
         var meaningCalls = 0
@@ -621,7 +629,10 @@ enum AskTool {
             }
             item.score = score
             item.support = score - boost
-            let partial = item.coverage < 0.5 || (words.count >= 3 && item.matched.count <= 1)
+            let supported =
+                total > 0 ? (got + credit.reduce(0) { $0 + words[$1].weight }) / total : 0
+            let partial =
+                supported < 0.5 || (words.count >= 3 && item.matched.count + credit.count <= 1)
             let related = item.matched.isEmpty && item.phrases.isEmpty
             let meaning = item.meaningRank.map { related ? $0 == 0 : $0 < 3 } ?? false
             let outside =
