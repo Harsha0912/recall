@@ -48,7 +48,7 @@ struct VisualEndpointsTests {
         limits: VisualLimits = VisualFixture.limits,
         displays: [UInt32] = [1]
     ) async throws -> VisualFixture {
-        try await VisualFixture.make(
+        let fixture = try await VisualFixture.make(
             frames: 5,
             spacing: 1,
             width: 384,
@@ -56,6 +56,77 @@ struct VisualEndpointsTests {
             displays: displays,
             limits: limits
         )
+        try #require(
+            fixture.frames.count == 5 * displays.count,
+            "The generated recording should hold five stored stills for each display."
+        )
+        return fixture
+    }
+
+    static func ids(_ fixture: VisualFixture) throws -> [Int64] {
+        let ids = fixture.frames.compactMap(\.id)
+        try #require(ids.count == 5, "Each of the five generated stills should have an ID.")
+        return ids
+    }
+
+    func delivered(
+        _ server: any VisualEndpoint,
+        _ arguments: [String: Any],
+        stills: Int,
+        releasing held: VisualLocks<Bool>? = nil,
+        at location: SourceLocation = #_sourceLocation
+    ) async throws -> VisualReply {
+        let reply = try await completedScreenImage(server, arguments, releasing: held)
+        try #require(
+            !reply.isError,
+            "The request was refused: \(reply.text)",
+            sourceLocation: location
+        )
+        try #require(
+            !reply.isUnavailable,
+            "Nothing was shared where \(stills) stills were expected.",
+            sourceLocation: location
+        )
+        try #require(
+            reply.images.count == stills,
+            "\(reply.images.count) images came back where \(stills) were expected.",
+            sourceLocation: location
+        )
+        try #require(
+            reply.stills.count == stills,
+            "\(reply.stills.count) stills were described where \(stills) were expected.",
+            sourceLocation: location
+        )
+        return reply
+    }
+
+    func reached(
+        _ status: VisualAttemptStatus,
+        _ attempt: UUID,
+        in fixture: VisualFixture,
+        at location: SourceLocation = #_sourceLocation
+    ) async throws {
+        var seen = false
+        for _ in 0..<15 where !seen {
+            seen = await fixture.user.eventually { $0.statuses.value[attempt] == status }
+        }
+        try #require(
+            seen,
+            "The review never reached \(status); it is \(String(describing: fixture.user.statuses.value[attempt])).",
+            sourceLocation: location
+        )
+    }
+
+    func withheld(
+        _ server: any VisualEndpoint,
+        _ arguments: [String: Any],
+        releasing held: VisualLocks<Bool>? = nil,
+        at location: SourceLocation = #_sourceLocation
+    ) async throws -> VisualReply {
+        let reply = try await completedScreenImage(server, arguments, releasing: held)
+        #expect(reply.isUnavailable, sourceLocation: location)
+        #expect(reply.images.isEmpty, sourceLocation: location)
+        return reply
     }
 
     func allow(_ fixture: VisualFixture) throws {
@@ -155,19 +226,18 @@ struct VisualEndpointsTests {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
-        let ids = fixture.frames.compactMap(\.id)
-        try #require(ids.count == 5)
+        let ids = try Self.ids(fixture)
         let server = try fixture.server()
 
         try allow(fixture)
-        let usual = try await screenImage(server, span(fixture))
+        let usual = try await delivered(server, span(fixture), stills: 3)
         #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[2], ids[4]])
         #expect(try positions(usual) == [0, 2, 4])
 
         try allow(fixture)
         var off = span(fixture)
         off["endpoints"] = false
-        let same = try await screenImage(server, off)
+        let same = try await delivered(server, off, stills: 3)
         #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[2], ids[4]])
         #expect(same.images == usual.images)
         #expect(same.stills as NSArray == usual.stills as NSArray)
@@ -177,7 +247,7 @@ struct VisualEndpointsTests {
         )
 
         try allow(fixture)
-        let pair = try await screenImage(server, ends(fixture))
+        let pair = try await delivered(server, ends(fixture), stills: 2)
         let pending = try #require(fixture.user.requests.value.last)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(pending.region == nil)
@@ -211,7 +281,7 @@ struct VisualEndpointsTests {
                 for index in unproven { surfaces[ids[index]] = .unproven }
             }
             try allow(fixture)
-            let reply = try await screenImage(server, ends(fixture))
+            let reply = try await delivered(server, ends(fixture), stills: expected.count)
             #expect(fixture.user.requests.value.last?.candidates == expected.map { ids[$0] })
             #expect(try positions(reply) == expected)
         }
@@ -220,24 +290,154 @@ struct VisualEndpointsTests {
         try await shifted([0, 2, 4], [1, 3])
     }
 
+    @Test func aReviewSlowerThanTheWaitIsResumedByItsOwnRequestAndAsksForNothingNew() async throws {
+        var limits = VisualFixture.limits
+        limits.wait = .milliseconds(50)
+        let fixture = try await Self.board(limits: limits)
+        let held = VisualLocks(true)
+        defer {
+            held.update { $0 = false }
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        fixture.user.before.update {
+            $0 = { _ in
+                while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        let ids = try Self.ids(fixture)
+        let server = try fixture.server()
+        let stranger = try fixture.server()
+
+        try allow(fixture)
+        let waiting = try await screenImage(server, ends(fixture))
+        #expect(waiting.isAwaiting)
+        #expect(waiting.images.isEmpty)
+        #expect(Set(try #require(waiting.note).keys) == ["kind", "status", "note", "request"])
+        #expect(waiting.note?["note"] as? String == VisualTool.awaiting)
+        let request = try #require(waiting.request)
+        let pending = try #require(fixture.user.requests.value.last)
+        #expect(fixture.user.requests.value.count == 1)
+        #expect(pending.attempt.uuidString == request)
+        #expect(pending.candidates == [ids[0], ids[4]])
+        #expect(fixture.user.submissions.value.isEmpty)
+
+        for _ in 0..<3 {
+            let stuck = try await screenImage(server, ["request": request])
+            #expect(stuck.isAwaiting)
+            #expect(stuck.images.isEmpty)
+            #expect(stuck.request == request)
+        }
+        let unknown = try await screenImage(server, ["request": UUID().uuidString])
+        #expect(unknown.isUnavailable)
+        #expect(unknown.images.isEmpty)
+        let other = try await screenImage(stranger, ["request": request])
+        #expect(other.isUnavailable)
+        #expect(other.images.isEmpty)
+        #expect(fixture.user.requests.value.count == 1)
+        #expect(fixture.gate.status(attempt: pending.attempt) == .awaiting)
+        #expect(fixture.opens.value == 0)
+
+        held.update { $0 = false }
+        try await reached(.approved, pending.attempt, in: fixture)
+        let reply = try await screenImage(server, ["request": request])
+        try #require(reply.images.count == 2, "The approved request should share its two stills.")
+        #expect(try positions(reply) == [0, 4])
+        #expect(times(reply) == [fixture.at(0), fixture.at(4)])
+        #expect(reply.request == request)
+        #expect(Set(try #require(reply.note).keys) == Self.noteKeys)
+        #expect(fixture.gate.status(attempt: pending.attempt) == .delivered)
+        #expect(fixture.user.requests.value.count == 1)
+        #expect(fixture.user.submissions.value.count == 1)
+        let spent = try await screenImage(server, ["request": request])
+        #expect(spent.isUnavailable)
+        #expect(spent.images.isEmpty)
+
+        held.update { $0 = true }
+        fixture.user.plans.update { $0 = [:] }
+        try fixture.approve(fixture.frames[4], as: .decline)
+        let refused = try await screenImage(server, ends(fixture))
+        #expect(refused.isAwaiting)
+        #expect(refused.images.isEmpty)
+        let second = try #require(fixture.user.requests.value.last)
+        #expect(second.attempt.uuidString == refused.request)
+        #expect(second.attempt != pending.attempt)
+        held.update { $0 = false }
+        try await reached(.declined, second.attempt, in: fixture)
+        let ended = try await screenImage(server, ["request": try #require(refused.request)])
+        #expect(ended.isUnavailable)
+        #expect(ended.images.isEmpty)
+        #expect(fixture.user.requests.value.count == 2)
+        #expect(fixture.user.submissions.value.count == 1)
+    }
+
+    @Test func theSuiteHelperWaitsOnAPendingReviewAndThenFetchesThatSameRequest() async throws {
+        var limits = VisualFixture.limits
+        limits.wait = .seconds(3)
+        let fixture = try await Self.board(limits: limits)
+        let held = VisualLocks(true)
+        defer {
+            held.update { $0 = false }
+            fixture.user.gate.update { $0 = nil }
+            fixture.remove()
+        }
+        fixture.user.before.update {
+            $0 = { _ in
+                while held.value { try? await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        let ids = try Self.ids(fixture)
+        let server = try fixture.server()
+
+        try allow(fixture)
+        let usual = try await delivered(server, span(fixture), stills: 3, releasing: held)
+        #expect(held.value == false)
+        #expect(try positions(usual) == [0, 2, 4])
+        #expect(fixture.user.requests.value.count == 1)
+        #expect(fixture.user.submissions.value.count == 1)
+        let asked = try #require(fixture.user.requests.value.last)
+        #expect(asked.candidates == [ids[0], ids[2], ids[4]])
+        #expect(usual.request == asked.attempt.uuidString)
+        #expect(fixture.gate.status(attempt: asked.attempt) == .delivered)
+
+        held.update { $0 = true }
+        try allow(fixture)
+        let pair = try await delivered(server, ends(fixture), stills: 2, releasing: held)
+        #expect(try positions(pair) == [0, 4])
+        #expect(pair.images == [usual.images[0], usual.images[2]])
+        #expect(fixture.user.requests.value.count == 2)
+        #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[4]])
+        #expect(pair.request == fixture.user.requests.value.last?.attempt.uuidString)
+        #expect(pair.request != usual.request)
+
+        held.update { $0 = true }
+        fixture.user.plans.update { $0 = [:] }
+        let none = try await withheld(server, ends(fixture), releasing: held)
+        #expect(held.value == false)
+        #expect(none.request == fixture.user.requests.value.last?.attempt.uuidString)
+        #expect(none.request != pair.request)
+        #expect(fixture.user.requests.value.count == 3)
+        #expect(fixture.user.submissions.value.count == 2)
+    }
+
     @Test func oneEligibleStillIsSharedOnceAndNoStillIsUnavailable() async throws {
         let fixture = try await Self.board()
         defer {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
-        let ids = fixture.frames.compactMap(\.id)
+        let ids = try Self.ids(fixture)
         let server = try fixture.server()
 
         try allow(fixture)
-        let one = try await screenImage(server, ends(fixture, 2, 3))
+        let one = try await delivered(server, ends(fixture, 2, 3), stills: 1)
         #expect(fixture.user.requests.value.last?.candidates == [ids[2]])
         #expect(try positions(one) == [2])
         #expect(one.stills.count == 1)
         #expect(Set(try #require(one.note).keys) == Self.noteKeys)
 
         try allow(fixture)
-        let two = try await screenImage(server, ends(fixture, 1, 3))
+        let two = try await delivered(server, ends(fixture, 1, 3), stills: 2)
         #expect(fixture.user.requests.value.last?.candidates == [ids[1], ids[2]])
         #expect(try positions(two) == [1, 2])
 
@@ -245,14 +445,14 @@ struct VisualEndpointsTests {
             for index in [0, 1, 3, 4] { surfaces[ids[index]] = .unproven }
         }
         try allow(fixture)
-        let lone = try await screenImage(server, ends(fixture))
+        let lone = try await delivered(server, ends(fixture), stills: 1)
         #expect(fixture.user.requests.value.last?.candidates == [ids[2]])
         #expect(try positions(lone) == [2])
         fixture.origin.surfaces.update { $0 = [:] }
 
         let asked = fixture.user.requests.value.count
         try allow(fixture)
-        let none = try await screenImage(server, ends(fixture, 2.2, 2.8))
+        let none = try await withheld(server, ends(fixture, 2.2, 2.8))
         #expect(none.isUnavailable)
         #expect(none.images.isEmpty)
         #expect(Set(try #require(none.note).keys) == ["kind", "status", "note"])
@@ -260,7 +460,7 @@ struct VisualEndpointsTests {
 
         var other = ends(fixture)
         other["display"] = 2
-        let elsewhere = try await screenImage(server, other)
+        let elsewhere = try await withheld(server, other)
         #expect(elsewhere.isUnavailable)
         #expect(fixture.user.requests.value.count == asked)
 
@@ -333,14 +533,14 @@ struct VisualEndpointsTests {
 
         for _ in 0..<2 {
             try allow(fixture)
-            let reply = try await screenImage(server, ends(fixture))
+            let reply = try await delivered(server, ends(fixture), stills: 2)
             #expect(try positions(reply) == [0, 4])
         }
         try allow(fixture)
-        let third = try await screenImage(server, ends(fixture))
+        let third = try await withheld(server, ends(fixture))
         #expect(third.isUnavailable)
         #expect(third.images.isEmpty)
-        let usual = try await screenImage(server, span(fixture))
+        let usual = try await withheld(server, span(fixture))
         #expect(usual.isUnavailable)
         #expect(fixture.user.requests.value.count == 2)
     }
@@ -407,12 +607,12 @@ struct VisualEndpointsTests {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
-        let ids = fixture.frames.compactMap(\.id)
+        let ids = try Self.ids(fixture)
         let server = try fixture.server()
 
         try fixture.approve(fixture.frames[0])
         try fixture.approve(fixture.frames[4], as: .decline)
-        let declined = try await screenImage(server, ends(fixture))
+        let declined = try await withheld(server, ends(fixture))
         #expect(declined.isUnavailable)
         #expect(declined.images.isEmpty)
         let pending = try #require(fixture.user.requests.value.last)
@@ -423,7 +623,7 @@ struct VisualEndpointsTests {
         #expect(late.isUnavailable)
         #expect(late.images.isEmpty)
 
-        let unanswered = try await screenImage(server, ends(fixture))
+        let unanswered = try await withheld(server, ends(fixture))
         #expect(unanswered.isUnavailable)
         #expect(unanswered.images.isEmpty)
         #expect(fixture.user.submissions.value.isEmpty)
@@ -431,20 +631,20 @@ struct VisualEndpointsTests {
         let asked = fixture.user.requests.value.count
         fixture.locked.update { $0 = true }
         try allow(fixture)
-        let locked = try await screenImage(server, ends(fixture))
+        let locked = try await withheld(server, ends(fixture))
         #expect(locked.isUnavailable)
         #expect(locked.images.isEmpty)
         fixture.locked.update { $0 = false }
 
         fixture.trust.access.update { $0 = nil }
-        let revoked = try await screenImage(server, ends(fixture))
+        let revoked = try await withheld(server, ends(fixture))
         #expect(revoked.isUnavailable)
         #expect(revoked.images.isEmpty)
         #expect(fixture.user.requests.value.count == asked)
         fixture.trust.access.update { $0 = .review }
 
         try allow(fixture)
-        let shared = try await screenImage(server, ends(fixture))
+        let shared = try await delivered(server, ends(fixture), stills: 2)
         #expect(try positions(shared) == [0, 4])
 
         _ = try fixture.database.deleteRecords(
@@ -452,7 +652,7 @@ struct VisualEndpointsTests {
             to: fixture.start.addingTimeInterval(60)
         )
         try allow(fixture)
-        let gone = try await screenImage(server, ends(fixture))
+        let gone = try await withheld(server, ends(fixture))
         #expect(gone.isUnavailable)
         #expect(gone.images.isEmpty)
     }
@@ -463,11 +663,11 @@ struct VisualEndpointsTests {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
-        let ids = fixture.frames.compactMap(\.id)
+        let ids = try Self.ids(fixture)
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0])
         try fixture.approve(fixture.frames[2])
-        let partial = try await screenImage(server, ends(fixture))
+        let partial = try await delivered(server, ends(fixture), stills: 1)
         let pending = try #require(fixture.user.requests.value.last)
         #expect(pending.candidates == [ids[0], ids[4]])
         #expect(fixture.user.submissions.value.count == 1)
@@ -490,7 +690,7 @@ struct VisualEndpointsTests {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
-        let ids = fixture.frames.compactMap(\.id)
+        let ids = try Self.ids(fixture)
         let gate = fixture.gate
         let locked = fixture.locked
         let trust = fixture.trust
@@ -518,6 +718,10 @@ struct VisualEndpointsTests {
         }
 
         let control = try await afterApproval {}
+        try #require(
+            control.reply.images.count == 2,
+            "The undisturbed request should share its two stills: \(control.reply.text)"
+        )
         #expect(try positions(control.reply) == [0, 4])
         #expect(gate.status(attempt: control.attempt) == .delivered)
 
@@ -560,20 +764,20 @@ struct VisualEndpointsTests {
         }
         let server = try fixture.server()
         try allow(fixture)
-        let implicit = try await screenImage(server, ends(fixture))
+        let implicit = try await delivered(server, ends(fixture), stills: 2)
         #expect(try positions(implicit) == [0, 4])
         #expect(implicit.stills.compactMap { $0["display"] as? Int } == [1, 1])
         try allow(fixture)
         var first = ends(fixture)
         first["display"] = 1
-        let named = try await screenImage(server, first)
+        let named = try await delivered(server, first, stills: 2)
         #expect(named.images == implicit.images)
         #expect(named.stills as NSArray == implicit.stills as NSArray)
         let asked = fixture.user.requests.value.count
         try allow(fixture)
         var second = ends(fixture)
         second["display"] = 2
-        let absent = try await screenImage(server, second)
+        let absent = try await withheld(server, second)
         #expect(absent.isUnavailable)
         #expect(absent.images.isEmpty)
         #expect(fixture.user.requests.value.count == asked)
@@ -592,7 +796,7 @@ struct VisualEndpointsTests {
                 var arguments = span(two)
                 arguments["display"] = display
                 arguments["endpoints"] = flag
-                let reply = try await screenImage(both, arguments)
+                let reply = try await withheld(both, arguments)
                 #expect(reply.isUnavailable, "\(arguments)")
                 #expect(reply.images.isEmpty, "\(arguments)")
             }
@@ -613,13 +817,13 @@ struct VisualEndpointsTests {
 
         fixture.trust.access.update { $0 = .full(UUID()) }
         let local = try fixture.server()
-        let direct = try await screenImage(local, ends(fixture))
+        let direct = try await delivered(local, ends(fixture), stills: 2)
         #expect(direct.images == [first.image, last.image])
         #expect(try positions(direct) == [0, 4])
         #expect(fixture.user.requests.value.isEmpty)
         let request = try #require(direct.request.flatMap(UUID.init(uuidString:)))
         #expect(fixture.gate.status(attempt: request) == .delivered)
-        let wide = try await screenImage(local, span(fixture))
+        let wide = try await delivered(local, span(fixture), stills: 3)
         #expect(try positions(wide) == [0, 2, 4])
 
         let (grant, token) = RemotePairing.create(fullImages: true)
@@ -643,7 +847,7 @@ struct VisualEndpointsTests {
             from: try await visualRPC(session, method: "tools/list").raw
         )
         #expect(here == there)
-        let away = try await screenImage(session, ends(fixture))
+        let away = try await delivered(session, ends(fixture), stills: 2)
         #expect(away.images == direct.images)
         #expect(away.stills as NSArray == direct.stills as NSArray)
         #expect(Set(try #require(away.note).keys) == Self.noteKeys)
@@ -651,7 +855,7 @@ struct VisualEndpointsTests {
             away.note?["requested"] as? [String: String] == direct.note?["requested"]
                 as? [String: String]
         )
-        let usual = try await screenImage(session, span(fixture))
+        let usual = try await delivered(session, span(fixture), stills: 3)
         #expect(usual.images == wide.images)
         let refused = try await screenImage(session, ["at": fixture.at(2), "endpoints": true])
         #expect(refused.isError)
