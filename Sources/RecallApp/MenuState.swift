@@ -207,6 +207,12 @@ struct AppUpdateMenuState: Equatable {
     var waiting: UpdateWait?
     var allowsAutomatic = true
     var offeredVersion: String?
+    var nowStep: UpdateNowStep?
+    var nowResult: UpdateNowResult?
+    var nowResultAt: Date?
+    var answered: Date?
+    var mayUpdateNow = true
+    var commandStarted = false
 
     var isReady: Bool {
         if case .ready = availability { return true }
@@ -230,7 +236,13 @@ extension AppUpdateMenuState {
             heldBy: updater.holds.active,
             waiting: updater.waitingFor,
             allowsAutomatic: (info["SUAllowsAutomaticUpdates"] as? Bool) != false,
-            offeredVersion: updater.offeredVersion
+            offeredVersion: updater.offeredVersion,
+            nowStep: updater.nowStep,
+            nowResult: updater.nowResult,
+            nowResultAt: updater.nowResultAt,
+            answered: updater.answered,
+            mayUpdateNow: updater.mayUpdateNow,
+            commandStarted: updater.nowOrigin == .command
         )
     }
 }

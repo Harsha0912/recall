@@ -6,7 +6,7 @@ import Sparkle
 final class SparkleUpdateEngine: NSObject, UpdateEngine {
     private let bundle: Bundle
     private weak var owner: AppUpdater?
-    private var made: (updater: SPUUpdater, driver: SPUStandardUserDriver)?
+    private var made: (updater: SPUUpdater, driver: UpdateNowDriver)?
 
     init(bundle: Bundle, owner: AppUpdater) {
         self.bundle = bundle
@@ -16,7 +16,10 @@ final class SparkleUpdateEngine: NSObject, UpdateEngine {
 
     private var sparkle: SPUUpdater {
         if let made { return made.updater }
-        let driver = SPUStandardUserDriver(hostBundle: bundle, delegate: self)
+        let driver = UpdateNowDriver(
+            standard: SPUStandardUserDriver(hostBundle: bundle, delegate: self)
+        )
+        driver.owner = owner
         let updater = SPUUpdater(
             hostBundle: bundle,
             applicationBundle: bundle,
@@ -49,6 +52,15 @@ final class SparkleUpdateEngine: NSObject, UpdateEngine {
 
     func checkForUpdates() {
         sparkle.checkForUpdates()
+    }
+
+    func beginUpdateNow() -> Bool {
+        let updater = sparkle
+        return made?.driver.begin(updater) ?? false
+    }
+
+    func cancelUpdateNow() {
+        made?.driver.cancel()
     }
 }
 

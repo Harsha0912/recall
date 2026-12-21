@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
+    private var updateNowRequests = UpdateNowInbox(alreadyThere: nil)
     var handledUpdateStop: Date?
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
@@ -321,12 +322,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
                 self?.followRequest(state)
+                self?.followUpdateNow(state)
                 self?.followUpdateStop(state)
                 self?.refreshSourceLines()
             }
         }
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
+        updateNowRequests = UpdateNowInbox(alreadyThere: observation.initial.updateNow)
         handledUpdateStop = observation.initial.updateStop?.requestedAt
         controller.controlChanged(observation.initial)
     }
@@ -340,6 +343,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .serverOn: setLocalServer(enabled: true)
         case .serverOff: setLocalServer(enabled: false)
         case .quit: RunLoopCall.soon { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        }
+    }
+
+    private func followUpdateNow(_ state: RecordingState) {
+        guard
+            let request = updateNowRequests.take(
+                state.updateNow,
+                now: Date(),
+                launch: UpdateLaunchID.current
+            )
+        else { return }
+        logger.log("update request from the recall command: \(request.action.rawValue, privacy: .public)")
+        switch request.action {
+        case .install: appUpdater.updateNow(from: .command, answering: request.requestedAt)
+        case .cancel: appUpdater.cancelUpdateNow(answering: request.requestedAt)
         }
     }
 

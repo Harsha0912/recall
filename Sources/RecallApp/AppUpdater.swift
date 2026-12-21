@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RecallKit
 
 @MainActor
 protocol UpdateEngine: AnyObject {
@@ -9,6 +10,8 @@ protocol UpdateEngine: AnyObject {
     var automaticallyDownloadsUpdates: Bool { get set }
     func start() throws
     func checkForUpdates()
+    func beginUpdateNow() -> Bool
+    func cancelUpdateNow()
 }
 
 @MainActor
@@ -16,6 +19,8 @@ protocol UpdateEngine: AnyObject {
 final class AppUpdater {
     static let willRelaunch = Notification.Name("RecallAppUpdaterWillRelaunch")
     static let retryGap: TimeInterval = 60
+    static let restartNotice: TimeInterval = 10
+    static let restartWatch: TimeInterval = 60
 
     private(set) var availability: UpdateAvailability
     private(set) var consent = UpdateConsent.undecided
@@ -24,6 +29,12 @@ final class AppUpdater {
     private(set) var offeredVersion: String? = nil
     private(set) var pendingVersion: String? = nil
     private(set) var waitingFor: UpdateWait? = nil
+    private(set) var nowStep: UpdateNowStep? = nil
+    private(set) var nowResult: UpdateNowResult? = nil
+    private(set) var nowResultAt: Date? = nil
+    private(set) var answered: Date? = nil
+    private(set) var signing: SignedUpdateIdentity.Status? = nil
+    private(set) var nowOrigin: UpdateNowOrigin? = nil
     var showsOffers = false
 
     let holds = UpdateHolds()
@@ -32,6 +43,20 @@ final class AppUpdater {
     @ObservationIgnored var idleSeconds: () -> TimeInterval = { 0 }
     @ObservationIgnored var interacting: () -> Bool = { true }
     @ObservationIgnored var log: (String) -> Void = { _ in }
+    @ObservationIgnored var verifySigning:
+        (@escaping @MainActor @Sendable (SignedUpdateIdentity.Status) -> Void) -> Void = {
+            $0(.unverified)
+        }
+    @ObservationIgnored var freeBytes: () -> Int64? = { nil }
+    @ObservationIgnored var after:
+        (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = {
+            delay,
+            work in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                work()
+            }
+        }
 
     private let clock: () -> Date
     @ObservationIgnored private var engine: (any UpdateEngine)?
@@ -39,6 +64,9 @@ final class AppUpdater {
     @ObservationIgnored private var relaunch: (() -> Void)?
     @ObservationIgnored private var installRequested = false
     @ObservationIgnored private var lastInstall: Date?
+    @ObservationIgnored private var restartAt: Date?
+    @ObservationIgnored private var restartDeferred = false
+    @ObservationIgnored private var session = 0
 
     init(
         availability: UpdateAvailability,
@@ -81,17 +109,114 @@ final class AppUpdater {
     }
 
     func checkForUpdates() {
+        restartDeferred = false
         let fresh = !isStarted
         guard start(force: true), let engine, fresh || engine.canCheckForUpdates else { return }
         engine.checkForUpdates()
         refresh()
     }
 
-    func installPendingNow() {
-        guard install != nil || relaunch != nil else { return }
-        installRequested = true
-        lastInstall = nil
+    var mayUpdateNow: Bool {
+        guard isAvailable else { return false }
+        switch signing {
+        case nil, .eligible?: return true
+        case .notDeveloperID?, .unverified?: return false
+        }
+    }
+
+    func updateNow(from origin: UpdateNowOrigin, answering request: Date? = nil) {
+        if let request { answered = request }
+        guard isAvailable else { return }
+        if let step = nowStep {
+            if origin == .menu, nowOrigin == .command, step.isStaged {
+                nowOrigin = .menu
+                proceedIfSafe()
+            }
+            return
+        }
+        session += 1
+        let current = session
+        nowOrigin = origin
+        nowResult = nil
+        nowResultAt = nil
+        restartAt = nil
+        nowStep = .checking
+        log("update now requested from \(origin == .menu ? "the menu" : "the recall command")")
+        verifySigning { [weak self] status in
+            guard let self, self.session == current, self.nowStep == .checking else { return }
+            self.signing = status
+            guard case .eligible = status else {
+                self.log("update now refused: this copy is not signed for updates")
+                self.finish(.notSigned)
+                return
+            }
+            self.beginUpdateNow()
+        }
+    }
+
+    func cancelUpdateNow(answering request: Date? = nil) {
+        if let request { answered = request }
+        guard nowStep != nil else { return }
+        session += 1
+        engine?.cancelUpdateNow()
+        let staged = install != nil || relaunch != nil
+        restartDeferred = true
+        installRequested = false
+        log("update now canceled")
+        finish(.canceled(installsOnQuit: staged ? pendingVersion : nil))
         proceedIfSafe()
+    }
+
+    func updateNowFound(_ offer: UpdateOffer) -> UpdateOffer.Decision {
+        guard nowStep == .checking else { return .decline }
+        let decision = offer.decision(freeBytes: freeBytes())
+        switch decision {
+        case .install:
+            nowStep = .downloading(offer.version)
+            log("update now: installing \(offer.version)")
+        case .attend:
+            log("update now: \(offer.version) needs review in the update window")
+            finish(.needsAttention(offer.version))
+        case .lowSpace(let needed):
+            log("update now: not enough free space for \(offer.version)")
+            finish(.lowSpace(offer.version, needed))
+        case .decline:
+            finish(.canceled(installsOnQuit: nil))
+        }
+        return decision
+    }
+
+    func updateNowEnded(_ result: UpdateNowResult) {
+        guard let step = nowStep, !step.isStaged else { return }
+        log("update now ended before installing")
+        finish(result)
+    }
+
+    private func beginUpdateNow() {
+        restartDeferred = false
+        if install != nil || relaunch != nil {
+            nowStep = .waiting(pendingVersion ?? "")
+            installRequested = true
+            lastInstall = nil
+            proceedIfSafe()
+            return
+        }
+        guard start(force: true), let engine else {
+            finish(.stopped("The updater could not start."))
+            return
+        }
+        guard engine.beginUpdateNow() else {
+            finish(.busy)
+            return
+        }
+    }
+
+    private func finish(_ result: UpdateNowResult) {
+        nowStep = nil
+        nowOrigin = nil
+        restartAt = nil
+        nowResult = result
+        nowResultAt = clock()
     }
 
     func refresh() {
@@ -118,11 +243,30 @@ final class AppUpdater {
         self.install = install
         pendingVersion = version
         offeredVersion = nil
+        restartDeferred = false
         log("update \(version) downloaded and verified, waiting for a safe moment")
         return true
     }
 
     func postponeRelaunch(version: String, relaunch: @escaping () -> Void) -> Bool {
+        if nowStep != nil {
+            self.relaunch = relaunch
+            pendingVersion = version
+            offeredVersion = nil
+            installRequested = true
+            nowStep = .waiting(version)
+            log("update \(version) is ready to install")
+            proceedIfSafe()
+            return true
+        }
+        if restartDeferred {
+            self.relaunch = relaunch
+            pendingVersion = version
+            offeredVersion = nil
+            waitingFor = .restartChoice
+            log("update \(version) waits until you choose to install it")
+            return true
+        }
         guard let wait = currentWait(requested: true) else { return false }
         self.relaunch = relaunch
         pendingVersion = version
@@ -166,11 +310,12 @@ final class AppUpdater {
 
     private func proceedIfSafe() {
         if let relaunch {
-            let wait = currentWait(requested: true)
-            if waitingFor != wait { waitingFor = wait }
-            guard wait == nil else { return }
+            let wait =
+                restartDeferred ? .restartChoice : currentWait(requested: nowOrigin != .command)
+            guard settle(wait) else { return }
             self.relaunch = nil
             waitingFor = nil
+            watchRestart()
             relaunch()
             return
         }
@@ -178,17 +323,59 @@ final class AppUpdater {
             if waitingFor != nil { waitingFor = nil }
             return
         }
-        let wait =
-            consent == .automatic || installRequested
-            ? currentWait(requested: installRequested) : .restartChoice
-        if waitingFor != wait { waitingFor = wait }
-        guard wait == nil else { return }
+        let wait: UpdateWait? =
+            if restartDeferred {
+                .restartChoice
+            } else if let nowOrigin {
+                currentWait(requested: nowOrigin == .menu)
+            } else if consent == .automatic || installRequested {
+                currentWait(requested: installRequested)
+            } else {
+                .restartChoice
+            }
+        guard settle(wait) else { return }
         let now = clock()
         if let lastInstall, now >= lastInstall, now.timeIntervalSince(lastInstall) < Self.retryGap {
             return
         }
         lastInstall = now
         log("installing update \(pendingVersion ?? "") now")
+        watchRestart()
         install()
+    }
+
+    private func settle(_ wait: UpdateWait?) -> Bool {
+        if waitingFor != wait { waitingFor = wait }
+        guard let step = nowStep else { return wait == nil }
+        guard step.isStaged else { return false }
+        let version = step.version ?? pendingVersion ?? ""
+        guard wait == nil else {
+            restartAt = nil
+            if nowStep != .waiting(version) { nowStep = .waiting(version) }
+            return false
+        }
+        let current = clock()
+        guard let restartAt else {
+            restartAt = current.addingTimeInterval(Self.restartNotice)
+            nowStep = .restarting(version)
+            log("restarting in \(Int(Self.restartNotice)) seconds to install \(version)")
+            after(Self.restartNotice) { [weak self] in self?.tick() }
+            return false
+        }
+        return current >= restartAt
+    }
+
+    private func watchRestart() {
+        guard nowStep != nil else { return }
+        let current = session
+        after(Self.restartWatch) { [weak self] in
+            guard let self, self.session == current, case .restarting = self.nowStep else { return }
+            self.log("update now: Recall did not restart")
+            self.finish(
+                .stopped(
+                    "Recall didn’t restart. The update installs the next time you quit Recall."
+                )
+            )
+        }
     }
 }

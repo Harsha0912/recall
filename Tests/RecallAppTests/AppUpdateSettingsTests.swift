@@ -9,7 +9,7 @@ struct AppUpdateSettingsTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
     private let header = MenuEntry.info("Recall \(RecallVersion.current)")
     private let updateActions: [MenuAction] = [
-        .checkForUpdates, .installPendingUpdate, .setUpdateConsent(.undecided),
+        .checkForUpdates, .updateAppNow, .cancelAppUpdate, .setUpdateConsent(.undecided),
         .setUpdateConsent(.off), .setUpdateConsent(.notify), .setUpdateConsent(.automatic),
     ]
 
@@ -82,7 +82,8 @@ struct AppUpdateSettingsTests {
                 pendingVersion: "2.0"
             )
 
-            #expect(general(update) == [header, .info(reason.explanation)])
+            let next = reason.nextStep.map { [MenuEntry.info($0)] } ?? []
+            #expect(general(update) == [header, .info(reason.explanation)] + next)
             #expect(!menu(state(update)).contains { updateActions.contains($0.action) })
         }
         #expect(reasons.allSatisfy { !$0.explanation.isEmpty })
@@ -98,6 +99,7 @@ struct AppUpdateSettingsTests {
                 choice(.off, checked: false),
                 choice(.notify, checked: false),
                 choice(.automatic, checked: false),
+                .button(MenuButton(title: "Update Now", action: .updateAppNow)),
                 .button(MenuButton(title: "Check for Updates…", action: .checkForUpdates)),
             ]
         )
@@ -144,28 +146,29 @@ struct AppUpdateSettingsTests {
         #expect(!menu(state(unavailable)).contains { $0.title == invite.title })
     }
 
-    @Test func menuShowsTheWaitUnderRestartAndAQuietOffer() {
+    @Test func menuShowsTheWaitAboveUpdateNowAndAQuietOffer() {
         var waiting = ready(.notify)
         waiting.waiting = .restartChoice
         let entries = MenuModel.entries(for: state(waiting), now: now)
-        let restart = entries.firstIndex(
-            of: .button(MenuButton(title: "Restart to Update", action: .installPendingUpdate))
+        let update = entries.firstIndex(
+            of: .button(MenuButton(title: "Update Now", action: .updateAppNow))
         )
-        #expect(restart != nil)
-        if let restart {
-            #expect(entries[restart + 1] == .info(UpdateWait.restartChoice.explanation))
+        #expect(update != nil)
+        if let update {
+            #expect(entries[update - 1] == .info(UpdateWait.restartChoice.explanation))
         }
         #expect(general(waiting).contains(.info(UpdateWait.restartChoice.explanation)))
 
         var offered = ready(.notify)
         offered.offeredVersion = "2.2"
-        #expect(
-            menu(state(offered)).contains(
-                MenuButton(title: "Recall 2.2 Is Available…", action: .checkForUpdates)
-            )
-        )
+        let shown = MenuModel.entries(for: state(offered), now: now)
+        #expect(shown.contains(.info("Recall 2.2 is available.")))
+        #expect(menu(state(offered)).filter { $0.action == .updateAppNow }.count == 1)
+        #expect(!menu(state(offered)).contains { $0.action == .checkForUpdates })
         offered.pendingVersion = "2.2"
-        #expect(!menu(state(offered)).contains { $0.title == "Recall 2.2 Is Available…" })
+        let pending = MenuModel.entries(for: state(offered), now: now)
+        #expect(pending.contains(.info("Recall 2.2 is ready to install.")))
+        #expect(!pending.contains(.info("Recall 2.2 is available.")))
     }
 
     @Test func checkIsDisabledWhileTheUpdaterIsBusyOrTheScreenIsLocked() {
@@ -176,7 +179,8 @@ struct AppUpdateSettingsTests {
         locked.isAway = true
         let settings = buttons(SettingsSection.general.entries(for: locked, now: now))
         #expect(settings.first { $0.action == .checkForUpdates }?.isEnabled == false)
-        #expect(menu(locked).first { $0.action == .checkForUpdates }?.isEnabled == false)
+        #expect(settings.first { $0.action == .updateAppNow }?.isEnabled == false)
+        #expect(menu(locked).first { $0.action == .updateAppNow }?.isEnabled == false)
     }
 
     @Test func downloadedUpdateOffersRestartAndSaysWhatItIsWaitingFor() {
@@ -186,11 +190,12 @@ struct AppUpdateSettingsTests {
 
         #expect(entries[1] == .info("Recall 2.1 is ready to install."))
         #expect(
-            Array(entries.suffix(2)) == [
-                .button(MenuButton(title: "Restart to Update", action: .installPendingUpdate)),
+            Array(entries.suffix(3)) == [
                 .info(
                     "Waiting until the current moment is saved and an AI app request finishes before restarting."
                 ),
+                .button(MenuButton(title: "Update Now", action: .updateAppNow)),
+                .button(MenuButton(title: "Check for Updates…", action: .checkForUpdates)),
             ]
         )
     }
@@ -222,21 +227,27 @@ struct AppUpdateSettingsTests {
         #expect(ready(.automatic, pending: "2.1", allowsAutomatic: false).waitLine == nil)
     }
 
-    @Test func menuOffersCheckBeforeSettingsAndRestartWhenDownloaded() {
-        let titles = menu(state(ready(.off, pending: "2.1"))).map(\.title)
-        let check = titles.firstIndex(of: "Check for Updates…")
-        let restart = titles.firstIndex(of: "Restart to Update")
-        let settings = titles.firstIndex(of: "Settings…")
-
-        #expect(restart != nil && check != nil && settings != nil)
-        if let restart, let check, let settings {
-            #expect(restart < check && check < settings)
+    @Test func menuOffersOneUpdateActionBeforeSettings() {
+        for item in [ready(.off), ready(.off, pending: "2.1"), ready(.automatic)] {
+            let titles = menu(state(item)).map(\.title)
+            let update = titles.firstIndex(of: "Update Now")
+            let settings = titles.firstIndex(of: "Settings…")
+            #expect(update != nil && settings != nil)
+            if let update, let settings { #expect(update < settings) }
+            #expect(titles.filter { $0 == "Update Now" }.count == 1)
+            #expect(!titles.contains("Check for Updates…"))
+            #expect(!titles.contains("Restart to Update"))
         }
+        var unsigned = ready(.off)
+        unsigned.mayUpdateNow = false
+        let fallback = menu(state(unsigned))
+        #expect(!fallback.contains { $0.action == .updateAppNow })
+        #expect(fallback.contains { $0.action == .checkForUpdates })
         #expect(
-            menu(state(ready(.off, canCheck: false))).first { $0.action == .checkForUpdates }?
-                .isEnabled == false
+            MenuModel.entries(for: state(unsigned), now: now).contains(
+                .info(UpdateNowResult.notSigned.line)
+            )
         )
-        #expect(!menu(state(ready(.off))).contains { $0.action == .installPendingUpdate })
     }
 
     @Test func trialChannelItemsStayWhenPublicUpdatesAreUnavailable() {
@@ -287,6 +298,7 @@ struct AppUpdateSettingsTests {
                         action: .setUpdateConsent(.automatic)
                     ),
                 ]),
+                .entry(.button(MenuButton(title: "Update Now", action: .updateAppNow))),
                 .entry(.button(MenuButton(title: "Check for Updates…", action: .checkForUpdates))),
             ]
         )

@@ -34,6 +34,16 @@ enum UpdateAvailability: Equatable, Sendable {
                 "The updater could not start. Install the latest Recall by hand."
             }
         }
+
+        var nextStep: String? {
+            switch self {
+            case .notConfigured, .unsafeConfiguration:
+                "To update this copy, install the next release by hand once. Signed releases then update in one click."
+            case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
+                .failedToStart:
+                nil
+            }
+        }
     }
 
     static let attendedKeys = [

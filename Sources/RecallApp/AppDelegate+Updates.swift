@@ -41,6 +41,19 @@ extension AppDelegate {
                             || ($0 as? SearchWindow)?.model?.settings != nil)
                 }
         }
+        updater.verifySigning = { done in
+            let bundle = Bundle.main.bundleURL
+            Task.detached(priority: .userInitiated) {
+                let status = SignedUpdateIdentity.check(bundle: bundle)
+                await done(status)
+            }
+        }
+        updater.freeBytes = {
+            let values = try? Bundle.main.bundleURL.deletingLastPathComponent().resourceValues(
+                forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+            )
+            return values?.volumeAvailableCapacityForImportantUsage
+        }
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }
         updater.tick()

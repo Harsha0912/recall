@@ -40,7 +40,8 @@ enum MenuAction: Equatable {
     case checkLocalUpdate
     case checkForUpdates
     case setUpdateConsent(UpdateConsent)
-    case installPendingUpdate
+    case updateAppNow
+    case cancelAppUpdate
     case connectClaude
     case retry
     case quit

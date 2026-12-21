@@ -73,6 +73,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var recordsPrivateWindows: Bool?
     public var launchID: UUID?
     public var updateReady: Bool?
+    public var appUpdate: AppUpdateReport?
     public var databaseSchema: Int?
     public var lastSavedAt: Date?
 

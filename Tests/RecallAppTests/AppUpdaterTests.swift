@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -22,6 +23,9 @@ private final class FakeEngine: UpdateEngine {
     var failsToStart = false
     var starts = 0
     var checks = 0
+    var begins = 0
+    var cancels = 0
+    var acceptsUpdateNow = true
 
     func start() throws {
         if failsToStart { throw StartFailure() }
@@ -30,6 +34,15 @@ private final class FakeEngine: UpdateEngine {
 
     func checkForUpdates() {
         checks += 1
+    }
+
+    func beginUpdateNow() -> Bool {
+        begins += 1
+        return acceptsUpdateNow
+    }
+
+    func cancelUpdateNow() {
+        cancels += 1
     }
 }
 
@@ -44,6 +57,10 @@ private final class Rig {
     var interacting = false
     var installs = 0
     var relaunches = 0
+    var signing = SignedUpdateIdentity.Status.eligible(team: "TEST")
+    var freeBytes: Int64? = 8 * 1024 * 1024 * 1024
+    var scheduled: [(at: Date, work: @MainActor @Sendable () -> Void)] = []
+    var lines: [String] = []
 
     func make() -> AppUpdater {
         make(.ready(feed: UpdaterFixture.feed))
@@ -58,7 +75,18 @@ private final class Rig {
         updater.appWait = { self.wait }
         updater.idleSeconds = { self.idle }
         updater.interacting = { self.interacting }
+        updater.verifySigning = { done in done(self.signing) }
+        updater.freeBytes = { self.freeBytes }
+        updater.after = { delay, work in self.scheduled.append((self.now + delay, work)) }
+        updater.log = { self.lines.append($0) }
         return updater
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        now += seconds
+        let due = scheduled.filter { $0.at <= now }
+        scheduled.removeAll { $0.at <= now }
+        for item in due { item.work() }
     }
 
     func download(_ updater: AppUpdater, version: String = "2.0") {
@@ -491,19 +519,23 @@ struct AppUpdaterTests {
         #expect(rig.installs == 2)
     }
 
-    @Test func restartToUpdateSkipsTheIdleWaitButNotSafety() {
+    @Test func updateNowSkipsTheIdleWaitButNotSafety() {
         let rig = Rig()
         let updater = rig.make()
         updater.setConsent(.automatic)
-        updater.installPendingNow()
         rig.download(updater)
         rig.wait = .backupRemoval
         rig.interacting = true
-        updater.installPendingNow()
+        updater.updateNow(from: .menu)
+        #expect(rig.engine.begins == 0)
         #expect(rig.installs == 0)
         #expect(updater.waitingFor == .backupRemoval)
+        #expect(updater.nowStep == .waiting("2.0"))
         rig.wait = nil
         updater.tick()
+        #expect(updater.nowStep == .restarting("2.0"))
+        #expect(rig.installs == 0)
+        rig.advance(AppUpdater.restartNotice)
         #expect(rig.installs == 1)
     }
 
@@ -526,7 +558,9 @@ struct AppUpdaterTests {
         updater.tick()
         #expect(rig.installs == 0)
 
-        updater.installPendingNow()
+        updater.updateNow(from: .menu)
+        #expect(rig.installs == 0)
+        rig.advance(AppUpdater.restartNotice)
         #expect(rig.installs == 1)
     }
 
@@ -543,7 +577,8 @@ struct AppUpdaterTests {
         #expect(rig.installs == 0)
         #expect(updater.waitingFor == .startupFailed)
 
-        updater.installPendingNow()
+        updater.updateNow(from: .menu)
+        rig.advance(AppUpdater.restartNotice)
         #expect(rig.installs == 1)
     }
 
@@ -553,9 +588,11 @@ struct AppUpdaterTests {
         updater.setConsent(.automatic)
         rig.download(updater)
         rig.wait = .busy
-        updater.installPendingNow()
+        updater.updateNow(from: .menu)
+        rig.advance(AppUpdater.restartNotice)
         #expect(rig.installs == 0)
         #expect(updater.waitingFor == .busy)
+        #expect(updater.nowStep == .waiting("2.0"))
     }
 
     @Test func aRestartRechecksForNewWorkBeforeContinuing() {
@@ -621,5 +658,348 @@ struct AppUpdaterTests {
         #expect(updater.offeredVersion == "2.0")
         updater.attended()
         #expect(updater.offeredVersion == nil)
+    }
+}
+
+@MainActor
+struct UpdateNowTests {
+    private func offer(
+        _ version: String = "2.1",
+        bytes: UInt64 = 120_000_000,
+        downloaded: Bool = false,
+        informationOnly: Bool = false,
+        majorUpgrade: Bool = false
+    ) -> UpdateOffer {
+        UpdateOffer(
+            version: version,
+            bytes: bytes,
+            downloaded: downloaded,
+            informationOnly: informationOnly,
+            majorUpgrade: majorUpgrade
+        )
+    }
+
+    private func staged(_ rig: Rig, _ updater: AppUpdater, version: String = "2.1") {
+        updater.updateNow(from: .menu)
+        #expect(updater.updateNowFound(offer(version)) == .install)
+        let postponed = updater.postponeRelaunch(version: version) { rig.relaunches += 1 }
+        #expect(postponed)
+    }
+
+    @Test func oneActionChecksDownloadsShowsANoticeThenRestarts() {
+        let rig = Rig()
+        let updater = rig.make()
+
+        updater.updateNow(from: .menu)
+        #expect(rig.engine.starts == 1)
+        #expect(rig.engine.begins == 1)
+        #expect(updater.nowStep == .checking)
+        #expect(AppUpdateMenuState(updater, info: [:]).activityLabel == "Updating")
+        #expect(updater.updateNowFound(offer()) == .install)
+        #expect(updater.nowStep == .downloading("2.1"))
+
+        let postponed = updater.postponeRelaunch(version: "2.1") { rig.relaunches += 1 }
+        #expect(postponed)
+        #expect(updater.nowStep == .restarting("2.1"))
+        #expect(AppUpdateMenuState(updater, info: [:]).activityLabel == "Restarting")
+        rig.advance(AppUpdater.restartNotice - 1)
+        updater.tick()
+        #expect(rig.relaunches == 0)
+        rig.advance(1)
+        #expect(rig.relaunches == 1)
+
+        #expect(updater.consent == .undecided)
+        #expect(rig.engine.answer == nil)
+        #expect(!rig.engine.automaticallyChecksForUpdates)
+        #expect(!rig.engine.automaticallyDownloadsUpdates)
+        #expect(rig.engine.checks == 0)
+    }
+
+    @Test func cancelBeforeTheRelaunchKeepsTheUpdateForQuit() {
+        let rig = Rig()
+        let updater = rig.make()
+        staged(rig, updater)
+        #expect(updater.nowStep == .restarting("2.1"))
+
+        updater.cancelUpdateNow()
+        #expect(rig.engine.cancels == 1)
+        #expect(updater.nowStep == nil)
+        #expect(updater.nowResult == .canceled(installsOnQuit: "2.1"))
+        #expect(updater.waitingFor == .restartChoice)
+        rig.advance(AppUpdater.restartNotice)
+        rig.idle = 999
+        rig.advance(AppUpdater.retryGap)
+        updater.tick()
+        #expect(rig.relaunches == 0)
+
+        updater.updateNow(from: .menu)
+        #expect(rig.engine.begins == 1)
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 1)
+    }
+
+    @Test func lateRepliesAfterCancelNeverInstall() {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.updateNow(from: .menu)
+        updater.cancelUpdateNow()
+        #expect(rig.engine.cancels == 1)
+        #expect(updater.nowResult == .canceled(installsOnQuit: nil))
+
+        #expect(updater.updateNowFound(offer()) == .decline)
+        updater.updateNowEnded(.upToDate)
+        #expect(updater.nowResult == .canceled(installsOnQuit: nil))
+        let postponed = updater.postponeRelaunch(version: "2.1") { rig.relaunches += 1 }
+        #expect(postponed)
+        rig.advance(AppUpdater.restartNotice)
+        rig.advance(AppUpdater.retryGap)
+        updater.tick()
+        #expect(rig.relaunches == 0)
+        #expect(updater.waitingFor == .restartChoice)
+    }
+
+    @Test func aSigningCheckThatFinishesAfterCancelIsIgnored() {
+        let rig = Rig()
+        let updater = rig.make()
+        var finish: (@MainActor @Sendable (SignedUpdateIdentity.Status) -> Void)?
+        updater.verifySigning = { finish = $0 }
+        updater.updateNow(from: .menu)
+        #expect(updater.nowStep == .checking)
+        updater.cancelUpdateNow()
+        finish?(.eligible(team: "TEST"))
+        #expect(rig.engine.begins == 0)
+        #expect(updater.nowStep == nil)
+    }
+
+    @Test func aDownloadThatLandsDuringTheSigningCheckStillGetsTheNotice() {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.setConsent(.automatic)
+        rig.idle = UpdateWait.quietInput
+        var finish: (@MainActor @Sendable (SignedUpdateIdentity.Status) -> Void)?
+        updater.verifySigning = { finish = $0 }
+        updater.updateNow(from: .menu)
+        rig.download(updater)
+        updater.tick()
+        #expect(rig.installs == 0)
+
+        finish?(.eligible(team: "TEST"))
+        #expect(rig.engine.begins == 0)
+        #expect(updater.nowStep == .restarting("2.0"))
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.installs == 1)
+    }
+
+    @Test func holdsCallsAndLocksStillComeFirstAndResetTheNotice() {
+        let rig = Rig()
+        let updater = rig.make()
+        let write = updater.hold(.recording)
+        staged(rig, updater)
+        #expect(updater.nowStep == .waiting("2.1"))
+        #expect(updater.waitingFor == .held(.recording))
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 0)
+
+        write.release()
+        updater.tick()
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.advance(AppUpdater.restartNotice - 2)
+        rig.wait = .inCall
+        updater.tick()
+        #expect(updater.nowStep == .waiting("2.1"))
+        rig.advance(2)
+        #expect(rig.relaunches == 0)
+
+        rig.wait = .locked
+        updater.tick()
+        #expect(updater.waitingFor == .locked)
+        rig.wait = .held(.clientRequest)
+        updater.tick()
+        rig.wait = nil
+        updater.tick()
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.advance(AppUpdater.restartNotice - 1)
+        updater.tick()
+        #expect(rig.relaunches == 0)
+        rig.advance(1)
+        #expect(rig.relaunches == 1)
+    }
+
+    @Test func aCommandRequestWaitsForABreakAndClosedWindows() {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.updateNow(from: .command)
+        #expect(updater.updateNowFound(offer()) == .install)
+        _ = updater.postponeRelaunch(version: "2.1") { rig.relaunches += 1 }
+        #expect(updater.waitingFor == .userActive)
+        #expect(updater.nowStep == .waiting("2.1"))
+        rig.idle = UpdateWait.quietInput
+        rig.interacting = true
+        updater.tick()
+        #expect(updater.waitingFor == .userActive)
+        rig.interacting = false
+        updater.tick()
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.idle = 0
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 0)
+        #expect(updater.nowStep == .waiting("2.1"))
+
+        let shown = AppUpdateMenuState(updater, info: [:])
+        #expect(
+            shown.nowButtons(reachable: true).map(\.action) == [.updateAppNow, .cancelAppUpdate]
+        )
+        updater.updateNow(from: .menu)
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 1)
+    }
+
+    @Test func anUnsignedCopyRefusesWithTheNextStep() {
+        for status in [SignedUpdateIdentity.Status.notDeveloperID, .unverified] {
+            let rig = Rig()
+            rig.signing = status
+            let updater = rig.make()
+            updater.updateNow(from: .menu)
+            #expect(rig.engine.starts == 0)
+            #expect(rig.engine.begins == 0)
+            #expect(updater.nowResult == .notSigned)
+            #expect(!updater.mayUpdateNow)
+            let shown = AppUpdateMenuState(updater, info: [:])
+            #expect(shown.nowButtons(reachable: true).isEmpty)
+            #expect(shown.report(at: rig.now).phase == .unavailable)
+            #expect(shown.report(at: rig.now).line == UpdateNowResult.notSigned.line)
+        }
+    }
+
+    @Test func unavailableBuildsAnswerWithTheirNextStepAndStartNothing() {
+        let rig = Rig()
+        let updater = rig.make(.unavailable(.notConfigured))
+        let asked = Date(timeIntervalSince1970: 1_800_000_000)
+        updater.updateNow(from: .command, answering: asked)
+        #expect(rig.made == 0)
+        #expect(updater.nowStep == nil)
+        let report = AppUpdateMenuState(updater, info: [:]).report(at: rig.now)
+        #expect(report.phase == .unavailable)
+        #expect(report.answered == asked)
+        #expect(report.line.contains(UpdateAvailability.Reason.notConfigured.explanation))
+        #expect(
+            report.line.contains(UpdateAvailability.Reason.notConfigured.nextStep ?? "missing")
+        )
+    }
+
+    @Test func lowSpaceAndIncompatibleOffersAreNotInstalled() {
+        let rig = Rig()
+        rig.freeBytes = 300 * 1024 * 1024
+        let updater = rig.make()
+        updater.updateNow(from: .menu)
+        let needed = offer().neededBytes
+        #expect(updater.updateNowFound(offer()) == .lowSpace(needed))
+        #expect(updater.nowResult == .lowSpace("2.1", needed))
+        #expect(updater.nowStep == nil)
+
+        rig.freeBytes = needed
+        updater.updateNow(from: .menu)
+        #expect(updater.updateNowFound(offer()) == .install)
+        updater.cancelUpdateNow()
+
+        for incompatible in [offer(majorUpgrade: true), offer(informationOnly: true)] {
+            updater.updateNow(from: .menu)
+            #expect(updater.updateNowFound(incompatible) == .attend)
+            #expect(updater.nowResult == .needsAttention("2.1"))
+        }
+        #expect(offer(downloaded: true).neededBytes == UpdateOffer.margin)
+        #expect(offer(bytes: .max).neededBytes > 0)
+        #expect(offer().decision(freeBytes: nil) == .install)
+    }
+
+    @Test func busyAndFailedSessionsSayWhyAndCanBeRetried() {
+        let rig = Rig()
+        let updater = rig.make()
+        rig.engine.acceptsUpdateNow = false
+        updater.updateNow(from: .menu)
+        #expect(updater.nowResult == .busy)
+
+        rig.engine.acceptsUpdateNow = true
+        updater.updateNow(from: .menu)
+        #expect(updater.nowStep == .checking)
+        updater.updateNowEnded(.stopped("The network connection was lost."))
+        #expect(updater.nowResult == .stopped("The network connection was lost."))
+
+        updater.updateNow(from: .menu)
+        updater.updateNowEnded(.upToDate)
+        #expect(updater.nowResult == .upToDate)
+        #expect(rig.engine.begins == 3)
+    }
+
+    @Test func repeatedRequestsJoinTheRunningUpdate() {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.updateNow(from: .menu)
+        updater.updateNow(from: .command, answering: Date(timeIntervalSince1970: 1))
+        updater.updateNow(from: .menu)
+        #expect(rig.engine.begins == 1)
+        #expect(updater.answered == Date(timeIntervalSince1970: 1))
+        #expect(updater.nowOrigin == .menu)
+    }
+
+    @Test func aRestartThatNeverHappensIsReported() {
+        let rig = Rig()
+        let updater = rig.make()
+        staged(rig, updater)
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 1)
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.advance(AppUpdater.restartWatch)
+        #expect(
+            updater.nowResult
+                == .stopped(
+                    "Recall didn’t restart. The update installs the next time you quit Recall."
+                )
+        )
+    }
+
+    @Test func aNewLaunchStartsWithNothingPending() {
+        let rig = Rig()
+        let first = rig.make()
+        staged(rig, first)
+        let second = rig.make()
+        second.tick()
+        rig.advance(AppUpdater.restartNotice)
+        #expect(second.nowStep == nil)
+        #expect(second.pendingVersion == nil)
+        #expect(second.answered == nil)
+        #expect(rig.relaunches == 1)
+    }
+
+    @Test func automaticUpdatesWithoutARequestKeepTheirOwnRules() {
+        let rig = Rig()
+        let updater = rig.make()
+        updater.setConsent(.automatic)
+        rig.download(updater)
+        rig.idle = UpdateWait.quietInput
+        updater.tick()
+        #expect(rig.installs == 1)
+        #expect(updater.nowStep == nil)
+        #expect(rig.engine.begins == 0)
+    }
+
+    @Test func resultsAndReportsExpireAndStayTruthful() {
+        let rig = Rig()
+        let updater = rig.make()
+        let asked = Date(timeIntervalSince1970: 1_800_000_100)
+        updater.updateNow(from: .command, answering: asked)
+        var shown = AppUpdateMenuState(updater, info: [:])
+        #expect(shown.report(at: rig.now).phase == .checking)
+        #expect(shown.report(at: rig.now).answered == asked)
+        updater.updateNowEnded(.upToDate)
+        shown = AppUpdateMenuState(updater, info: [:])
+        #expect(shown.menuLines(at: rig.now) == ["Recall is up to date."])
+        #expect(shown.report(at: rig.now).phase == .upToDate)
+        let later = rig.now + UpdateNowResult.shownFor
+        #expect(shown.menuLines(at: later).isEmpty)
+        #expect(shown.report(at: later).phase == .available)
+        #expect(shown.report(at: rig.now - 1).phase == .available)
     }
 }

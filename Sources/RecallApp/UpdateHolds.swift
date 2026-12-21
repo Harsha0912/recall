@@ -77,10 +77,10 @@ enum UpdateWait: Equatable, Sendable {
         case .backupRemoval: "Waiting for a backup cleanup to finish."
         case .busy: "Waiting for Recall to finish background work."
         case .startupFailed:
-            "Recall couldn’t open its library, so it won’t restart by itself. Choose Restart to Update to install the fix."
+            "Recall couldn’t open its library, so it won’t restart by itself. Choose Update Now to install the fix."
         case .checkingClients: "Checking that Recall is ready to restart."
         case .restartChoice:
-            "Choose Restart to Update when it suits you. Otherwise it installs the next time you quit Recall."
+            "Choose Update Now when it suits you. Otherwise it installs the next time you quit Recall."
         case .userActive: "Will restart Recall after a short break from the keyboard and mouse."
         }
     }
