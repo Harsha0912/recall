@@ -84,6 +84,31 @@ extension ClaudeSetup {
         try data.write(to: file, options: .atomic)
     }
 
+    public static func removePromptHook(in link: URL) throws -> Bool {
+        let file = link.resolvingSymlinksInPath()
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let data = try Data(contentsOf: file)
+        guard !data.isEmpty else { return false }
+        guard var settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard var hooks = settings["hooks"] as? [String: Any],
+            let groups = hooks["UserPromptSubmit"] as? [[String: Any]]
+        else { return false }
+        let others = groups.compactMap(withoutRecall)
+        func count(_ groups: [[String: Any]]) -> Int {
+            groups.reduce(0) { $0 + (($1["hooks"] as? [Any])?.count ?? 0) }
+        }
+        guard count(others) < count(groups) else { return false }
+        hooks["UserPromptSubmit"] = others.isEmpty ? nil : others
+        settings["hooks"] = hooks
+        try JSONSerialization.data(
+            withJSONObject: settings,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        ).write(to: file, options: .atomic)
+        return true
+    }
+
     static func withoutRecall(_ group: [String: Any]) -> [String: Any]? {
         guard let hooks = group["hooks"] as? [[String: Any]] else { return group }
         let others = hooks.filter {
