@@ -63,7 +63,13 @@ struct MeetingLabTests {
         let reader = EncryptedAudioReader(mediaFiles: context.mediaFiles)
         let transcripts = TranscriptSaver(database: context.database)
         var audio = [String: [Int]]()
+        var gaps = [[Int]]()
+        var playback = [[Int]]()
         var pending: (AudioSegment, [TranscriptRecord])?
+
+        func ms(_ date: Date) -> Int {
+            Int((date.timeIntervalSince(start) * 1_000).rounded())
+        }
 
         func submit(_ segment: AudioSegment, _ rows: [TranscriptRecord]) throws {
             for _ in 0..<2 {
@@ -82,10 +88,23 @@ struct MeetingLabTests {
             var previous: TranscriptRedactor.Spoken?
             var segments = [AudioSegment]()
             var cells = [Int]()
-            try script.feed(stream, from: start) { chunk in
-                segments.append(try saver.save(chunk))
+            var chunker = AudioChunker(stream: stream)
+            var next = start
+            try script.feed(stream, from: start) { samples, time in
+                if stream == .system && ms(next) < ms(time) {
+                    gaps.append([ms(next), ms(time)])
+                }
+                let duration = Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
+                next = time.addingTimeInterval(duration)
+                for chunk in chunker.append(samples, startingAt: time) {
+                    segments.append(try saver.save(chunk))
+                }
             }
+            if let chunk = chunker.finish() { segments.append(try saver.save(chunk)) }
             for segment in segments {
+                if segment.stream == .system {
+                    playback.append([ms(segment.startedAt), ms(segment.endedAt)])
+                }
                 let offset = segment.startedAt.timeIntervalSince(start)
                 let duration = segment.endedAt.timeIntervalSince(segment.startedAt)
                 let samples = try reader.samples(of: segment)
@@ -138,10 +157,6 @@ struct MeetingLabTests {
             withTextOnly: true
         )
 
-        func ms(_ date: Date) -> Int {
-            Int((date.timeIntervalSince(start) * 1_000).rounded())
-        }
-
         func lines(_ source: MeetingNotesPreview) -> [[Any]] {
             source.lines.map { line in
                 let route = ["Microphone": "mic", "System audio": "system"][line.stream]
@@ -157,7 +172,8 @@ struct MeetingLabTests {
         }
         return try JSONSerialization.data(withJSONObject: [
             "name": script.name, "seed": script.seed, "ticks": script.ticks,
-            "audio": audio, "records": rows, "before": lines(before),
+            "audio": audio, "gaps": gaps, "playback": playback,
+            "records": rows, "before": lines(before),
             "preview": lines(preview), "local": lines(local), "draft": exported,
             "elapsedUS": elapsed,
         ])

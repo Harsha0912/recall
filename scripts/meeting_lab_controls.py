@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from meeting_lab_score import (
     LENGTH, LIMITATIONS, ROUTES, TEST, TICK_MS, audio_cells, expected_lines, references,
-    require, score, stamp,
+    require, score, stamp, summarize,
 )
 from score_search_day import unique
 
@@ -15,6 +15,13 @@ from score_search_day import unique
 def correct(name, ref):
     audio = {route: sorted(t for stream, t in audio_cells(ref) if stream == route)
              for route in ROUTES}
+    gaps = [[x * TICK_MS for x in ref.outage]] if ref.outage else []
+    playback = []
+    for t in audio["system"]:
+        if playback and playback[-1][1] == t * TICK_MS:
+            playback[-1][1] += TICK_MS
+        else:
+            playback.append([t * TICK_MS, (t + 1) * TICK_MS])
     records = []
     lines = [
         "Includes unverified Calendar suggestions, possibly edited.",
@@ -28,22 +35,62 @@ def correct(name, ref):
             label = ""
         display = label + (f" (possibly {person})" if person in ("Piper", "Rowan") else "")
         records.append([route, t * TICK_MS, (t + LENGTH) * TICK_MS, text, label, display])
-        if t in ref.actions or (not ref.actions and len(lines) == 3):
-            cue = "Possible action" if t in ref.actions else "Context"
-            lines.append(f"- {cue} [{stamp(t)} · {ROUTES[route]}] “{text}”")
+        for cue, times in (("Possible action", ref.actions), ("Possible decision", ref.decisions),
+                           ("Possible question", ref.questions), ("Context", () if ref.actions else (4,))):
+            if t in times:
+                lines.append(f"- {cue} [{stamp(t)} · {ROUTES[route]}] “{text}”")
     return dict(name=name, seed=ref.seed, ticks=ref.ticks, audio=audio, records=records,
+                gaps=gaps, playback=playback,
                 draft="\n".join(lines), before=expected_lines(ref, ref.late),
                 preview=expected_lines(ref), local=expected_lines(ref, mic_only=True), elapsedUS=1)
+
+
+def validate_cases(cases, processing_us):
+    refs = references()
+    require([c["name"] for c in cases] == list(refs))
+    for case, (name, ref) in zip(cases, refs.items()):
+        metrics = case["metrics"]
+        elapsed = case["processing_us"]
+        require(type(elapsed) is int and elapsed > 0)
+        baseline = score(name, ref, correct(name, ref))["metrics"]
+        require(type(metrics) is dict and metrics.keys() == baseline.keys())
+        require(metrics["owner_identification"] == "inconclusive")
+        require(all(type(v) is int and v >= 0 for k, v in metrics.items()
+                    if k != "owner_identification"))
+        require(metrics["expected_turns"] == len(ref.turns))
+        require(metrics["expected_audio_ms"] == len(audio_cells(ref)) * TICK_MS)
+        require(metrics["interruption_errors"] or metrics["interrupted_input_ms"] == baseline["interrupted_input_ms"])
+        require(metrics["possible_actions"] + metrics["missing_actions"] - metrics["extra_actions"] == len(ref.actions))
+        require(metrics["possible_names"] + metrics["missing_name_hints"] - metrics["wrong_name_hints"]
+                == baseline["possible_names"])
+        require(case == summarize(name, ref, metrics, elapsed))
+        if case["status"] == "pass":
+            require(metrics == baseline)
+    require(type(processing_us) is int and processing_us == sum(c["processing_us"] for c in cases))
+    return "fail" if any(c["status"] == "fail" for c in cases) else "pass"
 
 
 def run_controls():
     passed = []
     refs = references()
+    positive = []
     for name, ref in refs.items():
         result = score(name, ref, correct(name, ref))
         require(result["status"] == "pass" and result["usable_note_us"] == 1)
         require(result["metrics"]["ungrouped_turns"] == len(ref.uncertain))
         passed.append("positive." + name)
+        positive.append(result)
+    require(validate_cases(positive, len(refs)) == "pass")
+    for key in ("expected_turns", "expected_audio_ms", "interrupted_input_ms", "processing_us"):
+        damaged = deepcopy(positive)
+        if key != "processing_us":
+            damaged[1]["metrics"][key] = 0
+        try:
+            validate_cases(damaged, 0 if key == "processing_us" else len(refs))
+        except ValueError:
+            passed.append("receipt." + key)
+            continue
+        raise ValueError("inconsistent totals accepted")
     ref = refs["mixed"]
     original = correct("mixed", ref)
 
@@ -65,6 +112,8 @@ def run_controls():
     reject("missing_audio_ms", lambda r: r["audio"]["system"].pop())
     reject("duplicate_audio_ms", lambda r: r["audio"]["mic"].append(4))
     reject("unexpected_audio_ms", lambda r: r["audio"]["system"].append(41))
+    reject("interruption_errors", lambda r: r.update(gaps=[]))
+    reject("recovery_errors", lambda r: r.update(playback=[[0, ref.ticks * TICK_MS]]))
     reject("missing_turns", lambda r: r["records"].pop())
     reject("duplicate_turns", lambda r: r["records"].append(r["records"][0]))
     reject("unexpected_turns", replace(0, 0, "system"))
@@ -88,11 +137,14 @@ def run_controls():
     draft = original["draft"]
     reject("unverified_header_errors", lambda r: r.update(draft=draft.replace("unverified", "verified")))
     reject("empty_note", lambda r: r.update(draft=""))
-    reject("missing_actions", lambda r: r.update(draft=draft.rsplit("\n", 1)[0]))
-    reject("extra_actions", lambda r: r.update(draft=draft + "\n" + draft.splitlines()[-1]))
+    action = next(line for line in draft.splitlines() if "Possible action" in line)
+    reject("missing_actions", lambda r: r.update(draft=draft.replace(action + "\n", "")))
+    reject("extra_actions", lambda r: r.update(draft=draft + "\n" + action))
     reject("repeated_excerpts", lambda r: r.update(draft=draft + "\n" + draft.splitlines()[-1]))
     reject("unsupported_note_lines", lambda r: r.update(draft=draft.replace("instead.", "tomorrow.")))
-    reject("false_owner_claims", lambda r: r.update(draft=draft + "\nOwner: Linden"))
+    reject("false_owner_claims", lambda r: r.update(draft=draft.replace(action, action + " Owner: Linden")))
+    reject("decision_errors", lambda r: r.update(draft=draft.replace("Possible question", "Possible decision")))
+    reject("question_errors", lambda r: r.update(draft=draft.replace("Possible question", "Context")))
     for value in (None, -1, True):
         try:
             score("mixed", ref, dict(original, elapsedUS=value))
@@ -109,10 +161,11 @@ def grade(data):
     refs = references()
     require([r["name"] for r in rows] == list(refs))
     cases = [score(r["name"], refs[r["name"]], r) for r in rows]
-    status = "fail" if any(c["status"] == "fail" for c in cases) else "pass"
+    elapsed = sum(c["processing_us"] for c in cases)
+    status = validate_cases(cases, elapsed)
     return dict(lab="meeting", schema_version=1, controls=run_controls(), cases=cases,
                 status=status, synthetic=True, driver=TEST, limitations=LIMITATIONS,
-                processing_us=sum(c["processing_us"] for c in cases))
+                processing_us=elapsed)
 
 
 if __name__ == "__main__":

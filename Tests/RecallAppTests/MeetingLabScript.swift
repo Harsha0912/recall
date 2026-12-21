@@ -92,8 +92,8 @@ struct MeetingLabScript {
         ]
     }
 
-    func feed(_ stream: AudioStream, from start: Date, save: (AudioChunk) throws -> Void) throws {
-        var chunker = AudioChunker(stream: stream)
+    func feed(_ stream: AudioStream, from start: Date, send: ([Float], Date) throws -> Void) throws
+    {
         var tones = [Int: [Float]]()
         let track = lines.filter { $0.route == stream }
         for line in track where tones[line.tone] == nil {
@@ -112,9 +112,8 @@ struct MeetingLabScript {
                 }
             }
             let at = start.addingTimeInterval(Self.seconds * Double(tick))
-            for chunk in chunker.append(samples, startingAt: at) { try save(chunk) }
+            try send(samples, at)
         }
-        if let final = chunker.finish() { try save(final) }
     }
 }
 

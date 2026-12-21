@@ -11,8 +11,8 @@ SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from meeting_lab_controls import correct, run_controls
-from meeting_lab_score import LIMITATIONS, TEST, references, require, score, summarize
+from meeting_lab_controls import run_controls, validate_cases
+from meeting_lab_score import LIMITATIONS, TEST, require
 from score_search_day import unique
 
 RUNTIME = runpy.run_path(str(SCRIPTS / "verify-screen-images.py"))
@@ -58,18 +58,7 @@ def evaluate(raw, controls):
             and result["driver"] == TEST and result["limitations"] == LIMITATIONS
             and result["synthetic"] is True and result["controls"] == controls)
     cases = result["cases"]
-    refs = references()
-    require([c["name"] for c in cases] == list(refs))
-    for case, (name, ref) in zip(cases, refs.items()):
-        metrics = case["metrics"]
-        elapsed = case["processing_us"]
-        require(type(elapsed) is int and elapsed > 0)
-        require(type(metrics) is dict and metrics.keys() == score(name, ref, correct(name, ref))["metrics"].keys())
-        require(metrics["owner_identification"] == "inconclusive")
-        require(all(type(v) is int and v >= 0 for k, v in metrics.items()
-                    if k != "owner_identification"))
-        require(case == summarize(name, ref, metrics, elapsed))
-    status = "fail" if any(c["status"] == "fail" for c in cases) else "pass"
+    status = validate_cases(cases, result["processing_us"])
     require(result["status"] == status)
     return cases, status
 

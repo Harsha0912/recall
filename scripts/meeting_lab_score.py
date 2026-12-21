@@ -25,6 +25,8 @@ class Reference:
     uncertain: tuple = ()
     late: tuple = ()
     outage: tuple = ()
+    decisions: tuple = ()
+    questions: tuple = ()
 
 
 def references():
@@ -71,11 +73,12 @@ def references():
         (82, "mic", "self", "I will file the result."),
     )
     return {
-        "pair": Reference(80, 17, pair, (35,), "Linden", late=(66,)),
-        "mixed": Reference(120, 31, mixed, (19, 24), "Linden", (40, 78), outage=(37, 54)),
-        "room": Reference(120, 31, room, (19, 24), "Linden", (40, 78)),
+        "pair": Reference(80, 17, pair, (35,), "Linden", late=(66,), decisions=(4, 66), questions=(27,)),
+        "mixed": Reference(120, 31, mixed, (19, 24), "Linden", (40, 78), outage=(37, 54),
+                           decisions=(96,), questions=(53,)),
+        "room": Reference(120, 31, room, (19, 24), "Linden", (40, 78), decisions=(96,), questions=(53,)),
         "long": Reference(2200, 47, tuple(long_call), (), "Linden"),
-        "held": Reference(100, 73, held, (20, 82), "Mira", (10, 64)),
+        "held": Reference(100, 73, held, (20, 82), "Mira", (10, 64), decisions=(51,), questions=(26,)),
     }
 
 
@@ -109,19 +112,31 @@ def audio_cells(ref):
     return {(route, cell) for t, route, _, _ in ref.turns for cell in range(t, t + LENGTH)}
 
 
-def audio_score(ref, audio):
+def audio_score(ref, audio, gaps, playback):
     expected = Counter(audio_cells(ref))
     require(type(audio) is dict and audio.keys() == ROUTES.keys())
     actual = Counter()
     for route, cells in audio.items():
         require(type(cells) is list and all(type(t) is int and 0 <= t < ref.ticks for t in cells))
         actual.update((route, t) for t in cells)
+    for spans in (gaps, playback):
+        require(type(spans) is list and all(type(a) is type(b) is int and 0 <= a < b <= ref.ticks * TICK_MS
+                                            for a, b in spans))
+    planned = [[t * TICK_MS for t in ref.outage]] if ref.outage else []
+    recovery_errors = 0
+    for left, right in planned:
+        resumed = min(t * TICK_MS for t, s, _, _ in ref.turns if s == "system" and t * TICK_MS >= right)
+        closed = any(b == left for _, b in playback)
+        reopened = any(right <= a <= resumed < b for a, b in playback)
+        bridged = any(a < right and left < b for a, b in playback)
+        recovery_errors += not closed or not reopened or bridged
     return dict(
         expected_audio_ms=len(expected) * TICK_MS,
         missing_audio_ms=sum((expected - actual).values()) * TICK_MS,
         duplicate_audio_ms=sum(n - 1 for n in actual.values()) * TICK_MS,
         unexpected_audio_ms=len(actual.keys() - expected.keys()) * TICK_MS,
-        interrupted_input_ms=(ref.outage[1] - ref.outage[0]) * TICK_MS if ref.outage else 0,
+        interrupted_input_ms=sum(b - a for a, b in gaps),
+        interruption_errors=int(gaps != planned), recovery_errors=recovery_errors,
     )
 
 
@@ -179,7 +194,7 @@ def note_score(ref, draft):
         "Unverified excerpts for review. English cues may miss other languages.",
     ]
     quotes = {f"[{stamp(t)} · {ROUTES[s]}] “{text}”": t for t, s, _, text in ref.turns}
-    actions = []
+    cues = defaultdict(list)
     cited = []
     unsupported = owners = 0
     for index, line in enumerate(lines):
@@ -188,18 +203,20 @@ def note_score(ref, draft):
         match = re.fullmatch(r"- (Possible action|Possible question|Possible decision|Context) (.*)", line)
         if not match or match[2] not in quotes:
             unsupported += 1
-            owners += bool(re.search(r"\b(owner|assigned to|will call|will measure|will file)\b",
-                                     line.split("“")[0], re.I))
+            outside = re.sub("“[^”]*”", " ", line)
+            owners += bool(re.search(r"\b(owners?|assigned to|responsible|will)\b", outside, re.I))
         else:
             cited.append(quotes[match[2]])
-            if match[1] == "Possible action":
-                actions.append(quotes[match[2]])
+            cues[match[1]].append(quotes[match[2]])
+    actions = cues["Possible action"]
     return dict(
         unverified_header_errors=int(lines[:3] != header), unsupported_note_lines=unsupported,
         empty_note=int(not cited), repeated_excerpts=len(cited) - len(set(cited)),
         false_owner_claims=owners, possible_actions=len(actions),
         missing_actions=sum((Counter(ref.actions) - Counter(actions)).values()),
         extra_actions=sum((Counter(actions) - Counter(ref.actions)).values()),
+        decision_errors=int(sorted(cues["Possible decision"]) != list(ref.decisions)),
+        question_errors=int(sorted(cues["Possible question"]) != list(ref.questions)),
         owner_identification="inconclusive",
     )
 
@@ -214,7 +231,8 @@ def score(name, ref, row):
         preview_errors=int([tuple(x) for x in row["preview"]] != expected),
         mic_preview_errors=int([tuple(x) for x in row["local"]] != expected_lines(ref, mic_only=True)),
     )
-    stats = {**audio_score(ref, row["audio"]), **transcript_score(ref, row["records"]),
+    stats = {**audio_score(ref, row["audio"], row["gaps"], row["playback"]),
+             **transcript_score(ref, row["records"]),
              **note_score(ref, row["draft"]), **errors}
     return summarize(name, ref, stats, row["elapsedUS"])
 
@@ -225,7 +243,7 @@ def summarize(name, ref, stats, elapsed):
     failures = sorted(k for k, value in stats.items() if value and k not in measures)
     note_errors = {"before_errors", "preview_errors", "mic_preview_errors", "unverified_header_errors",
                    "unsupported_note_lines", "empty_note", "repeated_excerpts", "missing_actions",
-                   "extra_actions", "false_owner_claims"}
+                   "extra_actions", "false_owner_claims", "decision_errors", "question_errors"}
     return dict(name=name, seed=ref.seed, held_out=name == "held", duration_ms=ref.ticks * TICK_MS,
                 status="fail" if failures else "pass", failures=failures, metrics=stats,
                 processing_us=elapsed, usable_note_us=None if note_errors.intersection(failures) else elapsed)
