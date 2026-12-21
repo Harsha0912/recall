@@ -251,8 +251,9 @@ private func makeModel(
 
     model.allowFullAccess(session)
     #expect(model.state(of: session) == .ready)
-    #expect(model.status(.t3).title.contains("Nothing was sent"))
-    #expect(model.status(.t3).next?.contains("check_screen_image_access") == true)
+    #expect(model.status(.t3).title.contains("That check sends nothing"))
+    #expect(model.status(.t3).next?.contains("check Recall image access") == true)
+    #expect(model.status(.t3).next?.contains("check_screen_image_access") == false)
 
     model.end(session)
     #expect(model.status(.t3).title.contains("No session is connected"))
@@ -261,7 +262,8 @@ private func makeModel(
     model.refresh()
     let unproven = try #require(model.sessions(for: .t3).first)
     #expect(model.state(of: unproven) == .unproven)
-    #expect(VisualAccessModel.sessionNote(.unproven).contains("Unproven origin"))
+    #expect(VisualAccessModel.sessionNote(.unproven).hasPrefix("Unverified app"))
+    #expect(model.status(.t3).title.contains("can’t verify which app"))
 }
 
 @MainActor
@@ -394,7 +396,7 @@ private func makeModel(
     model.allowFullAccess(session)
     model.stopFullAccess(.claudeCode)
     #expect(try store.registration(for: .claudeCode) == nil)
-    #expect(model.notice?.text.contains("isn’t set up") == true)
+    #expect(model.notice?.text == "Images are off for Claude Code. Nothing was changed.")
     #expect(ended.changed == [entry.id])
     let fresh = try store.register(.claudeCode, now: .now)
     #expect(fresh.fullAccess == nil)
@@ -481,18 +483,22 @@ private func makeModel(
     let id = ended.connect(entry)
     checks = [id: .confirmed(.now), UUID(): .confirmed(.now)]
     model.refresh()
-    #expect(Set(model.checks.keys) == [id])
+    #expect(model.checks.isEmpty)
     let session = try #require(model.sessions.first)
     #expect(model.status(.t3).next?.contains("Allow Full Access") == true)
 
     model.allowFullAccess(session)
+    #expect(Set(model.checks.keys) == [id])
     #expect(model.status(.t3).next == nil)
     for result: VisualCheckResult in [.issued(.now), .mismatched(.now), .expired(.now)] {
         checks = [id: result]
         model.refresh()
-        #expect(model.status(.t3).next?.contains("check_screen_image_access") == true)
+        #expect(model.status(.t3).next?.contains("check Recall image access") == true)
         #expect(VisualAccessModel.checkNote(result).hasPrefix("Test card"))
-        #expect(VisualAccessModel.checkNote(result).contains("Not confirmed") || VisualAccessModel.checkNote(result).contains("not confirmed"))
+        #expect(
+            VisualAccessModel.checkNote(result).contains("Not confirmed")
+                || VisualAccessModel.checkNote(result).contains("not confirmed")
+        )
     }
     #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Real images still depend"))
     #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
@@ -502,4 +508,170 @@ private func makeModel(
     checks = [other: .confirmed(.now)]
     model.refresh()
     #expect(model.status(.t3).title.contains("Access denied"))
+}
+
+@MainActor
+private func settingFile(_ root: URL, _ kind: VisualClientKind) -> URL {
+    root.appendingPathComponent("visual-\(kind.rawValue).json")
+}
+
+@MainActor
+@Test func anUnreadableSettingIsNeverReportedAsOffAndRecoversWhenReadable() throws {
+    let ended = Ended()
+    var checks: [UUID: VisualCheckResult] = [:]
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let model = VisualAccessModel(
+        connections: { ended.connections },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { ended.changed.append($0) },
+        endSession: { ended.ids.append($0) },
+        checks: { checks }
+    )
+    let entry = try store.register(.codex, now: .now)
+    let id = ended.connect(entry, host: "codex")
+    model.refresh()
+    model.allowFullAccess(try #require(model.sessions.first))
+    let granted = try #require(try store.registration(for: .codex))
+    let good = try Data(contentsOf: settingFile(root, .codex))
+    checks = [id: .confirmed(.now)]
+    model.refresh()
+    #expect(model.checks[id] != nil)
+    #expect(model.notice?.text.hasPrefix("Full access is on") == true)
+
+    let broken = Data("{not json".utf8)
+    try broken.write(to: settingFile(root, .codex), options: .atomic)
+    model.refresh()
+    #expect(model.unreadable == [.codex])
+    #expect(model.notice == nil)
+    #expect(model.checks.isEmpty)
+    #expect(!model.status(.codex).title.hasPrefix("Off."))
+    #expect(model.status(.codex).title.contains("can’t read the Codex image setting"))
+    #expect(model.status(.codex).title.contains("refuses Codex screen images"))
+    #expect(model.status(.codex).next?.contains("Check Again") == true)
+    let stuck = try #require(model.sessions(for: .codex).first)
+    #expect(model.state(of: stuck) == .unchecked)
+    #expect(model.status(.t3).title.hasPrefix("Off."))
+
+    model.allowFullAccess(stuck)
+    #expect(model.notice?.text.contains("Nothing was changed") == true)
+    model.stopFullAccess(.codex)
+    #expect(model.notice?.text.contains("can’t tell whether full access is on") == true)
+    #expect(model.notice?.text.contains("Turn Off Images") == true)
+    model.showSetup(.codex)
+    #expect(model.setup == nil)
+    #expect(model.notice?.text.contains("didn’t create a new setup") == true)
+    #expect(try Data(contentsOf: settingFile(root, .codex)) == broken)
+    #expect(ended.changed == [entry.id])
+    #expect(ended.ids.isEmpty)
+
+    try good.write(to: settingFile(root, .codex), options: .atomic)
+    model.checkAgain()
+    #expect(model.unreadable.isEmpty)
+    #expect(model.notice == nil)
+    #expect(model.registered[.codex] == granted)
+    #expect(model.status(.codex).title.hasPrefix("Ready."))
+    #expect(model.checks[id] != nil)
+}
+
+@MainActor
+@Test func turningImagesOffStillWorksOnAnUnreadableSettingWithoutRegisteringAgain() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let t3 = try store.register(.t3, now: .now)
+    let codex = try store.register(.codex, now: .now)
+    let wrongKind = try Data(contentsOf: settingFile(root, .t3))
+    try wrongKind.write(to: settingFile(root, .codex), options: .atomic)
+    let live = ended.connect(codex, host: "codex")
+    model.refresh()
+    #expect(model.unreadable == [.codex])
+
+    model.remove(.codex)
+    #expect(ended.ids == [live])
+    #expect(!FileManager.default.fileExists(atPath: settingFile(root, .codex).path))
+    #expect(model.unreadable.isEmpty)
+    #expect(model.notice?.text == VisualAccessModel.removedNote(.codex))
+    #expect(try store.registration(for: .t3) == t3)
+    #expect(model.registered[.codex] == nil)
+
+    let target = root.appendingPathComponent("elsewhere.json")
+    try Data("{}".utf8).write(to: target)
+    try FileManager.default.createSymbolicLink(
+        at: settingFile(root, .claudeCode),
+        withDestinationURL: target
+    )
+    model.remove(.claudeCode)
+    #expect(model.unreadable.contains(.claudeCode))
+    #expect(model.notice?.kind == .claudeCode)
+    #expect(model.notice?.text.contains("can’t confirm images are off") == true)
+    #expect(model.notice?.text.hasPrefix("Images are off") == false)
+    #expect(try Data(contentsOf: target) == Data("{}".utf8))
+}
+
+@MainActor
+@Test func aNoticeDisappearsWhenTheSavedSettingChangesUnderIt() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.t3, now: .now)
+    ended.connect(entry)
+    model.refresh()
+    model.allowFullAccess(try #require(model.sessions.first))
+    #expect(model.notice?.text.hasPrefix("Full access is on") == true)
+    model.refresh()
+    #expect(model.notice?.text.hasPrefix("Full access is on") == true)
+
+    let granted = try #require(try store.registration(for: .t3))
+    try store.setFullAccess(nil, for: granted)
+    model.refresh()
+    #expect(model.notice == nil)
+
+    model.remove(.t3)
+    #expect(model.notice?.text.hasPrefix("Images are off for T3 Code") == true)
+    _ = try store.register(.t3, now: .now)
+    model.refresh()
+    #expect(model.notice == nil)
+
+    model.remove(.claudeCode)
+    #expect(model.notice?.kind == .claudeCode)
+    try Data("{not json".utf8).write(to: settingFile(root, .claudeCode), options: .atomic)
+    model.refresh()
+    #expect(model.notice == nil)
+}
+
+@MainActor
+@Test func allowingFullAccessIsOneDeliberateChangeForOneAppOnly() throws {
+    let ended = Ended()
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let model = VisualAccessModel(
+        connections: { ended.connections },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { ended.changed.append($0) },
+        endSession: { ended.ids.append($0) }
+    )
+    let claude = try store.register(.claudeCode, now: .now)
+    let codex = try store.register(.codex, now: .now)
+    ended.connect(claude)
+    ended.connect(codex, host: "codex")
+    model.refresh()
+    let others = try Data(contentsOf: settingFile(root, .codex))
+    let before = ended.connections
+    let session = try #require(model.sessions.first { $0.kind == .claudeCode })
+    model.allowFullAccess(session)
+    #expect(ended.changed == [claude.id])
+    #expect(ended.ids.isEmpty)
+    #expect(ended.connections == before)
+    #expect(try Data(contentsOf: settingFile(root, .codex)) == others)
+    #expect(model.registered[.codex]?.fullAccess == nil)
+    #expect(model.state(of: try #require(model.sessions.first { $0.kind == .codex })) == .review)
 }

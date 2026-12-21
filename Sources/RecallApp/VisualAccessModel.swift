@@ -23,7 +23,12 @@ struct VisualSession: Equatable, Identifiable {
 }
 
 enum VisualSessionState: Equatable {
-    case incompatible, unproven, review, ready, denied
+    case incompatible, unchecked, unproven, review, ready, denied
+}
+
+enum VisualSaved: Equatable {
+    case unreadable
+    case saved(VisualRegistration?)
 }
 
 struct VisualStatus: Equatable {
@@ -48,6 +53,8 @@ final class VisualAccessModel {
     private(set) var outcomes: [UUID: VisualOutcome] = [:]
     private(set) var checks: [UUID: VisualCheckResult] = [:]
     private(set) var registered: [VisualClientKind: VisualRegistration] = [:]
+    private(set) var unreadable: Set<VisualClientKind> = []
+    private var noticeBasis: VisualSaved?
     private(set) var setup: (kind: VisualClientKind, text: String)?
     private(set) var notice: (kind: VisualClientKind, text: String)?
 
@@ -73,10 +80,16 @@ final class VisualAccessModel {
 
     func refresh() {
         var found: [VisualClientKind: VisualRegistration] = [:]
+        var failed: Set<VisualClientKind> = []
         for kind in VisualClientKind.allCases {
-            found[kind] = try? registrations.registration(for: kind)
+            do {
+                found[kind] = try registrations.registration(for: kind)
+            } catch {
+                failed.insert(kind)
+            }
         }
         registered = found
+        unreadable = failed
         let live = connections().compactMap(VisualSession.init)
             .sorted { $0.id.uuidString < $1.id.uuidString }
         sessions = live.filter { found[$0.kind]?.id == $0.registration }
@@ -84,7 +97,16 @@ final class VisualAccessModel {
         let active = Set(sessions.map(\.id))
         imageHints = lookupIssues().filter { active.contains($0.key) }.mapValues(Self.hint)
         outcomes = outcomeSource().filter { active.contains($0.key) }
-        checks = checkSource().filter { active.contains($0.key) }
+        let ready = Set(sessions.filter { state(of: $0) == .ready }.map(\.id))
+        checks = checkSource().filter { ready.contains($0.key) }
+        if let notice, noticeBasis != saved(notice.kind) {
+            self.notice = nil
+            noticeBasis = nil
+        }
+    }
+
+    func saved(_ kind: VisualClientKind) -> VisualSaved {
+        unreadable.contains(kind) ? .unreadable : .saved(registered[kind])
     }
 
     func sessions(for kind: VisualClientKind) -> [VisualSession] {
@@ -92,6 +114,7 @@ final class VisualAccessModel {
     }
 
     func state(of session: VisualSession) -> VisualSessionState {
+        guard !unreadable.contains(session.kind) else { return .unchecked }
         guard sessions.contains(session) else { return .incompatible }
         guard session.hostLabel != nil else { return .unproven }
         guard let grant = registered[session.kind]?.fullAccess else { return .review }
@@ -99,6 +122,13 @@ final class VisualAccessModel {
     }
 
     func status(_ kind: VisualClientKind) -> VisualStatus {
+        guard !unreadable.contains(kind) else {
+            return VisualStatus(
+                title:
+                    "Recall can’t read the \(kind.displayName) image setting, so it can’t tell whether access is on. Until it can, Recall refuses \(kind.displayName) screen images.",
+                next: "Choose Check Again. If it keeps failing, choose Turn Off Images."
+            )
+        }
         guard let entry = registered[kind] else {
             return VisualStatus(
                 title: "Off. \(kind.displayName) can’t get screen images.",
@@ -129,16 +159,19 @@ final class VisualAccessModel {
                 return true
             }
             return VisualStatus(
-                title: "Ready. Image requests from \(launcher ?? "this app") get images without asking. Nothing was sent to check this.",
+                title:
+                    "Ready. Sessions started by \(launcher ?? "this app") get images without asking. Recall checked this from the setting and session on this Mac. That check sends nothing.",
                 next: read
                     ? nil
-                    : "To confirm \(kind.displayName) can read images, ask it to run \(Self.checkTool)."
+                    : "To confirm \(kind.displayName) can read images, ask it to check Recall image access."
             )
         }
         if states.contains(.denied) {
             return VisualStatus(
-                title: "Access denied. Full access belongs to \(launcher ?? "a different launcher"), not to the connected session.",
-                next: "Start the session from \(launcher ?? "that launcher"), or choose Review Each Image."
+                title:
+                    "Access denied. Full access belongs to \(launcher ?? "a different launcher"), not to the connected session.",
+                next:
+                    "Start the session from \(launcher ?? "that launcher"), or choose Review Each Image."
             )
         }
         if states.contains(.review) {
@@ -148,7 +181,7 @@ final class VisualAccessModel {
             )
         }
         return VisualStatus(
-            title: "Connected, but Recall can’t prove which app started the session.",
+            title: "Connected, but Recall can’t verify which app started the session.",
             next: "End the session and start it again from \(kind.displayName)."
         )
     }
@@ -157,8 +190,10 @@ final class VisualAccessModel {
         switch state {
         case .incompatible:
             "Uses an older setup. It can’t get images. End it and start a new session."
+        case .unchecked:
+            "Recall can’t read this app’s image setting, so this session can’t get images right now."
         case .unproven:
-            "Unproven origin. Recall can’t show the signed launcher, so this session can’t get images."
+            "Unverified app. Recall can’t show who started this session, so it can’t get images."
         case .review:
             "Waiting for approval. Each image needs your review."
         case .ready:
@@ -179,17 +214,15 @@ final class VisualAccessModel {
         case .declined:
             "You declined the last request."
         case .expired:
-            "The last request ran out of time. Nothing was sent."
+            "The last image request ran out of time. No image from it was sent."
         case .revoked:
-            "The last request was stopped by an access change. Nothing was sent."
+            "An access change stopped the last image request. No image from it was sent."
         case .cancelled:
             "The app replaced its last request with a new one."
         case .awaiting, .approved, .delivering, .sending, .disconnected:
             nil
         }
     }
-
-    nonisolated static let checkTool = "check_screen_image_access"
 
     nonisolated static func checkNote(_ result: VisualCheckResult) -> String {
         switch result {
@@ -215,9 +248,9 @@ final class VisualAccessModel {
         case .noMatch:
             "No eligible image. If you just finished marking, wait a few seconds and try the same interval."
         case .unverified:
-            "Unproven origin. Recall couldn’t verify these frames for sharing. Check Hidden Apps. For new recordings, turn on Save Screen Video and Steady Video Sampling."
+            "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden Apps. For new recordings, turn on Save Screen Video and Steady Video Sampling."
         case .foreground:
-            "Unproven origin. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
+            "Unverified recording. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
         case .otherDisplay:
             "Multiple displays. Another display was recorded within an hour of this time, so Recall can’t verify the active display."
         case .withheld:
@@ -242,11 +275,20 @@ final class VisualAccessModel {
     func allowFullAccess(_ session: VisualSession) {
         let kind = session.kind
         refresh()
-        let current = try? registrations.registration(for: kind)
+        let current: VisualRegistration?
+        do {
+            current = try registrations.registration(for: kind)
+        } catch {
+            say(kind, Self.unreadNote(kind, "Nothing was changed."))
+            return
+        }
         guard let current, current.id == session.registration, sessions.contains(session),
             let host = session.hostLabel
         else {
-            say(kind, "This session changed or ended. Nothing was changed. Start a new session and try again.")
+            say(
+                kind,
+                "This session changed or ended. Nothing was changed. Start a new session and try again."
+            )
             return
         }
         if let grant = current.fullAccess {
@@ -263,23 +305,40 @@ final class VisualAccessModel {
             identifier: session.launcher.identifier
         )
         guard save(grant, for: current) else { return }
-        let saved = registered[kind]
-        guard saved?.id == current.id, saved?.fullAccess == grant else {
-            say(kind, "Recall couldn’t confirm the change. Check the current setting and try again.")
-            return
+        switch saved(kind) {
+        case .unreadable:
+            say(kind, Self.unreadNote(kind, "Recall can’t confirm the change."))
+        case .saved(let entry) where entry?.id == current.id && entry?.fullAccess == grant:
+            say(
+                kind,
+                sessions.contains(session)
+                    ? "Full access is on for \(host). Nothing is sent until \(kind.displayName) asks for an image."
+                    : "Full access is on for \(host). That session has ended. The next one from it gets images without asking."
+            )
+        case .saved:
+            say(
+                kind,
+                "Recall couldn’t confirm the change. The setting changed again. Check it and try again."
+            )
         }
-        say(
-            kind,
-            sessions.contains(session)
-                ? "Full access is on for \(host). Nothing is sent until \(kind.displayName) asks for an image."
-                : "Full access is on for \(host). That session has ended. The next one from it gets images without asking."
-        )
     }
 
     func stopFullAccess(_ kind: VisualClientKind) {
-        guard let current = try? registrations.registration(for: kind) else {
+        let current: VisualRegistration?
+        do {
+            current = try registrations.registration(for: kind)
+        } catch {
             refresh()
-            say(kind, "\(kind.displayName) isn’t set up. Nothing can get images.")
+            say(
+                kind,
+                Self.unreadNote(kind, "Recall can’t tell whether full access is on.")
+                    + " To stop all \(kind.displayName) images, choose Turn Off Images."
+            )
+            return
+        }
+        guard let current else {
+            refresh()
+            say(kind, "Images are off for \(kind.displayName). Nothing was changed.")
             return
         }
         guard current.fullAccess != nil else {
@@ -288,12 +347,21 @@ final class VisualAccessModel {
             return
         }
         guard save(nil, for: current) else { return }
-        say(
-            kind,
-            registered[kind]?.id == current.id && registered[kind]?.fullAccess == nil
-                ? "Full access is off. Each image needs your review."
-                : "Recall couldn’t confirm the change. Check the current setting and try again."
-        )
+        switch saved(kind) {
+        case .unreadable:
+            say(kind, Self.unreadNote(kind, "Recall can’t confirm full access is off."))
+        case .saved(let entry) where entry == nil || entry?.fullAccess == nil:
+            say(
+                kind,
+                entry == nil
+                    ? Self.removedNote(kind) : "Full access is off. Each image needs your review."
+            )
+        case .saved:
+            say(
+                kind,
+                "Recall couldn’t confirm the change. The setting changed again. Check it and try again."
+            )
+        }
     }
 
     private func save(_ grant: VisualImageGrant?, for registration: VisualRegistration) -> Bool {
@@ -319,14 +387,23 @@ final class VisualAccessModel {
     }
 
     func showSetup(_ kind: VisualClientKind) {
+        refresh()
+        guard !unreadable.contains(kind) else {
+            say(kind, Self.unreadNote(kind, "Recall didn’t create a new setup."))
+            return
+        }
         do {
             let text = try setupText(kind)
             setup = (kind, text)
-            if notice?.kind == kind { notice = nil }
+            refresh()
+            if notice?.kind == kind {
+                notice = nil
+                noticeBasis = nil
+            }
         } catch {
+            refresh()
             say(kind, "Recall couldn’t save the \(kind.displayName) setup. Try again.")
         }
-        refresh()
     }
 
     private func setupText(_ kind: VisualClientKind) throws -> String {
@@ -353,17 +430,34 @@ final class VisualAccessModel {
 
     func remove(_ kind: VisualClientKind) {
         if setup?.kind == kind { setup = nil }
-        let note: String
+        var changed = true
         do {
             try registrations.revoke(kind)
-            note = Self.removedNote(kind)
         } catch {
-            note = "Recall couldn’t turn off images for \(kind.displayName). Try again."
+            changed = false
         }
         let ending = connections().filter { $0.client.kind == kind.rawValue }.map(\.session)
         ending.forEach(endSession)
         refresh()
-        say(kind, note)
+        switch (changed, saved(kind)) {
+        case (true, .saved(.none)):
+            say(kind, Self.removedNote(kind))
+        case (_, .unreadable):
+            say(
+                kind,
+                "Recall ended open \(kind.displayName) sessions. "
+                    + Self.unreadNote(kind, "Recall can’t confirm images are off.")
+            )
+        default:
+            say(
+                kind,
+                "Recall ended open \(kind.displayName) sessions but couldn’t confirm the setting is off. Choose Turn Off Images again."
+            )
+        }
+    }
+
+    func checkAgain() {
+        refresh()
     }
 
     func closeSetup() {
@@ -373,6 +467,12 @@ final class VisualAccessModel {
 
     private func say(_ kind: VisualClientKind, _ text: String) {
         notice = (kind, text)
+        noticeBasis = saved(kind)
+    }
+
+    nonisolated static func unreadNote(_ kind: VisualClientKind, _ outcome: String) -> String {
+        "Recall can’t read the \(kind.displayName) image setting. \(outcome) "
+            + "Recall refuses its screen images until it can read it. Choose Check Again."
     }
 
     private static func matches(_ grant: VisualImageGrant, _ launcher: VisualCodeIdentity) -> Bool {

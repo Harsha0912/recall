@@ -6,7 +6,8 @@ enum VisualCheckTool {
     static let definition: JSONValue = .object([
         "name": .string(name),
         "description": .string(
-            "Checks that this session can receive and read images from Recall with a generated "
+            "Use when the user asks to check Recall image access. "
+                + "Checks that this session can receive and read images from Recall with a generated "
                 + "test card. The card never shows a screen recording. Call with no arguments to "
                 + "get the card, then call again with answer set to the six digits drawn on it. "
                 + "Read the digits yourself and never ask the user for them. A confirmed check "
@@ -89,7 +90,8 @@ enum VisualCheckTool {
             ])
             let encoded = (try? ServerJSON.encoder.encode(note)) ?? Data()
             let content: [JSONValue] = [
-                .object(["type": "text", "text": .string(String(decoding: encoded, as: UTF8.self))]),
+                .object(["type": "text", "text": .string(String(decoding: encoded, as: UTF8.self))]
+                ),
                 .object([
                     "type": "image",
                     "data": .string(png.base64EncodedString()),
@@ -98,7 +100,8 @@ enum VisualCheckTool {
             ]
             return VisualTool.Reply(
                 result: .object(["content": .array(content)]),
-                contextBytes: encoded.count + VisualCheckCard.width * VisualCheckCard.height * 4 / 750
+                contextBytes: encoded.count + VisualCheckCard.width * VisualCheckCard.height * 4
+                    / 750
             )
         }
     }

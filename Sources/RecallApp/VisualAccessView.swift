@@ -14,7 +14,16 @@ struct VisualAccessSection: View {
                 )
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
-                ForEach(Array(VisualClientKind.allCases.enumerated()), id: \.element) { index, kind in
+                Text(
+                    "The status below is checked on this Mac and sends nothing. A test card, sent only when the app asks for one, shows the app can read images. It contains no recording. Real images an app got are listed under its session."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(VisualClientKind.allCases.enumerated()), id: \.element) {
+                    index,
+                    kind in
                     if index > 0 { Divider() }
                     client(kind)
                 }
@@ -32,7 +41,12 @@ struct VisualAccessSection: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(kind.displayName).font(.subheadline.bold())
                 Spacer(minLength: 0)
-                if entry == nil {
+                if model.unreadable.contains(kind) {
+                    Button("Check Again") { model.checkAgain() }
+                        .accessibilityLabel("Check the \(kind.displayName) image setting again")
+                    Button("Turn Off Images") { model.remove(kind) }
+                        .accessibilityLabel("Turn off screen images for \(kind.displayName)")
+                } else if entry == nil {
                     Button("Set Up…") { model.showSetup(kind) }
                         .accessibilityLabel("Set up screen images for \(kind.displayName)")
                 } else {
@@ -51,7 +65,9 @@ struct VisualAccessSection: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let entry, entry.fullAccess != nil || live.contains(where: { model.state(of: $0) == .review }) {
+            if let entry,
+                entry.fullAccess != nil || live.contains(where: { model.state(of: $0) == .review })
+            {
                 Text(VisualAccessModel.fullAccessDisclosure(kind))
                     .font(.caption)
                     .foregroundStyle(.secondary)
