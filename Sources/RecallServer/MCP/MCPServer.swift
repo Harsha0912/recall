@@ -264,6 +264,7 @@ public struct MCPServer: Sendable {
         Never start recording. For other history use Recall. Call get_current_context first. \
         A timestamped startup note can replace it only for the user's first message. \
         Pass cwd to get_current_context to add project details. To filter by project, pass cwd to get_recent_activity or search. \
+        ask takes a full memory question. \
         Start narrow. On "Recall context" review the latest test of this change. Compare \
         get_timeline and get_transcript for the same short interval. Cite what appeared vs \
         what was said. Draft a bug report if warranted, preserve what worked and suggest \

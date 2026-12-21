@@ -1,0 +1,967 @@
+import Foundation
+
+struct AskQuestion: Equatable, Sendable {
+    struct Term: Equatable, Sendable {
+        let shown: String
+        let search: String
+        let pieces: [String]
+        let prefix: Bool
+        let weight: Double
+        var exact = false
+    }
+
+    struct Time: Equatable, Sendable {
+        struct Day: Equatable, Sendable {
+            let month: Int
+            let number: Int
+        }
+
+        struct Clock: Equatable, Sendable {
+            let hour: Int
+            let minute: Int
+            let half: Bool
+        }
+
+        let said: String
+        let since: Date
+        let until: Date
+        var weekday: Int?
+        var day: Day?
+        var clock: Clock?
+
+        func mentioned(in tokens: [String], text: String) -> Bool {
+            if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
+            if let day {
+                if AskQuestion.days(in: text).contains(day) { return true }
+                for index in tokens.indices.dropLast(2)
+                where tokens[index].count == 4 && Int(tokens[index]) != nil
+                    && Int(tokens[index + 1]) == day.month && Int(tokens[index + 2]) == day.number
+                {
+                    return true
+                }
+            }
+            if let clock {
+                for found in AskQuestion.clocks(in: text) where found.minute == clock.minute {
+                    let definite = found.half || found.hour >= 13 || found.hour == 0
+                    if clock.half && definite
+                        ? found.hour == clock.hour : found.hour % 12 == clock.hour % 12
+                    {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+
+    enum Source: String, Sendable {
+        case screen, audio
+    }
+
+    enum Wording: String, CaseIterable, Sendable {
+        case proposal, decision, correction, declined, undecided
+    }
+
+    struct Slot: Equatable, Sendable {
+        let term: Int
+        let head: Int?
+        let preposition: String?
+    }
+
+    var phrases: [Term] = []
+    var terms: [Term] = []
+    var slots: [Slot] = []
+    var unused = 0
+    var time: Time?
+    var source: Source?
+    var negated = false
+    var asksWho = false
+    var wording: Set<Wording> = []
+    var wantsToSee = false
+    var wantsSequence = false
+    var mixedMedia = false
+
+    static let maxPhrases = 3
+    static let maxTerms = 8
+
+    init(_ text: String, now: Date, zone: TimeZone) {
+        var rest = String.UnicodeScalarView()
+        var quoted: [String] = []
+        let scalars = Array(text.unicodeScalars)
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if let close = Self.quotes[scalar], Self.boundary(scalars, index - 1),
+                let end = scalars.indices.dropFirst(index + 1).first(where: {
+                    scalars[$0] == close && Self.boundary(scalars, $0 + 1)
+                })
+            {
+                quoted.append(String(String.UnicodeScalarView(scalars[(index + 1)..<end])))
+                rest.append(" ")
+                index = end + 1
+                continue
+            }
+            rest.append(scalar)
+            index += 1
+        }
+        for phrase in quoted {
+            let pieces = Self.fold(phrase)
+            guard !pieces.isEmpty, !phrases.contains(where: { $0.pieces == pieces }) else {
+                continue
+            }
+            guard phrases.count < Self.maxPhrases else {
+                unused += 1
+                continue
+            }
+            let joined = pieces.joined(separator: " ")
+            phrases.append(
+                Term(shown: joined, search: joined, pieces: pieces, prefix: false, weight: 3)
+            )
+        }
+
+        var words: [(raw: String, key: String, first: Bool)] = []
+        var sentenceStart = true
+        let plain = String(rest).replacingOccurrences(of: "\u{2019}", with: "'")
+        for chunk in plain.split(whereSeparator: \.isWhitespace) {
+            let starts = sentenceStart
+            sentenceStart = chunk.last.map { ".?!:;".contains($0) } ?? false
+            var raw = String(chunk).trimmingCharacters(in: Self.edges)
+            if raw.lowercased().hasSuffix("'s") { raw = String(raw.dropLast(2)) }
+            let key = Self.fold(raw).joined(separator: " ")
+            guard !key.isEmpty else { continue }
+            words.append((raw, key, starts))
+        }
+
+        let keys = words.map(\.key)
+        var used = Set<Int>()
+        var timed = Set<Int>()
+        if let found = Self.time(in: keys, raws: words.map(\.raw), now: now, zone: zone) {
+            time = found.time
+            timed = found.used
+            used.formUnion(found.used)
+        }
+        var negatedAt: Int?
+        var textual = false
+        var screenNoun = false
+        var spoken = false
+        for (position, key) in keys.enumerated() where !used.contains(position) {
+            let joined = key.hasSuffix(" t") ? String(key.dropLast(2)) + "t" : key
+            if Self.negations.contains(joined) {
+                negated = true
+                negatedAt = position
+                used.insert(position)
+                continue
+            }
+            if ["who", "whom", "whose"].contains(key) { asksWho = true }
+            if Self.textObjects.contains(key) { textual = true }
+            if Self.screenNouns.contains(key) { screenNoun = true }
+            if Self.sourceWords[key] == .audio { spoken = true }
+            for (kind, set) in Self.questionWording where set.contains(key) {
+                wording.insert(kind)
+            }
+            if let hinted = Self.sourceWords[key], negatedAt.map({ position - $0 > 3 }) ?? true {
+                source = source == nil || source == hinted ? hinted : nil
+            }
+            if Self.stopwords.contains(key) || Self.sourceVerbs.contains(key) {
+                used.insert(position)
+            }
+        }
+        if wording.contains(.decision) { wording.insert(.correction) }
+        let intent = Self.intent(
+            keys,
+            starts: words.map(\.first),
+            timed: timed,
+            textual: textual,
+            heard: source == .audio
+        )
+        wantsToSee = intent.see
+        wantsSequence = intent.sequence
+        mixedMedia = wantsToSee && screenNoun && spoken
+
+        var found: [Term] = []
+        var places: [[Int]] = []
+        for (position, word) in words.enumerated() where !used.contains(position) {
+            let term = Self.term(word.raw, key: word.key, first: word.first)
+            guard let index = found.firstIndex(where: { $0.pieces == term.pieces }) else {
+                found.append(term)
+                places.append([position])
+                continue
+            }
+            let kept = found[index]
+            found[index] = Term(
+                shown: kept.shown,
+                search: kept.search,
+                pieces: kept.pieces,
+                prefix: kept.prefix,
+                weight: max(kept.weight, term.weight),
+                exact: kept.exact || term.exact
+            )
+            places[index].append(position)
+        }
+        if found.count > Self.maxTerms {
+            let ranked = found.indices.sorted {
+                let left = (found[$0].weight, found[$0].pieces.joined().count, -$0)
+                let right = (found[$1].weight, found[$1].pieces.joined().count, -$1)
+                return left > right
+            }
+            let kept = Set(ranked.prefix(Self.maxTerms))
+            unused += found.count - Self.maxTerms
+            places = found.indices.filter(kept.contains).map { places[$0] }
+            found = found.indices.filter(kept.contains).map { found[$0] }
+        }
+        terms = found
+        var owner: [Int: Int] = [:]
+        for (index, positions) in places.enumerated() {
+            for position in positions { owner[position] = index }
+        }
+        for (index, positions) in places.enumerated()
+        where found[index].weight == 1 && found[index].pieces.count == 1 {
+            for position in positions {
+                if let head = owner[position + 1], head != index, found[head].weight >= 1 {
+                    slots.append(Slot(term: index, head: head, preposition: nil))
+                }
+                if position > 0, Self.prepositions.contains(keys[position - 1]) {
+                    slots.append(Slot(term: index, head: nil, preposition: keys[position - 1]))
+                }
+            }
+        }
+    }
+
+    private static func intent(
+        _ keys: [String],
+        starts: [Bool],
+        timed: Set<Int>,
+        textual: Bool,
+        heard: Bool
+    ) -> (see: Bool, sequence: Bool) {
+        var pieces: [String] = []
+        var opens: [Bool] = []
+        var times: [Bool] = []
+        for (index, key) in keys.enumerated() {
+            let joined = key.hasSuffix(" t") ? String(key.dropLast(2)) + "t" : key
+            for (offset, piece) in joined.split(separator: " ").enumerated() {
+                pieces.append(String(piece))
+                opens.append(starts[index] && offset == 0)
+                times.append(timed.contains(index))
+            }
+        }
+        func at(_ index: Int) -> String? { pieces.indices.contains(index) ? pieces[index] : nil }
+        func opening(_ index: Int, _ allowed: Set<String>) -> Bool {
+            var cursor = index
+            while cursor > 0, !opens[cursor] {
+                cursor -= 1
+                guard allowed.contains(pieces[cursor]) || times[cursor] else { return false }
+            }
+            return true
+        }
+        func modifies(_ index: Int) -> Bool {
+            guard let next = at(index + 1), !times[index + 1] else { return false }
+            return isContent(next) && !trailing.contains(next)
+        }
+        let visual = pictures.union(actions).union(sequenceVerbs).union(sequenceNouns)
+        let textOnly = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if textObjects.contains(piece), at(index + 1) == "only" { return true }
+            if limiters.contains(piece),
+                let next = at(index + 1) == "the" ? at(index + 2) : at(index + 1),
+                textObjects.contains(next)
+            {
+                return true
+            }
+            guard visual.contains(piece) else { return false }
+            let ahead = (index + 1...index + 3).compactMap(at)
+            if ahead.contains(where: negations.contains), ahead.contains(where: needs.contains) {
+                return true
+            }
+            guard !modifies(index) else { return false }
+            let noun = pictures.contains(piece) || sequenceNouns.contains(piece)
+            var cursor = index
+            func back(_ allowed: (String) -> Bool, limit: Int) {
+                var taken = 0
+                while taken < limit, cursor > 0, !opens[cursor], allowed(pieces[cursor - 1]) {
+                    cursor -= 1
+                    taken += 1
+                }
+            }
+            if noun { back({ isContent($0) && !negations.contains($0) }, limit: 2) }
+            back(determiners.union(fillers).contains, limit: 3)
+            back(asking.contains, limit: 3)
+            guard cursor > 0, !opens[cursor] else { return false }
+            let word = pieces[cursor - 1]
+            return negations.contains(word) || refusals.contains(word)
+        }
+        guard !textOnly else { return (false, false) }
+        let fetch = leads.union(fetching).union(determiners).union(actions)
+        let see = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if actions.contains(piece) {
+                guard opening(index, leads), piece == "show" || !modifies(index) else {
+                    return false
+                }
+                return piece == "crop" || (!textual && !heard)
+            }
+            if piece == "zoom", let next = at(index + 1), ["in", "into", "on"].contains(next) {
+                return opening(index, leads)
+            }
+            return pictures.contains(piece) && !modifies(index) && opening(index, fetch)
+        }
+        let sequence = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if sequenceVerbs.contains(piece), !modifies(index), opening(index, leads) {
+                return true
+            }
+            if piece == "play", at(index + 1) == "back" { return opening(index, leads) }
+            return sequenceNouns.contains(piece) && !modifies(index) && opening(index, fetch)
+        }
+        return (see, sequence)
+    }
+
+    static func isContent(_ word: String) -> Bool {
+        !stopwords.contains(word) && !wordingWords.contains(word)
+            && word.contains(where: \.isLetter)
+    }
+
+    static func cased(_ text: String) -> [String] {
+        text.unicodeScalars.split { !isWordPart($0) }.map { String(String.UnicodeScalarView($0)) }
+    }
+
+    private static let prepositions: Set<String> = [
+        "in", "at", "for", "from", "to", "with", "about", "near", "of", "on", "by",
+    ]
+
+    var isEmpty: Bool { phrases.isEmpty && terms.isEmpty }
+
+    static func fold(_ text: String) -> [String] {
+        let folded = text.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: nil
+        ).lowercased()
+        return folded.unicodeScalars.split { !isWordPart($0) }.map {
+            String(String.UnicodeScalarView($0))
+        }
+    }
+
+    static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+            .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .letterNumber,
+            .otherNumber, .privateUse:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func term(_ raw: String, key: String, first: Bool) -> Term {
+        let pieces = key.split(separator: " ").map(String.init)
+        let letters = raw.unicodeScalars.allSatisfy { $0.properties.isAlphabetic }
+        let mixed = !letters && raw.unicodeScalars.contains { $0.properties.isAlphabetic }
+        let identifier = mixed || pieces.count > 1 || raw.dropFirst().contains(where: \.isUppercase)
+        let proper = letters && !first && raw.first?.isUppercase == true
+        guard letters, !identifier, !proper else {
+            let weight: Double = identifier ? 3 : proper ? 2 : 1.5
+            return Term(
+                shown: raw,
+                search: raw,
+                pieces: pieces,
+                prefix: false,
+                weight: weight,
+                exact: !proper
+            )
+        }
+        let weight: Double = wordingWords.contains(key) ? 0.5 : 1
+        var stem = key
+        for suffix in ["ing", "ed", "es", "s"] where stem.hasSuffix(suffix) {
+            let cut = String(stem.dropLast(suffix.count))
+            if cut.count >= 4, !(suffix == "s" && cut.hasSuffix("s")) {
+                stem = cut
+                break
+            }
+        }
+        guard stem.count >= 4 else {
+            return Term(shown: raw, search: key, pieces: [key], prefix: false, weight: weight)
+        }
+        return Term(shown: raw, search: stem + "*", pieces: [stem], prefix: true, weight: weight)
+    }
+
+    private static let quotes: [Unicode.Scalar: Unicode.Scalar] = [
+        "\u{201C}": "\u{201D}", "\"": "\"", "\u{2018}": "\u{2019}", "`": "`",
+        "\u{00AB}": "\u{00BB}", "\u{300C}": "\u{300D}",
+    ]
+
+    private static func boundary(_ scalars: [Unicode.Scalar], _ index: Int) -> Bool {
+        guard scalars.indices.contains(index) else { return true }
+        return !isWordPart(scalars[index])
+    }
+
+    private static let edges = CharacterSet.punctuationCharacters.union(.symbols)
+        .subtracting(CharacterSet(charactersIn: "#@$%&+"))
+
+    private struct Found {
+        let time: Time
+        let used: Set<Int>
+    }
+
+    static let weekdays = [
+        "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+    ]
+
+    private static let months = [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december",
+    ]
+
+    static func month(_ word: String) -> Int? {
+        guard word.count >= 3 else { return nil }
+        return months.firstIndex { $0 == word || (word.count <= 4 && $0.hasPrefix(word)) }
+            .map { $0 + 1 }
+    }
+
+    static func days(in text: String) -> [Time.Day] {
+        var keys: [String] = []
+        var raws: [String] = []
+        var priced: [Bool] = []
+        var ends: [Bool] = []
+        for chunk in text.split(whereSeparator: \.isWhitespace) {
+            let pieces = fold(String(chunk))
+            guard let last = pieces.last else { continue }
+            let shapes = Self.cased(String(chunk))
+            let money = chunk.contains { "%$\u{20AC}\u{00A3}\u{00A5}".contains($0) }
+            let scalars = Array(chunk.unicodeScalars)
+            let split = scalars.indices.dropFirst().dropLast().contains {
+                ".,:".unicodeScalars.contains(scalars[$0])
+                    && CharacterSet.decimalDigits.contains(scalars[$0 - 1])
+                    && CharacterSet.decimalDigits.contains(scalars[$0 + 1])
+            }
+            for (offset, piece) in pieces.enumerated() {
+                keys.append(piece)
+                raws.append(shapes.count == pieces.count ? shapes[offset] : piece)
+                priced.append((money || split) && piece.first?.isNumber == true)
+                ends.append(false)
+            }
+            let closing = chunk.trimmingCharacters(
+                in: CharacterSet(charactersIn: "\"')]}\u{201D}\u{2019}")
+            )
+            let shortened = Self.month(last) != nil && !months.contains(last)
+            if let mark = closing.last, ".!?".contains(mark), !shortened {
+                ends[ends.count - 1] = true
+            }
+        }
+        func joined(_ from: Int, _ to: Int) -> Bool {
+            (min(from, to)..<max(from, to)).allSatisfy { !ends[$0] }
+        }
+        func year(_ index: Int) -> Bool {
+            guard keys.indices.contains(index), keys[index].count == 4, let value = Int(keys[index])
+            else { return false }
+            return (1900...2200).contains(value)
+        }
+        var found: [Time.Day] = []
+        for (index, key) in keys.enumerated() {
+            guard let month = Self.month(key) else { continue }
+            for other in [index + 1, index - 1, index + 2, index - 2]
+            where keys.indices.contains(other) {
+                if abs(other - index) == 2, !["of", "the"].contains(keys[(other + index) / 2]) {
+                    continue
+                }
+                guard let number = dayNumber(keys[other]), !priced[other], joined(index, other)
+                else { continue }
+                if key == "may" || key == "march" || months[month - 1] != key {
+                    let raw = raws[index]
+                    let named =
+                        raw.first?.isUppercase == true
+                        && !raw.dropFirst().contains(where: \.isUppercase)
+                    let ordinal = keys[other].last?.isLetter == true
+                    let first = min(index, other)
+                    let last = max(index, other)
+                    let cue =
+                        first > 0 && !ends[first - 1] && datePrepositions.contains(keys[first - 1])
+                    let place =
+                        (year(last + 1) && joined(last, last + 1))
+                        || (year(first - 1) && joined(first - 1, first))
+                    guard named || ordinal || cue || place else { continue }
+                }
+                found.append(Time.Day(month: month, number: number))
+            }
+        }
+        return found
+    }
+
+    static func dayNumber(_ word: String) -> Int? {
+        var digits = word
+        for suffix in ["st", "nd", "rd", "th"] where digits.hasSuffix(suffix) {
+            digits = String(digits.dropLast(2))
+        }
+        guard let day = Int(digits), (1...31).contains(day) else { return nil }
+        return day
+    }
+
+    static func clocks(in text: String) -> [(hour: Int, minute: Int, half: Bool)] {
+        let characters = Array(text.lowercased())
+        func digits(from start: Int) -> Int {
+            var end = start
+            while end < characters.count, characters[end].isASCII, characters[end].isNumber {
+                end += 1
+            }
+            return end - start
+        }
+        func half(at start: Int) -> (value: String, end: Int)? {
+            var index = start
+            while index < characters.count, characters[index] == " " { index += 1 }
+            guard index < characters.count, characters[index] == "a" || characters[index] == "p"
+            else { return nil }
+            let value = characters[index] == "a" ? "am" : "pm"
+            index += 1
+            if index < characters.count, characters[index] == "." { index += 1 }
+            guard index < characters.count, characters[index] == "m" else { return nil }
+            index += 1
+            if index < characters.count, characters[index] == "." { index += 1 }
+            if index < characters.count, characters[index].isLetter { return nil }
+            return (value, index)
+        }
+        var found: [(hour: Int, minute: Int, half: Bool)] = []
+        var index = 0
+        while index < characters.count {
+            let count = digits(from: index)
+            guard count > 0 else {
+                index += 1
+                continue
+            }
+            defer { index += count }
+            let before = index > 0 ? characters[index - 1] : " "
+            guard (1...2).contains(count), !before.isLetter, !before.isNumber,
+                !":.,$\u{20AC}\u{00A3}\u{00A5}".contains(before),
+                var hour = Int(String(characters[index..<(index + count)]))
+            else { continue }
+            var minute = 0
+            var after = index + count
+            var colon = false
+            if after < characters.count, characters[after] == ":", digits(from: after + 1) == 2,
+                let value = Int(String(characters[(after + 1)..<(after + 3)]))
+            {
+                minute = value
+                after += 3
+                colon = true
+            }
+            let marker = half(at: after)
+            guard colon || marker != nil, minute < 60 else { continue }
+            if let marker {
+                guard (1...12).contains(hour) else { continue }
+                hour = hour % 12 + (marker.value == "pm" ? 12 : 0)
+            }
+            guard hour < 24 else { continue }
+            found.append((hour, minute, marker != nil))
+        }
+        return found
+    }
+
+    private static func clock(_ keys: [String], _ raws: [String], at index: Int)
+        -> (hour: Int, minute: Int, half: Bool, used: [Int])?
+    {
+        let key = keys[index]
+        let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
+        if key == "noon" { return (12, 0, true, [index]) }
+        if key == "midnight" { return (0, 0, true, [index]) }
+        var parts = key.split(separator: " ").map(String.init)
+        var used = [index]
+        var half: String?
+        if let last = parts.last, last.hasSuffix("am") || last.hasSuffix("pm") {
+            half = String(last.suffix(2))
+            parts[parts.count - 1] = String(last.dropLast(2))
+        } else if let next, next == "am" || next == "pm" {
+            half = next
+            used.append(index + 1)
+        }
+        guard (1...2).contains(parts.count), parts.count == 1 || raws[index].contains(":"),
+            parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+            var hour = Int(parts[0]), parts[0].count <= 2
+        else { return nil }
+        let minute = parts.count == 2 ? Int(parts[1]) ?? 99 : 0
+        guard parts.count == 2 ? parts[1].count == 2 : half != nil, minute < 60 else { return nil }
+        if let half {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (half == "pm" ? 12 : 0)
+        }
+        guard hour < 24 else { return nil }
+        return (hour, minute, half != nil, used)
+    }
+
+    private static let datePrepositions: Set<String> = [
+        "on", "since", "before", "after", "by", "until", "till", "through", "from",
+    ]
+
+    private static let counts: [String: Int] = [
+        "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+        "seven": 7, "eight": 8, "nine": 9, "ten": 10, "couple": 2, "few": 3,
+    ]
+
+    private static func time(in keys: [String], raws: [String], now: Date, zone: TimeZone)
+        -> Found?
+    {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let today = calendar.startOfDay(for: now)
+        func day(_ offset: Int, from start: Date = today) -> Date {
+            calendar.date(byAdding: .day, value: offset, to: start) ?? start
+        }
+        func hour(_ value: Int, of start: Date) -> Date {
+            calendar.date(bySettingHour: value, minute: 0, second: 0, of: start) ?? start
+        }
+        func year(at position: Int) -> Int? {
+            guard keys.indices.contains(position), keys[position].count == 4,
+                let value = Int(keys[position]), (1900...2200).contains(value)
+            else { return nil }
+            return value
+        }
+        func date(_ year: Int, _ month: Int, _ number: Int) -> Date? {
+            guard
+                let start = calendar.date(
+                    from: DateComponents(year: year, month: month, day: number)
+                ),
+                calendar.component(.year, from: start) == year,
+                calendar.component(.month, from: start) == month,
+                calendar.component(.day, from: start) == number
+            else { return nil }
+            return start
+        }
+        var window: (said: [Int], since: Date, until: Date)?
+        var dayLevel = false
+        var coarse = false
+        var weekdayAsked: Int?
+        var dayAsked: Time.Day?
+        for (index, key) in keys.enumerated() where window == nil {
+            let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
+            let previous = index > 0 ? keys[index - 1] : nil
+            let after = keys.indices.contains(index + 2) ? keys[index + 2] : nil
+            if key == "day", next == "before", after == "yesterday" {
+                window = ([index, index + 1, index + 2], day(-2), day(-1))
+                dayLevel = true
+                break
+            }
+            switch (key, next) {
+            case ("today", _):
+                window = ([index], today, day(1))
+                dayLevel = true
+            case ("yesterday", _):
+                window = ([index], day(-1), today)
+                dayLevel = true
+            case ("tonight", _):
+                window = ([index], hour(17, of: today), day(1))
+            case ("last", "night"):
+                window = ([index, index + 1], hour(17, of: day(-1)), hour(6, of: today))
+            case ("this", "morning"), ("earlier", "morning"):
+                window = ([index, index + 1], today, hour(12, of: today))
+            case ("this", "afternoon"):
+                window = ([index, index + 1], hour(12, of: today), hour(17, of: today))
+            case ("this", "evening"):
+                window = ([index, index + 1], hour(17, of: today), day(1))
+            case ("earlier", "today"):
+                window = ([index, index + 1], today, now)
+            case ("this", "week"):
+                let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? day(-7)
+                window = ([index, index + 1], start, day(1))
+                coarse = true
+            case ("last", "week"), ("past", "week"):
+                window = ([index, index + 1], day(-7), today)
+                coarse = true
+            default:
+                break
+            }
+            if window != nil { break }
+            if let weekday = weekdays.firstIndex(of: key) {
+                let current = calendar.component(.weekday, from: now) - 1
+                var back = (current - weekday + 7) % 7
+                if back == 0, previous == "last" { back = 7 }
+                let start = day(-back)
+                let said = previous == "last" || previous == "on" ? [index - 1, index] : [index]
+                window = (said, start, day(1, from: start))
+                dayLevel = true
+                weekdayAsked = weekday
+            } else if key == "ago", index >= 2,
+                let amount = Int(keys[index - 2]) ?? counts[keys[index - 2]]
+            {
+                let said = [index - 2, index - 1, index]
+                let span: TimeInterval
+                switch keys[index - 1] {
+                case "minute", "minutes", "min", "mins": span = 60
+                case "hour", "hours": span = 3_600
+                case "week", "weeks":
+                    span = 7 * 86_400
+                    coarse = true
+                case "day", "days":
+                    let start = day(-amount)
+                    window = (said, start, day(1, from: start))
+                    dayLevel = true
+                    continue
+                default: continue
+                }
+                let middle = now.addingTimeInterval(-Double(amount) * span)
+                let margin = max(span, Double(amount) * span / 2)
+                window = (
+                    said, middle.addingTimeInterval(-margin), middle.addingTimeInterval(margin)
+                )
+            } else if let date = isoDay(key, calendar) {
+                window = ([index], date, day(1, from: date))
+                dayLevel = true
+                dayAsked = Time.Day(
+                    month: calendar.component(.month, from: date),
+                    number: calendar.component(.day, from: date)
+                )
+            } else if let month = month(key) {
+                var said: [Int] = []
+                var dayIndex: Int?
+                var places: [Int] = []
+                if let next, dayNumber(next) != nil {
+                    dayIndex = index + 1
+                    said = [index, index + 1]
+                    places = [index + 2, index - 1]
+                } else if let previous, dayNumber(previous) != nil {
+                    dayIndex = index - 1
+                    said = [index - 1, index]
+                    places = [index + 1, index - 2]
+                }
+                guard let dayIndex, let number = dayNumber(keys[dayIndex]),
+                    !raws[dayIndex].contains(where: { "%$\u{20AC}\u{00A3}\u{00A5}".contains($0) })
+                else { continue }
+                let place = places.first { year(at: $0) != nil }
+                if key == "may" || key == "march" || months[month - 1] != key {
+                    let raw = raws[index]
+                    let named =
+                        raw.first?.isUppercase == true
+                        && !raw.dropFirst().contains(where: \.isUppercase)
+                    let ordinal = keys[dayIndex].last?.isLetter == true
+                    let lead = (said.min() ?? 0) - 1
+                    let cue = keys.indices.contains(lead) && datePrepositions.contains(keys[lead])
+                    guard named || ordinal || cue || place != nil else { continue }
+                }
+                if let place, let stated = year(at: place) {
+                    guard let start = date(stated, month, number) else { continue }
+                    window = (said + [place], start, day(1, from: start))
+                    dayLevel = true
+                    dayAsked = Time.Day(month: month, number: number)
+                    continue
+                }
+                let current = calendar.component(.year, from: now)
+                for candidate in [current, current - 1] {
+                    guard let start = date(candidate, month, number), start <= now else { continue }
+                    window = (said, start, day(1, from: start))
+                    dayLevel = true
+                    dayAsked = Time.Day(month: month, number: number)
+                    break
+                }
+            }
+        }
+        var clockAt: (hour: Int, minute: Int, half: Bool, used: [Int])?
+        for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
+            clockAt = clock(keys, raws, at: index)
+        }
+        var extra: [Int] = []
+        var clockAsked: Time.Clock?
+        if let found = clockAt, coarse {
+            extra = found.used
+        } else if let clockAt {
+            if window == nil {
+                clockAsked = Time.Clock(
+                    hour: clockAt.hour,
+                    minute: clockAt.minute,
+                    half: clockAt.half
+                )
+            }
+            let base = dayLevel ? window?.since ?? today : today
+            var moment =
+                calendar.date(
+                    bySettingHour: clockAt.hour,
+                    minute: clockAt.minute,
+                    second: 0,
+                    of: base
+                ) ?? base
+            if !dayLevel, moment > now { moment = day(-1, from: moment) }
+            let said = (dayLevel ? window?.said ?? [] : []) + clockAt.used
+            window = (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
+        }
+        guard let window else { return nil }
+        let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
+        let containsNow = window.since <= now && now < window.until
+        let until =
+            containsNow ? max(now, window.since.addingTimeInterval(1)) : window.until
+        return Found(
+            time: Time(
+                said: words,
+                since: window.since,
+                until: until,
+                weekday: weekdayAsked,
+                day: dayAsked,
+                clock: clockAsked
+            ),
+            used: Set(window.said + extra)
+        )
+    }
+
+    private static func isoDay(_ key: String, _ calendar: Calendar) -> Date? {
+        let parts = key.split(separator: " ")
+        guard parts.count == 3, parts[0].count == 4, parts[1].count <= 2, parts[2].count <= 2,
+            let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+            calendar.component(.month, from: date) == month,
+            calendar.component(.day, from: date) == day
+        else { return nil }
+        return date
+    }
+
+    private static let negations: Set<String> = [
+        "not", "no", "never", "without", "none", "nothing", "neither", "nor", "isnt", "didnt",
+        "wasnt", "dont", "doesnt", "havent", "hasnt", "werent", "cant", "couldnt", "wont",
+        "wouldnt", "shouldnt", "arent", "hadnt", "aint", "nobody", "nowhere",
+    ]
+
+    private static let pictures: Set<String> = [
+        "screenshot", "screenshots", "image", "images", "picture", "pictures", "photo", "photos",
+    ]
+
+    private static let actions: Set<String> = ["show", "compare", "crop"]
+
+    private static let leads: Set<String> = [
+        "please", "can", "could", "would", "will", "you", "i", "me", "us", "let", "lets", "s",
+        "help", "want", "wanna", "to", "like", "d", "need", "now", "just", "also", "ok", "okay",
+        "so", "then", "and", "hey", "kindly",
+    ]
+
+    private static let fetching: Set<String> = [
+        "get", "give", "find", "pull", "up", "open", "send", "fetch", "grab", "bring", "display",
+        "view", "share", "include", "attach", "add",
+    ]
+
+    private static let determiners: Set<String> = [
+        "the", "a", "an", "that", "this", "those", "these", "my", "our", "any", "some",
+    ]
+
+    private static let trailing: Set<String> = [
+        "showing", "shows", "displaying", "again", "please", "needed", "necessary", "required",
+        "wanted",
+    ]
+
+    private static let needs: Set<String> = ["needed", "necessary", "required", "wanted"]
+
+    private static let fillers: Set<String> = ["any", "more", "extra"]
+
+    private static let asking: Set<String> = [
+        "need", "needs", "want", "wants", "for", "send", "give", "include", "attach", "show",
+        "me", "us", "as", "to",
+    ]
+
+    private static let refusals: Set<String> = ["skip", "omit", "exclude"]
+
+    private static let limiters: Set<String> = ["only", "just", "plain"]
+
+    private static let textObjects: Set<String> = [
+        "words", "text", "transcript", "transcripts", "quote", "quotes", "wording",
+    ]
+
+    private static let screenNouns: Set<String> = [
+        "screen", "screens", "screenshot", "screenshots", "window", "page", "tab", "slide",
+    ]
+
+    private static let sequenceVerbs: Set<String> = ["replay", "rewatch", "rewind"]
+
+    private static let sequenceNouns: Set<String> = ["replay", "playback"]
+
+    private static let sourceWords: [String: Source] = [
+        "said": .audio, "say": .audio, "says": .audio, "saying": .audio, "told": .audio,
+        "mentioned": .audio, "mention": .audio, "heard": .audio, "hear": .audio, "spoke": .audio,
+        "speak": .audio, "spoken": .audio, "talked": .audio, "talk": .audio, "talking": .audio,
+        "call": .audio, "meeting": .audio, "voice": .audio, "speech": .audio, "transcript": .audio,
+        "play": .audio, "listen": .audio, "audio": .audio,
+        "saw": .screen, "seen": .screen, "screen": .screen, "page": .screen, "window": .screen,
+        "tab": .screen, "website": .screen, "site": .screen, "typed": .screen, "read": .screen,
+        "email": .screen, "document": .screen, "doc": .screen, "slide": .screen,
+    ]
+
+    private static let sourceVerbs: Set<String> = [
+        "said", "say", "says", "saying", "told", "mentioned", "mention", "heard", "hear", "spoke",
+        "speak", "spoken", "talked", "talking", "listen", "play", "saw", "seen", "see", "look",
+        "looked", "show", "typed", "read", "screen", "page", "window", "tab", "website", "site",
+        "transcript", "speech", "voice", "audio", "screenshot", "image", "picture",
+    ]
+
+    private static let questionWording: [(Wording, Set<String>)] = [
+        (
+            .proposal,
+            [
+                "propose", "proposed", "proposal", "suggest", "suggested", "suggestion",
+                "recommend", "recommended", "recommendation", "draft", "idea", "pitch", "pitched",
+            ]
+        ),
+        (
+            .decision,
+            [
+                "decide", "decided", "decision", "agree", "agreed", "agreement", "approve",
+                "approved", "approval", "final", "finally", "choose", "chose", "chosen", "settle",
+                "settled", "confirm", "confirmed", "pick", "picked",
+            ]
+        ),
+        (
+            .correction,
+            [
+                "corrected", "correction", "revised", "revision", "updated", "latest", "changed",
+                "replaced", "superseded",
+            ]
+        ),
+        (.declined, ["rejected", "declined", "vetoed", "refused"]),
+        (.undecided, ["undecided", "pending", "unresolved", "unconfirmed"]),
+    ]
+
+    private static let wordingWords = Set(questionWording.flatMap(\.1))
+
+    static let decisionCues = questionWording.first { $0.0 == .decision }?.1 ?? []
+
+    static let correctionMarkers: Set<String> = ["correction", "corrected", "corrects", "erratum"]
+
+    static let correctionWords: Set<String> = [
+        "corrected", "correction", "corrects", "revised", "revision", "replaced", "replaces",
+        "superseded", "supersedes", "withdrawn", "withdrew", "retracted", "reverted", "instead",
+        "rescheduled", "amended", "erratum",
+    ]
+
+    static let refusalWords: Set<String> = ["rejected", "declined", "vetoed", "refused"]
+
+    static let decisionWords: Set<String> = [
+        "decided", "decision", "agreed", "approved", "approval", "confirmed", "final",
+        "finalized", "settled", "chose", "chosen", "accepted", "ratified",
+    ]
+
+    static let openWords: Set<String> = [
+        "undecided", "unresolved", "pending", "tbd", "unconfirmed", "undetermined", "estimated",
+        "estimate", "provisional", "provisionally",
+    ]
+
+    static let proposalWords: Set<String> = [
+        "proposal", "propose", "proposed", "proposes", "suggest", "suggested", "suggestion",
+        "draft", "maybe", "tentative", "idea", "pitch", "pitched", "considering", "recommend",
+        "recommended", "recommends", "recommendation",
+    ]
+
+    static let holdingCues: Set<String> = [
+        "not", "no", "never", "nothing", "none", "nobody", "neither", "nor", "without", "awaiting",
+        "await", "awaits", "waiting", "pending", "until", "unless", "if", "once", "needs", "need",
+        "requires", "require", "subject", "still", "yet", "tbd", "expected", "estimated",
+        "provisional", "tentative", "tentatively", "may", "might", "could", "should", "would",
+        "will",
+    ]
+
+    static let trailingCues: Set<String> = ["pending", "yet", "tbd", "awaited", "outstanding"]
+
+    private static let stopwords: Set<String> = [
+        "a", "an", "the", "of", "to", "in", "on", "at", "for", "from", "by", "with", "about",
+        "into", "onto", "over", "and", "or", "but", "if", "then", "than", "so", "that", "this",
+        "these", "those", "it", "its", "i", "me", "my", "mine", "we", "us", "our", "ours", "you",
+        "your", "he", "him", "she", "her", "they", "them", "their", "his", "there", "here",
+        "what", "when", "where", "who", "whom", "whose", "which", "why", "how", "did", "do",
+        "does", "done", "was", "were", "is", "are", "am", "be", "been", "being", "any", "some",
+        "all", "can", "could", "would", "should", "will", "shall", "may", "might", "must", "have",
+        "has", "had", "get", "got", "find", "tell", "give", "remember", "recall", "please",
+        "exact", "exactly", "phrase", "evidence", "happened", "happen", "just", "still", "also",
+        "really", "ever", "yet", "again", "go", "goes", "went", "gone", "anything", "something",
+        "everything", "thing", "things", "much", "many", "very", "too", "as", "whether", "else",
+        "ok", "okay", "know", "think", "thought", "wonder", "maybe", "prove", "use", "using",
+        "s", "t", "re", "ve", "ll", "d",
+    ]
+}
