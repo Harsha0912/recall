@@ -82,8 +82,8 @@ private final class GeneratedKeys {
     }
 }
 
-private func clientStatus(_ header: String, at endpoint: RemoteMCP) async -> Int {
-    let request = HTTPRequest(
+private func clientRequest(_ header: String) -> HTTPRequest {
+    HTTPRequest(
         method: "POST",
         path: "/mcp",
         headers: [
@@ -92,7 +92,10 @@ private func clientStatus(_ header: String, at endpoint: RemoteMCP) async -> Int
         ],
         body: Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)
     )
-    return await endpoint.respond(request).status
+}
+
+private func clientStatus(_ header: String, at endpoint: RemoteMCP) async -> Int {
+    await endpoint.respond(clientRequest(header)).status
 }
 
 extension RemoteAccessTests {
@@ -249,8 +252,17 @@ extension RemoteAccessTests {
         try await waitFor { upgraded.ready }
         let live = try #require(upgraded.endpoint)
         let existing = "Bearer " + token
-        let before = await clientStatus(existing, at: live)
-        #expect(before == 200)
+        var setup = clientRequest(existing)
+        setup.body = Data(
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
+                .utf8
+        )
+        let initialized = await live.respond(setup)
+        let session = try #require(initialized.headers["Mcp-Session-Id"])
+        var ongoing = clientRequest(existing)
+        ongoing.headers["mcp-session-id"] = session
+        let before = await live.respond(ongoing)
+        #expect(before.status == 200)
         let unchanged = board.changeCount
         keys.readable = false
         upgraded.copyAuthorization(for: id)
@@ -275,6 +287,9 @@ extension RemoteAccessTests {
             metadata.range(of: Data($0.dropFirst(7).utf8)) != nil
         }
         #expect(!containsSecret)
+        let after = await live.respond(ongoing)
+        #expect(after.status == 200)
+        #expect(before.delivery?.allowed() == true)
         for header in [existing, additional] {
             let code = await clientStatus(header, at: live)
             #expect(code == 200)
