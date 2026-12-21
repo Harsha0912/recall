@@ -139,7 +139,7 @@ private struct BenchCost: Encodable {
 
 private let benchClock = AskTool.Clock(
     now: Date(timeIntervalSince1970: 1_797_000_000),
-    zone: TimeZone(identifier: "UTC")!
+    zone: TimeZone(identifier: "UTC") ?? .current
 )
 
 private func benchEngine(_ database: RecallDatabase) async throws -> (any EmbeddingEngine)? {
@@ -234,7 +234,7 @@ func askBenchSearchDay() async throws {
                 let read = AskQuestion(
                     prompt.question,
                     now: .now,
-                    zone: TimeZone(identifier: "UTC")!
+                    zone: TimeZone(identifier: "UTC") ?? .current
                 )
                 let words = read.phrases.map(\.search) + read.terms.map(\.search)
                 return words.isEmpty ? prompt.question : words.joined(separator: " ")

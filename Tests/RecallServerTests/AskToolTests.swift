@@ -8,9 +8,9 @@ import Testing
 
 @testable import RecallServer
 
-private let chicago = TimeZone(identifier: "America/Chicago")!
+private let chicago = TimeZone(identifier: "America/Chicago") ?? .current
 private func utc(_ text: String) -> Date {
-    QueryParameters.date(from: text)!
+    QueryParameters.date(from: text) ?? .distantPast
 }
 
 private let now = utc("2026-12-21T18:00:00Z")
