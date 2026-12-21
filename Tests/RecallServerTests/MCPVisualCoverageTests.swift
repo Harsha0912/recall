@@ -138,7 +138,7 @@ struct MCPVisualCoverageTests {
             .visualPreview(frameID: try #require(attested.frames[1].id), origin: origin).get()
         try shared.approveNext(attested.frames[1])
 
-        let reply = try await screenImage(shared.server, ["at": attested.at(2)])
+        let reply = try await completedScreenImage(shared.server, ["at": attested.at(2)])
 
         #expect(reply.images == [shown.image])
         let request = try #require(reply.request)
@@ -158,7 +158,7 @@ struct MCPVisualCoverageTests {
                 .visualPreview(frameID: id, origin: VisualCoverageOrigin())
             try sharing.approveNext(frame)
 
-            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+            let reply = try await completedScreenImage(sharing.server, ["at": fixture.at(2)])
 
             let offered = sharing.user.requests.value.map(\.candidates)
             if attribution == .captureFilter {
@@ -271,7 +271,7 @@ struct MCPVisualCoverageTests {
             try sharing.approveNext(frame)
             let label = rule ?? "unchanged"
 
-            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+            let reply = try await completedScreenImage(sharing.server, ["at": fixture.at(2)])
 
             #expect(
                 origin.checks.value == [
@@ -308,7 +308,7 @@ struct MCPVisualCoverageTests {
             origin.user.update { $0 = sharing.user }
             try sharing.approveNext(fixture.frames[1])
 
-            let reply = try await screenImage(sharing.server, ["at": fixture.at(2)])
+            let reply = try await completedScreenImage(sharing.server, ["at": fixture.at(2)])
 
             let delivery = beforeReading ? [] : [OriginCheck(surface: open, approved: true)]
             #expect(

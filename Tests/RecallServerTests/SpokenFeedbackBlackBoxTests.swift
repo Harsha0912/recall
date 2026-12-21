@@ -465,7 +465,7 @@ struct SpokenFeedbackBlackBoxTests {
         try fixture.approve(fixture.frames[3])
         let server = try fixture.server()
 
-        let latest = try await screenImage(server, ["at": fixture.at(7)])
+        let latest = try await completedScreenImage(server, ["at": fixture.at(7)])
         #expect(!latest.isError)
         #expect(latest.images.count == 1)
         let still = try #require(latest.stills.first)
@@ -504,7 +504,7 @@ struct SpokenFeedbackBlackBoxTests {
 
         try fixture.configure("{}")
         try fixture.approve(fixture.frames[1])
-        let control = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
+        let control = try await completedScreenImage(try fixture.server(), ["at": fixture.at(2)])
         #expect(control.images.count == 1)
     }
 }

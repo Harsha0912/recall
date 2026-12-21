@@ -99,7 +99,7 @@ struct MCPVisualTests {
         try fixture.approve(frame)
         let server = try fixture.server()
 
-        let reply = try await screenImage(server, ["at": fixture.at(2)])
+        let reply = try await completedScreenImage(server, ["at": fixture.at(2)])
 
         #expect(!reply.isError)
         #expect(reply.blocks.count == 2)
@@ -173,7 +173,7 @@ struct MCPVisualTests {
         #expect(fixture.user.requests.value.isEmpty)
         fixture.trust.access.update { $0 = .review }
         try fixture.approve(fixture.frames[1])
-        let shared = try await screenImage(server, ["at": fixture.at(2)])
+        let shared = try await completedScreenImage(server, ["at": fixture.at(2)])
         #expect(shared.images.count == 1)
         #expect(shared.note?["code"] == nil)
         #expect(fixture.user.requests.value.count == 1)
@@ -244,7 +244,7 @@ struct MCPVisualTests {
         #expect(refused.request == nil)
         #expect(!(await fixture.user.eventually { $0.requests.value.count > allowed }))
         #expect(fixture.opens.value == 0)
-        let other = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
+        let other = try await completedScreenImage(try fixture.server(), ["at": fixture.at(2)])
         #expect(other.images.count == 1)
     }
 
@@ -257,7 +257,7 @@ struct MCPVisualTests {
         for (release, expected) in cases {
             let label = release.map { "\($0)" } ?? "no report"
             try fixture.approve(fixture.frames[1])
-            let reply = try await screenImage(
+            let reply = try await completedScreenImage(
                 try fixture.server(release: release),
                 ["at": fixture.at(2)]
             )
@@ -312,7 +312,7 @@ struct MCPVisualTests {
         try fixture.approve(fixture.frames[1])
         #expect(try await screenImage(server, ["at": fixture.at(2), "display": 2]).isUnavailable)
         #expect(fixture.user.requests.value.isEmpty)
-        let shown = try await screenImage(server, ["at": fixture.at(2), "display": 1])
+        let shown = try await completedScreenImage(server, ["at": fixture.at(2), "display": 1])
         #expect(shown.images.count == 1)
     }
 
@@ -320,13 +320,13 @@ struct MCPVisualTests {
     func aShortIntervalShowsUpToThreeFramesAndDeliversTheApprovedOnesInOrder(delayed: Bool)
         async throws
     {
-        let (fixture, held) = try await intervalFixture(delayed: delayed)
+        let (fixture, held) = try await reviewFixture(delayed: delayed)
         defer { fixture.remove() }
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0], fixture.frames[1], fixture.frames[3])
         let span = ["since": fixture.at(0), "until": fixture.at(7)]
 
-        let first = try await approvedScreenImage(server, span, releasing: held)
+        let first = try await completedScreenImage(server, span, releasing: held)
 
         #expect(fixture.user.requests.value.count == 1)
         let shown = try #require(fixture.user.requests.value.first)
@@ -342,7 +342,7 @@ struct MCPVisualTests {
         #expect((first.note?["requested"] as? [String: String]) == span)
 
         try fixture.approve(fixture.frames[0])
-        let edge = try await approvedScreenImage(
+        let edge = try await completedScreenImage(
             server,
             ["since": fixture.at(0), "until": fixture.at(2)]
         )
@@ -350,14 +350,19 @@ struct MCPVisualTests {
         #expect(await fixture.user.eventually { $0.open.isEmpty })
     }
 
-    @Test func aSequenceIsAllOrNothing() async throws {
-        let fixture = try await VisualFixture.make()
+    @Test(arguments: [false, true])
+    func aSequenceIsAllOrNothing(delayed: Bool) async throws {
+        let (fixture, held) = try await reviewFixture(delayed: delayed)
         defer { fixture.remove() }
         let server = try fixture.server()
         try fixture.approve(fixture.frames[0], fixture.frames[1])
         try fixture.approve(fixture.frames[3], as: .forge)
 
-        let reply = try await screenImage(server, ["since": fixture.at(0), "until": fixture.at(7)])
+        let reply = try await completedScreenImage(
+            server,
+            ["since": fixture.at(0), "until": fixture.at(7)],
+            releasing: held
+        )
 
         #expect(reply.isUnavailable)
         let attempt = try #require(fixture.user.requests.value.first?.attempt)
@@ -366,7 +371,7 @@ struct MCPVisualTests {
 
     @Test(arguments: [false, true])
     func onlyFramesThatPassEveryCheckTakeASampleSlot(delayed: Bool) async throws {
-        let (fixture, held) = try await intervalFixture(delayed: delayed)
+        let (fixture, held) = try await reviewFixture(delayed: delayed)
         defer { fixture.remove() }
         let ids = fixture.frames.compactMap(\.id)
         try #require(ids.count == 4)
@@ -396,7 +401,7 @@ struct MCPVisualTests {
         #expect(try picked(instant(4)) == [ids[2]])
 
         try fixture.approve(fixture.frames[0], fixture.frames[2], fixture.frames[3])
-        let reply = try await approvedScreenImage(
+        let reply = try await completedScreenImage(
             try fixture.server(),
             ["since": fixture.at(0), "until": fixture.at(7)],
             releasing: held
@@ -447,7 +452,7 @@ struct MCPVisualTests {
         #expect(try picked(.instant(start.addingTimeInterval(12))) == [])
         #expect(try picked(.instant(start.addingTimeInterval(30))) == [ids[3]])
         try fixture.approve(fixture.frames[0], fixture.frames[3])
-        let reply = try await screenImage(
+        let reply = try await completedScreenImage(
             try fixture.server(),
             ["since": fixture.at(0), "until": fixture.at(35)]
         )
@@ -486,7 +491,8 @@ struct MCPVisualTests {
         try fixture.configure("{}")
         try fixture.approve(fixture.frames[1])
         #expect(
-            try await screenImage(try fixture.server(), ["at": fixture.at(2)]).images.count == 1
+            try await completedScreenImage(try fixture.server(), ["at": fixture.at(2)]).images.count
+                == 1
         )
     }
 
@@ -508,7 +514,7 @@ struct MCPVisualTests {
         ) async throws -> VisualReply {
             try fixture.approve(fixture.frames[1])
             let opened = fixture.opens.value
-            let reply = try await screenImage(
+            let reply = try await completedScreenImage(
                 try fixture.server(on: connection, whileDecoding: work),
                 ["at": fixture.at(2)]
             )
@@ -593,7 +599,10 @@ struct MCPVisualTests {
         let clean = try await VisualFixture.make()
         defer { clean.remove() }
         try clean.approve(clean.frames[1])
-        #expect(try await screenImage(try clean.server(), ["at": clean.at(2)]).images.count == 1)
+        #expect(
+            try await completedScreenImage(try clean.server(), ["at": clean.at(2)]).images.count
+                == 1
+        )
     }
 
     @Test func revokingAfterTheImageLeftIsTooLate() async throws {
@@ -601,7 +610,7 @@ struct MCPVisualTests {
         defer { fixture.remove() }
         try fixture.approve(fixture.frames[1])
 
-        let reply = try await screenImage(try fixture.server(), ["at": fixture.at(2)])
+        let reply = try await completedScreenImage(try fixture.server(), ["at": fixture.at(2)])
 
         #expect(reply.images.count == 1)
         let submission = try #require(fixture.user.submissions.value.last)
@@ -670,33 +679,45 @@ struct MCPVisualTests {
         #expect(try await browser.preview(browser.frames[1]) == .failure(.unknownAddress))
     }
 
-    @Test func aSharedStillIsCountedByItsPictureSizeInTheActivityReceipt() async throws {
-        let fixture = try await VisualFixture.make()
+    @Test(arguments: [false, true])
+    func aSharedStillIsCountedByItsPictureSizeInTheActivityReceipt(delayed: Bool) async throws {
+        let (fixture, held) = try await reviewFixture(delayed: delayed)
         defer { fixture.remove() }
         try fixture.approve(fixture.frames[1])
         let channel = VisualChannel(gate: fixture.gate, connection: try fixture.connect())
         let server = MCPServer(
             queries: fixture.queries(),
-            activity: MCPActivity(dataDirectory: fixture.folder),
+            activity: MCPActivity(
+                dataDirectory: fixture.folder,
+                now: { [time = fixture.start] in time }
+            ),
             visual: channel
         )
 
-        let reply = try await screenImage(
+        var pending = ToolTally()
+        let reply = try await completedScreenImage(
             VisualRelay(server: server, channel: channel, release: .whole),
-            ["at": fixture.at(2)]
-        )
+            ["at": fixture.at(2)],
+            releasing: held
+        ) { waiting in
+            pending.calls += 1
+            pending.bytes += waiting.text.utf8.count
+            let status = try #require(try ClaudeStatusFile.read(in: fixture.folder))
+            #expect(status.receipt?.tools[VisualTool.name] == pending)
+        }
 
         let image = try #require(reply.images.first)
         let size = try #require(visualPixelSize(image))
         let status = try #require(try ClaudeStatusFile.read(in: fixture.folder))
         let tally = try #require(status.receipt?.tools[VisualTool.name])
-        #expect(tally.calls == 1)
-        #expect(tally.bytes == reply.text.utf8.count + size.width * size.height * 4 / 750)
-        #expect(tally.bytes < reply.bytes)
+        #expect(tally.calls == pending.calls + 1)
+        let deliveredBytes = tally.bytes - pending.bytes
+        #expect(deliveredBytes == reply.text.utf8.count + size.width * size.height * 4 / 750)
+        #expect(deliveredBytes < reply.bytes)
     }
 }
 
-private func intervalFixture(
+private func reviewFixture(
     delayed: Bool
 ) async throws -> (VisualFixture, VisualLocks<Bool>?) {
     guard delayed else { return (try await VisualFixture.make(), nil) }
@@ -712,26 +733,4 @@ private func intervalFixture(
         }
     }
     return (fixture, held)
-}
-
-private func approvedScreenImage(
-    _ server: any VisualEndpoint,
-    _ arguments: [String: Any],
-    releasing held: VisualLocks<Bool>? = nil
-) async throws -> VisualReply {
-    let asked = try await screenImage(server, arguments)
-    if let held {
-        #expect(asked.isAwaiting)
-        held.update { $0 = false }
-    }
-    guard asked.isAwaiting else { return asked }
-    let request = try #require(asked.request)
-    for _ in 0..<5 {
-        let reply = try await screenImage(server, ["request": request])
-        #expect(!reply.isError)
-        #expect(reply.request == request)
-        guard reply.isAwaiting else { return reply }
-    }
-    Issue.record("Request \(request) was still awaiting approval after five more waits.")
-    return asked
 }
