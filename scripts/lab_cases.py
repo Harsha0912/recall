@@ -1,48 +1,66 @@
-def single(*names):
-    return {name + "()": 1 for name in names}
+def select(prefix, *names, arguments=None):
+    cases = {name + "()": 1 for name in names}
+    cases.update(arguments or {})
+    return {name: (prefix + name, count) for name, count in cases.items()}
 
 
-REGISTRATION = {
-    "aiSetupVerifiesOnlyCurrentClientAndRegistration(_:)": 2,
-    "aiSetupReconnectsAfterRecallMoves(_:age:)": 10,
-    "codexRetargetedManualProfileCannotReuseAnEarlierHandshake()": 1,
-}
+REGISTRATION = select(
+    "RecallKitTests.",
+    "codexRetargetedManualProfileCannotReuseAnEarlierHandshake",
+    arguments={
+        "aiSetupVerifiesOnlyCurrentClientAndRegistration(_:)": 2,
+        "aiSetupReconnectsAfterRecallMoves(_:age:)": 10,
+    },
+)
 
 ONBOARDING = {
-    "first launch": single(
-        "thereIsOneStepPerPermissionInOrder",
-        "onlyScreenRecordingWarnsAboutQuitAndReopen",
-        "theWindowOpensOnFirstLaunchEvenWithEverythingGranted",
-        "theWindowStaysAwayForSkippedPermissions",
-        "theWindowComesBackWhenAPermissionGoesMissing",
-        "theRecordRoundTripsAndIsPrivate",
-        "allowingADeniedPermissionOpensItsSettingsPage",
-        "theStepsTurnGreenOnRefresh",
-        "verificationNoMicSkipsRequestsSettingsAndOnboarding",
-        "theFirstLaunchPauseShowsResumeInTheMenu",
-        "theFirstLaunchPauseDropsAnOldTimedResume",
-        "aLaterLaunchAfterOnboardingDoesNotPause",
-        "aMissingPauseOffersRetryWithoutBlamingTheDatabase",
-        "aMissingControlFileCannotEstablishTheInitialPause",
-        "aPauseMustLastUntilSetupFinishes",
-        "aPauseLostWhileTheLibraryOpensStopsStartup",
-    ),
-    "guidance": single(
-        "welcomeExplainsSharingAndOffersManualCopyOnlyOnFailure",
-        "completionOpensTheGuideWithoutConnectingAClient",
-        "returnSearchesAndEscapeDismissesWithoutOpeningSetup",
-        "theAgentAttachmentIncludesSetupAndAFreshTest",
-        "anInitializedSessionNeedsAResultMatchingLocalSearch",
-        "aFreshLibraryOffersALocalExampleWithoutAClient",
-        "pauseAndMissingPermissionKeepSavedHistorySearchable",
-        "aRecordingTickAloneCannotConfirmScreenText",
-        "unavailableHistoryDoesNotOfferASearchOrRetry",
-        "missingDatabaseGuidanceProtectsHistoryAcrossAllThreeSurfaces",
-        "losingTheDatabaseReplacesRetryAndRejectsStaleActions",
-        "startupAndFirstPauseFailuresCanStillRetryOnce",
-        "sessionVerificationStillRequiresCheckingAnAnswer",
-    ),
-    "local search and recovery": single(
+    "first launch": {
+        **select(
+            "RecallAppTests.",
+            "thereIsOneStepPerPermissionInOrder",
+            "onlyScreenRecordingWarnsAboutQuitAndReopen",
+            "theWindowOpensOnFirstLaunchEvenWithEverythingGranted",
+            "theWindowStaysAwayForSkippedPermissions",
+            "theWindowComesBackWhenAPermissionGoesMissing",
+            "theRecordRoundTripsAndIsPrivate",
+            "allowingADeniedPermissionOpensItsSettingsPage",
+            "theStepsTurnGreenOnRefresh",
+            "verificationNoMicSkipsRequestsSettingsAndOnboarding",
+            "theFirstLaunchPauseShowsResumeInTheMenu",
+            "theFirstLaunchPauseDropsAnOldTimedResume",
+            "aLaterLaunchAfterOnboardingDoesNotPause",
+        ),
+        **select(
+            "RecallAppTests.InitialCaptureGuardTests/",
+            "aMissingPauseOffersRetryWithoutBlamingTheDatabase",
+            "aMissingControlFileCannotEstablishTheInitialPause",
+            "aPauseMustLastUntilSetupFinishes",
+            "aPauseLostWhileTheLibraryOpensStopsStartup",
+        ),
+    },
+    "guidance": {
+        **select(
+            "RecallAppTests.OnboardingGuidanceTests/",
+            "welcomeExplainsSharingAndOffersManualCopyOnlyOnFailure",
+            "completionOpensTheGuideWithoutConnectingAClient",
+            "returnSearchesAndEscapeDismissesWithoutOpeningSetup",
+            "theAgentAttachmentIncludesSetupAndAFreshTest",
+            "anInitializedSessionNeedsAResultMatchingLocalSearch",
+        ),
+        **select(
+            "RecallAppTests.FirstSearchCheckTests/",
+            "aFreshLibraryOffersALocalExampleWithoutAClient",
+            "pauseAndMissingPermissionKeepSavedHistorySearchable",
+            "aRecordingTickAloneCannotConfirmScreenText",
+            "unavailableHistoryDoesNotOfferASearchOrRetry",
+            "missingDatabaseGuidanceProtectsHistoryAcrossAllThreeSurfaces",
+            "losingTheDatabaseReplacesRetryAndRejectsStaleActions",
+            "startupAndFirstPauseFailuresCanStillRetryOnce",
+            "sessionVerificationStillRequiresCheckingAnAnswer",
+        ),
+    },
+    "local search and recovery": select(
+        "RecallAppTests.",
         "panelKeywordSearchUsesLocalServiceAndSafeAvailabilityMessage",
         "panelStaysSearchableWhilePausedAndClearsOnDatabaseClose",
         "panelDoesNotRestorePendingSearchAfterLockOrSleep",
@@ -54,64 +72,87 @@ ONBOARDING = {
         "aSearchShortcutConflictLeavesTheMenuAvailableWithRecoveryAdvice",
         "deleteWaitsForTheDatabaseAndAFailureOffersRetry",
     ),
-    "client prompts": single(
+    "client prompts": select(
+        "RecallAppTests.",
         "connectWaitsForConfirmationAndVerification",
         "unsafeOrAbsentClientsNeverOfferChanges",
         "retryAfterAnErrorOnlyChecksStatus",
         "setupFailuresShowOnlyTheAffectedActionAndSafeReason",
     ),
     "client setup": {
-        **single(
+        **select(
+            "RecallKitTests.",
             "desktopSetupPreservesPreferencesAndEditedServers",
-            "codexSetupReportsMissingCLIAndFailedAdd",
-            "codexSetupPassesLiteralArgumentsOnlyOnce",
             "codexRetainsUnrelatedTOMLAndRollsBackFailedVerification",
             "detectionDoesNotLaunchTheCodexCLI",
             "codexManualDefaultPreservesToolApprovalsAndNeverClaimsOwnership",
+            arguments={
+                "aiSetupRequiresInstallation(_:)": 2,
+                "aiSetupPreservesPreexistingEntries(_:)": 2,
+                "aiSetupNeverOverwritesConflictingCodexProfiles(_:)": 3,
+                "desktopSetupRejectsMalformedProfiles(_:)": 5,
+            },
         ),
-        "aiSetupRequiresInstallation(_:)": 2,
-        "aiSetupPreservesPreexistingEntries(_:)": 2,
-        "aiSetupNeverOverwritesConflictingCodexProfiles(_:)": 3,
-        "desktopSetupRejectsMalformedProfiles(_:)": 5,
-        "codexSetupNeverAddsOnConflictOrUnreadableList(_:)": 6,
+        **select(
+            "RecallCLITests.",
+            "codexSetupReportsMissingCLIAndFailedAdd",
+            "codexSetupPassesLiteralArgumentsOnlyOnce",
+            arguments={
+                "codexSetupNeverAddsOnConflictOrUnreadableList(_:)": 6,
+            },
+        ),
     },
     "registration": REGISTRATION,
 }
 
 RELIABILITY = {
-    "encrypted database and recovery": single(
-        "anOlderFileIsCopiedStillEncryptedBeforeItIsUpgraded",
-        "offlineRestoreSearchesOnlyTheSavedCopy",
-        "missingKeyForExistingDatabaseIsAnErrorAndMakesNoNewKey",
-        "reopeningWithAWrongKeyFails",
-        "aFailedCopyChangesNothingAndLeavesNoHalfBackup",
-        "aBackupMadeInTheSameSecondIsNeverDeletedByTheFailedCopy",
-        "tooLittleFreeSpaceStopsBeforeCopyingAndSaysHowMuchIsNeeded",
-        "reopenFinishesOnlyTheCommittedCopiesAndKeepsLaterWrites",
-    ),
-    "media and simulated storage": single(
-        "backingUpCopiesFinishedRecordingsAndKeepsThemOnThisMac",
-        "aFourMonthOldRecordingGoesToDriveStaysSearchableAndComesBack",
-        "restoringFailsWhenDriveHasNoCopy",
-        "aCopyOnDriveThatDoesNotMatchIsNotTrusted",
-        "aDownloadThatDoesNotMatchLeavesNothingBehind",
-        "offloadKeepsMediaWhenTheRecheckedCopyHasAnotherChecksum",
-        "offloadKeepsMediaWhenTheSecondListingFails",
-        "archivingStopsAtTheFirstUploadWhenDriveIsFull",
-        "deletingAnOffloadedRecordingWhileItIsRestoredWins",
-    ),
+    "encrypted database and recovery": {
+        **select(
+            "RecallStorageTests.",
+            "anOlderFileIsCopiedStillEncryptedBeforeItIsUpgraded",
+            "offlineRestoreSearchesOnlyTheSavedCopy",
+            "missingKeyForExistingDatabaseIsAnErrorAndMakesNoNewKey",
+            "reopeningWithAWrongKeyFails",
+            "aFailedCopyChangesNothingAndLeavesNoHalfBackup",
+            "aBackupMadeInTheSameSecondIsNeverDeletedByTheFailedCopy",
+            "tooLittleFreeSpaceStopsBeforeCopyingAndSaysHowMuchIsNeeded",
+        ),
+        **select(
+            "RecallStorageTests.BackupRetirementTests/",
+            "reopenFinishesOnlyTheCommittedCopiesAndKeepsLaterWrites",
+        ),
+    },
+    "media and simulated storage": {
+        **select(
+            "RecallKitTests.",
+            "backingUpCopiesFinishedRecordingsAndKeepsThemOnThisMac",
+            "aFourMonthOldRecordingGoesToDriveStaysSearchableAndComesBack",
+            "restoringFailsWhenDriveHasNoCopy",
+            "aCopyOnDriveThatDoesNotMatchIsNotTrusted",
+            "offloadKeepsMediaWhenTheRecheckedCopyHasAnotherChecksum",
+            "offloadKeepsMediaWhenTheSecondListingFails",
+            "archivingStopsAtTheFirstUploadWhenDriveIsFull",
+            "deletingAnOffloadedRecordingWhileItIsRestoredWins",
+        ),
+        **select("RecallDriveTests.", "aDownloadThatDoesNotMatchLeavesNothingBehind"),
+    },
     "registration": REGISTRATION,
     "interrupted setup and reconnection": {
-        "aiSetupCancelledMoveKeepsOriginalConnection(_:)": 2,
-        "codexFailedMoveRestoresOriginalConnection(interruption:)": 2,
-        "twoServersAddToOneReceiptAndReconnectingKeepsIt()": 1,
+        **select(
+            "RecallKitTests.",
+            arguments={
+                "aiSetupCancelledMoveKeepsOriginalConnection(_:)": 2,
+                "codexFailedMoveRestoresOriginalConnection(interruption:)": 2,
+            },
+        ),
+        **select("RecallServerTests.", "twoServersAddToOneReceiptAndReconnectingKeepsIt"),
     },
 }
 
 SWIFT = {
     "onboarding": ONBOARDING,
-    "search": {"search and memory": single("syntheticSearchMemory")},
-    "meeting": {"generated meetings": single("generatedMeetings")},
+    "search": {"search and memory": select("RecallAppTests.", "syntheticSearchMemory")},
+    "meeting": {"generated meetings": select("RecallAppTests.MeetingLabTests/", "generatedMeetings")},
     "reliability": RELIABILITY,
 }
 
@@ -129,7 +170,16 @@ SEARCH_CONTROLS = {
     "test_repeats_and_false_provenance", "test_missing_or_malformed_evidence", "test_cli_status",
 }
 
+DRIVERS = {
+    "search": "syntheticSearchMemory()",
+    "meeting": "generatedMeetings()",
+    "reliability": "offlineRestoreSearchesOnlyTheSavedCopy()",
+}
+
+IDS = {name: test_id for lab in SWIFT.values() for group in lab.values()
+       for name, (test_id, _) in group.items()}
+
 
 def expected(labs):
     return {name: count for lab in labs for group in SWIFT[lab].values()
-            for name, count in group.items()}
+            for name, (_, count) in group.items()}

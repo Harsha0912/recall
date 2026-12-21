@@ -14,7 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from lab_cases import SEARCH_CONTROLS, SEARCH_TOTALS, expected
+from lab_cases import DRIVERS, IDS, SEARCH_CONTROLS, SEARCH_TOTALS, expected
 from lab_evidence import (
     EXITS, Inconclusive, controls, document, meeting_score, require, restore_score, search_score,
     status, swift_report, swift_results, witness,
@@ -22,9 +22,12 @@ from lab_evidence import (
 
 
 SOURCES = {
-    "onboarding": ("Tests/RecallAppTests/OnboardingGuidanceTests.swift",),
+    "onboarding": ("Tests/RecallAppTests/OnboardingGuidanceTests.swift",
+                   "Tests/RecallAppTests/FirstSearchCheckTests.swift",
+                   "Tests/RecallAppTests/InitialCaptureGuardTests.swift"),
     "search": ("Tests/RecallAppTests/SearchMemoryTests.swift", "scripts/score_search_memory.py",
-               "scripts/test_score_search_memory.py", "bench/search-memory/base.json"),
+               "scripts/test_score_search_memory.py", "bench/search-memory/base.json",
+               "bench/search-memory/held.json"),
     "meeting": ("scripts/meeting_lab.py", "scripts/meeting_lab_controls.py",
                 "scripts/meeting_lab_score.py", "Tests/RecallAppTests/MeetingLabTests.swift"),
     "reliability": ("Tests/RecallStorageTests/OfflineReliabilityTests.swift",),
@@ -106,11 +109,11 @@ def offline(temp):
 
 
 def swift_command(tests):
-    require(tests, "empty test selection")
-    names = "|".join(re.escape(name) for name in sorted(tests))
+    require(tests and tests.keys() <= IDS.keys(), "empty or unknown test selection")
+    names = "|".join(re.escape(IDS[name]) for name in sorted(tests))
     return ["/usr/bin/swift", "test", "--disable-sandbox", "--disable-index-store",
             "--force-resolved-versions", "--disable-xctest",
-            "--skip-update", "-j", "6", "--no-parallel", "--filter", r"(^|[./])(" + names + ")"]
+            "--skip-update", "-j", "6", "--no-parallel", "--filter", "^(" + names + ")(/|$)"]
 
 
 def unavailable(reason):
@@ -151,7 +154,10 @@ def score(lab, output, prefix, env):
 def swift_labs(labs, report, prefix, env):
     started = time.monotonic()
     tests = expected(labs)
-    batch = report["swift_batch"] = {"labs": labs, "expected_cases": sum(tests.values())}
+    batch = report["swift_batch"] = {
+        "labs": labs, "expected_cases": sum(tests.values()),
+        "selected": sorted(IDS[name] for name in tests),
+    }
     try:
         code, output = invoke(prefix + swift_command(tests), env, 1800)
         batch["exit"] = code
@@ -164,19 +170,15 @@ def swift_labs(labs, report, prefix, env):
     finally:
         batch["duration_ms"] = elapsed(started)
     for lab in labs:
-        result = report["labs"][lab] = swift_report(lab, results)
-        if lab != "onboarding" and not result["missing_or_wrong_count"]:
+        measurement = None
+        if lab in DRIVERS and DRIVERS[lab] in results and results[DRIVERS[lab]][0] == 1:
             grading_start = time.monotonic()
             try:
                 measurement = score(lab, output, prefix, env)
             except ERRORS as exc:
                 measurement = unavailable(problem(exc))
             measurement["grading_ms"] = elapsed(grading_start)
-            result["score"] = measurement
-            journeys = result["journeys"]
-            name = "encrypted database and recovery" if lab == "reliability" else next(iter(journeys))
-            journeys[name] = status([journeys[name], measurement["status"]])
-            result["status"] = status(journeys.values())
+        report["labs"][lab] = swift_report(lab, results, measurement)
 
 
 def execute(labs, report, temp):
@@ -230,7 +232,7 @@ def run(scope):
     except ERRORS as exc:
         report["reason"] = problem(exc)
     if folder and not os.path.lexists(folder):
-        report["cleanup"] = "temporary directory removed, Swift build cache retained"
+        report["cleanup"] = "temporary directory removed"
     for lab in labs:
         report["labs"].setdefault(lab, unavailable(report.get("reason", "lab did not run")))
         result = report["labs"][lab]

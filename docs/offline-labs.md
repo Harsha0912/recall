@@ -14,7 +14,7 @@ scripts/labs.py reliability
 
 Each invocation prints one JSON object. To keep a receipt outside the checkout, use `receipt=$(mktemp -t recall-labs) && scripts/labs.py all > "$receipt"`.
 
-The runner starts one filtered Swift test process with six build jobs and serial tests. The first build can take longer. It uses a temporary home, generated data and in-memory keys. It blocks network connections and removes its temporary directory after the run. SwiftPM keeps its build cache.
+The runner selects tests by module, suite and function. It starts one Swift test process with six build jobs and serial tests. The first build can take longer. It uses a temporary home, generated data and in-memory keys. It blocks network connections and removes its temporary directory after the run. SwiftPM keeps its build cache.
 
 ## What runs
 
@@ -32,12 +32,14 @@ Three tests with 13 cases cover registration in both onboarding and reliability.
 | Exit | Status | What to do |
 | ---: | --- | --- |
 | 0 | `pass` | Every selected test and measurement passed. Check the exclusions before using the result. |
-| 1 | `fail` | A completed test failed or the scorer found a wrong result. Check `failed_tests` and `score` in the affected lab. |
+| 1 | `fail` | A direct test failed or the scorer found a wrong result. Check `failed_tests` and `score` in the affected lab. |
 | 2 | `inconclusive` | A prerequisite or evidence is missing, the source changed, or a check could not finish. Read `reason` and `missing_or_wrong_count`. |
 
-A measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. A successful Swift exit alone cannot establish that a search or meeting returned the right result.
+A measured failure takes priority over an incomplete lab. Read the individual entries in `labs` for the other outcomes. The search, meeting and database restore tests each produce a measurement. If a driver fails without a usable measurement, its result is inconclusive. A valid wrong answer fails even when Swift exits successfully.
 
-The receipt includes the commit, tree, environment, conditions, cleanup and exclusions. `swift_batch.duration_ms` includes build time. `test_ms` adds the reported Swift test durations for each lab, so shared tests contribute to both totals. Search peak memory covers the whole test process. For comparisons use the same lab, test IDs, fixtures, machine and build state on both revisions. Run search alone for a comparable process peak. Use the separate [search comparison](../bench/search-memory.md) for the held search fixture.
+The receipt includes the commit, tree, environment, conditions, cleanup and exclusions. `swift_batch.selected` lists the full test IDs. Each lab lists the observed signatures and case counts in `test_ids`. A parameterized test needs distinct argument records matching its reported total. Missing or repeated arguments invalidate the count.
+
+`swift_batch.duration_ms` includes build time. `test_ms` adds the reported Swift test durations for each lab, so shared tests contribute to both totals. Search peak memory covers the whole test process. For comparisons use the same lab, test IDs, fixtures, machine and build state on both revisions. Run search alone for a comparable process peak. Use the separate [search comparison](../bench/search-memory.md) for the held search fixture.
 
 ## What recovery means
 
@@ -55,4 +57,6 @@ This covers generated state only. It leaves device permissions, real recording, 
 
 This runs Python controls with generated answers and transcripts. It exercises wrong hits, a missing hit, a stale result, damaged scores, skipped and duplicate tests, and missing or inconsistent counts. It does not compile Swift or run the product.
 
-For independently verified CI jobs, [the log reader](../scripts/lab_ci.py) accepts the first non-app and final app Swift outputs as two complete strings in `extract(core, app)`. Remove the CI timestamps first. Verify the checkout, job, successful exits and complete logs separately. Run the [search controls](../scripts/test_score_search_memory.py) on the same revision. The reader checks group membership, case counts and the three measurement records. It returns separate observations and raises `Inconclusive` for missing evidence. It cannot authenticate a log or establish a fresh offline run.
+For independently verified CI jobs, [the log reader](../scripts/lab_ci.py) accepts the first non-app and final app Swift outputs as two complete strings in `extract(core, app)`. Remove the CI timestamps first. Verify the checkout, job, successful exits and complete logs separately. Run the [search controls](../scripts/test_score_search_memory.py) on the same revision.
+
+The reader checks group membership, case counts and the restore, meeting and base search measurements. It grades a held search record separately in `held_search` when present. It returns separate observations and raises `Inconclusive` for missing required evidence. It cannot authenticate a log or establish a fresh offline run.

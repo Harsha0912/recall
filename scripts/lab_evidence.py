@@ -1,7 +1,7 @@
 import json
 import re
 
-from lab_cases import MEETINGS, MEETING_TEST, SEARCH_TOTALS, SWIFT, expected
+from lab_cases import DRIVERS, MEETINGS, MEETING_TEST, SEARCH_TOTALS, SWIFT, expected
 
 
 EXITS = {"pass": 0, "fail": 1, "inconclusive": 2}
@@ -68,30 +68,59 @@ def controls():
 
 
 SIGNATURE = r"(\w+\([\w:]*\))"
-DURATION = r"([0-9]+(?:\.[0-9]+)?) seconds?(?: with \d+ issues?)?\."
+DURATION = r"([0-9]{1,8}(?:\.[0-9]{1,9})?) seconds?(?: with \d+ issues?)?\."
 START = re.compile(r"Test " + SIGNATURE + r" started\.")
-END = re.compile(r"Test " + SIGNATURE + r"(?: with (\d+) test cases?)? (passed|failed) after " + DURATION)
-SUMMARY = re.compile(r"Test run with (\d+) tests?(?: in \d+ suites?)? (passed|failed) after " + DURATION)
+END = re.compile(r"Test " + SIGNATURE + r"(?: with (\d{1,6}) test cases?)? (passed|failed) after " + DURATION)
+SUMMARY = re.compile(r"Test run with (\d{1,6}) tests?(?: in \d+ suites?)? (passed|failed) after " + DURATION)
+ARGUMENTS = re.compile(r"(?:Test case passing|Passing) ([1-9]\d?) arguments? (.+) to "
+                       + SIGNATURE + r"(?: started)?\.", re.DOTALL)
+
+
+def events(output):
+    lines = iter(output.splitlines())
+    for line in lines:
+        line = re.sub(r"^[^\w\s] ", "", line)
+        if line.startswith(("Test case passing ", "Passing ")):
+            for _ in range(32):
+                if ARGUMENTS.fullmatch(line):
+                    break
+                more = next(lines, None)
+                require(more is not None and not re.match(r"^[^\w\s] (?:Test|Suite|Passing) ", more)
+                        and len(line) < 8192, "incomplete Swift arguments")
+                line += "\n" + more
+        yield line
 
 
 def swift_results(code, output, tests, *, other_group=None):
     started = set()
     results = {}
+    cases = {}
     issues = set()
     summary = None
     running = False
-    require("no matching test" not in output.lower(), "no matching tests")
-    for line in output.splitlines():
-        line = re.sub(r"^[^\w\s] ", "", line)
+    require(not re.search(r"^(?:warning: )?no matching test", output, re.I | re.M), "no matching tests")
+    for line in events(output):
         if line == "Test run started.":
             require(not running and summary is None, "duplicate Swift run")
             running = True
         elif line.startswith("Test run with "):
             summary = SUMMARY.fullmatch(line)
-            require(running and summary, "unexpected Swift summary")
+            require(running and summary and (summary[2] == "failed" or " issue" not in line),
+                    "unexpected Swift summary")
             running = False
-        elif line.startswith(("Test Suite '", "Test case passing ")):
+        elif line.startswith("Test Suite '"):
             continue
+        elif line.startswith(("Test case passing ", "Passing ")):
+            record = ARGUMENTS.fullmatch(line)
+            require(record, "malformed Swift arguments")
+            arity, arguments, name = record.groups()
+            if other_group is not None and name not in tests:
+                require(name not in other_group, "case in wrong Swift group")
+                continue
+            require(running and name in started and name not in results
+                    and int(arity) == name.count(":") and arguments.count(" → ") == int(arity),
+                    "unexpected Swift arguments")
+            cases.setdefault(name, []).append(arguments)
         elif line.startswith("Test "):
             if other_group is not None:
                 target = re.match(r"Test " + SIGNATURE + r" ", line)
@@ -110,7 +139,12 @@ def swift_results(code, output, tests, *, other_group=None):
                 name, count, outcome, seconds = end.groups()
                 require(running and name in started and name not in results, "unexpected test result")
                 require(outcome == "failed" or " issue" not in line, "issue on successful Swift test")
-                results[name] = (int(count or 1), outcome, round(float(seconds) * 1000))
+                observed = cases.get(name, [])
+                if ":" in name:
+                    total = len(observed) if len(observed) == len(set(observed)) == int(count or 0) else 0
+                else:
+                    total = 1 if count is None else 0
+                results[name] = (total, outcome, round(float(seconds) * 1000))
             elif " recorded an issue" in line:
                 issue = re.match(r"Test " + SIGNATURE + r" recorded an issue", line)
                 require(running and issue and issue[1] in started, "unattributed Swift issue")
@@ -131,21 +165,29 @@ def swift_results(code, output, tests, *, other_group=None):
     return results
 
 
-def swift_report(lab, results):
+def swift_report(lab, results, measurement=None):
     tests = expected([lab])
     seen = {name: results[name][0] for name in tests if name in results}
     missing = [name for name, count in tests.items() if seen.get(name) != count]
     failed = [name for name in seen if results[name][1] == "failed"]
-    groups = {}
-    for group, members in SWIFT[lab].items():
-        groups[group] = status("fail" if name in failed else
-                               "inconclusive" if name in missing else "pass" for name in members)
-    return {
+    outcomes = {name: "inconclusive" if name in missing else "fail" if name in failed else "pass"
+                for name in tests}
+    if measurement is not None:
+        driver = DRIVERS[lab]
+        if driver in failed and measurement["status"] == "pass":
+            measurement = dict(measurement, status="inconclusive", reason="driver failed despite a passing score")
+        outcomes[driver] = measurement["status"]
+    groups = {group: status(outcomes[name] for name in members)
+              for group, members in SWIFT[lab].items()}
+    report = {
         "status": status(groups.values()), "journeys": groups, "test_ids": seen,
         "expected_cases": sum(tests.values()), "observed_cases": sum(seen.values()),
         "failed_tests": failed, "missing_or_wrong_count": missing,
         "test_ms": sum(results[name][2] for name in seen),
     }
+    if measurement is not None:
+        report["score"] = measurement
+    return report
 
 
 def grading_exit(code, row):
@@ -155,10 +197,10 @@ def grading_exit(code, row):
     return outcome
 
 
-def search_score(code, row):
+def search_score(code, row, split="base"):
     outcome = grading_exit(code, row)
     paths, failures = row.get("paths"), row.get("failures")
-    require(row.get("split") == "base" and type(paths) is dict and paths.keys() == SEARCH_TOTALS.keys()
+    require(row.get("split") == split and type(paths) is dict and paths.keys() == SEARCH_TOTALS.keys()
             and type(row.get("peak_rss_bytes")) is int and row["peak_rss_bytes"] > 0
             and type(failures) is list and bool(failures) == (outcome == "fail"),
             "invalid search score")
@@ -184,20 +226,25 @@ def search_score(code, row):
         if stats["correct"] == total:
             require(not any(stats[key] for key in ("duplicates", "unknown", "unsafe")),
                     "contradictory search result")
-    return {"status": outcome, "split": "base", "observed_cases": sum(SEARCH_TOTALS.values()),
+    return {"status": outcome, "split": split, "observed_cases": sum(SEARCH_TOTALS.values()),
             "paths": paths, "failures": failures, "peak_rss_bytes": row["peak_rss_bytes"]}
 
 
 def meeting_score(output):
     row = document(witness(output, "MEETING_LAB", "_RESULT"))
-    require(type(row.get("schema_version")) is int and row["schema_version"] == 1
-            and row.get("driver") == MEETING_TEST, "wrong meeting driver")
     try:
-        from meeting_lab import evaluate
-        from meeting_lab_controls import run_controls
+        from meeting_lab_controls import run_controls, validate_cases
+        from meeting_lab_score import LIMITATIONS, TEST
 
         checks = run_controls()
-        cases, outcome = evaluate(output.encode(), checks)
+        require(type(row.get("schema_version")) is int and row["schema_version"] == 1
+                and row.get("driver") == TEST == MEETING_TEST and row.get("lab") == "meeting"
+                and row.get("limitations") == LIMITATIONS and row.get("synthetic") is True
+                and row.get("controls") == checks and type(row.get("cases")) is list,
+                "wrong meeting evidence")
+        cases = row["cases"]
+        outcome = validate_cases(cases, row["processing_us"])
+        require(row.get("status") == outcome, "contradictory meeting score")
     except (ValueError, KeyError, TypeError, ImportError, IndexError, RecursionError, OSError):
         raise Inconclusive("invalid meeting evidence or controls") from None
     mandatory = {"false_me", "missing_audio_ms", "false_owner_claims", "invalid_timing"}

@@ -28,7 +28,9 @@ def log(tests, failure=None):
         suffix = "" if count == 1 else f" with {count} test cases"
         if count > 1:
             for n in range(count):
-                rows.append(f"◇ Test case passing 1 argument index → {n} to {name} started.")
+                arguments = f"1 argument index → {n}" if name.count(":") == 1 else (
+                    f"2 arguments app → client{n % 2}, age → {n // 2}")
+                rows.append(f"◇ Test case passing {arguments} to {name} started.")
         if name == failure:
             rows.append(f"✘ Test {name} recorded an issue at Test.swift:1:1: Expectation failed")
             rows.append(f"✘ Test {name}{suffix} failed after 0.002 seconds with 1 issue.")
@@ -85,8 +87,19 @@ class LabEvidence(unittest.TestCase):
         self.assertIn("--no-parallel", command)
         self.assertEqual(command[command.index("-j") + 1], "6")
         selected = re.compile(command[command.index("--filter") + 1])
+        self.assertEqual(len(cases.IDS), 79)
         for test in combined:
-            self.assertRegex("RecallAppTests.Suite/" + test, selected)
+            self.assertRegex(cases.IDS[test], selected)
+            self.assertRegex(cases.IDS[test] + "/Tests.swift:10:2", selected)
+            self.assertNotRegex("OtherTests.Suite/" + test, selected)
+            self.assertNotRegex("RecallAppTests.UnrelatedSuite/" + test, selected)
+        self.assertRegex("RecallAppTests.theMenuOpensNativeSearch()", selected)
+        self.assertRegex("RecallAppTests.MeetingLabTests/generatedMeetings()", selected)
+        self.assertRegex("RecallKitTests.aiSetupReconnectsAfterRecallMoves(_:age:)", selected)
+        self.assertNotRegex("RecallAppTests.generatedMeetings()", selected)
+        self.assertNotRegex("RecallAppTests.theMenuOpensNativeSearch()extra", selected)
+        with self.assertRaises(evidence.Inconclusive):
+            labs.swift_command({"unknown()": 1})
         for other in ("theWelcomeWindowSaysWhenTheMenuBarIconIsNotShowing()",
                       "initialCaptureGuardTests()", "newTheMenuOpensNativeSearch()",
                       "theMenuOpensNativeSearchWithLiveAccess()", "aiSetupReconnectsAfterRecallMoves()"):
@@ -99,6 +112,7 @@ class LabEvidence(unittest.TestCase):
                      complete.replace("alpha() started.", "alpha() skipped."),
                      complete.replace("beta(_:) started.", "alpha() started."),
                      complete.replace("with 2 tests", "with 1 test"),
+                     complete.replace("0.1 seconds.", "0.1 seconds with 1 issue."),
                      complete + "warning: No matching test cases were run\n",
                      complete.replace("0.003 seconds", "nan seconds"), log(sample, "alpha()")):
             with self.subTest(text=text[-80:]), self.assertRaises(evidence.Inconclusive):
@@ -120,6 +134,30 @@ class LabEvidence(unittest.TestCase):
             result = evidence.swift_report("reliability", results)
             self.assertEqual(result["status"], "inconclusive")
             self.assertEqual(result["missing_or_wrong_count"], [key])
+
+    def test_case_totals_need_distinct_argument_records(self):
+        key = "aiSetupReconnectsAfterRecallMoves(_:age:)"
+        complete = log(RELIABILITY)
+        rows = [line + "\n" for line in complete.splitlines() if " to " + key in line]
+        self.assertEqual(len(rows), 10)
+        for wrong in (complete.replace("".join(rows), ""), complete.replace(rows[1], ""),
+                      complete.replace("".join(rows), rows[0] * 10),
+                      complete.replace(rows[0], rows[0] * 2)):
+            results = evidence.swift_results(0, wrong, RELIABILITY)
+            report = evidence.swift_report("reliability", results)
+            self.assertEqual(report["status"], "inconclusive")
+            self.assertEqual(report["missing_or_wrong_count"], [key])
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(0, complete.replace("2 arguments", "1 argument"), RELIABILITY)
+
+    def test_multiline_arguments_and_failed_case(self):
+        tests = {"profile(_:)": 2}
+        text = log(tests, "profile(_:)").replace("index → 0", 'script → "first\nsecond"')
+        text = text.replace("recorded an issue at", "recorded an issue with 1 argument index → 1 at")
+        results = evidence.swift_results(1, text, tests)
+        self.assertEqual(results["profile(_:)"], (2, "failed", 2))
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(1, text.replace('second" to profile(_:) started.', ""), tests)
 
     def test_search_measurement_and_incomplete_evidence(self):
         row = search()
@@ -164,6 +202,7 @@ class LabIntegration(unittest.TestCase):
             labs.swift_labs(list(cases.SWIFT), report, [], env)
         self.assertEqual(len(swift_calls), 1)
         self.assertEqual(report["swift_batch"]["observed_cases"], 104)
+        self.assertEqual(report["swift_batch"]["selected"], sorted(cases.IDS.values()))
         self.assertEqual({k: v["status"] for k, v in report["labs"].items()},
                          dict(onboarding="pass", reliability="pass", search="fail", meeting="pass"))
         self.assertEqual(set(report["labs"]["search"]["score"]["controls"]), cases.SEARCH_CONTROLS)
@@ -194,21 +233,54 @@ class LabIntegration(unittest.TestCase):
         from test_score_search_memory import example, line
 
         sample, _ = example()
+        held, _ = example("held")
         core = log({**lab_ci.CORE, "unrelatedCore()": 1}) + RESTORE + "\n"
         app = log({**lab_ci.APP, "unrelatedApp()": 1}) + line(sample).decode()
         app += "MEETING_LAB_RESULT " + json.dumps(meeting()) + "\n"
         observations = lab_ci.extract(core, app)
         self.assertNotIn("status", observations)
         self.assertEqual(observations["search"]["status"], "pass")
+        self.assertIsNone(observations["held_search"])
+        both = lab_ci.extract(core, app + line(held).decode())
+        self.assertEqual(both["search"], observations["search"])
+        self.assertEqual(both["held_search"]["split"], "held")
+        self.assertEqual(both["held_search"]["status"], "pass")
         self.assertEqual(observations["meeting"]["status"], "pass")
         self.assertNotIn("unrelated", json.dumps(observations))
         for first, last in ((core, app + RESTORE), (core + core, app), (app, core),
                             (core, app.replace("generatedMeetings()", "unrelated()")),
                             (core, app.replace("SEARCH_MEMORY_V1 ", "SEARCH_MEMORY_V2 ")),
                             (core.replace("with 10 test cases", "with 9 test cases"), app),
+                            (core, app.replace(line(sample).decode(), line(held).decode())),
+                            (core, app + line(held).decode() * 2),
+                            (core, app + line(dict(held, fixture="wrong")).decode()),
                             (core, app + line(sample).decode())):
             with self.assertRaises(evidence.Inconclusive):
                 lab_ci.extract(first, last)
+
+    def test_driver_failure_needs_a_valid_product_measurement(self):
+        from test_score_search_memory import example, find, line
+
+        driver = cases.DRIVERS["search"]
+        transcript = log(cases.expected(["search"]), driver)
+        fixture, _ = example()
+        broken = dict(fixture, fixture="wrong")
+        find(fixture, "mic", "after", "window")["hits"] = []
+        invoke = labs.invoke
+        for sample, expected in ((broken, "inconclusive"), (fixture, "fail")):
+            def run(command, *args):
+                if command[0] == "/usr/bin/swift":
+                    return 1, transcript + line(sample).decode()
+                return invoke(command, *args)
+
+            report = {"labs": {}}
+            with tempfile.TemporaryDirectory() as scratch, patch.object(labs, "invoke", side_effect=run):
+                env = dict(labs.BASE_ENV, HOME=scratch, TMPDIR=scratch)
+                labs.swift_labs(["search"], report, [], env)
+            result = report["labs"]["search"]
+            self.assertEqual(result["failed_tests"], [driver])
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(result["score"]["status"], expected)
 
     def test_ci_success_does_not_hide_a_wrong_search_answer(self):
         from test_score_search_memory import example, find, line
@@ -249,6 +321,19 @@ class LabCommand(unittest.TestCase):
         self.assertEqual(result["reliability"]["failed_tests"], [first])
         self.assertEqual(evidence.status([result["reliability"]["status"], "inconclusive"]), "fail")
         self.assertEqual(self.batch(1, "error: build failed")["reliability"]["status"], "inconclusive")
+
+    def test_failed_drivers_cannot_supply_their_own_verdict(self):
+        for lab, name in cases.DRIVERS.items():
+            output = log(cases.expected([lab]), name)
+            result = self.batch(1, output, [lab])[lab]
+            self.assertEqual(result["failed_tests"], [name])
+            self.assertEqual(result["status"], "inconclusive")
+        failed = log(RELIABILITY, cases.DRIVERS["reliability"])
+        self.assertEqual(self.batch(1, failed + RESTORE)["reliability"]["status"], "inconclusive")
+        wrong = RESTORE.replace('"later": 0', '"later": 1')
+        self.assertEqual(self.batch(1, failed + wrong)["reliability"]["status"], "fail")
+        unrelated = log(RELIABILITY, "aFailedCopyChangesNothingAndLeavesNoHalfBackup()")
+        self.assertEqual(self.batch(1, unrelated)["reliability"]["status"], "fail")
 
     def test_clean_source_and_cleanup(self):
         paths = []
