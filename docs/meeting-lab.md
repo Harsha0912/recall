@@ -34,7 +34,7 @@ The driver supplies timed words and anonymous turns to the real transcript build
 
 ## Reading the scores
 
-The Python answer key stays outside Recall. After the fixtures close, the grader compares exact text, source, timestamps and multiplicity. It checks the preview before and after the late save. One utterance repeated at another time is valid. Speaker swaps count turns outside the best one-to-one mapping of observed groups to voices. Group numbers can change. Compare ungrouped and unnamed counts with expected turns. Assigning no groups fails the known turns.
+The Python answer key stays outside Recall. After the fixtures close, the grader compares exact text, source, timestamps and multiplicity. It checks the preview before and after the late save. One utterance repeated at another time is valid. Speaker swaps count turns outside the best one-to-one mapping of observed groups to voices. Group numbers can change. Conflicting copies fail separately. A false “Me” on any copy counts once for that turn. Compare ungrouped and unnamed counts with expected turns. Assigning no groups fails the known turns.
 
 `false_me_actions` counts action quotes misattributed to “Me” in the transcript. The notes check compares actions, decisions and questions with the reference. Both conflicting offers must remain separate, unverified and traceable to the original streams. It rejects extra claims and counts explicit owner wording outside quotes. A name mention or an invitation establishes no identity. The draft has no structured action owner, so `owner_identification` remains inconclusive. There is no acoustic recognition, identity verification, agent answer or test of correction and undo.
 

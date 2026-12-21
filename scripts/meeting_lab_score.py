@@ -144,6 +144,7 @@ def transcript_score(ref, records):
     require(type(records) is list)
     truth = {(s, t * TICK_MS, text): (t, person) for t, s, person, text in ref.turns}
     counts = Counter()
+    assignments = defaultdict(set)
     groups = defaultdict(Counter)
     wrong_me = missed_me = unknown = overassigned = missed_group = hints = wrong_hint = 0
     unnamed = wrong_actions = 0
@@ -153,26 +154,30 @@ def transcript_score(ref, records):
                 and type(label) is type(display) is str)
         key = route, start, text
         counts[key] += 1
-        if key not in truth or counts[key] > 1:
-            continue
-        tick, person = truth[key]
         require(re.fullmatch(r"Me|Speaker [1-9][0-9]*|", label))
-        unknown += not label
-        unnamed += label != "Me" and display == label
-        missed_group += not label and tick not in ref.uncertain
-        overassigned += bool(label) and tick in ref.uncertain
-        wrong_me += label == "Me" and person != "self"
-        wrong_actions += label == "Me" and person != "self" and tick in ref.actions
-        missed_me += label != "Me" and person == "self"
-        if label:
-            groups[(route, label)][person] += 1
-        if display != label:
-            hints += 1
-            wrong_hint += (person not in ("Piper", "Rowan") or tick in ref.uncertain
-                           or display != f"{label} (possibly {person})")
+        if key in truth:
+            assignments[key].add((label, display))
+    for key, variants in assignments.items():
+        tick, person = truth[key]
+        labels = {label for label, _ in variants if label}
+        suggested = {(label, display) for label, display in variants if display != label}
+        unknown += not labels
+        unnamed += "Me" not in labels and not suggested
+        missed_group += not labels and tick not in ref.uncertain
+        overassigned += bool(labels) and tick in ref.uncertain
+        wrong_me += "Me" in labels and person != "self"
+        wrong_actions += "Me" in labels and person != "self" and tick in ref.actions
+        missed_me += "Me" not in labels and person == "self"
+        if len(labels) == 1:
+            groups[(key[0], next(iter(labels)))][person] += 1
+        valid = person in ("Piper", "Rowan") and tick not in ref.uncertain and any(
+            label and display == f"{label} (possibly {person})" for label, display in suggested)
+        hints += len(suggested)
+        wrong_hint += len(suggested) - int(valid)
     return dict(
         expected_turns=len(truth), missing_turns=len(truth.keys() - counts.keys()),
         duplicate_turns=sum(n - 1 for n in counts.values()),
+        conflicting_labels=sum(len(v) > 1 for v in assignments.values()),
         unexpected_turns=len(counts.keys() - truth.keys()),
         mistimed_ends=sum(row[2] != row[1] + LENGTH * TICK_MS for row in records),
         speaker_swaps=swaps(groups), false_me=wrong_me, false_me_actions=wrong_actions,
