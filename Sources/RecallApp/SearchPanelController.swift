@@ -93,6 +93,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     var displays: @MainActor () -> [PanelDisplay] = {
         NSScreen.screens.compactMap(PanelDisplay.init)
     }
+    var hasModalWindow: @MainActor () -> Bool = { NSApp.modalWindow != nil }
     var frontmost: @MainActor () -> NSRunningApplication? = {
         NSWorkspace.shared.frontmostApplication
     }
@@ -399,7 +400,8 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
         model?.settings?.quickSearchShortcut?.cancel()
-        guard !keepOpen.on, current.attachedSheet == nil else { return }
+        guard !keepOpen.on else { return }
+        if model?.settings != nil, current.attachedSheet != nil || hasModalWindow() { return }
         dismiss()
     }
 

@@ -18,6 +18,7 @@ struct ViewerSettingsTests {
     private func viewer() -> SearchPanelController {
         _ = NSApplication.shared
         let panel = SearchPanelController()
+        panel.hasModalWindow = { false }
         panel.frontmost = { nil }
         panel.pointer = { NSPoint(x: 100, y: 100) }
         panel.displays = {
@@ -59,9 +60,12 @@ struct ViewerSettingsTests {
         #expect(panel.window == nil && panel.model == nil && !panel.keepOpen.on)
         panel.show(search: nil, state: state, settings: page) { _ in false }
         let next = try #require(panel.window)
-        panel.windowDidResignKey(
-            Notification(name: NSWindow.didResignKeyNotification, object: next)
-        )
+        let lostKey = Notification(name: NSWindow.didResignKeyNotification, object: next)
+        panel.hasModalWindow = { true }
+        panel.windowDidResignKey(lostKey)
+        #expect(panel.window === next && panel.model?.settings === page)
+        panel.hasModalWindow = { false }
+        panel.windowDidResignKey(lostKey)
         #expect(panel.window == nil)
     }
 

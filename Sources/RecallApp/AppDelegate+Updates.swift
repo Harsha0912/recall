@@ -35,7 +35,11 @@ extension AppDelegate {
         updater.idleSeconds = { ScreenTextSource.secondsSinceLastInput() }
         updater.interacting = {
             NSApp.modalWindow != nil
-                || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+                || NSApp.windows.contains {
+                    $0.isVisible
+                        && ($0.styleMask.contains(.titled)
+                            || ($0 as? SearchWindow)?.model?.settings != nil)
+                }
         }
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }
