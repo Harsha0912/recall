@@ -88,4 +88,52 @@ struct RemoteClipboardTests {
         clipboard.clearAuthorization()
         #expect(board.changeCount == version)
     }
+
+    @Test func copyFeedbackExpiresWithoutClearingTheURLOrNewerWarnings() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = RemoteClipboard(
+            pasteboard: { board },
+            feedbackLifetime: .milliseconds(10)
+        )
+        let server = try #require(server)
+        clipboard.copyURL(server)
+        #expect(clipboard.urlStatus.contains("URL copied"))
+        for _ in 0..<100 where !clipboard.urlStatus.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(clipboard.urlStatus.isEmpty)
+        #expect(board.string(forType: .string) == server.url)
+        clipboard.copyURL(server)
+        clipboard.urlUnavailable()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(clipboard.urlStatus.contains("unavailable"))
+    }
+
+    @Test func returningToSetupRefreshesClipboardOwnership() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = RemoteClipboard(pasteboard: { board })
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            clipboard: clipboard
+        )
+        let marker = try sample()
+        try #require(clipboard.copyAuthorization(marker))
+        clipboard.copyURL(try #require(server))
+        #expect(!access.urlStatus.isEmpty)
+        let owned = board.changeCount
+        access.setupFocused()
+        #expect(board.changeCount == owned)
+        #expect(!access.copyStatus.isEmpty)
+        board.clearContents()
+        try #require(board.setString("replacement", forType: .string))
+        access.setupFocused()
+        #expect(access.urlStatus.isEmpty)
+        #expect(access.copyStatus.isEmpty)
+        clipboard.clearAuthorization()
+        #expect(board.string(forType: .string) == "replacement")
+    }
 }

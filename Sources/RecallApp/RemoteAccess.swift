@@ -162,7 +162,6 @@ final class RemoteAccess: RemoteSetupModel {
             coordinator?.sessionChanged(locked: true)
         }
         if suspended {
-            if checking || proposed != nil { status = "Off" }
             resetProposal()
             clearCopy()
             panel?.orderOut(nil)
@@ -190,6 +189,7 @@ final class RemoteAccess: RemoteSetupModel {
     }
 
     private func resetProposal() {
+        if checking || proposed != nil { status = "Off" }
         routeCheck = nil
         proposed = nil
         clipboard.resetURLStatus()
@@ -405,9 +405,17 @@ final class RemoteAccess: RemoteSetupModel {
         Task { if await task.value, !quitting { start() } }
     }
 
-    func show() {
+    func setupClosed() {
+        resetProposal()
+    }
+
+    func setupFocused() {
         clipboard.resetURLStatus()
         clipboard.refreshOwnership()
+    }
+
+    func show() {
+        setupFocused()
         if panel == nil {
             let frame = makePanel()
             frame.center()

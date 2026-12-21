@@ -23,6 +23,8 @@ protocol RemoteSetupModel: AnyObject {
     var canCopy: Bool { get }
     var urlStatus: String { get }
     var copyStatus: String { get }
+    func setupClosed()
+    func setupFocused()
     func checkRoute() async
     func pair(images: Bool, full: Bool)
     func copyURL(_ expected: FunnelServer)
@@ -59,6 +61,16 @@ extension RemoteSetupModel {
 
 private final class RemoteSetupWindow: NSWindow {
     weak var access: (any RemoteSetupModel)?
+
+    override func close() {
+        access?.setupClosed()
+        super.close()
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        access?.setupFocused()
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown,

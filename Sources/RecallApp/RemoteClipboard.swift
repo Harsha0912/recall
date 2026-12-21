@@ -5,19 +5,24 @@ import Observation
 final class RemoteClipboard {
     private let pasteboard: () -> NSPasteboard
     private let write: (NSPasteboard, NSPasteboardItem) -> Bool
+    private let feedbackLifetime: Duration
+    @ObservationIgnored private var feedbackExpiry: Task<Void, Never>?
     private var authorizationChange: Int?
     private(set) var urlStatus = ""
     private(set) var authorizationStatus = ""
 
     init(
         pasteboard: @escaping () -> NSPasteboard = { .general },
+        feedbackLifetime: Duration = .seconds(6),
         write: @escaping (NSPasteboard, NSPasteboardItem) -> Bool = { $0.writeObjects([$1]) }
     ) {
         self.pasteboard = pasteboard
+        self.feedbackLifetime = feedbackLifetime
         self.write = write
     }
 
     func copyURL(_ server: FunnelServer) {
+        resetURLStatus()
         let board = pasteboard()
         refreshOwnership()
         guard authorizationChange == nil else {
@@ -33,6 +38,11 @@ final class RemoteClipboard {
             return
         }
         urlStatus = "URL copied. Paste it into the server URL field."
+        feedbackExpiry = Task { [weak self, feedbackLifetime] in
+            try? await Task.sleep(for: feedbackLifetime)
+            guard !Task.isCancelled else { return }
+            self?.urlStatus = ""
+        }
     }
 
     func copyAuthorization(_ item: NSPasteboardItem) -> Bool {
@@ -60,6 +70,8 @@ final class RemoteClipboard {
     }
 
     func resetURLStatus() {
+        feedbackExpiry?.cancel()
+        feedbackExpiry = nil
         urlStatus = ""
     }
 
@@ -73,6 +85,7 @@ final class RemoteClipboard {
     }
 
     func urlUnavailable() {
+        resetURLStatus()
         urlStatus = "The address is unavailable. Check the connection and try again."
     }
 

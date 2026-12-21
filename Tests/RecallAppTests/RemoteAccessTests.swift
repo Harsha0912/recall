@@ -113,20 +113,25 @@ extension RemoteAccessTests {
         try render(first, "01b-proposed")
         first.pair(images: true, full: false)
         try await waitFor { route.attempts == 1 }
-        #expect(first.server == nil)
+        let failed = first.server
+        #expect(failed == nil)
         try render(first, "02-recovery")
         first.retry()
-        #expect(first.server == nil)
+        let retrying = first.server
+        #expect(retrying == nil)
         try await waitFor { route.attempts == 2 }
-        #expect(first.server == proposed)
+        let ready = first.server
+        #expect(ready == proposed)
         try render(first, "03-ready")
         first.copyURL(proposed)
         #expect(board.string(forType: .string) == proposed.url)
-        #expect(first.canCopy)
+        let offered = first.canCopy
+        #expect(offered)
         first.copyAuthorization()
         let copied = board.changeCount
         #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
-        #expect(!first.canCopy)
+        let consumed = !first.canCopy
+        #expect(consumed)
         first.copyAuthorization()
         first.copyURL(proposed)
         #expect(board.changeCount == copied)

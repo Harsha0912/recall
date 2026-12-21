@@ -181,6 +181,36 @@ struct RemoteSetupTests {
         #expect(access.proposed == nil)
     }
 
+    @Test func closingSetupRetiresAnUnpairedAddress() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var attempt = 0
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: {
+                attempt += 1
+                return attempt == 1 ? "old.example.ts.net" : "new.example.ts.net"
+            },
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        access.update(suspended: false, images: false)
+        await access.checkRoute()
+        let first = try SetupPanel(access, frame: "before-close")
+        try #require(first.hasButton("Copy URL"))
+        first.window.close()
+        #expect(access.proposed == nil)
+        let reopened = try SetupPanel(access, frame: "after-close")
+        #expect(!reopened.hasButton("Copy URL"))
+        let version = board.changeCount
+        #expect(try !reopened.commandC())
+        #expect(board.changeCount == version)
+        await access.checkRoute()
+        #expect(try reopened.commandC())
+        #expect(board.string(forType: .string) == "https://new.example.ts.net:8443/mcp")
+    }
+
     @Test func recheckingRecoversWithoutCopyingAnOldHost() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -226,7 +256,7 @@ struct RemoteSetupTests {
         #expect(access.urlStatus.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCheckCannotCrossAPauseAndResume() async {
+    @Test(.timeLimit(.minutes(1))) func aCheckCannotCrossAPauseAndResume() async throws {
         var resume: CheckedContinuation<String, Never>?
         let access = RemoteAccess(
             directory: FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -236,10 +266,11 @@ struct RemoteSetupTests {
         )
         access.update(suspended: false, images: false)
         let check = Task { await access.checkRoute() }
-        while resume == nil { await Task.yield() }
+        for _ in 0..<500 where resume == nil { await Task.yield() }
+        let pending = try #require(resume)
         access.update(suspended: true, images: false)
         access.update(suspended: false, images: false)
-        resume?.resume(returning: name)
+        pending.resume(returning: name)
         await check.value
         #expect(access.proposed == nil)
     }
@@ -288,6 +319,8 @@ private final class ReturningSetup: RemoteSetupModel {
 
     func retry() { stopping = true }
     func stop() { connection = nil }
+    func setupClosed() { proposed = nil }
+    func setupFocused() { clipboard.refreshOwnership() }
     func checkRoute() async { Issue.record("Unexpected route check") }
     func pair(images: Bool, full: Bool) { Issue.record("Unexpected pairing") }
 }
@@ -320,7 +353,7 @@ extension RemoteSetupTests {
         #expect(warning.contains(model.copyStatus))
         board.clearContents()
         try #require(board.setString("new sample", forType: .string))
-        clipboard.refreshOwnership()
+        model.setupFocused()
         #expect(model.urlStatus.isEmpty)
         #expect(model.copyStatus.isEmpty)
         model.lastHandshake = Date(timeIntervalSince1970: 1_700_000_000)
