@@ -126,9 +126,10 @@ private func pageToken(_ launch: GeneratedLaunch) async throws -> String {
         old.server.stop()
     }
 
-    await #expect(throws: (any Error).self) {
+    let closed = await #expect(throws: URLError.self) {
         _ = try await request(port, "/v1/search?q=checkout", token: token)
     }
+    #expect([.cannotConnectToHost, .networkConnectionLost].contains(closed?.code))
 
     let new = try await GeneratedLaunch.open(folder, keys: keys, port: port)
     defer { new.server.stop() }
