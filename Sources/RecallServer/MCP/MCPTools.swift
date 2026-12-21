@@ -56,7 +56,8 @@ struct MCPTools: Sendable {
                 let reply = try await queries.search(
                     bounds,
                     answerLines: !evidence,
-                    phrase: contiguous
+                    phrase: contiguous,
+                    groupsRepeatedSpeech: true
                 )
                 let preview = try parameters.wholeNumber("limit") == nil
                 if byDay {
