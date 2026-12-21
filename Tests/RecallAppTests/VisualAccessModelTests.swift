@@ -11,11 +11,17 @@ private final class Ended {
     var changed: [UUID] = []
     var connections: [VisualRecipient] = []
     var issues: [UUID: VisualLookupIssue] = [:]
+    var outcomes: [UUID: VisualOutcome] = [:]
+    var afterSave: () -> Void = {}
 
     @discardableResult
-    func connect(_ registration: VisualRegistration, host: String = "com.example.host") -> UUID {
+    func connect(
+        _ registration: VisualRegistration,
+        host: String = "com.example.host",
+        team: String = "TEAMID1234"
+    ) -> UUID {
         let id = UUID()
-        let launcher = VisualCodeIdentity(team: "TEAMID1234", identifier: host)
+        let launcher = VisualCodeIdentity(team: team, identifier: host)
         connections.append(
             VisualRecipient(
                 client: VisualClient(kind: registration.kind.rawValue, launcher: launcher),
@@ -42,12 +48,16 @@ private func makeModel(
         connections: { ended.connections },
         registrations: store,
         recall: recall,
-        permissionChanged: { ended.changed.append($0) },
+        permissionChanged: {
+            ended.changed.append($0)
+            ended.afterSave()
+        },
         endSession: { id in
             ended.ids.append(id)
             ended.connections.removeAll { $0.session == id }
         },
-        lookupIssues: { ended.issues }
+        lookupIssues: { ended.issues },
+        outcomes: { ended.outcomes }
     )
     return (model, store, root)
 }
@@ -118,7 +128,7 @@ private func makeModel(
     )
     #expect(model.registered[.codex] == nil)
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
-    #expect(model.message == nil)
+    #expect(model.notice == nil)
 
     let heading = VisualAccessModel.setupHeading(.codex)
     #expect(heading.contains("Codex"))
@@ -169,7 +179,8 @@ private func makeModel(
     #expect(try store.registration(for: .t3) == t3)
     model.remove(.codex)
     #expect(ended.ids == [id])
-    #expect(model.message?.contains("codex mcp remove recall-visual") == true)
+    #expect(model.notice?.kind == .codex)
+    #expect(model.notice?.text.contains("codex mcp remove recall-visual") == true)
     #expect(store.owner(of: codex.id) == nil)
     #expect(store.owner(of: t3.id) == .t3)
     #expect(try store.register(.codex, now: Date()).fullAccess == nil)
@@ -208,7 +219,243 @@ private func makeModel(
     model.end(session)
     let saved = try #require(model.registered[.codex])
     #expect(saved.fullAccess != nil)
-    model.stopFullAccess(saved)
+    model.stopFullAccess(.codex)
     #expect(try store.registration(for: .codex)?.fullAccess == nil)
     #expect(ended.changed == [entry.id, entry.id])
+}
+
+@MainActor
+@Test func eachClientShowsOneTruthfulStatusAndNextStep() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    model.refresh()
+    for kind in VisualClientKind.allCases {
+        #expect(model.status(kind).title.hasPrefix("Off."))
+        #expect(model.status(kind).next?.contains("Set Up") == true)
+    }
+
+    let t3 = try store.register(.t3, now: .now)
+    model.refresh()
+    #expect(model.status(.t3).title.contains("Waiting for a T3 Code session"))
+    #expect(model.status(.t3).next?.contains("T3 Code project") == true)
+    #expect(model.status(.codex).title.hasPrefix("Off."))
+
+    ended.connect(t3)
+    model.refresh()
+    let session = try #require(model.sessions(for: .t3).first)
+    #expect(model.state(of: session) == .review)
+    #expect(model.status(.t3).title.contains("waits for your approval"))
+    #expect(model.status(.t3).next?.contains("Allow Full Access") == true)
+    #expect(model.sessions(for: .codex).isEmpty)
+
+    model.allowFullAccess(session)
+    #expect(model.state(of: session) == .ready)
+    #expect(model.status(.t3).title.contains("Nothing was sent"))
+    #expect(model.status(.t3).next == nil)
+
+    model.end(session)
+    #expect(model.status(.t3).title.contains("No session is connected"))
+
+    ended.connect(t3, host: "bad\nlabel")
+    model.refresh()
+    let unproven = try #require(model.sessions(for: .t3).first)
+    #expect(model.state(of: unproven) == .unproven)
+    #expect(VisualAccessModel.sessionNote(.unproven).contains("Unproven origin"))
+}
+
+@MainActor
+@Test func repeatedAllowAndTurnOffClicksAreIdempotent() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.claudeCode, now: .now)
+    ended.connect(entry)
+    model.refresh()
+    let session = try #require(model.sessions.first)
+
+    model.allowFullAccess(session)
+    let grant = try #require(try store.registration(for: .claudeCode)?.fullAccess)
+    model.allowFullAccess(session)
+    model.allowFullAccess(session)
+    #expect(try store.registration(for: .claudeCode)?.fullAccess == grant)
+    #expect(ended.changed == [entry.id])
+    #expect(model.notice?.kind == .claudeCode)
+    #expect(model.notice?.text.contains("already on") == true)
+
+    model.stopFullAccess(.claudeCode)
+    model.stopFullAccess(.claudeCode)
+    #expect(try store.registration(for: .claudeCode)?.fullAccess == nil)
+    #expect(ended.changed == [entry.id, entry.id])
+    #expect(model.notice?.text.contains("already off") == true)
+    #expect(model.state(of: session) == .review)
+}
+
+@MainActor
+@Test func aReplacedRegistrationRefusesAStaleClickAndShowsTheOldSessionAsIncompatible() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = try store.register(.codex, now: .now)
+    ended.connect(first, host: "codex")
+    model.refresh()
+    let stale = try #require(model.sessions.first)
+
+    try store.revoke(.codex)
+    let second = try store.register(.codex, now: .now)
+    model.allowFullAccess(stale)
+
+    #expect(try store.registration(for: .codex) == second)
+    #expect(ended.changed.isEmpty)
+    #expect(model.notice?.text.contains("Nothing was changed") == true)
+    #expect(model.sessions.isEmpty)
+    #expect(model.sessions(for: .codex) == [stale])
+    #expect(model.state(of: stale) == .incompatible)
+    #expect(model.status(.codex).title.contains("Waiting"))
+}
+
+@MainActor
+@Test func aDifferentSignedLauncherIsDeniedAndCannotTakeOverTheGrant() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.t3, now: .now)
+    let owner = ended.connect(entry, host: "com.example.host")
+    model.refresh()
+    model.allowFullAccess(try #require(model.sessions.first { $0.id == owner }))
+    let grant = try #require(try store.registration(for: .t3)?.fullAccess)
+
+    let otherTeam = ended.connect(entry, host: "com.example.host", team: "OTHERTEAM1")
+    let otherApp = ended.connect(entry, host: "com.example.other")
+    model.refresh()
+    for id in [otherTeam, otherApp] {
+        let session = try #require(model.sessions.first { $0.id == id })
+        #expect(model.state(of: session) == .denied)
+        model.allowFullAccess(session)
+        #expect(model.notice?.text.contains("different launcher") == true)
+    }
+    #expect(try store.registration(for: .t3)?.fullAccess == grant)
+    #expect(ended.changed == [entry.id])
+
+    let owned = try #require(model.sessions.first { $0.id == owner })
+    model.end(owned)
+    model.refresh()
+    #expect(model.status(.t3).title.contains("Access denied"))
+    #expect(model.status(.t3).next?.contains("Review Each Image") == true)
+
+    let reconnect = ended.connect(entry, host: "com.example.host")
+    model.refresh()
+    let again = try #require(model.sessions.first { $0.id == reconnect })
+    #expect(model.state(of: again) == .ready)
+    #expect(model.status(.t3).title.hasPrefix("Ready."))
+}
+
+@MainActor
+@Test func aSuccessfulSaveIsCheckedAgainstTheStoreAndTheLiveSession() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.codex, now: .now)
+    let id = ended.connect(entry, host: "codex")
+    model.refresh()
+    let session = try #require(model.sessions.first)
+
+    ended.afterSave = { ended.connections.removeAll { $0.session == id } }
+    model.allowFullAccess(session)
+    #expect(try store.registration(for: .codex)?.fullAccess != nil)
+    #expect(model.notice?.text.contains("That session has ended") == true)
+
+    model.stopFullAccess(.codex)
+    ended.afterSave = {}
+    let next = ended.connect(entry, host: "codex")
+    model.refresh()
+    let live = try #require(model.sessions.first { $0.id == next })
+    ended.afterSave = { _ = try? store.revoke(.codex) }
+    model.allowFullAccess(live)
+    #expect(model.notice?.text.contains("couldn’t confirm") == true)
+    #expect(model.registered[.codex] == nil)
+    #expect(model.status(.codex).title.hasPrefix("Off."))
+}
+
+@MainActor
+@Test func removedAccessStopsImagesAndLateClicksCannotRestoreIt() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.claudeCode, now: .now)
+    ended.connect(entry)
+    model.refresh()
+    let session = try #require(model.sessions.first)
+    model.allowFullAccess(session)
+    model.remove(.claudeCode)
+    #expect(model.notice?.kind == .claudeCode)
+    #expect(model.notice?.text.hasPrefix("Images are off for Claude Code") == true)
+
+    model.allowFullAccess(session)
+    model.stopFullAccess(.claudeCode)
+    #expect(try store.registration(for: .claudeCode) == nil)
+    #expect(model.notice?.text.contains("isn’t set up") == true)
+    #expect(ended.changed == [entry.id])
+    let fresh = try store.register(.claudeCode, now: .now)
+    #expect(fresh.fullAccess == nil)
+}
+
+@MainActor
+@Test func setupAndNoticesStayWithTheirOwnClient() throws {
+    let ended = Ended()
+    let (model, _, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    for kind in VisualClientKind.allCases {
+        let heading = VisualAccessModel.setupHeading(kind)
+        #expect(heading.hasPrefix("\(kind.displayName) setup."))
+        for other in VisualClientKind.allCases where other != kind {
+            #expect(!heading.contains(other.displayName))
+        }
+        let disclosure = VisualAccessModel.fullAccessDisclosure(kind)
+        #expect(disclosure.contains("passwords"))
+        #expect(disclosure.contains("model provider"))
+        #expect(disclosure.contains("project"))
+        #expect(disclosure.contains("turn it off"))
+    }
+    #expect(VisualAccessModel.setupHeading(.t3).contains("doesn’t change T3 Code settings"))
+
+    model.showSetup(.claudeCode)
+    #expect(model.setup?.kind == .claudeCode)
+    #expect(model.setup?.text.hasPrefix("claude mcp") == true)
+    model.showSetup(.t3)
+    #expect(model.setup?.kind == .t3)
+    #expect(model.setup?.text.contains("claude") == false)
+    model.remove(.codex)
+    #expect(model.notice?.kind == .codex)
+    #expect(model.setup?.kind == .t3)
+}
+
+@MainActor
+@Test func deliveryIsReportedAsSentNeverAsReceivedAndOnlyForLiveSessions() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.t3, now: .now)
+    let live = ended.connect(entry)
+    let gone = UUID()
+    ended.outcomes = [
+        live: VisualOutcome(status: .delivered, at: .now),
+        gone: VisualOutcome(status: .delivered, at: .now),
+    ]
+    model.refresh()
+    #expect(Set(model.outcomes.keys) == [live])
+
+    let statuses: [VisualAttemptStatus] = [
+        .delivered, .interrupted, .unconfirmed, .failed, .declined, .expired, .revoked,
+        .cancelled, .disconnected,
+    ]
+    for status in statuses {
+        let note = VisualAccessModel.outcomeNote(status)?.lowercased() ?? ""
+        #expect(!note.contains("received"))
+        #expect(!note.contains("decoded"))
+        #expect(!note.contains("opened"))
+    }
+    #expect(VisualAccessModel.outcomeNote(.delivered)?.contains("hasn’t confirmed") == true)
+    #expect(VisualAccessModel.outcomeNote(.disconnected) == nil)
+    #expect(VisualAccessModel.outcomeNote(.sending) == nil)
 }

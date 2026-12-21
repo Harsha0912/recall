@@ -95,7 +95,12 @@ final class VisualSharingService {
                 locked: isLocked,
                 limits: Self.limits,
                 sessionsChanged: sessionsChanged,
-                onEvent: onEvent
+                onEvent: { event in
+                    onEvent(event)
+                    if case .changed(_, let status, _) = event, VisualOutcome.isFinal(status) {
+                        sessionsChanged()
+                    }
+                }
             )
             let glue = VisualPeerGlue(
                 gate: gate,
@@ -124,7 +129,8 @@ final class VisualSharingService {
                     recall: recall,
                     permissionChanged: { gate.permissionChanged(registration: $0) },
                     endSession: endSession,
-                    lookupIssues: { gate.lookupIssues }
+                    lookupIssues: { gate.lookupIssues },
+                    outcomes: { gate.outcomes }
                 )
             )
         }

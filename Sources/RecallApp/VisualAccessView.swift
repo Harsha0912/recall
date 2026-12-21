@@ -7,43 +7,16 @@ struct VisualAccessSection: View {
 
     var body: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Screen images").font(.headline)
                 Text(
-                    "Choose full image access once for a connected app to skip previews. All sessions using that setup and signed launcher can then read recorded screens, including visible secrets, and send them to a model provider."
+                    "Each app is separate. Without full access, every image waits for your review. Text access is set above and doesn’t change here."
                 )
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
-                ForEach(VisualClientKind.allCases, id: \.self) { kind in
+                ForEach(Array(VisualClientKind.allCases.enumerated()), id: \.element) { index, kind in
+                    if index > 0 { Divider() }
                     client(kind)
-                    if let entry = model.registered[kind] {
-                        if let grant = entry.fullAccess {
-                            let label = ShareRecipient.signed("\(grant.identifier) (\(grant.team))")
-                            HStack {
-                                Text("Full image access for \(label ?? "a saved launcher")")
-                                    .font(.caption)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer()
-                                Button("Turn Off Full Access") { model.stopFullAccess(entry) }
-                                    .accessibilityLabel(
-                                        "Turn off full image access for \(kind.displayName)"
-                                    )
-                            }
-                        } else if !model.sessions.contains(where: { $0.kind == kind }) {
-                            Text("Connect a session to allow full image access.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if let setup = model.setup {
-                    setupText(setup.kind, setup.text)
-                }
-                if !model.sessions.isEmpty { Divider() }
-                ForEach(model.sessions) { session in
-                    row(session)
-                }
-                if let message = model.message {
-                    Text(message).font(.callout).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -52,19 +25,62 @@ struct VisualAccessSection: View {
     }
 
     private func client(_ kind: VisualClientKind) -> some View {
-        HStack {
-            Text(kind.displayName)
-            Text(model.registered[kind] == nil ? "Not set up" : "Set up")
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            if model.registered[kind] == nil {
-                Button("Set Up…") { model.showSetup(kind) }
-                    .accessibilityLabel("Set up screen images for \(kind.displayName)")
-            } else {
-                Button("Show Setup") { model.showSetup(kind) }
-                    .accessibilityLabel("Show screen image setup for \(kind.displayName)")
-                Button("Remove") { model.remove(kind) }
-                    .accessibilityLabel("Remove screen images for \(kind.displayName)")
+        let status = model.status(kind)
+        let entry = model.registered[kind]
+        let live = model.sessions(for: kind)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(kind.displayName).font(.subheadline.bold())
+                Spacer(minLength: 0)
+                if entry == nil {
+                    Button("Set Up…") { model.showSetup(kind) }
+                        .accessibilityLabel("Set up screen images for \(kind.displayName)")
+                } else {
+                    Button("Show Setup") { model.showSetup(kind) }
+                        .accessibilityLabel("Show screen image setup for \(kind.displayName)")
+                    Button("Turn Off Images") { model.remove(kind) }
+                        .accessibilityLabel("Turn off screen images for \(kind.displayName)")
+                }
+            }
+            Text(status.title)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            if let next = status.next {
+                Label(next, systemImage: "arrow.right.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let entry, entry.fullAccess != nil || live.contains(where: { model.state(of: $0) == .review }) {
+                Text(VisualAccessModel.fullAccessDisclosure(kind))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let grant = entry?.fullAccess {
+                HStack {
+                    Text("Full access: \(VisualAccessModel.label(grant) ?? "a saved launcher")")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Review Each Image") { model.stopFullAccess(kind) }
+                        .accessibilityLabel(
+                            "Turn off full access and review each image for \(kind.displayName)"
+                        )
+                }
+            }
+            if let setup = model.setup, setup.kind == kind {
+                setupText(kind, setup.text)
+            }
+            ForEach(live) { session in
+                row(session)
+            }
+            if let notice = model.notice, notice.kind == kind {
+                Text(notice.text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("\(kind.displayName): \(notice.text)")
             }
         }
     }
@@ -78,53 +94,60 @@ struct VisualAccessSection: View {
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(8)
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                .accessibilityLabel("\(kind.displayName) setup")
             HStack {
-                Button("Copy") {
+                Button("Copy \(kind.displayName) Setup") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
                 }
                 Button("Done") { model.closeSetup() }
             }
         }
+        .padding(.leading, 8)
     }
 
     private func row(_ session: VisualSession) -> some View {
-        let grant = model.registered[session.kind]?.fullAccess
-        let allowed =
-            grant?.team == session.launcher.team && grant?.identifier == session.launcher.identifier
+        let state = model.state(of: session)
+        let name = "\(session.kind.displayName) session \(session.id.uuidString.prefix(8))"
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("\(session.kind.displayName) · Session \(session.id.uuidString.prefix(8))")
-                    .font(.subheadline.bold())
-                Spacer()
-                Button("End Session") { model.end(session) }
-                    .accessibilityLabel(
-                        "End \(session.kind.displayName) session \(session.id.uuidString.prefix(8))"
-                    )
-            }
-            if let host = session.hostLabel {
-                Text("Started by \(host)").font(.caption)
-                if grant == nil {
-                    Button("Allow Full Image Access") { model.allowFullAccess(session) }
-                        .accessibilityLabel(
-                            "Allow full image access for \(session.kind.displayName) started by \(host)"
-                        )
-                } else {
-                    Text(
-                        allowed
-                            ? "Full image access" : "Different launcher. Image requests blocked."
-                    )
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Session \(session.id.uuidString.prefix(8))").font(.caption.bold())
+                if let host = session.hostLabel {
+                    Text("Started by \(host)").font(.caption)
                 }
-            } else {
-                Text("Recall can’t show the signed launcher. Image access is unavailable.")
-                    .font(.caption)
+                Spacer(minLength: 0)
+                Button("End Session") { model.end(session) }
+                    .accessibilityLabel("End \(name)")
+            }
+            Text(VisualAccessModel.sessionNote(state))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if state == .review, let host = session.hostLabel {
+                Button("Allow Full Access") { model.allowFullAccess(session) }
+                    .accessibilityLabel(
+                        "Allow full image access for \(session.kind.displayName) started by \(host)"
+                    )
             }
             if let hint = model.imageHints[session.id] {
                 Label(hint, systemImage: "info.circle")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            if let outcome = model.outcomes[session.id],
+                let note = VisualAccessModel.outcomeNote(outcome.status)
+            {
+                HStack(spacing: 4) {
+                    Text(outcome.at, style: .time)
+                    Text(note)
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(.leading, 8)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

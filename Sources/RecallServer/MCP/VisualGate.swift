@@ -32,6 +32,23 @@ package enum VisualAttemptStatus: Equatable, Sendable {
     case declined, cancelled, expired, revoked, disconnected, failed, interrupted, unconfirmed
 }
 
+package struct VisualOutcome: Equatable, Sendable {
+    package let status: VisualAttemptStatus
+    package let at: Date
+
+    package init(status: VisualAttemptStatus, at: Date) {
+        self.status = status
+        self.at = at
+    }
+
+    package static func isFinal(_ status: VisualAttemptStatus) -> Bool {
+        switch status {
+        case .awaiting, .approved, .delivering, .sending: false
+        default: true
+        }
+    }
+}
+
 package enum VisualRelease: Equatable, Sendable {
     case whole, partial, nothing
 }
@@ -193,6 +210,11 @@ package final class VisualGate: Sendable {
         return update { state, _ in state.lookupIssues }
     }
 
+    package var outcomes: [UUID: VisualOutcome] {
+        guard !locked() else { return [:] }
+        return update { state, _ in state.outcomes }
+    }
+
     package func disconnect(_ connection: VisualConnection) {
         let closed = update { state, now in
             guard state.connections.removeValue(forKey: connection.id) != nil else { return false }
@@ -200,6 +222,11 @@ package final class VisualGate: Sendable {
             state.lookupIssues[connection.recipient.session] = nil
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 state.end(id, .disconnected, now: now)
+            }
+            if !state.connections.values.contains(where: {
+                $0.session == connection.recipient.session
+            }) {
+                state.outcomes[connection.recipient.session] = nil
             }
             return true
         }
@@ -213,6 +240,7 @@ package final class VisualGate: Sendable {
             }
             let open = state.connections.count
             state.lookupIssues[session] = nil
+            state.outcomes[session] = nil
             state.connections = state.connections.filter { $0.value.session != session }
             state.reservations = state.reservations.filter { state.connections[$0.key] != nil }
             return state.connections.count < open
@@ -240,6 +268,7 @@ package final class VisualGate: Sendable {
             state.connections.removeAll()
             state.reservations.removeAll()
             state.lookupIssues.removeAll()
+            state.outcomes.removeAll()
             return hadSessions
         }
         if closed { sessionsChanged() }
@@ -736,6 +765,7 @@ package final class VisualGate: Sendable {
         var connections: [UUID: VisualRecipient] = [:]
         var reservations: [UUID: UUID] = [:]
         var lookupIssues: [UUID: VisualLookupIssue] = [:]
+        var outcomes: [UUID: VisualOutcome] = [:]
         var attempts: [UUID: Attempt] = [:]
         var asked: [UUID: [ContinuousClock.Instant]] = [:]
         var submissions: [UUID: Use] = [:]
@@ -769,6 +799,9 @@ package final class VisualGate: Sendable {
             attempt.phase = .ended(status)
             attempt.endedAt = now
             attempts[id] = attempt
+            if connections.values.contains(attempt.recipient) {
+                outcomes[attempt.recipient.session] = VisualOutcome(status: status, at: time)
+            }
             if let submission = attempt.submission {
                 submissions[submission] = Use(status: status, at: now)
             }
