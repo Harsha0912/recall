@@ -57,7 +57,9 @@ private struct BenchDay: Decodable {
 
     func identify(kind: String, startedAt: String) throws -> String {
         let time = try #require(QueryParameters.date(from: startedAt))
-        if time.timeIntervalSince1970 < BenchDay.noiseEnd { return "noise" }
+        if time.timeIntervalSince1970 < BenchDay.noiseEnd {
+            return "noise-\(Int(time.timeIntervalSince1970))"
+        }
         let event = try #require(
             events.first { $0.state == "active" && $0.kind == kind && $0.time == time }
         )
@@ -113,6 +115,14 @@ private struct BenchRow: Encodable {
     let id: String
     let hits: [String]
     let ms: Double
+    let complete = true
+}
+
+private struct NoiseRow: Encodable {
+    let id: String
+    let hits: [String]
+    let ms: Double
+    let weak: Bool
     let complete = true
 }
 
@@ -204,9 +214,8 @@ func askBenchSearchDay() async throws {
     }
     for variant in variants {
         var rows: [BenchRow] = []
+        var noisy: [NoiseRow] = []
         var costs: [BenchCost] = []
-        var noiseTop = 0
-        var noiseHits = 0
         for prompt in prompts {
             let arguments: [String: JSONValue] = [
                 "q": .string(variant.text(prompt)), "limit": .integer(5),
@@ -241,29 +250,27 @@ func askBenchSearchDay() async throws {
                 reply["weak"] == .bool(true)
                 || (reply["note"]?.stringValue?.hasPrefix("No close match") ?? false)
             times.sort()
-            if hits.first == "noise" { noiseTop += 1 }
-            noiseHits += hits.filter { $0 == "noise" }.count
-            rows.append(
-                BenchRow(
-                    id: prompt.id,
-                    hits: hits.filter { $0 != "noise" },
-                    ms: times[times.count / 2]
-                )
-            )
+            let ms = times[times.count / 2]
+            if noise > 0 {
+                noisy.append(NoiseRow(id: prompt.id, hits: hits, ms: ms, weak: weak))
+            } else {
+                rows.append(BenchRow(id: prompt.id, hits: hits, ms: ms))
+            }
             costs.append(
                 BenchCost(id: prompt.id, bytes: answer.bytes, weak: weak, count: hits.count)
             )
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        print(
-            "ASK_BENCH \(variant.name) " + String(decoding: try encoder.encode(rows), as: UTF8.self)
-        )
+        let line =
+            noise > 0
+            ? "ASK_NOISE_ROWS \(variant.name) "
+                + String(decoding: try encoder.encode(noisy), as: UTF8.self)
+            : "ASK_BENCH \(variant.name) "
+                + String(decoding: try encoder.encode(rows), as: UTF8.self)
+        print(line)
         print(
             "ASK_COST \(variant.name) " + String(decoding: try encoder.encode(costs), as: UTF8.self)
         )
-        if noise > 0 {
-            print("ASK_NOISE \(variant.name) rows=\(noise) top1=\(noiseTop) hits=\(noiseHits)")
-        }
     }
 }

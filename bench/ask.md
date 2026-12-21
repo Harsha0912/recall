@@ -22,4 +22,11 @@ done
 
 Each call asks for five results and runs five times. The reported time is the median per question, through the in-process MCP handler. `ASK_COST` lines give reply bytes, the weak flag and the number of results. The test pins the clock after the fixture day in UTC.
 
-Set `RECALL_ASK_BENCH_NOISE` to a row count to add generated screen and speech rows with common words from before the fixture day. Noise hits are removed before scoring and counted on `ASK_NOISE` lines. Run the `held` split only after freezing a candidate.
+Set `RECALL_ASK_BENCH_NOISE` to a row count to add generated screen and speech rows with common words from before the fixture day. In that mode the test prints `ASK_NOISE_ROWS` instead of `ASK_BENCH`. Each noise row keeps its position under an opaque `noise-` ID, and each row carries the reply's weak flag. Score it with the noise-aware scorer, never with `score_search_day.py`:
+
+```sh
+grep "^ASK_NOISE_ROWS ask-question " "$evidence/noise.log" | cut -d' ' -f3- | python3 -I -B scripts/score_ask_noise.py base
+python3 -I -B scripts/test_score_ask_noise.py
+```
+
+A noise row ahead of the target lowers its rank, and any noise row returned for a no-answer question fails it. `weak_excused_negatives` reports separately whether such a reply was marked weak. The generated vocabulary is small and repeats question words, so this is a stress check, not a realistic library. Run the `held` split only after freezing a candidate.
