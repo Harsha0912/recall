@@ -342,7 +342,7 @@ extension FunnelDriver {
         guard args.count == 4, parent > 1, args[2] == String(parent),
             let port = UInt16(args[3]), port >= 1024,
             fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
-            executable(pid: parent) == Bundle.main.executableURL?.resolvingSymlinksInPath().path
+            sameExecutable(as: parent)
         else { exit(EXIT_FAILURE) }
         var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         do {
@@ -356,6 +356,11 @@ extension FunnelDriver {
             terminate(process)
             exit(EXIT_SUCCESS)
         } catch { exit(EXIT_FAILURE) }
+    }
+
+    static func sameExecutable(as pid: pid_t) -> Bool {
+        guard pid > 1, let own = executable(pid: getpid()) else { return false }
+        return executable(pid: pid) == own
     }
 
     private static func executable(pid: pid_t) -> String? {

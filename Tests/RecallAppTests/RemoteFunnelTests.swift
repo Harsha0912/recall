@@ -251,3 +251,10 @@ func staleMappingKeepsALocalReservationUntilItClears() async {
     fixture.record.withLock { $0.conflict = false }
     #expect(await link.stop())
 }
+
+@Test
+func foregroundSupervisorComparesExecutablePathsFromTheSameSource() {
+    #expect(FunnelDriver.sameExecutable(as: getpid()))
+    #expect(!FunnelDriver.sameExecutable(as: -1))
+    #expect(!FunnelDriver.sameExecutable(as: 1))
+}
