@@ -32,3 +32,7 @@ python3 -I -B scripts/test_score_ask_noise.py
 ```
 
 A noise row ahead of the target lowers its rank, and any noise row returned for a no-answer question fails it. `weak_excused_negatives` reports separately whether such a reply was marked weak. The generated vocabulary is small and repeats question words, so this is a stress check, not a realistic library. Run the `held` split only after a candidate is frozen and reviewed, and never twice for the same claim.
+
+## Where the time goes
+
+A profile of `ask` on this fixture shows most of a call is the full-text lookups of the word stages, then rendering and masking the results. Building date formatters once per reply and rendering each result once are kept, because they change no output. Two lookup reductions were measured and not kept. Skipping the all-but-one-word stage after a result with every word saved little for raw questions and dropped relevant partial matches from the other source. Running each stage as one OR lookup cut the lookups but was slower with 20,000 noise rows and moved a hand-query result. `ask` remains slower than one hand-written `search` call.
