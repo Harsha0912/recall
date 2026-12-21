@@ -182,6 +182,7 @@ struct TimelineZoomSurface: NSViewRepresentable {
 
         func key(_ event: NSEvent) -> Bool {
             guard let window, event.window === window,
+                (window as? SearchWindow)?.model?.settings == nil,
                 (window.firstResponder as? NSTextView)?.hasMarkedText() != true,
                 event.modifierFlags.intersection([.command, .control, .option]).isEmpty
             else { return false }

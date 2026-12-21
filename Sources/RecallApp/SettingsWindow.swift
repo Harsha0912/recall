@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 final class SettingsModel {
     var section = SettingsSection.general {
         didSet {
+            if section != .advanced { quickSearchShortcut?.cancel() }
             if section != .aiApps { firstSearchExpanded = false }
         }
     }
@@ -127,78 +128,8 @@ extension MenuButton {
     }
 }
 
-@MainActor
-final class SettingsWindow: NSWindow {
-    let model: SettingsModel
-
-    init(model: SettingsModel) {
-        self.model = model
-        super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
-            backing: .buffered,
-            defer: true
-        )
-        title = "Recall Settings"
-        isReleasedWhenClosed = false
-        contentView = NSHostingView(rootView: SettingsView(model: model))
-        contentMinSize = NSSize(width: 620, height: 360)
-        center()
-    }
-
-    func show(_ section: SettingsSection, state: MenuState) {
-        model.present(section, state: state)
-        if isKeyWindow { model.refresh() }
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
-    }
-
-    override func becomeKey() {
-        super.becomeKey()
-        model.refresh()
-    }
-
-    private func captureShortcut(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, isKeyWindow, model.section == .advanced,
-            let shortcut = model.quickSearchShortcut, shortcut.listening
-        else { return false }
-        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command,
-            let key = event.charactersIgnoringModifiers?.lowercased(), key == "c" || key == "w"
-        {
-            return false
-        }
-        return shortcut.record(
-            keyCode: event.keyCode,
-            modifiers: event.modifierFlags,
-            repeated: event.isARepeat
-        )
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        if !captureShortcut(event) { super.sendEvent(event) }
-    }
-
-    override func resignKey() {
-        model.quickSearchShortcut?.cancel()
-        super.resignKey()
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if captureShortcut(event) { return true }
-        if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "w": performClose(nil)
-            case "c":
-                return firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil) ?? false
-            default: return super.performKeyEquivalent(with: event)
-            }
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-}
-
-private struct SettingsView: View {
+struct SettingsView: View {
+    @FocusState private var sidebarFocused: Bool
     @Bindable var model: SettingsModel
 
     var body: some View {
@@ -216,6 +147,8 @@ private struct SettingsView: View {
             .listStyle(.sidebar)
             .frame(width: 178)
             .accessibilityLabel("Settings sections")
+            .focused($sidebarFocused)
+            .onAppear { sidebarFocused = true }
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.section.rawValue)

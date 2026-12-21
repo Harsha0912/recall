@@ -170,6 +170,27 @@ final class TimelineFrameSaves {
     }
 }
 
+extension SearchPanelModel {
+    func requestSelectionFrames(
+        using frames: TimelineFrameSaves,
+        ranges: @escaping TimelineFrameSaves.Ranges,
+        allowed: @escaping @MainActor () -> Bool,
+        save: @escaping TimelineFrameSaves.Save
+    ) {
+        guard let timeline = visibleTimeline, !timeline.isRecent else { return }
+        let isShowing: @MainActor () -> Bool = { [weak self, weak timeline] in
+            guard let timeline, self?.visibleTimeline === timeline else { return false }
+            return allowed() && timeline.canAccess()
+        }
+        timeline.requestSelectionFrames = { [weak timeline] in
+            guard let timeline, isShowing() else { return }
+            timeline.player.resumeSelectionFrameWatch()
+            frames.timelineOpened(timeline.items, ranges: ranges, isShowing: isShowing, save: save)
+        }
+        timeline.requestSelectionFrames?()
+    }
+}
+
 extension AppDelegate {
     func saveFramesWhenTimelineOpens() {
         let base = searchPanel.actions
@@ -184,16 +205,18 @@ extension AppDelegate {
                 let save: TimelineFrameSaves.Save = { ranges, isWanted in
                     await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)
                 }
-                self.timelineFrames.timelineOpened(
-                    selected.items,
+                model?.requestSelectionFrames(
+                    using: self.timelineFrames,
                     ranges: { items in
                         guard spoken else {
                             return await TimelineFrameRanges.load(items, database: database)
                         }
                         return await SpokenFrameRanges.load(items, now: Date(), database: database)
                     },
-                    isShowing: { [weak self, weak model] in
-                        guard let self, !self.controller.state.control.paused else {
+                    allowed: { [weak self] in
+                        guard let self, self.sources === sources,
+                            !self.controller.state.control.paused
+                        else {
                             return false
                         }
                         if spoken {
@@ -201,11 +224,11 @@ extension AppDelegate {
                                 self.controller.state,
                                 visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
                             )
-                            guard capture == .recording, self.sources === sources else {
+                            guard capture == .recording else {
                                 return false
                             }
                         }
-                        return model?.timeline?.items == selected.items && selected.canAccess()
+                        return true
                     },
                     save: spoken
                         ? SpokenFrameRanges.rechecked(

@@ -664,3 +664,46 @@ func recentReplayBackActivatesAfterSpeechExpiresAndReleasesSpaceOnBlur() async t
         #expect(sounds.events.isEmpty)
     }
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func settingsSuspendReplayUntilTheSameSessionReturns(coverBeforeLoad: Bool) async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let panel = SearchPanelModel()
+    panel.update(audioState(nil), search: fixture.panel.search)
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let player = recentPlayer(SilentSounds(), TickScript(), clock)
+    let session = try #require(panel.showRecent(player: player))
+    defer { panel.closeTimeline() }
+    let probe = ReplayProbe()
+    player.requestSave = { probe.asked.append($0) }
+    let page = SettingsModel(
+        dataDirectory: fixture.context.dataDirectory,
+        usage: { nil },
+        handle: { _ in Issue.record("Unexpected settings action") }
+    )
+    if coverBeforeLoad { panel.showSettings(page, starting: false) }
+    await player.load(items: [], context: fixture.context, canAccess: panel.gate(session) { true })
+    let initial = probe.asked
+    #expect(initial.count == (coverBeforeLoad ? 0 : 1))
+    let original = player.window
+    panel.showSettings(page, starting: false)
+    #expect(panel.visibleTimeline == nil && panel.timeline === session)
+    #expect(panel.showRecent() == nil)
+    clock.date = fixture.start.addingTimeInterval(150)
+    await player.refreshRecent()
+    #expect(probe.asked == initial && player.window == original)
+    panel.returnToSearch()
+    for _ in 0..<500 where probe.asked == initial {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(panel.visibleTimeline === session && !player.loading && !player.playing)
+    #expect(player.window?.end == clock.date)
+    #expect(probe.asked == initial + [clock.date.addingTimeInterval(-30)...clock.date])
+    panel.showSettings(page, starting: false)
+    panel.closeTimeline()
+    panel.returnToSearch()
+    clock.date = fixture.start.addingTimeInterval(180)
+    await player.refreshRecent()
+    #expect(panel.visibleTimeline == nil && probe.asked.count == initial.count + 1)
+}

@@ -173,7 +173,7 @@ The menu shows recording status, whether private windows are included and an act
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
-- **Settings…** opens a window with the controls below.
+- **Settings…** opens in Quick Search. You can also click the gear in Search or press Command-comma. Click **Search**, press Escape or use your search shortcut to return. Click the pin at the top to keep either view open while you work in another app. Drag an edge to resize the window. Command-W closes it and clears the pin.
 - **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Helpers get a short time to finish a reply. A blocked reply can be interrupted. New connections pause for up to 30 seconds, or until you reopen Recall. Older helpers and a separate `recall server run` are outside this action. To use Recall in that AI app again, reconnect its Recall server or start a new session.
 - **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect to request more images.
 

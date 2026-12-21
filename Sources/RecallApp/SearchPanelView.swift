@@ -9,6 +9,7 @@ struct SearchPanelView: View {
     @ObservedObject var marks: SearchSelectionModel
     let canAccess: @MainActor (CaptureContext) -> Bool
     let dismiss: () -> Void
+    var openSettings: () -> Void = {}
     var openMenu: () -> Void = {}
     var actions = SearchSelectionActions()
     var replay: () -> Void = {}
@@ -20,6 +21,37 @@ struct SearchPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
+        ZStack {
+            if model.searchStarted {
+                search
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .opacity(model.settings == nil ? 1 : 0)
+                    .disabled(model.settings != nil)
+                    .allowsHitTesting(model.settings == nil)
+                    .accessibilityHidden(model.settings != nil)
+            }
+            if let settings = model.settings {
+                ViewerSettings(model: settings, back: model.returnToSearch, close: dismiss)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) { handle }
+        .background {
+            if solid {
+                Color(nsColor: .windowBackgroundColor)
+            } else {
+                Rectangle().fill(.regularMaterial)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .strokeBorder(.primary.opacity(0.16))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var search: some View {
         let context = model.search?.context
         let session = context == nil ? nil : model.timeline
         let covered = model.listCovered
@@ -34,7 +66,7 @@ struct SearchPanelView: View {
             }
             .task(id: model.focus) {
                 await Task.yield()
-                if !model.listCovered { focused = true }
+                if !Task.isCancelled, !model.listCovered { focused = true }
             }
             .onChange(of: covered) { _, hidden in
                 if hidden {
@@ -71,21 +103,6 @@ struct SearchPanelView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("recall.search.timeline")
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) { handle }
-        .background {
-            if solid {
-                Color(nsColor: .windowBackgroundColor)
-            } else {
-                Rectangle().fill(.regularMaterial)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
-                .strokeBorder(.primary.opacity(0.16))
-                .allowsHitTesting(false)
         }
         .task(id: model.search == nil ? nil : model.request) {
             if let search = model.search { await model.refresh(model.request, using: search) }
@@ -146,6 +163,16 @@ struct SearchPanelView: View {
             .accessibilityIdentifier("recall.search.replay")
             periodMenu
             filters
+            Button(action: openSettings) {
+                Image(systemName: "gearshape").font(.system(size: 20))
+                    .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("recall.search.settings")
         }
         .padding(.horizontal, 22)
         .frame(height: 70)

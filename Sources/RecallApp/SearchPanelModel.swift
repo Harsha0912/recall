@@ -27,6 +27,33 @@ enum SearchPeriod: String, CaseIterable {
 
 @MainActor
 final class SearchPanelModel: ObservableObject {
+    @Published private(set) var settings: SettingsModel?
+    private(set) var searchStarted = true
+
+    var visibleTimeline: TimelineSession? { settings == nil ? timeline : nil }
+
+    func showSettings(_ settings: SettingsModel, starting: Bool) {
+        openWhenReady = nil
+        timeline?.player.setReplayCovered(true)
+        timeline?.player.pause()
+        timeline?.player.mute()
+        detailPlayer?.cancelSound()
+        if detailPlayer?.playing == true { detailPlayer?.togglePlayback() }
+        if starting { searchStarted = false }
+        self.settings?.quickSearchShortcut?.cancel()
+        self.settings = settings
+    }
+
+    func returnToSearch() {
+        guard let settings else { return }
+        settings.quickSearchShortcut?.cancel()
+        searchStarted = true
+        self.settings = nil
+        timeline?.player.setReplayCovered(false)
+        visibleTimeline?.requestSelectionFrames?()
+        focus += 1
+    }
+
     private var openWhenReady: SearchRequest?
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
@@ -116,15 +143,15 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var latestWatch: LatestWatch? {
-        guard search != nil, detail == nil, timeline == nil, let completed, completed == request,
+        guard search != nil, !listCovered, let completed, completed == request,
             Self.isLatest(completed)
         else { return nil }
         return LatestWatch(request: completed, shown: shown)
     }
 
     private var watched: SearchRequest? {
-        guard let completed, completed == request, Self.isLatest(completed), detail == nil,
-            timeline == nil, marks.phase == .idle
+        guard let completed, completed == request, Self.isLatest(completed), !listCovered,
+            marks.phase == .idle
         else { return nil }
         return completed
     }
@@ -245,7 +272,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var listCovered: Bool {
-        search != nil && (detail != nil || timeline != nil)
+        settings != nil || (search != nil && (detail != nil || timeline != nil))
     }
 
     func retryPage() {
