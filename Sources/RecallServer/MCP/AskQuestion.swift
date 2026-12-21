@@ -32,13 +32,7 @@ struct AskQuestion: Equatable, Sendable {
         func mentioned(in tokens: [String], text: String) -> Bool {
             if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
             if let day {
-                for (index, token) in tokens.enumerated()
-                where AskQuestion.month(token) == day.month {
-                    let near = tokens[max(0, index - 2)...min(tokens.count - 1, index + 2)]
-                    if near.contains(where: { AskQuestion.dayNumber($0) == day.number }) {
-                        return true
-                    }
-                }
+                if AskQuestion.days(in: text).contains(day) { return true }
                 for index in tokens.indices.dropLast(2)
                 where tokens[index].count == 4 && Int(tokens[index]) != nil
                     && Int(tokens[index + 1]) == day.month && Int(tokens[index + 2]) == day.number
@@ -274,8 +268,15 @@ struct AskQuestion: Equatable, Sendable {
             {
                 return true
             }
-            guard visual.contains(piece), !modifies(index) else { return false }
-            return [index - 1, index - 2].contains { at($0).map(negations.contains) == true }
+            guard visual.contains(piece) else { return false }
+            let ahead = (index + 1...index + 3).compactMap(at)
+            if ahead.contains(where: negations.contains), ahead.contains(where: needs.contains) {
+                return true
+            }
+            guard !modifies(index) else { return false }
+            var cursor = index - 1
+            while let word = at(cursor), fillers.contains(word) { cursor -= 1 }
+            return at(cursor).map(negations.contains) == true
         }
         guard !textOnly else { return (false, false) }
         let fetch = leads.union(fetching).union(determiners).union(actions)
@@ -402,6 +403,75 @@ struct AskQuestion: Equatable, Sendable {
         guard word.count >= 3 else { return nil }
         return months.firstIndex { $0 == word || (word.count <= 4 && $0.hasPrefix(word)) }
             .map { $0 + 1 }
+    }
+
+    static func days(in text: String) -> [Time.Day] {
+        var keys: [String] = []
+        var raws: [String] = []
+        var priced: [Bool] = []
+        var ends: [Bool] = []
+        for chunk in text.split(whereSeparator: \.isWhitespace) {
+            let pieces = fold(String(chunk))
+            guard let last = pieces.last else { continue }
+            let shapes = Self.cased(String(chunk))
+            let money = chunk.contains { "%$\u{20AC}\u{00A3}\u{00A5}".contains($0) }
+            let scalars = Array(chunk.unicodeScalars)
+            let split = scalars.indices.dropFirst().dropLast().contains {
+                ".,:".unicodeScalars.contains(scalars[$0])
+                    && CharacterSet.decimalDigits.contains(scalars[$0 - 1])
+                    && CharacterSet.decimalDigits.contains(scalars[$0 + 1])
+            }
+            for (offset, piece) in pieces.enumerated() {
+                keys.append(piece)
+                raws.append(shapes.count == pieces.count ? shapes[offset] : piece)
+                priced.append((money || split) && piece.first?.isNumber == true)
+                ends.append(false)
+            }
+            let closing = chunk.trimmingCharacters(
+                in: CharacterSet(charactersIn: "\"')]}\u{201D}\u{2019}")
+            )
+            let shortened = Self.month(last) != nil && !months.contains(last)
+            if let mark = closing.last, ".!?".contains(mark), !shortened {
+                ends[ends.count - 1] = true
+            }
+        }
+        func joined(_ from: Int, _ to: Int) -> Bool {
+            (min(from, to)..<max(from, to)).allSatisfy { !ends[$0] }
+        }
+        func year(_ index: Int) -> Bool {
+            guard keys.indices.contains(index), keys[index].count == 4, let value = Int(keys[index])
+            else { return false }
+            return (1900...2200).contains(value)
+        }
+        var found: [Time.Day] = []
+        for (index, key) in keys.enumerated() {
+            guard let month = Self.month(key) else { continue }
+            for other in [index + 1, index - 1, index + 2, index - 2]
+            where keys.indices.contains(other) {
+                if abs(other - index) == 2, !["of", "the"].contains(keys[(other + index) / 2]) {
+                    continue
+                }
+                guard let number = dayNumber(keys[other]), !priced[other], joined(index, other)
+                else { continue }
+                if key == "may" || key == "march" || months[month - 1] != key {
+                    let raw = raws[index]
+                    let named =
+                        raw.first?.isUppercase == true
+                        && !raw.dropFirst().contains(where: \.isUppercase)
+                    let ordinal = keys[other].last?.isLetter == true
+                    let first = min(index, other)
+                    let last = max(index, other)
+                    let cue =
+                        first > 0 && !ends[first - 1] && datePrepositions.contains(keys[first - 1])
+                    let place =
+                        (year(last + 1) && joined(last, last + 1))
+                        || (year(first - 1) && joined(first - 1, first))
+                    guard named || ordinal || cue || place else { continue }
+                }
+                found.append(Time.Day(month: month, number: number))
+            }
+        }
+        return found
     }
 
     static func dayNumber(_ word: String) -> Int? {
@@ -753,7 +823,14 @@ struct AskQuestion: Equatable, Sendable {
     ]
 
     private static let trailing: Set<String> = [
-        "showing", "shows", "displaying", "again", "please",
+        "showing", "shows", "displaying", "again", "please", "needed", "necessary", "required",
+        "wanted",
+    ]
+
+    private static let needs: Set<String> = ["needed", "necessary", "required", "wanted"]
+
+    private static let fillers: Set<String> = [
+        "a", "an", "the", "any", "more", "extra", "need", "needs", "want", "wants", "for",
     ]
 
     private static let limiters: Set<String> = ["only", "just", "plain"]

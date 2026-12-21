@@ -1851,7 +1851,10 @@ struct AskToolTests {
 
     @Test func discoveryOffersAskWithoutReplacingTheFirstStep() throws {
         let text = MCPServer.instructions(timeZone: chicago)
-        #expect(text.contains("Memory question: call ask once."))
+        #expect(text.contains("ask takes a full memory question."))
+        #expect(!text.contains("call ask"))
+        let description = AskTool.definition.objectValue?["description"]?.stringValue ?? ""
+        #expect(description.hasPrefix("Optional.") && !description.contains("Start here"))
         #expect(text.contains("Call get_current_context first"))
         #expect(text.contains("pass cwd to get_recent_activity or search"))
         #expect(!text.contains(VisualTool.name) && !text.contains(VisualCheckTool.name))
@@ -1929,6 +1932,9 @@ struct AskToolTests {
             "Give me the plain text, not a screenshot of the dashboard",
             "Only the words from the harbor dashboard, no images",
             "Without playback, what did we decide about berth 4?",
+            "Show me the harbor dashboard, no screenshot needed.",
+            "Show the berth 4 status, I don't need a screenshot",
+            "Show the harbor dashboard; screenshots aren't necessary",
             "When did we discuss the screenshot setting?",
             "Who reported the playback defect?",
             "What did we decide about the replay button?",
@@ -1949,6 +1955,8 @@ struct AskToolTests {
             "Can you show me the harbor dashboard?",
             "Find the screenshot of the harbor dashboard",
             "Zoom in on the berth 4 row",
+            "Show what was not in the screenshot of the harbor dashboard",
+            "Show me the screen when Lina mentioned berth 4",
         ] {
             #expect(read(text).wantsToSee, "\(text)")
         }
@@ -1971,6 +1979,7 @@ struct AskToolTests {
             "Text only, no screenshots: what did the harbor dashboard say about berth 4?",
             "When did the harbor dashboard turn the screenshot setting off?",
             "Without a picture, was berth 4 delayed on the harbor dashboard?",
+            "Show me the harbor dashboard berth 4 delay, no screenshot needed.",
         ] {
             let reply = try await day.ask(question)
             #expect(!reply.weak && reply.times == ["2026-12-21T12:00:00Z"], "\(question)")
@@ -1985,6 +1994,79 @@ struct AskToolTests {
         #expect((try await day.ask(visual, ["evidence": "text"])).fields["selection"] == nil)
         #expect((try await day.ask(visual, ["kind": "audio"])).fields["selection"] == nil)
         #expect((try await day.ask(visual, ["app": "Mail"])).fields["selection"] == nil)
+    }
+
+    @Test func recordDatesNeedTheSameCuesAsTheQuestion() async throws {
+        let question = AskQuestion("What rate did we agree on April 15?", now: now, zone: chicago)
+        let time = try #require(question.time)
+        func says(_ text: String) -> Bool {
+            time.mentioned(in: AskQuestion.fold(text), text: text)
+        }
+        for text in [
+            "Card offer: 15% APR rate agreed for the new account.",
+            "Fee is $15. April invoices go out Monday.",
+            "Rates rose 4.15 April to June.",
+            "The apr 15 promo ended.",
+        ] {
+            #expect(!says(text), "\(text)")
+        }
+        for text in [
+            "We agreed the rate on April 15.", "Rate locked 15 April for the lease.",
+            "Signed April 15th.", "Agreed on the 15th of April.", "Rate set Apr. 15.",
+            "Rate set on apr 15.", "Rate set apr 15 2026.",
+        ] {
+            #expect(says(text), "\(text)")
+        }
+        let may = try #require(AskQuestion("What changed on May 2?", now: now, zone: chicago).time)
+        #expect(
+            !may.mentioned(
+                in: AskQuestion.fold("Phase 2 may slip. Plan changed."),
+                text: "Phase 2 may slip. Plan changed."
+            )
+        )
+        for text in ["Plan changed on may 2.", "May 2: plan changed."] {
+            #expect(may.mentioned(in: AskQuestion.fold(text), text: text), "\(text)")
+        }
+        let friday = try #require(
+            AskQuestion("Can we launch on Friday?", now: now, zone: chicago).time
+        )
+        let subject = "Friday works for the launch."
+        #expect(friday.mentioned(in: AskQuestion.fold(subject), text: subject))
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-06-10T15:00:00Z",
+            "Card offer: 15% APR rate agreed for the new account."
+        )
+        try day.screen("2026-04-15T15:00:00Z", "Lease call: we agreed the rate at 4.2 percent.")
+        let reply = try await day.ask("What rate did we agree on April 15?")
+        #expect(reply.times.first == "2026-04-15T15:00:00Z")
+        #expect(reply.results.first?["inAskedTime"] == .bool(true))
+        let lead = try #require(reply.results.first { $0["startedAt"] == "2026-06-10T15:00:00Z" })
+        #expect(lead["mentionsAskedTime"] == nil && lead["inAskedTime"] == .bool(false))
+        try day.screen("2026-12-01T15:00:00Z", "Recap: on April 15 we agreed the lease rate.")
+        let recap = try await day.ask("What rate did we agree on April 15?")
+        let named = try #require(recap.results.first { $0["startedAt"] == "2026-12-01T15:00:00Z" })
+        #expect(named["mentionsAskedTime"] == .bool(true))
+    }
+
+    @Test func aMissingHeadReadsAsPartialAndIsNoted() async throws {
+        let question = "What did we decide about the oak desk?"
+        let other = try AskDay()
+        defer { other.remove() }
+        try other.speech("2026-12-20T15:00:00Z", "we decided to keep the oak table in storage")
+        let table = try await other.ask(question)
+        #expect(table.results.count == 1 && table.results.first?["match"] == "some words")
+        #expect(
+            table.note.contains("1 key word from the question appears in none of these results")
+        )
+        #expect(!table.note.lowercased().contains("desk"))
+        let same = try AskDay()
+        defer { same.remove() }
+        try same.speech("2026-12-20T15:00:00Z", "we decided to order the oak desk for the office")
+        let desk = try await same.ask(question)
+        #expect(desk.results.first?["match"] == "all words" && !desk.weak)
+        #expect(!desk.note.contains("key word"))
     }
 
     @Test func speechTimesJoinASelectionOnlyAsPointersForMixedRequests() throws {

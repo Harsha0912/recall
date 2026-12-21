@@ -137,7 +137,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 
 ## AI apps and MCP
 
-**Opt-in.** Recall's MCP server, `recall mcp`, gives an assistant read-only access to your history through ten tools, including `get_current_context`, `ask`, `search` and `get_transcript`. The assistant starts it; the menu bar server can stay off.
+**Opt-in.** Recall's MCP server, `recall mcp`, gives an assistant read-only access to your history through ten tools, including `get_current_context`, `search`, the optional `ask` and `get_transcript`. The assistant starts it; the menu bar server can stay off.
 
 | Client | Connect |
 | --- | --- |
