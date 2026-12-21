@@ -138,7 +138,7 @@ struct RemoteSetupTests {
             clipboard: RemoteClipboard(pasteboard: { board })
         )
         access.update(suspended: false, images: false)
-        await access.checkRoute()
+        await access.checkRoute()?.value
         try #require(access.proposed == name)
         let expected = "https://\(name):8443/mcp"
         let panel = try SetupPanel(access, frame: "proposed")
@@ -175,9 +175,9 @@ struct RemoteSetupTests {
             }
         )
         access.update(suspended: false, images: false)
-        await access.checkRoute()
+        await access.checkRoute()?.value
         #expect(access.proposed == name)
-        await access.checkRoute()
+        await access.checkRoute()?.value
         #expect(access.proposed == nil)
     }
 
@@ -196,7 +196,7 @@ struct RemoteSetupTests {
             clipboard: RemoteClipboard(pasteboard: { board })
         )
         access.update(suspended: false, images: false)
-        await access.checkRoute()
+        await access.checkRoute()?.value
         let first = try SetupPanel(access, frame: "before-close")
         try #require(first.hasButton("Copy URL"))
         first.window.close()
@@ -206,9 +206,40 @@ struct RemoteSetupTests {
         let version = board.changeCount
         #expect(try !reopened.commandC())
         #expect(board.changeCount == version)
-        await access.checkRoute()
+        await access.checkRoute()?.value
         #expect(try reopened.commandC())
         #expect(board.string(forType: .string) == "https://new.example.ts.net:8443/mcp")
+    }
+
+    @Test func closingImmediatelyAfterPressCannotStartARouteCheck() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for recheck in [false, true] {
+            var attempts = 0
+            let access = RemoteAccess(
+                directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    UUID().uuidString
+                ),
+                proposedHost: {
+                    attempts += 1
+                    return "desk.example.ts.net"
+                },
+                clipboard: RemoteClipboard(pasteboard: { board })
+            )
+            access.update(suspended: false, images: false)
+            if recheck { await access.checkRoute()?.value }
+            let before = attempts
+            let panel = try SetupPanel(access, frame: recheck ? "press-recheck" : "press-check")
+            try #require(panel.press(recheck ? "Check Again" : "Check Tailscale"))
+            #expect(access.checking)
+            #expect(access.server == nil)
+            panel.window.close()
+            #expect(!access.checking)
+            await Task { @MainActor in }.value
+            #expect(attempts == before)
+            #expect(access.proposed == nil)
+            #expect(access.server == nil)
+        }
     }
 
     @Test func recheckingRecoversWithoutCopyingAnOldHost() async throws {
@@ -230,18 +261,18 @@ struct RemoteSetupTests {
         let start = try SetupPanel(access, frame: "start")
         #expect(start.hasButton("Check Tailscale"))
         #expect(!start.hasButton("Copy URL"))
-        await access.checkRoute()
+        await access.checkRoute()?.value
         let old = try #require(access.server)
         access.copyURL(old)
         #expect(!access.urlStatus.isEmpty)
         let previous = board.changeCount
-        await access.checkRoute()
+        await access.checkRoute()?.value
         #expect(access.urlStatus.isEmpty)
         let denied = try SetupPanel(access, frame: "unavailable")
         #expect(denied.contains(FunnelProblem.permission.message))
         #expect(!denied.hasButton("Start Personal Funnel"))
         #expect(!denied.hasButton("Copy URL"))
-        await access.checkRoute()
+        await access.checkRoute()?.value
         let recovered = try SetupPanel(access, frame: "proposed-normal")
         #expect(recovered.contains("https://desk.example.ts.net:8443/mcp"))
         access.copyURL(old)
@@ -265,7 +296,7 @@ struct RemoteSetupTests {
             proposedHost: { await withCheckedContinuation { resume = $0 } }
         )
         access.update(suspended: false, images: false)
-        let check = Task { await access.checkRoute() }
+        let check = try #require(access.checkRoute())
         for _ in 0..<500 where resume == nil { await Task.yield() }
         let pending = try #require(resume)
         access.update(suspended: true, images: false)
@@ -321,11 +352,46 @@ private final class ReturningSetup: RemoteSetupModel {
     func stop() { connection = nil }
     func setupClosed() { proposed = nil }
     func setupFocused() { clipboard.refreshOwnership() }
-    func checkRoute() async { Issue.record("Unexpected route check") }
+    func checkRoute() -> Task<Void, Never>? {
+        Issue.record("Unexpected route check")
+        return nil
+    }
     func pair(images: Bool, full: Bool) { Issue.record("Unexpected pairing") }
 }
 
 extension RemoteSetupTests {
+    @Test func pausedRetryKeepsCleanupGuidanceWithoutCopyControls() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = ReturningSetup(
+            host: "desk.example.ts.net",
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        model.suspended = true
+        let paused = try SetupPanel(model, frame: "paused-ready")
+        #expect(!paused.contains("Route ready"))
+        try #require(paused.press("Retry Connection"))
+        try #require(model.stopping)
+        model.connection = RemoteSetupConnection(
+            host: "desk.example.ts.net",
+            verifiedHost: nil,
+            images: false,
+            fullImages: false
+        )
+        model.status = "Access blocked. Check Tailscale and retry stopping the route."
+        model.stopping = false
+        let failed = try SetupPanel(model, frame: "paused-retry-failed")
+        #expect(failed.contains(model.status))
+        #expect(failed.hasButton("Stop and Revoke"))
+        #expect(failed.hasButton("Retry Connection"))
+        #expect(!failed.hasButton("Copy URL"))
+        #expect(!failed.hasButton("Copy Authorization Value"))
+        #expect(!failed.contains("https://desk.example.ts.net:8443/mcp"))
+        let version = board.changeCount
+        #expect(try !failed.commandC())
+        #expect(board.changeCount == version)
+    }
+
     @Test func readyAndReturningSetupKeepTheURLSeparate() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
@@ -435,7 +501,7 @@ extension RemoteSetupTests {
                 clipboard: clipboard
             )
             access.update(suspended: false, images: false)
-            await access.checkRoute()
+            await access.checkRoute()?.value
             #expect((access.server == nil) == invalid.contains(host))
             access.copyURL(stale)
             #expect(board.changeCount == version)

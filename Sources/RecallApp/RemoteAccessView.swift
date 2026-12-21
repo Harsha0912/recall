@@ -6,6 +6,8 @@ struct RemoteSetupConnection {
     let verifiedHost: String?
     let images: Bool
     let fullImages: Bool
+
+    var verified: Bool { verifiedHost == host }
 }
 
 @MainActor
@@ -25,7 +27,7 @@ protocol RemoteSetupModel: AnyObject {
     var copyStatus: String { get }
     func setupClosed()
     func setupFocused()
-    func checkRoute() async
+    @discardableResult func checkRoute() -> Task<Void, Never>?
     func pair(images: Bool, full: Bool)
     func copyURL(_ expected: FunnelServer)
     func copyAuthorization()
@@ -37,7 +39,7 @@ extension RemoteSetupModel {
     var server: FunnelServer? {
         guard !suspended, !invalid, !stopping, !checking, !quitBlocked else { return nil }
         if let connection {
-            guard connection.verifiedHost == connection.host else { return nil }
+            guard connection.verified else { return nil }
             return FunnelServer(connection.host)
         }
         return proposed.flatMap(FunnelServer.init)
@@ -95,7 +97,9 @@ struct RemoteAccessView: View {
                 .accessibilityAddTraits(.isHeader)
             if let server = access.server {
                 address(server)
-            } else if !access.suspended || access.quitBlocked || access.invalid {
+            } else if !access.suspended || access.quitBlocked || access.invalid
+                || access.connection?.verified == false
+            {
                 Text(access.status)
             }
             if access.suspended && !access.quitBlocked {
@@ -170,11 +174,11 @@ struct RemoteAccessView: View {
                     if access.connection != nil { Button("Retry Connection") { access.retry() } }
                 } else if access.proposed == nil {
                     Button(access.checking ? "Checking…" : "Check Tailscale") {
-                        Task { await access.checkRoute() }
+                        access.checkRoute()
                     }.disabled(access.suspended || access.checking)
                 } else {
                     Button("Check Again") {
-                        Task { await access.checkRoute() }
+                        access.checkRoute()
                     }
                     Button("Start Personal Funnel") {
                         access.pair(images: images, full: images && full)

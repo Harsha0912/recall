@@ -107,7 +107,7 @@ extension RemoteAccessTests {
         let first = launch()
         #expect(route.attempts == 0)
         try render(first, "01-setup")
-        await first.checkRoute()
+        await first.checkRoute()?.value
         let proposed = try #require(first.server)
         #expect(proposed.url == "https://generated.example.ts.net:8443/mcp")
         try render(first, "01b-proposed")

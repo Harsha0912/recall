@@ -169,12 +169,20 @@ final class RemoteAccess: RemoteSetupModel {
         coordinator?.sessionChanged(locked: suspended || !images)
     }
 
-    func checkRoute() async {
-        guard !checking, grant == nil, !invalid, !stopping, !quitting, !suspended else { return }
+    @discardableResult
+    func checkRoute() -> Task<Void, Never>? {
+        guard !checking, grant == nil, !invalid, !stopping, !quitting, !suspended else {
+            return nil
+        }
         resetProposal()
         let check = UUID()
         routeCheck = check
         status = "Checking Tailscale…"
+        return Task { await confirmProposal(check) }
+    }
+
+    private func confirmProposal(_ check: UUID) async {
+        guard routeCheck == check else { return }
         defer { if routeCheck == check { routeCheck = nil } }
         do {
             let host = try await proposedHost()
