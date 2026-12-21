@@ -85,6 +85,22 @@ private func row(
     #expect(changed.isEmpty)
 }
 
+@Test func offlineRefinementLeavesAnOverlappingLineWithoutItsOwnTurnUnknown() {
+    var labels = SpeakerLabels(stream: .mic)
+    let first = row(1, 0, 8, nil, stream: .mic)
+    let second = row(2, 2, 10, nil, stream: .mic)
+    let changed = SpeakerRelabel.changedRecords(
+        [first, second],
+        turns: [SpeakerTurn(start: 2, end: 10, speakerID: "voice")],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    var expected = second
+    expected.speaker = "Speaker 1"
+    #expect(changed == [expected])
+    #expect(labels.speakerCount == 1)
+}
+
 @Test func onTheMicANewVoiceNeverBecomesASecondMe() {
     var labels = SpeakerLabels(stream: .mic)
     let live = labels.label(for: "live")
