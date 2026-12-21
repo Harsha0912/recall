@@ -6,4 +6,4 @@ This changes how Recall labels the first voice on the microphone under "2026-11-
 
 Existing labels stay in place, including old guesses. Searching for "Me" as a speaker still finds those labels and misses the recorder's new speech. To find microphone speech, use `get_transcript` with `micOnly=true`. Neither a number nor the audio source establishes who spoke.
 
-See `SpeakerLabelTests.swift`, `SpeakerRelabelTests.swift`, `WordsBeforeRelabelTests.swift`, `FileTranscriberTests.swift` and `MicrophoneCheckTests.swift`. The [meeting lab](../meeting-lab.md) still counts missed self labels. Numbering voices cannot pass an identity test on its own.
+See `SpeakerLabelTests.swift`, `SpeakerRelabelTests.swift`, `CatchUpTests.swift`, `StreamFailureStatusTests.swift`, `WordsBeforeRelabelTests.swift`, `FileTranscriberTests.swift` and `MicrophoneCheckTests.swift`. The [meeting lab](../meeting-lab.md) still counts missed self labels. Numbering voices cannot pass an identity test on its own.

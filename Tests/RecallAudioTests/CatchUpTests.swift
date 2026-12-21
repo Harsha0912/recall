@@ -65,18 +65,27 @@ private func echoEngine() -> ScriptedEngine {
     #expect(await engine.calls == 0)
 }
 
-@Test func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice() async throws {
+@Test(arguments: [false, true])
+func aLiveChunkTheCatchUpAlreadyDidIsNotTranscribedTwice(discardFirst: Bool) async throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, startedAt: start)
     let engine = echoEngine()
     let pipeline = TranscriptionPipeline(
         engine: engine,
         makeDiarizer: { _ in nil },
+        makeStretchDiarizer: { _ in
+            FixedDiarizer(turns: [SpeakerTurn(start: 0, end: 1, speakerID: "voice")])
+        },
         database: database,
         storedAudio: FakeStoredAudio()
     )
     await pipeline.catchUp()
     await pipeline.waitUntilIdle()
+    let before = try database.transcripts.segments(from: start, to: start + 1)
+    var expected = try #require(before.first)
+    #expect(expected.audioSegmentID == segment.id)
+    #expect(expected.speaker == nil)
+    if discardFirst { await pipeline.discardBuffered() }
 
     let chunk = AudioChunk(
         stream: .system,
@@ -89,6 +98,10 @@ private func echoEngine() -> ScriptedEngine {
 
     #expect(await engine.calls == 1)
     #expect(try database.transcripts.count() == 1)
+    await pipeline.finishStretches()
+    if !discardFirst { expected.speaker = "Speaker 1" }
+    #expect(try database.transcripts.segments(from: start, to: start + 1) == [expected])
+    #expect(await pipeline.counts().relabeled == (discardFirst ? 0 : 1))
 }
 
 @Test func aFullQueueLeavesSavedChunksOnDiskAndCatchesUpLater() async throws {

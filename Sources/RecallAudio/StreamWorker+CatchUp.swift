@@ -31,14 +31,24 @@ extension StreamWorker {
                 return true
             }
             do {
+                let generation = stretchGeneration
                 let saved = try await transcribeAndSave(
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
                     audioSegment: segment
                 )
-                if stretch?.sources.contains(where: { $0.identity == identity }) == true {
-                    stretch?.transcripts.include(saved)
+                if relabeler != nil, !saved.isEmpty, generation == stretchGeneration {
+                    if stretch?.sources.contains(where: { $0.identity == identity }) == true {
+                        stretch?.transcripts.include(saved)
+                    } else if !wasDeferred {
+                        var rows = TranscribedRows()
+                        rows.include(saved)
+                        if earlyTranscripts.count == ChunkQueue.capacity {
+                            earlyTranscripts.removeFirst()
+                        }
+                        earlyTranscripts.append((identity, rows))
+                    }
                 }
             } catch TranscriptionError.noTextForSound where wasDeferred {
                 skippedSegments.insert(identity)
