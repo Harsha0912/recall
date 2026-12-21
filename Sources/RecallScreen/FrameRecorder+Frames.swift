@@ -191,36 +191,40 @@ extension FrameRecorder {
             await previous?.value
             defer { segment.releasePending() }
             if retractable, bufferDiscards != discards { return }
-            let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?) =
+            let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?, VideoSegment?) =
                 await withCheckedContinuation {
                     continuation in
                     queue.async {
                         var hold: VideoSpace.Hold?
+                        var deferred: VideoSegment?
                         let result = Result<SavedSegment, any Error> {
                             hold = try space.checkWrite(
                                 movieBytes: closed.movie.count,
                                 files: context.mediaFiles.store()
                             )
                             guard let evidence else {
-                                return .shareable(try saver.save(closed), attested: true)
+                                return .shareable(
+                                    try saver.save(closed) { deferred = $0 },
+                                    attested: true
+                                )
                             }
-                            return try saver.save(closed, evidence: evidence)
+                            return try saver.save(closed, evidence: evidence) { deferred = $0 }
                         }
-                        continuation.resume(returning: (result, hold))
+                        continuation.resume(returning: (result, hold, deferred))
                     }
                 }
-            let (result, hold) = report
+            let (result, hold, deferred) = report
             if case .failure(let error) = result, let reason = VideoSpace.failure(error) {
                 holdAfterSave(reason, unsaved: closed)
             } else if let hold {
                 holdAfterSave(hold)
             }
-            if retractable, bufferDiscards != discards, case .success(let saved) = result {
+            if retractable, bufferDiscards != discards,
+                let retract = Self.retraction(of: result, deferred: deferred, context: context)
+            {
                 let removed = await withCheckedContinuation { continuation in
                     queue.async {
-                        continuation.resume(
-                            returning: (try? Self.retract(saved, context: context)) != nil
-                        )
+                        continuation.resume(returning: (try? retract()) != nil)
                     }
                 }
                 if !removed {
