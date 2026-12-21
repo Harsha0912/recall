@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallStorage
 import RecallTestSupport
@@ -131,6 +132,40 @@ private struct BenchCost: Encodable {
     let bytes: Int
     let weak: Bool
     let count: Int
+    var lookups: Int?
+    var meaning: Int?
+    var checks: Int?
+}
+
+private let benchClock = AskTool.Clock(
+    now: Date(timeIntervalSince1970: 1_797_000_000),
+    zone: TimeZone(identifier: "UTC")!
+)
+
+private func benchEngine(_ database: RecallDatabase) async throws -> (any EmbeddingEngine)? {
+    guard let path = ProcessInfo.processInfo.environment["RECALL_ASK_BENCH_MODEL"], !path.isEmpty
+    else { return nil }
+    let folder = ModelFolder(
+        root: URL(fileURLWithPath: path),
+        fetch: { _ in throw CocoaError(.fileNoSuchFile) }
+    )
+    let engine = try #require(EmbeddingEngines.installedEngine(for: .heavy, folder: folder))
+    let indexer = EmbeddingIndexer(database: database, engine: engine, battery: .never)
+    try await indexer.indexAll(now: { Date(timeIntervalSince1970: 1_900_000_000) })
+    let counts = try database.embeddings.counts(model: engine.modelID)
+    try #require(counts.indexedMoments == (try database.moments.count()))
+    try #require(counts.indexedTranscripts == (try database.transcripts.count()))
+    return engine
+}
+
+private func askCost(_ text: String, queries: RecallQueries) async throws -> (Int, Int, Int) {
+    try await AskTool.$clock.withValue(benchClock) {
+        let scope = AskTool.Scope(kind: .all, app: nil, since: nil, until: nil)
+        let question = AskQuestion(text, now: benchClock.now, zone: benchClock.zone)
+        let found = try await AskTool.find(text, question, scope: scope, limit: 5, queries: queries)
+        let answer = try AskTool.recheck(found, limit: 5, scope: scope, in: queries.database)
+        return (answer.lookups, answer.meaningCalls, answer.checks)
+    }
 }
 
 private func benchCall(_ server: MCPServer, _ tool: String, _ arguments: [String: JSONValue])
@@ -141,11 +176,9 @@ private func benchCall(_ server: MCPServer, _ tool: String, _ arguments: [String
         "params": .object(["name": .string(tool), "arguments": .object(arguments)]),
     ])
     let data = try ServerJSON.encoder.encode(request)
-    let clock = AskTool.Clock(
-        now: Date(timeIntervalSince1970: 1_797_000_000),
-        zone: TimeZone(identifier: "UTC")!
+    let reply = try #require(
+        await AskTool.$clock.withValue(benchClock) { await server.handle(data) }
     )
-    let reply = try #require(await AskTool.$clock.withValue(clock) { await server.handle(data) })
     let value = try JSONDecoder().decode(JSONValue.self, from: reply)
     let result = try #require(value.objectValue?["result"]?.objectValue)
     try #require(result["isError"] != .bool(true))
@@ -182,9 +215,11 @@ func askBenchSearchDay() async throws {
     try day.seed(database)
     let noise = Int(ProcessInfo.processInfo.environment["RECALL_ASK_BENCH_NOISE"] ?? "") ?? 0
     if noise > 0 { try BenchDay.noise(noise, in: database) }
+    let engine = try await benchEngine(database)
+    print("ASK_ENGINE " + (engine?.modelID ?? "none"))
     let queries = RecallQueries(
         database: database,
-        searcher: ServiceSearch(database: database, engine: nil),
+        searcher: ServiceSearch(database: database, engine: engine),
         control: RecordingControl(dataDirectory: data),
         dataDirectory: data
     )
@@ -256,9 +291,14 @@ func askBenchSearchDay() async throws {
             } else {
                 rows.append(BenchRow(id: prompt.id, hits: hits, ms: ms))
             }
-            costs.append(
-                BenchCost(id: prompt.id, bytes: answer.bytes, weak: weak, count: hits.count)
-            )
+            var cost = BenchCost(id: prompt.id, bytes: answer.bytes, weak: weak, count: hits.count)
+            if variant.tool == "ask" {
+                let spent = try await askCost(variant.text(prompt), queries: queries)
+                cost.lookups = spent.0
+                cost.meaning = spent.1
+                cost.checks = spent.2
+            }
+            costs.append(cost)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import RecallKit
 import RecallStorage
 import RecallTestSupport
@@ -165,6 +166,67 @@ private struct Reply {
     var snippets: [String] { results.compactMap { $0["snippet"]?.stringValue } }
 }
 
+private struct ConceptEngine: EmbeddingEngine {
+    let modelID = "concept-test"
+    let dimensions = 32
+    let maxCharacters = 400
+
+    static let concepts: [String: Int] = [
+        "kaizen": 0, "continuous": 0, "improvement": 0, "lunch": 1, "menu": 1, "gallery": 2,
+        "collection": 2, "exhibit": 2,
+    ]
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        texts.map { text in
+            var vector = [Float](repeating: 0, count: dimensions)
+            for word in text.lowercased().split(whereSeparator: { !$0.isLetter }) {
+                if let concept = Self.concepts[String(word)] {
+                    vector[concept] += 1
+                } else {
+                    let hash = word.unicodeScalars.reduce(0) {
+                        ($0 &* 31 &+ Int($1.value)) & 0xFFFF
+                    }
+                    vector[8 + hash % 24] += 0.05
+                }
+            }
+            return VectorMath.normalized(vector)
+        }
+    }
+}
+
+extension AskDay {
+    static func concept() throws -> AskDay {
+        try AskDay(searcher: { ServiceSearch(database: $0, engine: ConceptEngine()) })
+    }
+
+    func index() async throws {
+        let indexer = EmbeddingIndexer(database: database, engine: ConceptEngine(), battery: .never)
+        _ = try await indexer.indexAll(now: { utc("2027-06-01T00:00:00Z") })
+        let counts = try database.embeddings.counts(model: ConceptEngine().modelID)
+        try #require(counts.indexedMoments == (try database.moments.count()))
+        try #require(counts.indexedTranscripts == (try database.transcripts.count()))
+    }
+
+    func wire(_ id: JSONValue, _ arguments: [String: JSONValue]) async throws -> Data {
+        let request = JSONValue.object([
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": .object(["name": "ask", "arguments": .object(arguments)]),
+        ])
+        let data = try ServerJSON.encoder.encode(request)
+        let server = server
+        let reply = await AskTool.$clock.withValue(AskTool.Clock(now: now, zone: chicago)) {
+            await server.handle(data)
+        }
+        return try #require(reply)
+    }
+}
+
+private func asked(_ text: String, at: String, in zone: String) throws -> AskQuestion {
+    AskQuestion(text, now: utc(at), zone: try #require(TimeZone(identifier: zone)))
+}
+
 private struct StubMeaning: SearchProviding {
     let database: RecallDatabase
     let fail: Bool
@@ -182,9 +244,11 @@ private struct StubMeaning: SearchProviding {
             SearchResult(
                 kind: .screen,
                 startedAt: $0.timestamp,
+                endedAt: $0.updatedAt,
                 snippet: $0.text,
                 app: $0.appName,
-                windowTitle: $0.windowTitle
+                windowTitle: $0.windowTitle,
+                url: $0.url
             )
         }
         return SearchReply(mode: .meaning, results: results)
@@ -250,7 +314,8 @@ struct AskToolTests {
         )
         #expect(phrase.times == ["2026-12-21T15:00:00Z"])
         #expect(phrase.results.first?["match"] == "exact phrase")
-        #expect(phrase.fields["read"]?.objectValue?["phrases"] == .array(["copper atlas"]))
+        #expect(phrase.fields["read"]?.objectValue?["exact"] == .integer(1))
+        #expect(phrase.results.first?["matched"] == .array(["copper atlas"]))
         let missing = try await day.ask("Where is the \"atlas copper\" note?")
         #expect(missing.weak)
         #expect(missing.note.hasPrefix("No close match"))
@@ -299,10 +364,11 @@ struct AskToolTests {
         #expect(time["since"] == "2026-12-20T06:00:00Z")
         #expect(time["until"] == "2026-12-21T06:00:00Z")
         #expect(time["local"] == "Sun Dec 20 00:00 -06:00 to Mon Dec 21 00:00 -06:00")
-        #expect(reply.note.contains("It does not filter them."))
+        #expect(reply.note.contains("They do not filter them."))
+        #expect(!reply.weak && reply.results[1]["weak"] == .bool(true))
         let scoped = try await day.ask("orchard budget review", ["since": "2026-12-20"])
         #expect(scoped.times == ["2026-12-20T22:00:00Z"])
-        #expect(!scoped.note.contains("does not filter"))
+        #expect(!scoped.note.contains("do not filter"))
     }
 
     @Test(arguments: [
@@ -374,23 +440,28 @@ struct AskToolTests {
         try day.screen("2026-12-16T15:00:00Z", "Orchid launch proposal: March 3.")
         let reply = try await day.ask("What date did we finally choose for the Orchid launch?")
         #expect(
-            reply.times == ["2026-12-15T15:00:00Z", "2026-12-12T15:00:00Z", "2026-12-10T15:00:00Z"]
+            reply.times == [
+                "2026-12-15T15:00:00Z", "2026-12-12T15:00:00Z", "2026-12-16T15:00:00Z",
+                "2026-12-10T15:00:00Z",
+            ]
         )
-        #expect(reply.results.map { $0["wording"] } == ["correction", "decision", "proposal"])
-        #expect(reply.results.allSatisfy { $0["laterChange"] == nil })
-        #expect(reply.results[2]["repeats"] == .integer(1))
-        #expect(reply.results[2]["lastRepeat"] == "2026-12-16T15:00:00Z")
+        #expect(
+            reply.results.map { $0["wording"] } == [
+                "correction", "decision", "proposal", "proposal",
+            ]
+        )
+        #expect(reply.results.allSatisfy { $0["laterChange"] == nil && $0["repeats"] == nil })
         #expect(
             reply.fields["history"]
-                == .array([
-                    .object(["at": "2026-12-10T15:00:00Z", "kind": "screen", "wording": "proposal"]
-                    ),
-                    .object(["at": "2026-12-12T15:00:00Z", "kind": "screen", "wording": "decision"]
-                    ),
-                    .object([
-                        "at": "2026-12-15T15:00:00Z", "kind": "screen", "wording": "correction",
-                    ]),
-                ])
+                == .array(
+                    [
+                        ("2026-12-10T15:00:00Z", "proposal"), ("2026-12-12T15:00:00Z", "decision"),
+                        ("2026-12-15T15:00:00Z", "correction"),
+                        ("2026-12-16T15:00:00Z", "proposal"),
+                    ].map {
+                        .object(["at": .string($0.0), "kind": "screen", "wording": .string($0.1)])
+                    }
+                )
         )
         #expect(reply.note.contains("wording comes from captured words, not confirmed status"))
         #expect(reply.note.contains("history lists those items oldest first."))
@@ -619,18 +690,18 @@ struct AskToolTests {
         func seeded() throws -> AskDay {
             let day = try AskDay()
             try day.screen("2026-12-21T09:00:00Z", "Kiosk freeze checklist v2")
-            try day.screen("2026-12-21T10:00:00Z", "Kiosk freeze checklist v2")
-            try day.speech("2026-12-21T09:30:00Z", "the kiosk freeze starts monday")
+            try day.screen("2026-12-21T09:00:20Z", "Kiosk freeze checklist v2")
             try day.speech("2026-12-21T10:30:00Z", "the kiosk freeze starts monday")
+            try day.speech("2026-12-21T10:30:20Z", "the kiosk freeze starts monday")
             return day
         }
         let plain = try seeded()
         defer { plain.remove() }
         let grouped = try await plain.ask("kiosk freeze")
-        #expect(grouped.times == ["2026-12-21T09:00:00Z", "2026-12-21T09:30:00Z"])
+        #expect(grouped.times == ["2026-12-21T09:00:00Z", "2026-12-21T10:30:00Z"])
         #expect(
             grouped.results.map { $0["lastRepeat"] } == [
-                "2026-12-21T10:00:00Z", "2026-12-21T10:30:00Z",
+                "2026-12-21T09:00:20Z", "2026-12-21T10:30:20Z",
             ]
         )
 
@@ -639,31 +710,31 @@ struct AskToolTests {
         let base = deleted.database
         let gone = try await deleted.direct("kiosk freeze") {
             _ = try base.moments.delete(
-                from: utc("2026-12-21T10:00:00Z"),
-                to: utc("2026-12-21T10:00:01Z")
+                from: utc("2026-12-21T09:00:20Z"),
+                to: utc("2026-12-21T09:00:21Z")
             )
             _ = try base.transcripts.delete(
-                from: utc("2026-12-21T10:30:00Z"),
-                to: utc("2026-12-21T10:30:01Z")
+                from: utc("2026-12-21T10:30:20Z"),
+                to: utc("2026-12-21T10:30:21Z")
             )
         }
-        #expect(gone.times == ["2026-12-21T09:00:00Z", "2026-12-21T09:30:00Z"])
+        #expect(gone.times == ["2026-12-21T09:00:00Z", "2026-12-21T10:30:00Z"])
         #expect(gone.results.allSatisfy { $0["repeats"] == nil && $0["lastRepeat"] == nil })
-        #expect(!gone.text.contains("10:00:00Z") && !gone.text.contains("10:30:00Z"))
+        #expect(!gone.text.contains("09:00:20Z") && !gone.text.contains("10:30:20Z"))
         #expect(gone.note.contains("2 matches were deleted, changed or hidden"))
 
         let hidden = try seeded()
         defer { hidden.remove() }
         let folder = hidden.folder
-        let start = utc("2026-12-21T09:59:59Z").timeIntervalSinceReferenceDate
+        let start = utc("2026-12-21T09:00:19Z").timeIntervalSinceReferenceDate
         let concealed = try await hidden.direct("kiosk freeze") {
             let span = #"{"bundleID":"example.notes","start":\#(start),"end":\#(start + 2)}"#
             try AskDay.write(#"{"aiHiddenIntervals":[\#(span)]}"#, in: folder)
         }
         #expect(concealed.results.first?["startedAt"] == "2026-12-21T09:00:00Z")
         #expect(concealed.results.first?["repeats"] == nil)
-        #expect(concealed.results.last?["lastRepeat"] == "2026-12-21T10:30:00Z")
-        #expect(!concealed.text.contains("10:00:00Z"))
+        #expect(concealed.results.last?["lastRepeat"] == "2026-12-21T10:30:20Z")
+        #expect(!concealed.text.contains("09:00:20Z"))
 
         let survivor = try seeded()
         defer { survivor.remove() }
@@ -674,23 +745,32 @@ struct AskToolTests {
                 to: utc("2026-12-21T09:00:01Z")
             )
             _ = try rows.transcripts.delete(
-                from: utc("2026-12-21T09:30:00Z"),
-                to: utc("2026-12-21T09:30:01Z")
+                from: utc("2026-12-21T10:30:00Z"),
+                to: utc("2026-12-21T10:30:01Z")
             )
         }
-        #expect(Set(promoted.times) == ["2026-12-21T10:00:00Z", "2026-12-21T10:30:00Z"])
+        #expect(promoted.times == ["2026-12-21T09:00:20Z", "2026-12-21T10:30:20Z"])
         #expect(promoted.results.allSatisfy { $0["repeats"] == nil })
+
+        let between = try AskDay()
+        defer { between.remove() }
+        try between.screen("2026-12-21T09:00:00Z", "Kiosk freeze checklist v2")
+        try between.speech("2026-12-21T09:30:00Z", "the kiosk freeze starts monday")
+        try between.screen("2026-12-21T10:00:00Z", "Kiosk freeze checklist v2")
+        let split = try await between.ask("kiosk freeze")
+        #expect(split.results.count == 3)
+        #expect(split.results.allSatisfy { $0["repeats"] == nil })
     }
 
-    @Test func sameContentFromOtherTimesOrSitesKeepsTheAskedOne() async throws {
+    @Test func sameContentInARunKeepsTheAskedCapture() async throws {
         let day = try AskDay()
         defer { day.remove() }
-        try day.screen("2026-12-14T22:00:00Z", "Orchard budget review open items.")
-        try day.screen("2026-12-20T22:00:00Z", "Orchard budget review open items.")
-        try day.speech("2026-12-14T21:00:00Z", "orchard budget review moves to friday")
-        try day.speech("2026-12-20T21:00:00Z", "orchard budget review moves to friday")
+        try day.screen("2026-12-20T05:59:00Z", "Orchard budget review open items.")
+        try day.screen("2026-12-20T06:30:00Z", "Orchard budget review open items.")
+        try day.speech("2026-12-21T05:50:00Z", "orchard budget review moves to friday")
+        try day.speech("2026-12-21T06:10:00Z", "orchard budget review moves to friday")
         let asked = try await day.ask("What was in the orchard budget review yesterday?")
-        #expect(Set(asked.times) == ["2026-12-20T22:00:00Z", "2026-12-20T21:00:00Z"])
+        #expect(Set(asked.times) == ["2026-12-20T06:30:00Z", "2026-12-21T05:50:00Z"])
         #expect(
             asked.results.allSatisfy {
                 $0["inAskedTime"] == .bool(true) && $0["repeats"] == .integer(1)
@@ -698,11 +778,11 @@ struct AskToolTests {
         )
         #expect(
             Set(asked.results.compactMap { $0["lastRepeat"]?.stringValue }) == [
-                "2026-12-14T22:00:00Z", "2026-12-14T21:00:00Z",
+                "2026-12-20T05:59:00Z", "2026-12-21T06:10:00Z",
             ]
         )
         let original = try await day.ask("orchard budget review")
-        #expect(Set(original.times) == ["2026-12-14T22:00:00Z", "2026-12-14T21:00:00Z"])
+        #expect(Set(original.times) == ["2026-12-20T05:59:00Z", "2026-12-21T05:50:00Z"])
 
         let sites = try AskDay()
         defer { sites.remove() }
@@ -920,5 +1000,416 @@ struct AskToolTests {
         #expect(remoteResults == (try results(local)))
         guard case .array(let items) = remoteResults else { throw CocoaError(.coderInvalidValue) }
         #expect(items.count == 2)
+    }
+
+    @Test func meaningMatchesKeepTheirExactRecordWhenRowsTie() async throws {
+        let kaizen = ("Kaizen board updated with three small fixes.", "kaizen board review moved")
+        let lunch = ("Lunch menu for Friday.", "lunch menu for friday")
+        for pair in [[kaizen, lunch], [lunch, kaizen]] {
+            let day = try AskDay.concept()
+            defer { day.remove() }
+            for (screen, speech) in pair {
+                try day.screen("2026-12-21T09:00:00Z", screen, title: "Board")
+                try day.speech("2026-12-21T10:00:00Z", speech)
+            }
+            try await day.index()
+            for kind in ["screen", "audio"] {
+                let reply = try await day.ask(
+                    "What was the continuous improvement method called?",
+                    ["kind": .string(kind), "limit": .integer(1)]
+                )
+                let top = try #require(reply.results.first)
+                #expect(top["kind"] == .string(kind))
+                #expect(top["match"] == "related meaning")
+                #expect(top["snippet"]?.stringValue?.lowercased().hasPrefix("kaizen board") == true)
+                #expect(!reply.weak)
+                #expect(!reply.text.lowercased().contains("lunch"))
+            }
+        }
+    }
+
+    @Test func lateChangesNeverSubstituteAnotherRecord() async throws {
+        func seeded() async throws -> AskDay {
+            let day = try AskDay.concept()
+            try day.screen(
+                "2026-12-21T09:00:00Z",
+                "Kaizen board updated with three small fixes.",
+                title: "Board"
+            )
+            try day.screen("2026-12-21T09:00:00Z", "Lunch menu for Friday.", title: "Board")
+            try day.speech("2026-12-21T10:00:00Z", "kaizen board review moved")
+            try day.speech("2026-12-21T10:00:00Z", "lunch menu for friday")
+            try await day.index()
+            return day
+        }
+        let question = "What was the continuous improvement method called?"
+        let minute = (utc("2026-12-21T09:00:00Z"), utc("2026-12-21T09:00:01Z"))
+
+        let edited = try await seeded()
+        defer { edited.remove() }
+        let rows = edited.database
+        let changed = try await edited.direct(question) {
+            var moment = try #require(
+                try rows.moments.moments(from: minute.0, to: minute.1).first {
+                    $0.text.hasPrefix("Kaizen")
+                }
+            )
+            moment.text = "Board archived."
+            try rows.moments.update(moment)
+        }
+        #expect(
+            !changed.text.contains("Kaizen board updated") && !changed.text.contains("archived")
+        )
+        #expect(changed.note.contains("1 match was deleted, changed or hidden"))
+        for result in changed.results where result["kind"] == "screen" {
+            #expect(result["snippet"] == "Lunch menu for Friday." && result["weak"] == .bool(true))
+        }
+
+        let renamed = try await seeded()
+        defer { renamed.remove() }
+        let titles = renamed.database
+        let retitled = try await renamed.direct(question) {
+            for var moment in try titles.moments.moments(from: minute.0, to: minute.1) {
+                moment.windowTitle = "Retro"
+                try titles.moments.update(moment)
+            }
+        }
+        let screen = try #require(retitled.results.first { $0["kind"] == "screen" })
+        #expect(screen["snippet"] == "Kaizen board updated with three small fixes.")
+        #expect(screen["title"] == "Retro")
+
+        let replaced = try await seeded()
+        defer { replaced.remove() }
+        let base = replaced.database
+        let swapped = try await replaced.direct(question) {
+            _ = try base.moments.delete(from: minute.0, to: minute.1)
+            _ = try base.transcripts.delete(
+                from: utc("2026-12-21T10:00:00Z"),
+                to: utc("2026-12-21T10:00:01Z")
+            )
+            try replaced.screen(
+                "2026-12-21T09:00:00Z",
+                "Kaizen board updated with three small fixes.",
+                title: "Board"
+            )
+            let start = utc("2026-12-21T10:00:00Z")
+            let reused = try base.transcripts.insert(
+                TranscriptRecord(
+                    stream: .system,
+                    startedAt: start,
+                    endedAt: start.addingTimeInterval(4),
+                    speaker: "Speaker 2",
+                    text: "kaizen board review moved"
+                )
+            )
+            try #require(reused.id == 1)
+        }
+        #expect(swapped.results.isEmpty)
+        #expect(swapped.note.contains("matches were deleted, changed or hidden"))
+        #expect(!swapped.text.lowercased().contains("kaizen"))
+
+        let filtered = try await seeded()
+        defer { filtered.remove() }
+        let folder = filtered.folder
+        let hidden = try await filtered.direct(question) {
+            try AskDay.write(#"{"claudeHiddenBundleIDs":["example.notes"]}"#, in: folder)
+        }
+        #expect(!hidden.results.isEmpty)
+        #expect(hidden.results.allSatisfy { $0["kind"] == "audio" })
+        #expect(hidden.note.contains("deleted, changed or hidden"))
+    }
+
+    @Test func meaningRowsThatCannotBePinnedAreWithheldAndFiltersHold() async throws {
+        let question = "What was the continuous improvement method called?"
+        let tied = try AskDay(searcher: { StubMeaning(database: $0, fail: false) })
+        defer { tied.remove() }
+        try tied.screen("2026-12-21T09:00:00Z", "Kaizen board updated.", title: "Board")
+        try tied.screen("2026-12-21T09:00:00Z", "Lunch menu for Friday.", title: "Board")
+        let withheld = try await tied.ask(question)
+        #expect(withheld.results.isEmpty)
+        #expect(
+            withheld.note.contains(
+                "1 meaning match was left out because its exact record could not be confirmed."
+            )
+        )
+        #expect(!withheld.text.contains("Lunch") && !withheld.text.contains("Kaizen"))
+
+        let spread = try AskDay(searcher: { StubMeaning(database: $0, fail: false) })
+        defer { spread.remove() }
+        try spread.screen(
+            "2026-12-19T09:00:00Z",
+            "Kaizen wiki page.",
+            app: "Safari",
+            bundle: "example.safari",
+            title: "Wiki"
+        )
+        try spread.screen("2026-12-21T09:00:00Z", "Kaizen board updated.", title: "Board")
+        let early = "2026-12-19T09:00:00Z"
+        let late = "2026-12-21T09:00:00Z"
+        let cases: [([String: JSONValue], Set<String>)] = [
+            ([:], [early, late]),
+            (["since": "2026-12-20"], [late]),
+            (["until": "2026-12-20"], [early]),
+            (["app": "Safari"], [early]),
+            (["app": "example.notes"], [late]),
+            (["kind": "audio"], []),
+        ]
+        for (scope, expected) in cases {
+            let reply = try await spread.ask(question, scope)
+            #expect(Set(reply.times) == expected)
+            #expect(!reply.note.contains("could not be confirmed"))
+        }
+    }
+
+    @Test func wireRepliesStayUnderTheBudgetWithEscapingAndLongIDs() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let heavy = String(repeating: "\\\"\u{1F600}", count: 160)
+        for index in 0..<20 {
+            try day.screen(
+                String(format: "2026-12-21T12:%02d:00Z", index),
+                "kiosk freeze \(index) " + heavy + " kiosk freeze",
+                title: "Board \\ \"\(index)\" \u{754C}"
+            )
+        }
+        let ids: [JSONValue] = [
+            .integer(53),
+            .string(String(repeating: "a", count: 49) + #"\"\""#),
+            .string(String(repeating: "b", count: AskTool.idAllowance - 2)),
+        ]
+        let widest = try ServerJSON.encoder.encode(ids[2])
+        #expect(widest.count == AskTool.idAllowance)
+        for id in ids {
+            let data = try await day.wire(id, ["q": "kiosk freeze", "limit": .integer(20)])
+            #expect(data.count + 1 <= AskTool.replyBytes)
+            let value = try JSONDecoder().decode(JSONValue.self, from: data)
+            #expect(value.objectValue?["id"] == id)
+            guard case .array(let content)? = value.objectValue?["result"]?.objectValue?["content"]
+            else { throw CocoaError(.coderInvalidValue) }
+            let reply = Reply(text: try #require(content.first?.objectValue?["text"]?.stringValue))
+            #expect(!reply.results.isEmpty && reply.results.count < 20)
+            #expect(reply.note.contains("left out to keep this reply under 16 KB."))
+            #expect(reply.snippets.allSatisfy { $0.hasPrefix("kiosk freeze") })
+        }
+    }
+
+    @Test(arguments: [("screen", 20.0), ("screen", 86_400.0), ("audio", 20.0), ("audio", 86_400.0)])
+    func historyKeepsTheRealOrderOfChangingDecisions(kind: String, gap: Double) async throws {
+        for values in [
+            ["Indigo", "Violet", "Indigo"], ["Indigo", "Violet", "Indigo", "Violet", "Indigo"],
+        ] {
+            let day = try AskDay()
+            defer { day.remove() }
+            var stamps: [String] = []
+            for (index, value) in values.enumerated() {
+                let at = AskTool.stamp(
+                    utc("2026-12-15T15:00:00Z").addingTimeInterval(Double(index) * gap)
+                )
+                stamps.append(at)
+                if kind == "screen" {
+                    try day.screen(at, "Theme decision: \(value).")
+                } else {
+                    try day.speech(at, "theme decision \(value)")
+                }
+            }
+            let reply = try await day.ask("theme decision")
+            #expect(Set(reply.times) == Set(stamps))
+            #expect(reply.results.count == values.count)
+            #expect(reply.results.allSatisfy { $0["repeats"] == nil && $0["weak"] == nil })
+            #expect(
+                reply.fields["history"]
+                    == .array(
+                        stamps.map {
+                            .object([
+                                "at": .string($0), "kind": .string(kind), "wording": "decision",
+                            ])
+                        }
+                    )
+            )
+        }
+    }
+
+    @Test func onlyConsecutiveRepeatsShareAHistoryEntry() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-15T15:00:00Z", "Theme decision: Indigo.")
+        try day.screen("2026-12-15T15:00:20Z", "Theme decision: Indigo.")
+        try day.screen("2026-12-15T15:00:40Z", "Theme decision: Violet.")
+        try day.screen("2026-12-16T15:00:00Z", "Theme decision: Indigo.")
+        let reply = try await day.ask("theme decision")
+        #expect(reply.results.count == 3)
+        let entry: (String, String?) -> JSONValue = { at, through in
+            var fields: [String: JSONValue] = [
+                "at": .string(at), "kind": "screen", "wording": "decision",
+            ]
+            if let through { fields["through"] = .string(through) }
+            return .object(fields)
+        }
+        #expect(
+            reply.fields["history"]
+                == .array([
+                    entry("2026-12-15T15:00:00Z", "2026-12-15T15:00:20Z"),
+                    entry("2026-12-15T15:00:40Z", nil),
+                    entry("2026-12-16T15:00:00Z", nil),
+                ])
+        )
+        let grouped = try #require(
+            reply.results.first { $0["startedAt"] == "2026-12-15T15:00:00Z" }
+        )
+        #expect(grouped["repeats"] == .integer(1))
+        #expect(grouped["lastRepeat"] == "2026-12-15T15:00:20Z")
+        #expect(reply.results.filter { $0["repeats"] != nil }.count == 1)
+    }
+
+    @Test func repliesNeverEchoTheQuestionsOwnWords() async throws {
+        let question =
+            "What did we decide yesterday about PO-88231-ZX for Halvorsen Freight \"blue harbor\"?"
+        let secrets = [
+            "88231", "Halvorsen", "halvorsen", "Freight", "freight", "blue harbor", "yesterday",
+        ]
+        let allowed: Set<String> = [
+            "words", "exact", "time", "source", "negated", "who", "wording",
+        ]
+        let empty = try AskDay()
+        defer { empty.remove() }
+        let unrelated = try AskDay()
+        defer { unrelated.remove() }
+        try unrelated.screen("2026-12-21T09:00:00Z", "Quarterly mail digest.")
+        for day in [empty, unrelated] {
+            let reply = try await day.ask(question)
+            #expect(reply.results.isEmpty && reply.weak)
+            for word in secrets { #expect(!reply.text.contains(word)) }
+            let read = try #require(reply.fields["read"]?.objectValue)
+            #expect(Set(read.keys).isSubset(of: allowed))
+            #expect(read["exact"] == .integer(4))
+            #expect(read["time"]?.objectValue.map { Set($0.keys) } == ["since", "until", "local"])
+        }
+        let matching = try AskDay()
+        defer { matching.remove() }
+        try matching.screen("2026-12-20T16:00:00Z", "Halvorsen Freight PO-88231-ZX approved.")
+        let found = try await matching.ask(question)
+        #expect(found.times == ["2026-12-20T16:00:00Z"])
+        guard case .array(let marks)? = found.results.first?["matched"] else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        #expect(Set(marks.compactMap(\.stringValue)) == ["PO-88231-ZX", "Halvorsen", "Freight"])
+        #expect(!found.text.contains("blue harbor") && !found.text.contains("yesterday"))
+        #expect(found.results.first?["missingExact"] == .integer(1))
+    }
+
+    @Test func nearMissesAreMarkedWeakWithoutBlanketAbstention() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let proposal = "2026-12-10T15:00:00Z"
+        let decision = "2026-12-12T15:00:00Z"
+        try day.screen(proposal, "Orchid launch proposal: March 3.")
+        try day.screen(decision, "Orchid launch final decision: March 10.", title: "Decisions")
+        func weakness(_ reply: Reply) -> [String: Bool] {
+            Dictionary(
+                uniqueKeysWithValues: reply.results.compactMap { result in
+                    result["startedAt"]?.stringValue.map { ($0, result["weak"] == .bool(true)) }
+                }
+            )
+        }
+        let decoy = try await day.ask("When is the Peony launch?")
+        #expect(decoy.weak && decoy.results.count == 2)
+        #expect(decoy.results.allSatisfy { $0["missingExact"] == .integer(1) })
+        #expect(decoy.note.hasPrefix("No close match"))
+        let control = try await day.ask("When is the Orchid launch?")
+        #expect(weakness(control) == [proposal: false, decision: false])
+        let contradicted = try await day.ask("Was the Orchid launch set for March 3?")
+        #expect(weakness(contradicted) == [proposal: false, decision: true])
+        #expect(contradicted.times.first == proposal)
+        let decided = try await day.ask("What did we decide for the Orchid launch?")
+        #expect(weakness(decided) == [proposal: true, decision: false])
+        #expect(decided.times.first == decision)
+        let proposed = try await day.ask("What was proposed for the Orchid launch?")
+        #expect(weakness(proposed)[proposal] == false)
+    }
+
+    @Test(arguments: [
+        ("UTC", "2026-03-09T18:00:00Z", "2026-03-07T00:00:00Z", "2026-03-08T00:00:00Z"),
+        ("America/Chicago", "2026-03-09T18:00:00Z", "2026-03-07T06:00:00Z", "2026-03-08T06:00:00Z"),
+        ("America/Chicago", "2026-03-10T18:00:00Z", "2026-03-08T06:00:00Z", "2026-03-09T05:00:00Z"),
+        (
+            "Pacific/Kiritimati", "2026-03-09T18:00:00Z", "2026-03-07T10:00:00Z",
+            "2026-03-08T10:00:00Z"
+        ),
+        (
+            "Pacific/Kiritimati", "2026-12-31T12:00:00Z", "2026-12-29T10:00:00Z",
+            "2026-12-30T10:00:00Z"
+        ),
+    ])
+    func dayBeforeYesterdayIsTwoLocalDaysBack(
+        zone: String,
+        at: String,
+        since: String,
+        until: String
+    )
+        throws
+    {
+        let question = try asked("what did we ship the day before yesterday", at: at, in: zone)
+        let time = try #require(question.time)
+        #expect(time.since == utc(since) && time.until == utc(until))
+        #expect(question.terms.map(\.shown) == ["ship"])
+    }
+
+    @Test(arguments: [
+        ("UTC", "2022-12-16T00:00:00Z"), ("America/Chicago", "2022-12-16T06:00:00Z"),
+        ("Pacific/Kiritimati", "2022-12-15T10:00:00Z"),
+    ])
+    func explicitYearsAreHonoredInAnyOrder(zone: String, since: String) throws {
+        for text in [
+            "What shipped on December 16, 2022?", "What shipped on December 16 2022?",
+            "What shipped on 16 December 2022?", "What shipped on Dec. 16th, 2022?",
+            "What shipped on 2022 December 16?", "What shipped on 2022-12-16?",
+        ] {
+            let question = try asked(text, at: "2026-12-21T18:00:00Z", in: zone)
+            let time = try #require(question.time)
+            #expect(time.since == utc(since), "\(text)")
+            #expect(time.until == utc(since).addingTimeInterval(86_400), "\(text)")
+            #expect(question.terms.map(\.shown) == ["shipped"], "\(text)")
+        }
+    }
+
+    @Test(arguments: ["UTC", "America/Chicago", "Pacific/Kiritimati"])
+    func leapDaysRolloversAndMalformedDates(zone: String) throws {
+        let place = try #require(TimeZone(identifier: zone))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = place
+        func midnight(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+            try #require(calendar.date(from: DateComponents(year: year, month: month, day: day)))
+        }
+        let leap = try asked(
+            "What shipped on February 29, 2024?",
+            at: "2026-12-21T18:00:00Z",
+            in: zone
+        )
+        #expect(leap.time?.since == (try midnight(2024, 2, 29)))
+        #expect(leap.time?.until == (try midnight(2024, 3, 1)))
+        for malformed in [
+            "What shipped on February 30, 2024?", "What shipped on 2023-02-29?",
+            "What shipped on February 29?", "What shipped on 31 April 2025?",
+        ] {
+            let question = try asked(malformed, at: "2027-03-01T18:00:00Z", in: zone)
+            #expect(question.time == nil, "\(malformed)")
+            #expect(question.terms.contains { $0.shown == "shipped" }, "\(malformed)")
+        }
+        let rollover = try asked(
+            "What shipped on December 30?",
+            at: "2027-01-02T18:00:00Z",
+            in: zone
+        )
+        #expect(rollover.time?.since == (try midnight(2026, 12, 30)))
+        #expect(rollover.time?.until == (try midnight(2026, 12, 31)))
+        let newYear = try asked("What shipped on January 1?", at: "2027-01-02T18:00:00Z", in: zone)
+        #expect(newYear.time?.since == (try midnight(2027, 1, 1)))
+        let quoted = try asked(
+            "Where did \"December 16, 2022\" appear?",
+            at: "2026-12-21T18:00:00Z",
+            in: zone
+        )
+        #expect(quoted.time == nil)
+        #expect(quoted.phrases.map(\.shown) == ["december 16 2022"])
     }
 }

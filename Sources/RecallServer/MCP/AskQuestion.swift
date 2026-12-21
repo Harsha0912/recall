@@ -13,6 +13,7 @@ struct AskQuestion: Equatable, Sendable {
         let said: String
         let since: Date
         let until: Date
+        var stated: [String] = []
     }
 
     enum Source: String, Sendable {
@@ -276,11 +277,35 @@ struct AskQuestion: Equatable, Sendable {
         func hour(_ value: Int, of start: Date) -> Date {
             calendar.date(bySettingHour: value, minute: 0, second: 0, of: start) ?? start
         }
+        func year(at position: Int) -> Int? {
+            guard keys.indices.contains(position), keys[position].count == 4,
+                let value = Int(keys[position]), (1900...2200).contains(value)
+            else { return nil }
+            return value
+        }
+        func date(_ year: Int, _ month: Int, _ number: Int) -> Date? {
+            guard
+                let start = calendar.date(
+                    from: DateComponents(year: year, month: month, day: number)
+                ),
+                calendar.component(.year, from: start) == year,
+                calendar.component(.month, from: start) == month,
+                calendar.component(.day, from: start) == number
+            else { return nil }
+            return start
+        }
         var window: (said: [Int], since: Date, until: Date)?
         var dayLevel = false
+        var absolute = false
         for (index, key) in keys.enumerated() where window == nil {
             let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
             let previous = index > 0 ? keys[index - 1] : nil
+            let after = keys.indices.contains(index + 2) ? keys[index + 2] : nil
+            if key == "day", next == "before", after == "yesterday" {
+                window = ([index, index + 1, index + 2], day(-2), day(-1))
+                dayLevel = true
+                break
+            }
             switch (key, next) {
             case ("today", _):
                 window = ([index], today, day(1))
@@ -340,35 +365,48 @@ struct AskQuestion: Equatable, Sendable {
                 )
             } else if let date = isoDay(key, calendar) {
                 window = ([index], date, day(1, from: date))
+                absolute = true
                 dayLevel = true
             } else if let month = month(key) {
                 var said: [Int] = []
                 var number: Int?
+                var places: [Int] = []
                 if let next, let value = dayNumber(next) {
                     number = value
                     said = [index, index + 1]
+                    places = [index + 2, index - 1]
                 } else if let previous, let value = dayNumber(previous) {
                     number = value
                     said = [index - 1, index]
+                    places = [index + 1, index - 2]
                 }
                 guard let number else { continue }
-                let year = calendar.component(.year, from: now)
-                for candidate in [year, year - 1] {
-                    let wanted = DateComponents(year: candidate, month: month, day: number)
-                    guard let start = calendar.date(from: wanted),
-                        calendar.component(.day, from: start) == number, start <= now
-                    else { continue }
+                if let place = places.first(where: { year(at: $0) != nil }),
+                    let stated = year(at: place)
+                {
+                    guard let start = date(stated, month, number) else { continue }
+                    window = (said + [place], start, day(1, from: start))
+                    absolute = true
+                    dayLevel = true
+                    continue
+                }
+                let current = calendar.component(.year, from: now)
+                for candidate in [current, current - 1] {
+                    guard let start = date(candidate, month, number), start <= now else { continue }
                     window = (said, start, day(1, from: start))
+                    absolute = true
                     dayLevel = true
                     break
                 }
             }
         }
         var clockAt: (hour: Int, minute: Int, used: [Int])?
+        var clocked = false
         for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
             clockAt = clock(keys, raws, at: index)
         }
         if let clockAt {
+            clocked = true
             let base = dayLevel ? window?.since ?? today : today
             var moment =
                 calendar.date(
@@ -383,12 +421,19 @@ struct AskQuestion: Equatable, Sendable {
         }
         guard let window else { return nil }
         let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
-        let until = max(
-            min(window.until, max(now, window.since)),
-            window.since.addingTimeInterval(1)
-        )
+        let containsNow = window.since <= now && now < window.until
+        let until =
+            containsNow ? max(now, window.since.addingTimeInterval(1)) : window.until
         return Found(
-            time: Time(said: words, since: window.since, until: until),
+            time: Time(
+                said: words,
+                since: window.since,
+                until: until,
+                stated: absolute && !clocked
+                    ? window.said.sorted().flatMap {
+                        keys[$0].split(separator: " ").map(String.init)
+                    } : []
+            ),
             used: Set(window.said)
         )
     }
