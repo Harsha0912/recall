@@ -183,6 +183,7 @@ private func names(_ server: MCPServer) async throws -> [String] {
     let routes: [(String, Fields)] = [
         ("prompts/list", [:]), ("prompts/get", ["name": "standup"]),
         ("resources/list", [:]), ("resources/read", ["uri": "recall://context/current"]),
+        ("resources/templates/list", [:]),
     ]
     for server in [read, denied] {
         for (method, params) in routes {

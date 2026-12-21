@@ -296,7 +296,8 @@ private func toolText(_ reply: [String: Any]) -> String {
         #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
         #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
         "",
-        #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        #"{"jsonrpc":"2.0","id":2,"method":"resources/templates/list"}"#,
+        #"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
     ]
     var output = Data()
 
@@ -307,9 +308,13 @@ private func toolText(_ reply: [String: Any]) -> String {
     )
 
     let lines = String(decoding: output, as: UTF8.self).split(separator: "\n")
-    #expect(lines.count == 2)
+    try #require(lines.count == 3)
     #expect(lines[0].contains(#""id":1"#))
-    #expect(lines[1].contains(#""get_timeline""#))
+    let templates = try JSONDecoder().decode(JSONValue.self, from: Data(lines[1].utf8))
+    #expect(templates.objectValue?["id"] == .integer(2))
+    #expect(templates.objectValue?["error"] == nil)
+    #expect(templates.objectValue?["result"] == .object(["resourceTemplates": .array([])]))
+    #expect(lines[2].contains(#""get_timeline""#))
 }
 
 @Test func mcpOverHTTPNeedsTheTokenAndAnswersJSON() async throws {
