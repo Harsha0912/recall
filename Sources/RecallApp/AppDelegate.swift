@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.quitCleanupPending = true
                     $0.sourceLines = []
                 }
+                startHousekeeping()
                 remoteAccess.quitFailed()
             }
         }
@@ -355,7 +356,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startHousekeeping() {
         let timer = Timer(timeInterval: 5, repeats: true) { _ in
-            MainActor.assumeIsolated { [weak self] in self?.doHousekeeping() }
+            MainActor.assumeIsolated { [weak self] in
+                guard let self else { return }
+                guard controller.state.quitCleanupPending else {
+                    doHousekeeping()
+                    return
+                }
+                statusWriter.write(controller.state)
+                if let state = try? controller.control.read(), state.request?.kind == .quit {
+                    followRequest(state)
+                }
+            }
         }
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
