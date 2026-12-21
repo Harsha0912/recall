@@ -257,8 +257,34 @@ package final class VisualGate: Sendable {
             state.checkResults[recipient.session] = .issued(state.wall)
             return .issued
         }
-        if issued == .issued { sessionsChanged() }
+        if issued == .issued {
+            sessionsChanged()
+            expireCheck(on: connection, after: limits.check + .milliseconds(500))
+        }
         return issued
+    }
+
+    package func dropCheck(on connection: VisualConnection) {
+        let dropped = update { state, _ in
+            guard let check = state.checks.removeValue(forKey: connection.id) else { return false }
+            state.checkResults[check.recipient.session] = nil
+            return true
+        }
+        if dropped { sessionsChanged() }
+    }
+
+    private func expireCheck(on connection: VisualConnection, after duration: Duration) {
+        let pause = pause
+        let session = connection.recipient.session
+        Task { [weak self] in
+            try? await pause(duration)
+            guard let self else { return }
+            let expired = self.update { state, _ -> Bool in
+                guard case .expired = state.checkResults[session] else { return false }
+                return true
+            }
+            if expired { self.sessionsChanged() }
+        }
     }
 
     package func answerCheck(_ answer: String, on connection: VisualConnection)
@@ -267,6 +293,7 @@ package final class VisualGate: Sendable {
         let recipient = connection.recipient
         let permission = trust.permission(for: recipient)
         let refused = locked() || !standing(recipient)
+        var voided = false
         let answered: VisualCheckAnswer = update { state, now in
             guard let check = state.checks.removeValue(forKey: connection.id) else {
                 return .noCard
@@ -274,7 +301,7 @@ package final class VisualGate: Sendable {
             guard !refused, state.connections[connection.id] == recipient,
                 check.recipient == recipient, check.permission == permission, now < check.until
             else {
-                state.checkResults[recipient.session] = nil
+                voided = state.checkResults.removeValue(forKey: recipient.session) != nil
                 return .noCard
             }
             let given = Array(answer.utf8)
@@ -285,7 +312,7 @@ package final class VisualGate: Sendable {
                 same ? .confirmed(state.wall) : .mismatched(state.wall)
             return same ? .confirmed : .mismatched
         }
-        if answered != .noCard { sessionsChanged() }
+        if answered != .noCard || voided { sessionsChanged() }
         return answered
     }
 

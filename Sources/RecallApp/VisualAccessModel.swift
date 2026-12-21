@@ -84,6 +84,8 @@ final class VisualAccessModel {
     private(set) var registered: [VisualClientKind: VisualRegistration] = [:]
     private(set) var unreadable: Set<VisualClientKind> = []
     private var noticeBasis: VisualNoticeBasis?
+    private(set) var shown = false
+    private var refreshQueued = false
     private(set) var pending: Set<UUID> = []
     private(set) var setup: (kind: VisualClientKind, text: String)?
     private(set) var notice: (kind: VisualClientKind, text: String)?
@@ -108,6 +110,26 @@ final class VisualAccessModel {
         self.registrations = registrations
         self.recall = recall
         self.endSession = endSession
+    }
+
+    func open() {
+        shown = true
+        refresh()
+    }
+
+    func hide() {
+        shown = false
+    }
+
+    func changed() {
+        guard shown, !refreshQueued else { return }
+        refreshQueued = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.refreshQueued = false
+            guard self.shown else { return }
+            self.refresh()
+        }
     }
 
     func refresh() {
@@ -252,7 +274,7 @@ final class VisualAccessModel {
             let read: Bool
             if case .confirmed = latestCheck(kind) { read = true } else { read = false }
             return VisualStatus(
-                title: "Ready. Checked on this Mac. Nothing was sent to check this.",
+                title: "Ready. Recall checked this on this Mac without sending a screen image.",
                 next: read
                     ? nil
                     : "To confirm \(name) can read images, ask it to check Recall image access."
@@ -344,13 +366,13 @@ final class VisualAccessModel {
         case .failed:
             "Last image wasn’t sent."
         case .declined:
-            "You declined the last request."
+            "The last request was declined or couldn’t be prepared. No image from it was sent."
         case .expired:
             "The last image request ran out of time. No image from it was sent."
         case .revoked:
             "An access change stopped the last image request. No image from it was sent."
         case .cancelled:
-            "The app replaced its last request with a new one."
+            "The last request was cancelled or replaced. No image from it was sent."
         case .awaiting, .approved, .delivering, .sending, .disconnected:
             nil
         }
@@ -359,13 +381,32 @@ final class VisualAccessModel {
     nonisolated static func checkNote(_ result: VisualCheckResult) -> String {
         switch result {
         case .issued:
-            "Test card sent when the app asked. Not confirmed yet."
+            "Test card sent when the app asked. It contains no recording. Not confirmed yet."
         case .confirmed:
             "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded."
         case .mismatched:
             "Test card not confirmed. The app’s answer didn’t match. It can ask for a new card."
         case .expired:
             "Test card not confirmed. The app didn’t answer in time. If it can’t view images, it can’t use screen images."
+        }
+    }
+
+    nonisolated static func checkSymbol(_ result: VisualCheckResult) -> String {
+        switch result {
+        case .confirmed: "checkmark.seal"
+        case .issued: "clock"
+        case .mismatched, .expired: "exclamationmark.circle"
+        }
+    }
+
+    nonisolated static func turnOffNote(_ choice: VisualChoice) -> String? {
+        switch choice {
+        case .automatic:
+            "Ask Before Sharing keeps this setup. Turn Off Images removes it, so using images again needs a new setup."
+        case .ask, .unknown:
+            "Turn Off Images removes this setup, so using images again needs a new setup."
+        case .off:
+            nil
         }
     }
 

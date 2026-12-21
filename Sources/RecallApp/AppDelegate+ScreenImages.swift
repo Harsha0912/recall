@@ -28,7 +28,7 @@ extension AppDelegate {
             origin: Self.screenImageOrigin,
             relayShipped: Self.screenImageRelayShipped,
             sessionsChanged: { [weak self] in
-                Task { @MainActor in self?.visualSharing.access?.refresh() }
+                Task { @MainActor in self?.visualSharing.access?.changed() }
             },
             endSession: { [weak self] in self?.visualSharing.endSession($0) }
         )

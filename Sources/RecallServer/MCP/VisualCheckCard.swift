@@ -17,9 +17,11 @@ enum VisualCheckCard {
 
     static func code() -> String {
         var generator = SystemRandomNumberGenerator()
-        return String((0..<length).map { _ in
-            Character(String(Int.random(in: 0...9, using: &generator)))
-        })
+        return String(
+            (0..<length).map { _ in
+                Character(String(Int.random(in: 0...9, using: &generator)))
+            }
+        )
     }
 
     static func png(_ code: String) -> Data? {

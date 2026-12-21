@@ -75,15 +75,16 @@ enum VisualCheckTool {
             }
         }
         let code = VisualCheckCard.code()
-        guard let png = VisualCheckCard.png(code) else {
-            return status("unavailable", unavailableNote)
-        }
         switch gate.issueCheck(code, on: connection) {
         case .review:
             return status("review_required", reviewNote)
         case .unavailable:
             return status("unavailable", unavailableNote)
         case .issued:
+            guard let png = VisualCheckCard.png(code) else {
+                gate.dropCheck(on: connection)
+                return status("unavailable", unavailableNote)
+            }
             let note = JSONValue.object([
                 "kind": "image_check_card",
                 "note": .string(cardNote),

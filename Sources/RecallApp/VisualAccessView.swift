@@ -67,6 +67,12 @@ private struct VisualClientRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             actions(choice, sole: sole)
+            if let turnOff = VisualAccessModel.turnOffNote(choice) {
+                Text(turnOff)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let setup = model.setup, setup.kind == kind {
                 setupText(setup.text)
             }
@@ -88,9 +94,12 @@ private struct VisualClientRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let check = model.latestCheck(kind) {
-                Label(VisualAccessModel.checkNote(check), systemImage: "checkmark.seal")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label(
+                    VisualAccessModel.checkNote(check),
+                    systemImage: VisualAccessModel.checkSymbol(check)
+                )
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if let outcome = model.latestOutcome(kind),
                 let note = VisualAccessModel.outcomeNote(outcome.status)

@@ -254,7 +254,7 @@ private func makeModel(
     model.allowFullAccess(session)
     #expect(model.state(of: session) == .ready)
     #expect(model.choice(.t3) == .automatic)
-    #expect(model.status(.t3).title.contains("Nothing was sent to check this"))
+    #expect(model.status(.t3).title.contains("without sending a screen image"))
     #expect(model.status(.t3).next?.contains("check Recall image access") == true)
     #expect(model.status(.t3).next?.contains("check_screen_image_access") == false)
 
@@ -885,4 +885,188 @@ private func settingFile(_ root: URL, _ kind: VisualClientKind) -> URL {
     #expect(model.state(of: session) == .ready)
     #expect(model.choice(.codex) == .automatic)
     #expect(ended.changed == [entry.id])
+}
+
+@MainActor
+@Test func outcomeNotesNameNoActorAndNeverInventAReplacement() {
+    let declined = VisualAccessModel.outcomeNote(.declined) ?? ""
+    #expect(
+        declined
+            == "The last request was declined or couldn’t be prepared. No image from it was sent."
+    )
+    #expect(!declined.contains("You"))
+    let cancelled = VisualAccessModel.outcomeNote(.cancelled) ?? ""
+    #expect(cancelled == "The last request was cancelled or replaced. No image from it was sent.")
+    #expect(VisualAccessModel.checkSymbol(.confirmed(.now)) == "checkmark.seal")
+    for result: VisualCheckResult in [.issued(.now), .mismatched(.now), .expired(.now)] {
+        #expect(!VisualAccessModel.checkSymbol(result).contains("checkmark"))
+    }
+    #expect(VisualAccessModel.checkNote(.issued(.now)).contains("no recording"))
+    #expect(VisualAccessModel.turnOffNote(.off) == nil)
+    for choice: VisualChoice in [.ask, .automatic, .unknown] {
+        #expect(VisualAccessModel.turnOffNote(choice)?.contains("needs a new setup") == true)
+    }
+    #expect(
+        VisualAccessModel.turnOffNote(.automatic)?.hasPrefix("Ask Before Sharing keeps") == true
+    )
+}
+
+@MainActor
+@Test func aClosedPanelSkipsRefreshWorkAndAnOpenOneCoalescesUpdates() async throws {
+    let ended = Ended()
+    var reads = 0
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let model = VisualAccessModel(
+        connections: {
+            reads += 1
+            return ended.connections
+        },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { _ in },
+        endSession: { _ in }
+    )
+    func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+    model.changed()
+    model.changed()
+    await settle()
+    #expect(reads == 0)
+    #expect(model.registered.isEmpty)
+
+    model.open()
+    #expect(reads == 1)
+    _ = try store.register(.t3, now: .now)
+    model.changed()
+    model.changed()
+    model.changed()
+    await settle()
+    #expect(reads == 2)
+    #expect(model.choice(.t3) == .ask)
+
+    model.hide()
+    _ = try store.revoke(.t3)
+    model.changed()
+    await settle()
+    #expect(reads == 2)
+    #expect(model.choice(.t3) == .ask)
+}
+
+@MainActor
+private final class GateLink {
+    weak var model: VisualAccessModel?
+}
+
+@MainActor
+private func linkedPanel(check: Duration, root: URL) throws -> (
+    VisualAccessModel, VisualGate, VisualConnection
+) {
+    let store = VisualRegistrations(dataDirectory: root)
+    let relay = VisualCodeIdentity(team: "RELAYTEAM1", identifier: "recall.relay")
+    let link = GateLink()
+    var limits = VisualSharingService.limits
+    limits.check = check
+    let gate = VisualGate(
+        trust: VisualRegisteredTrust(relay: relay, registrations: store),
+        origin: VisualCoverageOrigin(),
+        locked: { false },
+        limits: limits,
+        sessionsChanged: { Task { @MainActor in link.model?.changed() } },
+        onEvent: VisualSharingService.events({ _ in }, changed: {})
+    )
+    let model = VisualAccessModel(
+        connections: { gate.sessions },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { gate.permissionChanged(registration: $0) },
+        endSession: { gate.revoke(session: $0) },
+        checks: { gate.checkResults }
+    )
+    link.model = model
+    let entry = try store.register(.claudeCode, now: .now)
+    let connection = try gate.attest(
+        VisualPeerEvidence(
+            transport: .signedRelay,
+            nonce: Data((0..<32).map { _ in UInt8.random(in: 0...255) }),
+            observedAt: .now,
+            userID: getuid(),
+            relay: relay,
+            relayProcess: 7 << 32 | 1,
+            launcher: VisualCodeIdentity(team: "HOSTTEAM01", identifier: "example.host"),
+            launcherProcess: 6 << 32 | 1,
+            registration: entry.id
+        )
+    ).get()
+    model.open()
+    model.allowFullAccess(try #require(model.soleCandidate(.claudeCode)))
+    return (model, gate, connection)
+}
+
+@MainActor
+private func eventually(
+    _ model: VisualAccessModel,
+    _ wanted: (VisualCheckResult?) -> Bool
+) async -> Bool {
+    for _ in 0..<300 {
+        if wanted(model.latestCheck(.claudeCode)) { return true }
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+    return false
+}
+
+@MainActor
+@Test func anOpenPanelFollowsATestCardWithoutAnyoneAskingTheGate() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (model, gate, connection) = try linkedPanel(check: .seconds(120), root: root)
+    #expect(model.choice(.claudeCode) == .automatic)
+
+    #expect(gate.issueCheck("123456", on: connection) == .issued)
+    #expect(
+        await eventually(model) {
+            if case .issued = $0 { true } else { false }
+        }
+    )
+    #expect(gate.answerCheck("123456", on: connection) == .confirmed)
+    #expect(
+        await eventually(model) {
+            if case .confirmed = $0 { true } else { false }
+        }
+    )
+    #expect(model.status(.claudeCode).next == nil)
+
+    #expect(gate.issueCheck("654321", on: connection) == .issued)
+    #expect(
+        await eventually(model) {
+            if case .issued = $0 { true } else { false }
+        }
+    )
+    model.stopFullAccess(.claudeCode)
+    #expect(model.latestCheck(.claudeCode) == nil)
+    #expect(gate.answerCheck("654321", on: connection) == .noCard)
+    #expect(model.choice(.claudeCode) == .ask)
+}
+
+@MainActor
+@Test func anOpenPanelSeesAnUnansweredTestCardExpireWithoutAnotherCall() async throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (model, gate, connection) = try linkedPanel(check: .milliseconds(300), root: root)
+    #expect(gate.issueCheck("123456", on: connection) == .issued)
+    #expect(
+        await eventually(model) {
+            if case .expired = $0 { true } else { false }
+        }
+    )
+    #expect(model.status(.claudeCode).title.hasPrefix("Ready."))
+    #expect(model.status(.claudeCode).next?.contains("check Recall image access") == true)
 }

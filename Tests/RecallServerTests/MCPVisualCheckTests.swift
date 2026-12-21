@@ -324,4 +324,65 @@ struct MCPVisualCheckTests {
         defer { restarted.remove() }
         #expect(restarted.gate.checkResults.isEmpty)
     }
+
+    @Test func cardChangesNotifyTheAppWithoutAnotherCall() async throws {
+        let registration = UUID()
+        let trust = TestTrust(owners: [registration: "t3"])
+        trust.access.update { $0 = .full(UUID()) }
+        let locked = VisualLocks(false)
+        let changes = VisualLocks(0)
+        var limits = VisualLimits()
+        limits.check = .milliseconds(60)
+        let gate = VisualGate(
+            trust: trust,
+            origin: TestOrigin(),
+            locked: { locked.value },
+            limits: limits,
+            sessionsChanged: { changes.update { $0 += 1 } }
+        )
+        let connection = try gate.attest(VisualFixture.evidence(registration: registration)).get()
+        func waitForChange(after count: Int) async -> Bool {
+            for _ in 0..<200 {
+                if changes.value > count { return true }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+
+        var before = changes.value
+        #expect(gate.issueCheck("111111", on: connection) == .issued)
+        #expect(changes.value == before + 1)
+        before = changes.value
+        #expect(await waitForChange(after: before))
+        guard case .expired = gate.checkResults[connection.recipient.session] else {
+            Issue.record("not expired")
+            return
+        }
+
+        #expect(gate.issueCheck("222222", on: connection) == .issued)
+        before = changes.value
+        locked.update { $0 = true }
+        #expect(gate.answerCheck("222222", on: connection) == .noCard)
+        #expect(changes.value == before + 1)
+        locked.update { $0 = false }
+        #expect(gate.checkResults[connection.recipient.session] == nil)
+
+        #expect(gate.issueCheck("333333", on: connection) == .issued)
+        before = changes.value
+        gate.dropCheck(on: connection)
+        #expect(changes.value == before + 1)
+        #expect(gate.checkResults[connection.recipient.session] == nil)
+        gate.dropCheck(on: connection)
+        #expect(changes.value == before + 1)
+
+        #expect(gate.issueCheck("444444", on: connection) == .issued)
+        #expect(gate.answerCheck("444444", on: connection) == .confirmed)
+        before = changes.value
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(changes.value == before)
+        guard case .confirmed = gate.checkResults[connection.recipient.session] else {
+            Issue.record("not confirmed")
+            return
+        }
+    }
 }

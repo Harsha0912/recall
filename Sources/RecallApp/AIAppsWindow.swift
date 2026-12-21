@@ -31,7 +31,7 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
         opened = true
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        visual?.refresh()
+        visual?.open()
         Task { await model.detect() }
     }
 
@@ -42,6 +42,7 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         model.cancel()
+        visual?.hide()
     }
 }
 
