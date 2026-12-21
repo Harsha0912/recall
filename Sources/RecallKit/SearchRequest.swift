@@ -81,6 +81,7 @@ public struct SearchItem: Equatable, Sendable {
     public var score: Double
     public var foundBy: Set<SearchMode>
     public var similar: Int
+    package var groupedScreenIDs: [UUID] = []
 
     public init(
         source: Source,

@@ -56,6 +56,14 @@ struct LatestCheck: Sendable {
 }
 
 extension PanelPage {
+    fileprivate mutating func addSimilar(_ count: Int, to key: PanelRowKey) {
+        if let index = items.lastIndex(where: { $0.rowKey == key }) {
+            items[index].similar += count
+        } else {
+            similar[key, default: 0] += count
+        }
+    }
+
     func extend(_ rows: inout [SearchItem]) {
         for (key, added) in similar {
             if let index = rows.firstIndex(where: { $0.rowKey == key }) {
@@ -73,9 +81,26 @@ struct PanelCursor: Sendable {
     }
 
     fileprivate struct Ranked: Sendable {
-        var seen: Set<PanelRowKey> = []
+        var seen: [PanelRowKey: Int] = [:]
         var depth: Int
         var shortCandidates: Int?
+
+        mutating func alreadyShown(_ item: SearchItem, on page: inout PanelPage) -> Bool {
+            var row: PanelRowKey? = seen[item.rowKey] == nil ? nil : item.rowKey
+            var counted = seen[item.rowKey] ?? 0
+            for id in item.groupedScreenIDs {
+                guard let count = seen[.screen(id)] else { continue }
+                row = row ?? .screen(id)
+                counted += count
+            }
+            guard let row else { return false }
+            let added = 1 + item.similar - counted
+            if added > 0 {
+                page.addSimilar(added, to: row)
+                seen[row, default: 0] += added
+            }
+            return true
+        }
     }
 
     fileprivate enum Order: Sendable {
@@ -129,7 +154,8 @@ struct PanelSearch: Sendable {
             var ranked = PanelCursor.Ranked(depth: request.limit * 2)
             var folds = Folds(window: request.limit * 3)
             var page = PanelPage(mode: answer.mode, note: answer.note)
-            for item in answer.items where ranked.seen.insert(item.rowKey).inserted {
+            for item in answer.items {
+                ranked.seen[item.rowKey] = 1 + item.similar
                 folds.place(item, on: &page)
             }
             if answer.items.count < request.limit {
@@ -155,12 +181,13 @@ struct PanelSearch: Sendable {
                 let limit = max(ranked.depth, ranked.seen.count + size)
                 let answer = try await rank(cursor.request, limit: limit)
                 var finished = true
-                for item in answer.items where !ranked.seen.contains(item.rowKey) {
+                for item in answer.items {
+                    if ranked.alreadyShown(item, on: &page) { continue }
                     guard page.items.count < size else {
                         finished = false
                         break
                     }
-                    ranked.seen.insert(item.rowKey)
+                    ranked.seen[item.rowKey] = 1 + item.similar
                     cursor.folds.place(item, on: &page)
                 }
                 if finished && answer.items.count < limit {
@@ -513,17 +540,13 @@ private struct Folds: Sendable {
             page.items.append(item)
             return
         }
-        let added = item.similar + 1
-        if let index = page.items.lastIndex(where: { $0.rowKey == into }) {
-            page.items[index].similar += added
-        } else {
-            page.similar[into, default: 0] += added
-        }
+        page.addSimilar(item.similar + 1, to: into)
     }
 
     fileprivate mutating func representative(for item: SearchItem) -> PanelRowKey? {
         switch item.source {
         case .screen(let moment):
+            guard item.foundBy.isEmpty else { return nil }
             screenCount += 1
             screens.removeAll { $0.ordinal <= screenCount - window }
             guard let hash = SimHash.of(moment.text) else { return nil }

@@ -169,6 +169,75 @@ private func scroll(
     return Scrolled(items: items, pages: pages)
 }
 
+@Test func quickSearchKeepsMeaningfulSymbolsOnEveryPage() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let changes = [
+        "Net impact +500 credits", "Net impact -500 credits",
+        "Deploy when tests == 0", "Deploy when tests != 0",
+        "Cost 5.75 each", "Cost 5,75 each",
+        "Publish ✅ now", "Publish ❌ now",
+    ]
+    let expected = Set(changes.indices.map { fixture.start.addingTimeInterval(Double($0 * 8)) })
+    for (index, change) in changes.enumerated() {
+        try fixture.screen(Double(index * 8), text: "Balance \(change)")
+    }
+    try fixture.screen(70, text: "Balance failed: 3 errors in Module.swift")
+    try fixture.screen(
+        75,
+        app: "Editor",
+        text: "  balance\tFAILED   3\nerrors in module\u{A0}swift. "
+    )
+    for width in [1, 2, 3, 4, 7, 30] {
+        let result = try await scroll(
+            fixture.search,
+            .init(query: "balance", mode: .keyword, limit: width)
+        )
+        let distinct = result.items.filter { $0.similar == 0 }
+        #expect(Set(distinct.map(\.time)) == expected)
+        #expect(result.items.count == changes.count + 1)
+        #expect(result.items.map(\.similar).reduce(0, +) == 1)
+    }
+}
+
+@Test(arguments: [false, true])
+func quickSearchKeepsLaterVisitsWhenAnUnrelatedMatchAppearsAtDepth(web: Bool) async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    func add(_ offset: Double, _ text: String) throws {
+        try fixture.context.database.moments.insert(
+            Moment(
+                timestamp: fixture.start.addingTimeInterval(offset),
+                appName: "Editor",
+                bundleID: "test.editor",
+                windowTitle: "Review",
+                url: web ? "https://workshop.example/review" : nil,
+                text: text,
+                source: .accessibility
+            )
+        )
+    }
+    try add(1, "Balance review")
+    try add(1_081, "Balance review")
+    try add(541, "Balance " + String(repeating: "detail separate planning context ", count: 100))
+    for index in 2...10 {
+        try fixture.screen(2_000 + Double(index), text: "Balance other draft record \(index)")
+    }
+    var order: [PanelRowKey]?
+    for width in [1, 2, 3, 4, 7, 30] {
+        let result = try await scroll(
+            fixture.search,
+            .init(query: "balance", mode: .keyword, limit: width)
+        )
+        let keys = result.items.map(\.rowKey)
+        #expect(Set(keys).count == 12)
+        #expect(keys.count == 12)
+        #expect(result.items.allSatisfy { $0.similar == 0 })
+        if let order { #expect(keys == order) }
+        order = keys
+    }
+}
+
 @Test(.timeLimit(.minutes(2))) func panelLatestMomentsPageThroughTheWholeHistoryInOrder()
     async throws
 {
@@ -245,8 +314,8 @@ func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) asy
     deep.matchLastWordPrefix = true
     let oracle = try await SearchService(database: history.fixture.context.database, engine: nil)
         .search(deep)
-    let expected = grouped(oracle.items)
-    #expect(scrolled.items.map(\.rowKey) == expected.map(\.key))
+    #expect(scrolled.items.map(\.rowKey) == oracle.items.map(\.rowKey))
+    #expect(scrolled.items.map(\.similar) == oracle.items.map(\.similar))
     #expect(scrolled.items.count > 100)
     #expect(scrolled.pages.count >= 4)
     var first = request
@@ -254,7 +323,7 @@ func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) asy
     let single = try await SearchService(database: history.fixture.context.database, engine: nil)
         .search(first)
     #expect(
-        scrolled.items.prefix(scrolled.pages[0]).map(\.rowKey) == grouped(single.items).map(\.key)
+        scrolled.items.prefix(scrolled.pages[0]).map(\.rowKey) == single.items.map(\.rowKey)
     )
     let matching = history.rows.filter {
         switch $0.item.source {
@@ -265,7 +334,7 @@ func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) asy
     let shown = Set(scrolled.items.map(\.rowKey))
     let folded = scrolled.items.map(\.similar).reduce(0, +)
     #expect(folded > 0)
-    #expect(shown.count + folded >= matching.count)
+    #expect(shown.count + folded == matching.count)
     #expect(shown.isSubset(of: Set(matching.map(\.key))))
 }
 
