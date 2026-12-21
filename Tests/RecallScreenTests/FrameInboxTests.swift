@@ -30,20 +30,34 @@ import Testing
 
 @Test func aLargeFrameDisplacesOnlyTheOldestFramesNeededToFit() async throws {
     let ledger = FrameLedger(write: { _ in })
-    let small = squareFrame(x: 0, at: 0)
-    let big = try #require(PixelBuffers.make(width: 640, height: 384))
-    let smallBytes = CVPixelBufferGetDataSize(small.pixelBuffer)
-    let bigBytes = CVPixelBufferGetDataSize(big)
-    try #require(bigBytes >= smallBytes * 2 && smallBytes > 0)
-    let inbox = FrameInbox(capacity: 8, maxBytes: bigBytes + smallBytes, ledger: ledger)
-    inbox.put(CheckedFrame(frame: small))
+    let smallBytes = CVPixelBufferGetDataSize(squareFrame(x: 0, at: 0).pixelBuffer)
+    let large = try #require(PixelBuffers.make(width: 512, height: 320))
+    let largeBytes = CVPixelBufferGetDataSize(large)
+    try #require(largeBytes >= smallBytes * 2 && smallBytes > 0)
+    let inbox = FrameInbox(capacity: 8, maxBytes: largeBytes + smallBytes, ledger: ledger)
+    weak var marker: NSObject?
+    autoreleasepool {
+        let first = squareFrame(x: 0, at: 0)
+        let lifetime = NSObject()
+        CVBufferSetAttachment(
+            first.pixelBuffer,
+            "lifetime" as CFString,
+            lifetime,
+            .shouldNotPropagate
+        )
+        marker = lifetime
+        inbox.put(CheckedFrame(frame: first))
+    }
     for second in 1...2 {
         inbox.put(CheckedFrame(frame: squareFrame(x: second, at: Double(second))))
     }
     #expect(inbox.dropped == 0)
+    let retained = marker != nil
+    #expect(retained)
     inbox.put(
-        CheckedFrame(frame: ScreenFrame(pixelBuffer: big, capturedAt: moment(3), displayID: 2))
+        CheckedFrame(frame: ScreenFrame(pixelBuffer: large, capturedAt: moment(3), displayID: 2))
     )
+    #expect(marker == nil)
     inbox.finish()
     var kept: [ScreenFrame] = []
     for await frame in inbox.frames {
@@ -53,6 +67,44 @@ import Testing
     #expect(kept.map(\.displayID) == [1, 2])
     #expect(inbox.dropped == 2)
     #expect(ledger.snapshot.drops == [.savingBehind: 2])
+}
+
+@Test func aFullBatchReleasedFromTheHoldFitsAnEmptyInbox() async throws {
+    let bytes = CVPixelBufferGetDataSize(squareFrame(x: 0, at: 0).pixelBuffer)
+    try #require(bytes > 0)
+    let limit = bytes * 4
+    var hold = FrameHold<ScreenFrame>(
+        maxItems: HeldFrames.capacity(maxFramesPerSecond: 1, displays: 3),
+        maxBytes: limit
+    )
+    let start = ContinuousClock.now
+    for i in 0..<6 {
+        let frame = squareFrame(x: i, at: Double(i / 3), displayID: UInt32(i % 3 + 1))
+        hold.add(
+            frame,
+            capturedAt: start + .seconds(i / 3),
+            bytes: CVPixelBufferGetDataSize(frame.pixelBuffer)
+        )
+    }
+    let released = hold.surveyFinished(
+        startedAt: start + .seconds(2),
+        appliedAt: nil,
+        tightened: false
+    )
+    #expect(hold.drops == [.holdFull: 2])
+    #expect(released.count == 4)
+    let inbox = FrameInbox(
+        capacity: FrameInbox.capacity(maxFramesPerSecond: 1, displays: 3),
+        maxBytes: limit
+    )
+    for frame in released { inbox.put(CheckedFrame(frame: frame)) }
+    inbox.finish()
+    var kept: [ObjectIdentifier] = []
+    for await frame in inbox.frames {
+        kept.append(ObjectIdentifier(frame.frame.pixelBuffer))
+    }
+    #expect(kept == released.map { ObjectIdentifier($0.pixelBuffer) })
+    #expect(inbox.dropped == 0)
 }
 
 @Test func anOversizedFrameCanStillBeTheOnlyWaitingFrame() async {
