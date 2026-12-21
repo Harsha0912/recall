@@ -1,0 +1,38 @@
+{
+  "since": 1782991240,
+  "until": 1782991300,
+  "before": [
+    {"id": "e01", "at": 1782991010, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Cobre biblioteca horario. Luz propone abrir los domingos.", "state": "active"},
+    {"id": "e02", "at": 1782991020, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Cobre biblioteca horario. La directora Elia decide abrir los sábados. Acuerdo definitivo.", "state": "active"},
+    {"id": "e03", "at": 1782991030, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Cobre biblioteca horario. Luz propone abrir los domingos.", "state": "active"},
+    {"id": "e04", "at": 1782991040, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Brume atelier vitrage. Inès valide le verre bleu.", "state": "active"},
+    {"id": "e05", "at": 1782991050, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Brume atelier vitrage. Inès retire son accord. Aucune commande ne doit partir.", "state": "active"},
+    {"id": "e06", "at": 1782991060, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Marea botonera funcionaba durante la primera prueba.", "state": "active", "stream": "mic"},
+    {"id": "e07", "at": 1782991260, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Marea botonera. El vídeo promete una reparación completa.", "state": "active", "stream": "system"},
+    {"id": "e08", "at": 1782991100, "kind": "screen", "app": "Vault", "title": "Journal", "text": "Niebla planos de una sala reservada.", "state": "active"},
+    {"id": "e09", "at": 1782991110, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Arcilla retirada de la colección.", "state": "deleted"},
+    {"id": "e10", "at": 1782991120, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Folleto sobre el sendero excluido.", "state": "excluded"},
+    {"id": "e11", "at": 1782991130, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Lilas entretien des lampes anciennes.", "state": "active"}
+  ],
+  "delayed": [
+    {"id": "e12", "at": 1782991270, "kind": "audio", "app": "Notes", "title": "Journal", "text": "Marea botonera. La segunda prueba funcionó solo unos segundos.", "state": "active", "stream": "mic"},
+    {"id": "e13", "at": 1782991290, "kind": "screen", "app": "Notes", "title": "Journal", "text": "Marea botonera. Tras sincronizar reaparece el ajuste anterior.", "state": "active"}
+  ],
+  "queries": [
+    {"id": "q01", "query": "Cobre biblioteca horario"},
+    {"id": "q02", "query": "Cobre biblioteca propone"},
+    {"id": "q03", "query": "Cobre biblioteca acuerdo definitivo"},
+    {"id": "q04", "query": "Brume vitrage valide"},
+    {"id": "q05", "query": "Brume vitrage retire"},
+    {"id": "q06", "query": "Marea botonera primera"},
+    {"id": "q07", "query": "Marea botonera vídeo"},
+    {"id": "q08", "query": "Marea botonera segunda"},
+    {"id": "q09", "query": "Marea botonera sincronizar"},
+    {"id": "q10", "query": "Niebla planos"},
+    {"id": "q11", "query": "Arcilla retirada"},
+    {"id": "q12", "query": "Folleto sendero"},
+    {"id": "q13", "query": "jardín lunar"},
+    {"id": "q14", "query": "Lilas entretien"},
+    {"id": "q15", "query": "Marea botonera"}
+  ]
+}
