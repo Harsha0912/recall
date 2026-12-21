@@ -140,13 +140,13 @@ struct AskQuestion: Equatable, Sendable {
 
         let keys = words.map(\.key)
         var used = Set<Int>()
+        var timed = Set<Int>()
         if let found = Self.time(in: keys, raws: words.map(\.raw), now: now, zone: zone) {
             time = found.time
+            timed = found.used
             used.formUnion(found.used)
         }
         var negatedAt: Int?
-        var pictured = false
-        var shown = false
         var textual = false
         var screenNoun = false
         var spoken = false
@@ -159,12 +159,9 @@ struct AskQuestion: Equatable, Sendable {
                 continue
             }
             if ["who", "whom", "whose"].contains(key) { asksWho = true }
-            if Self.pictures.contains(key) { pictured = true }
-            if Self.showing.contains(key) { shown = true }
             if Self.textObjects.contains(key) { textual = true }
             if Self.screenNouns.contains(key) { screenNoun = true }
             if Self.sourceWords[key] == .audio { spoken = true }
-            if Self.sequence.contains(key) { wantsSequence = true }
             for (kind, set) in Self.questionWording where set.contains(key) {
                 wording.insert(kind)
             }
@@ -176,7 +173,15 @@ struct AskQuestion: Equatable, Sendable {
             }
         }
         if wording.contains(.decision) { wording.insert(.correction) }
-        wantsToSee = pictured || (shown && !textual && source != .audio)
+        let intent = Self.intent(
+            keys,
+            starts: words.map(\.first),
+            timed: timed,
+            textual: textual,
+            heard: source == .audio
+        )
+        wantsToSee = intent.see
+        wantsSequence = intent.sequence
         mixedMedia = wantsToSee && screenNoun && spoken
 
         var found: [Term] = []
@@ -226,6 +231,76 @@ struct AskQuestion: Equatable, Sendable {
                 }
             }
         }
+    }
+
+    private static func intent(
+        _ keys: [String],
+        starts: [Bool],
+        timed: Set<Int>,
+        textual: Bool,
+        heard: Bool
+    ) -> (see: Bool, sequence: Bool) {
+        var pieces: [String] = []
+        var opens: [Bool] = []
+        var times: [Bool] = []
+        for (index, key) in keys.enumerated() {
+            let joined = key.hasSuffix(" t") ? String(key.dropLast(2)) + "t" : key
+            for (offset, piece) in joined.split(separator: " ").enumerated() {
+                pieces.append(String(piece))
+                opens.append(starts[index] && offset == 0)
+                times.append(timed.contains(index))
+            }
+        }
+        func at(_ index: Int) -> String? { pieces.indices.contains(index) ? pieces[index] : nil }
+        func opening(_ index: Int, _ allowed: Set<String>) -> Bool {
+            var cursor = index
+            while cursor > 0, !opens[cursor] {
+                cursor -= 1
+                guard allowed.contains(pieces[cursor]) || times[cursor] else { return false }
+            }
+            return true
+        }
+        func modifies(_ index: Int) -> Bool {
+            guard let next = at(index + 1), !times[index + 1] else { return false }
+            return isContent(next) && !trailing.contains(next)
+        }
+        let visual = pictures.union(actions).union(sequenceVerbs).union(sequenceNouns)
+        let textOnly = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if textObjects.contains(piece), at(index + 1) == "only" { return true }
+            if limiters.contains(piece),
+                let next = at(index + 1) == "the" ? at(index + 2) : at(index + 1),
+                textObjects.contains(next)
+            {
+                return true
+            }
+            guard visual.contains(piece), !modifies(index) else { return false }
+            return [index - 1, index - 2].contains { at($0).map(negations.contains) == true }
+        }
+        guard !textOnly else { return (false, false) }
+        let fetch = leads.union(fetching).union(determiners).union(actions)
+        let see = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if actions.contains(piece) {
+                guard opening(index, leads), piece == "show" || !modifies(index) else {
+                    return false
+                }
+                return piece == "crop" || (!textual && !heard)
+            }
+            if piece == "zoom", let next = at(index + 1), ["in", "into", "on"].contains(next) {
+                return opening(index, leads)
+            }
+            return pictures.contains(piece) && !modifies(index) && opening(index, fetch)
+        }
+        let sequence = pieces.indices.contains { index in
+            let piece = pieces[index]
+            if sequenceVerbs.contains(piece), !modifies(index), opening(index, leads) {
+                return true
+            }
+            if piece == "play", at(index + 1) == "back" { return opening(index, leads) }
+            return sequenceNouns.contains(piece) && !modifies(index) && opening(index, fetch)
+        }
+        return (see, sequence)
     }
 
     static func isContent(_ word: String) -> Bool {
@@ -658,10 +733,30 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let pictures: Set<String> = [
         "screenshot", "screenshots", "image", "images", "picture", "pictures", "photo", "photos",
-        "crop", "zoom",
     ]
 
-    private static let showing: Set<String> = ["show", "compare"]
+    private static let actions: Set<String> = ["show", "compare", "crop"]
+
+    private static let leads: Set<String> = [
+        "please", "can", "could", "would", "will", "you", "i", "me", "us", "let", "lets", "s",
+        "help", "want", "wanna", "to", "like", "d", "need", "now", "just", "also", "ok", "okay",
+        "so", "then", "and", "hey", "kindly",
+    ]
+
+    private static let fetching: Set<String> = [
+        "get", "give", "find", "pull", "up", "open", "send", "fetch", "grab", "bring", "display",
+        "view", "share",
+    ]
+
+    private static let determiners: Set<String> = [
+        "the", "a", "an", "that", "this", "those", "these", "my", "our", "any", "some",
+    ]
+
+    private static let trailing: Set<String> = [
+        "showing", "shows", "displaying", "again", "please",
+    ]
+
+    private static let limiters: Set<String> = ["only", "just", "plain"]
 
     private static let textObjects: Set<String> = [
         "words", "text", "transcript", "transcripts", "quote", "quotes", "wording",
@@ -671,7 +766,9 @@ struct AskQuestion: Equatable, Sendable {
         "screen", "screens", "screenshot", "screenshots", "window", "page", "tab", "slide",
     ]
 
-    private static let sequence: Set<String> = ["replay", "playback", "rewatch", "rewind"]
+    private static let sequenceVerbs: Set<String> = ["replay", "rewatch", "rewind"]
+
+    private static let sequenceNouns: Set<String> = ["replay", "playback"]
 
     private static let sourceWords: [String: Source] = [
         "said": .audio, "say": .audio, "says": .audio, "saying": .audio, "told": .audio,

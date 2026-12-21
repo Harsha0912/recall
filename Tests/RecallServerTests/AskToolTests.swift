@@ -1918,6 +1918,75 @@ struct AskToolTests {
         #expect(mixed.wantsToSee && mixed.mixedMedia)
     }
 
+    @Test func textOnlyAndTopicMentionsAreNotVisualRequests() throws {
+        func read(_ text: String) -> AskQuestion { AskQuestion(text, now: now, zone: chicago) }
+        for text in [
+            "Text only, no screenshots: what did the harbor dashboard say about berth 4?",
+            "Without a picture, what was on the harbor dashboard?",
+            "Show the harbor dashboard notes as text only",
+            "Don't show images, just tell me the berth 4 status",
+            "No replay please, what happened at berth 4?",
+            "Give me the plain text, not a screenshot of the dashboard",
+            "Only the words from the harbor dashboard, no images",
+            "Without playback, what did we decide about berth 4?",
+            "When did we discuss the screenshot setting?",
+            "Who reported the playback defect?",
+            "What did we decide about the replay button?",
+            "Did the crop tool ship?",
+            "When did we compare the vendor quotes?",
+            "What did the deploy page show?",
+            "Which photo app did we pick?",
+            "What did we discuss on zoom?",
+        ] {
+            let question = read(text)
+            #expect(!question.wantsToSee && !question.wantsSequence, "\(text)")
+        }
+        for text in [
+            "Show the screenshot where the button did not appear",
+            "Show me the page where no error appeared",
+            "Crop the screenshot of the harbor dashboard",
+            "Compare the harbor dashboard before and after",
+            "Can you show me the harbor dashboard?",
+            "Find the screenshot of the harbor dashboard",
+            "Zoom in on the berth 4 row",
+        ] {
+            #expect(read(text).wantsToSee, "\(text)")
+        }
+        for text in [
+            "Replay the berth 4 update", "Play back the harbor dashboard changes",
+            "Rewind to when berth 4 was delayed",
+        ] {
+            #expect(read(text).wantsSequence, "\(text)")
+        }
+    }
+
+    @Test func strongMatchesForTextOnlyOrTopicQuestionsAddNoSelection() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-21T12:00:00Z",
+            "Harbor dashboard: berth 4 delayed, screenshot setting off."
+        )
+        for question in [
+            "Text only, no screenshots: what did the harbor dashboard say about berth 4?",
+            "When did the harbor dashboard turn the screenshot setting off?",
+            "Without a picture, was berth 4 delayed on the harbor dashboard?",
+        ] {
+            let reply = try await day.ask(question)
+            #expect(!reply.weak && reply.times == ["2026-12-21T12:00:00Z"], "\(question)")
+            #expect(reply.fields["selection"] == nil, "\(question)")
+            #expect(!reply.text.contains(VisualTool.name), "\(question)")
+        }
+        let visual = "Show the screenshot where berth 4 was not delayed on the harbor dashboard"
+        let shown = try await day.ask(visual)
+        #expect(!shown.weak && shown.times == ["2026-12-21T12:00:00Z"])
+        #expect(shown.fields["selection"]?.objectValue?["intent"] == .array(["see"]))
+        #expect(!shown.text.contains(VisualTool.name))
+        #expect((try await day.ask(visual, ["evidence": "text"])).fields["selection"] == nil)
+        #expect((try await day.ask(visual, ["kind": "audio"])).fields["selection"] == nil)
+        #expect((try await day.ask(visual, ["app": "Mail"])).fields["selection"] == nil)
+    }
+
     @Test func speechTimesJoinASelectionOnlyAsPointersForMixedRequests() throws {
         let start = utc("2026-12-21T12:00:00Z")
         var screen = AskTool.Found(
