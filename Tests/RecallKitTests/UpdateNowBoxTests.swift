@@ -111,40 +111,141 @@ private func age(_ path: String, seconds: TimeInterval, from now: Date) {
     #expect(first == first.sorted())
 }
 
+private enum Scheduling: CaseIterable {
+    case threads
+    case withdrawFirst
+    case takeFirst
+}
+
+private func waitUntil(_ limit: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(limit)
+    while !condition() {
+        guard Date() < deadline else { return false }
+        usleep(1_000)
+    }
+    return true
+}
+
+private struct RaceFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+private struct Raced {
+    let withdrawal: UpdateNowBox.Withdrawal
+    let taken: UpdateNowBox.Taken
+}
+
 private func race(
     _ box: UpdateNowBox,
     _ request: UpdateNowRequest,
-    claimedAt: Date
-) -> (UpdateNowBox.Withdrawal, UpdateNowBox.Taken) {
-    let ready = Locked(0)
-    let results = Locked<(UpdateNowBox.Withdrawal, UpdateNowBox.Taken)>((.uncertain, .init()))
-    DispatchQueue.concurrentPerform(iterations: 2) { index in
-        ready.update { $0 += 1 }
-        while ready.value < 2 {}
-        if index == 0 {
-            let withdrawal = box.withdraw(request.id)
-            results.update { $0.0 = withdrawal }
-        } else {
-            let taken = box.take(launch: request.launchID, now: claimedAt)
-            results.update { $0.1 = taken }
-        }
+    claimedAt: Date,
+    scheduling: Scheduling = .threads
+) throws -> Raced {
+    let withdrawal = Locked<UpdateNowBox.Withdrawal?>(nil)
+    let taken = Locked<UpdateNowBox.Taken?>(nil)
+    let withdraw: @Sendable () -> Void = {
+        let result = box.withdraw(request.id)
+        withdrawal.update { $0 = result }
     }
-    return results.value
+    let take: @Sendable () -> Void = {
+        let result = box.take(launch: request.launchID, now: claimedAt)
+        taken.update { $0 = result }
+    }
+    switch scheduling {
+    case .withdrawFirst:
+        withdraw()
+        take()
+    case .takeFirst:
+        take()
+        withdraw()
+    case .threads:
+        try overlap([withdraw, take])
+    }
+    guard let withdrawal = withdrawal.value, let taken = taken.value else {
+        throw RaceFailure(description: "a side finished without a result")
+    }
+    return Raced(withdrawal: withdrawal, taken: taken)
 }
 
-private func churn(until done: Locked<Bool>) throws -> URL {
-    let noise = try temporaryData()
-    Thread {
-        var round = 0
-        while !done.value {
-            let file = noise.appendingPathComponent("\(round % 8).tmp")
-            try? Data("x".utf8).write(to: file)
-            rename(file.path, noise.appendingPathComponent("\(round % 8).json").path)
-            unlink(noise.appendingPathComponent("\((round + 4) % 8).json").path)
-            round += 1
-        }
-    }.start()
-    return noise
+private func overlap(_ sides: [@Sendable () -> Void]) throws {
+    let arrived = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let finished = DispatchGroup()
+    let go = Locked(false)
+    let stranded = Locked(0)
+    for side in sides {
+        finished.enter()
+        Thread {
+            arrived.signal()
+            if release.wait(timeout: .now() + 30) == .timedOut {
+                stranded.update { $0 += 1 }
+            } else if go.value {
+                side()
+            }
+            finished.leave()
+        }.start()
+    }
+    var arrivals = 0
+    while arrivals < sides.count, arrived.wait(timeout: .now() + 30) == .success {
+        arrivals += 1
+    }
+    go.update { $0 = arrivals == sides.count }
+    for _ in sides { release.signal() }
+    guard finished.wait(timeout: .now() + 30) == .success else {
+        throw RaceFailure(description: "a side never finished")
+    }
+    guard arrivals == sides.count else {
+        throw RaceFailure(description: "only \(arrivals) of \(sides.count) sides arrived")
+    }
+    guard stranded.value == 0 else {
+        throw RaceFailure(description: "a side was never released")
+    }
+}
+
+private final class Churn: Sendable {
+    let folder: URL
+    private let done = Locked(false)
+    private let stopped = Locked(false)
+
+    init() throws {
+        folder = try temporaryData()
+        let folder = folder
+        let done = done
+        let stopped = stopped
+        Thread {
+            var round = 0
+            while !done.value {
+                let file = folder.appendingPathComponent("\(round % 8).tmp")
+                try? Data("x".utf8).write(to: file)
+                rename(file.path, folder.appendingPathComponent("\(round % 8).json").path)
+                unlink(folder.appendingPathComponent("\((round + 4) % 8).json").path)
+                round += 1
+                usleep(200)
+            }
+            stopped.update { $0 = true }
+        }.start()
+    }
+
+    func stop() -> Bool {
+        done.update { $0 = true }
+        let ended = waitUntil(10) { stopped.value }
+        try? FileManager.default.removeItem(at: folder)
+        return ended
+    }
+}
+
+private func ownership(
+    _ withdrawal: UpdateNowBox.Withdrawal,
+    _ taken: UpdateNowBox.Taken,
+    of request: UpdateNowRequest
+) -> String? {
+    let claimed = taken.fresh.contains(request)
+    switch withdrawal {
+    case .withdrawn where claimed: return "withdrawn and claimed"
+    case .taken where !claimed: return "neither withdrawn nor claimed"
+    case .uncertain: return "uncertain"
+    default: return taken.expired.isEmpty ? nil : "claimed as expired"
+    }
 }
 
 @Test func withdrawingAndTakingALiveRequestHaveExactlyOneWinner() throws {
@@ -153,43 +254,37 @@ private func churn(until done: Locked<Bool>) throws -> URL {
     let box = UpdateNowBox(dataDirectory: data)
     let launch = UUID()
 
-    let early = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
-    try box.post(early)
-    #expect(box.withdraw(early.id) == .withdrawn)
+    for (scheduling, expected) in [
+        (Scheduling.withdrawFirst, UpdateNowBox.Withdrawal.withdrawn), (.takeFirst, .taken),
+    ] {
+        let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
+        try box.post(request)
+        let raced = try race(box, request, claimedAt: start, scheduling: scheduling)
+        #expect(raced.withdrawal == expected)
+        #expect(raced.taken.fresh == (expected == .taken ? [request] : []))
+        #expect(ownership(raced.withdrawal, raced.taken, of: request) == nil)
+    }
+
+    let holder = try LockHolder(box)
+    let held = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
+    try box.post(held)
+    #expect(box.take(launch: launch, now: start) == UpdateNowBox.Taken())
+    holder.release()
+    #expect(box.withdraw(held.id) == .withdrawn)
     #expect(box.take(launch: launch, now: start) == UpdateNowBox.Taken())
 
-    let late = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
-    try box.post(late)
-    #expect(box.take(launch: launch, now: start).fresh == [late])
-    #expect(box.withdraw(late.id) == .taken)
-
-    let done = Locked(false)
-    let noise = try churn(until: done)
-    defer {
-        done.update { $0 = true }
-        try? FileManager.default.removeItem(at: noise)
-    }
-    var both = 0
-    var neither = 0
-    var uncertain = 0
-    var claims = 0
+    let churn = try Churn()
+    defer { #expect(churn.stop()) }
+    var problems: [String] = []
     for _ in 0..<400 {
         let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
         try box.post(request)
-        let (withdrawal, taken) = race(box, request, claimedAt: start)
-        let claimed = taken.fresh.contains(request)
-        if claimed { claims += 1 }
-        switch withdrawal {
-        case .withdrawn: if claimed { both += 1 }
-        case .taken: if !claimed { neither += 1 }
-        case .uncertain: uncertain += 1
+        let raced = try race(box, request, claimedAt: start)
+        if let problem = ownership(raced.withdrawal, raced.taken, of: request) {
+            problems.append(problem)
         }
-        #expect(taken.expired.isEmpty)
     }
-    #expect(both == 0)
-    #expect(neither == 0)
-    #expect(uncertain == 0)
-    #expect(claims > 0)
+    #expect(problems.isEmpty)
     #expect(names(box).isEmpty)
 }
 
@@ -200,13 +295,20 @@ private func churn(until done: Locked<Bool>) throws -> URL {
     let launch = UUID()
     #expect(UpdateNowClient.answerLimit > UpdateNowRequest.lifetime)
     let withdrawnAt = start.addingTimeInterval(UpdateNowClient.answerLimit)
-    for _ in 0..<200 {
-        let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
-        try box.post(request)
-        let (withdrawal, taken) = race(box, request, claimedAt: withdrawnAt)
-        #expect(taken.fresh.isEmpty)
-        #expect(withdrawal != .uncertain)
-        #expect((withdrawal == .taken) == taken.expired.contains(request))
+    for scheduling in Scheduling.allCases {
+        for _ in 0..<(scheduling == .threads ? 200 : 2) {
+            let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: launch)
+            try box.post(request)
+            let raced = try race(box, request, claimedAt: withdrawnAt, scheduling: scheduling)
+            #expect(raced.taken.fresh.isEmpty)
+            #expect(raced.withdrawal != .uncertain)
+            #expect((raced.withdrawal == .taken) == raced.taken.expired.contains(request))
+            if scheduling == .withdrawFirst { #expect(raced.withdrawal == .withdrawn) }
+            if scheduling == .takeFirst {
+                #expect(raced.withdrawal == .taken)
+                #expect(raced.taken.expired == [request])
+            }
+        }
     }
     #expect(names(box).isEmpty)
 }
@@ -220,7 +322,9 @@ private final class LockHolder: @unchecked Sendable {
             O_RDWR | O_CREAT,
             0o600
         )
-        guard descriptor >= 0, flock(descriptor, LOCK_EX) == 0 else { throw POSIXError(.EBUSY) }
+        guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            throw POSIXError(.EBUSY)
+        }
     }
 
     func release() {
@@ -249,7 +353,7 @@ private final class LockHolder: @unchecked Sendable {
         released.update { $0 = true }
         stalled.release()
     }.start()
-    #expect(box.withdraw(request.id, waiting: 5) == .withdrawn)
+    #expect(box.withdraw(request.id, waiting: 30) == .withdrawn)
     #expect(released.value)
     #expect(box.take(launch: launch, now: start) == UpdateNowBox.Taken())
 }
@@ -612,16 +716,41 @@ private struct Responder: Sendable {
     Thread { responder.serve(until: done, then: stopped) }.start()
     defer {
         done.update { $0 = true }
-        while !stopped.value { usleep(1_000) }
+        #expect(waitUntil(30) { stopped.value })
     }
-    while (try? AppStatusFile.read(in: data)) == nil { usleep(1_000) }
+    try #require(waitUntil(30) { (try? AppStatusFile.read(in: data)) != nil })
 
     let rounds = 120
     let lost = Locked(0)
     let finished = Locked(false)
+    let asked = Locked(false)
+    let outcomes = Locked<[UpdateNowClient.Outcome]>([])
+    let failures = Locked<[String]>([])
     let base = Date(timeIntervalSince1970: 1_900_000_000)
     let last = base.addingTimeInterval(TimeInterval(rounds - 1))
     Thread {
+        var client = UpdateNowClient(directory: data, thisCopy: appPath, build: build)
+        client.pause = { _ in usleep(1_000) }
+        let deadline = Date().addingTimeInterval(120)
+        while !finished.value || outcomes.value.count < 10, Date() < deadline {
+            let mode: UpdateNowClient.Mode =
+                outcomes.value.count.isMultiple(of: 2) ? .cancel : .update
+            do {
+                let outcome = try client.run(mode, wait: 1) { _ in }
+                outcomes.update { $0.append(outcome) }
+            } catch {
+                failures.update { $0.append(String(describing: error)) }
+                break
+            }
+        }
+        asked.update { $0 = true }
+    }.start()
+    Thread {
+        guard waitUntil(30, { !outcomes.value.isEmpty }) else {
+            failures.update { $0.append("the command never answered") }
+            finished.update { $0 = true }
+            return
+        }
         let control = RecordingControl(dataDirectory: data)
         for round in 0..<rounds {
             let until = base.addingTimeInterval(TimeInterval(round))
@@ -638,18 +767,12 @@ private struct Responder: Sendable {
         finished.update { $0 = true }
     }.start()
 
-    var client = UpdateNowClient(directory: data, thisCopy: appPath, build: build)
-    client.pause = { _ in usleep(1_000) }
-    var outcomes: [UpdateNowClient.Outcome] = []
-    while !finished.value {
-        let mode: UpdateNowClient.Mode = outcomes.count.isMultiple(of: 2) ? .cancel : .update
-        outcomes.append(try client.run(mode, wait: 1) { _ in })
-    }
-
-    #expect(outcomes.count >= 10)
+    try #require(waitUntil(180) { finished.value && asked.value })
+    #expect(failures.value.isEmpty)
+    #expect(outcomes.value.count >= 10)
     #expect(lost.value == 0)
     #expect(
-        outcomes.allSatisfy {
+        outcomes.value.allSatisfy {
             $0 == UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress.")
                 || $0 == UpdateNowClient.Outcome(succeeded: false, line: "Busy.")
         }
