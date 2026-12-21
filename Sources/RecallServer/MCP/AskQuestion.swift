@@ -274,9 +274,18 @@ struct AskQuestion: Equatable, Sendable {
                 return true
             }
             guard !modifies(index) else { return false }
-            var cursor = index - 1
-            while let word = at(cursor), fillers.contains(word) { cursor -= 1 }
-            return at(cursor).map(negations.contains) == true
+            let noun = pictures.contains(piece) || sequenceNouns.contains(piece)
+            var cursor = index
+            var described = 0
+            while cursor > 0, !opens[cursor] {
+                cursor -= 1
+                let word = pieces[cursor]
+                if negations.contains(word) { return true }
+                if fillers.contains(word) { continue }
+                guard noun, described < 2, isContent(word) else { return false }
+                described += 1
+            }
+            return false
         }
         guard !textOnly else { return (false, false) }
         let fetch = leads.union(fetching).union(determiners).union(actions)
@@ -815,7 +824,7 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let fetching: Set<String> = [
         "get", "give", "find", "pull", "up", "open", "send", "fetch", "grab", "bring", "display",
-        "view", "share",
+        "view", "share", "include", "attach", "add",
     ]
 
     private static let determiners: Set<String> = [
@@ -893,6 +902,8 @@ struct AskQuestion: Equatable, Sendable {
     ]
 
     private static let wordingWords = Set(questionWording.flatMap(\.1))
+
+    static let decisionCues = questionWording.first { $0.0 == .decision }?.1 ?? []
 
     static let correctionWords: Set<String> = [
         "corrected", "correction", "corrects", "revised", "revision", "replaced", "replaces",

@@ -1935,6 +1935,11 @@ struct AskToolTests {
             "Show me the harbor dashboard, no screenshot needed.",
             "Show the berth 4 status, I don't need a screenshot",
             "Show the harbor dashboard; screenshots aren't necessary",
+            "Show me the build results, not another screenshot",
+            "Show me the build results, no dashboard screenshots",
+            "Show me the build results, no full screenshot",
+            "Show me the build results, not an actual screenshot",
+            "Show me the build results without the full screenshot",
             "When did we discuss the screenshot setting?",
             "Who reported the playback defect?",
             "What did we decide about the replay button?",
@@ -1956,6 +1961,8 @@ struct AskToolTests {
             "Find the screenshot of the harbor dashboard",
             "Zoom in on the berth 4 row",
             "Show what was not in the screenshot of the harbor dashboard",
+            "Include a screenshot of the build results",
+            "Show a screenshot with no errors on the harbor dashboard",
             "Show me the screen when Lina mentioned berth 4",
         ] {
             #expect(read(text).wantsToSee, "\(text)")
@@ -2048,6 +2055,78 @@ struct AskToolTests {
         let recap = try await day.ask("What rate did we agree on April 15?")
         let named = try #require(recap.results.first { $0["startedAt"] == "2026-12-01T15:00:00Z" })
         #expect(named["mentionsAskedTime"] == .bool(true))
+    }
+
+    @Test(arguments: [
+        ("screen", "screen"), ("audio", "audio"), ("screen", "audio"), ("audio", "screen"),
+    ])
+    func aLaterSettledStatementOnTheSameSubjectLeads(first: String, second: String) async throws {
+        func add(_ day: AskDay, _ kind: String, _ time: String, _ text: String) throws {
+            if kind == "screen" { try day.screen(time, text) } else { try day.speech(time, text) }
+        }
+        let question = "What did we decide about the ferry pass?"
+        let april = "2026-04-10T15:00:00Z"
+        let may = "2026-05-10T15:00:00Z"
+        let june = "2026-06-10T15:00:00Z"
+        for refusal in ["We decided against the ferry pass.", "We rejected the ferry pass."] {
+            let day = try AskDay()
+            defer { day.remove() }
+            try add(day, first, april, "We decided on the ferry pass.")
+            try add(day, second, june, refusal)
+            let reply = try await day.ask(question)
+            #expect(reply.times.first == june && !reply.weak, "\(refusal)")
+            #expect(reply.results.first?["wording"] == "declined", "\(refusal)")
+            #expect(reply.times.contains(april), "\(refusal)")
+        }
+        let back = try AskDay()
+        defer { back.remove() }
+        try add(back, first, april, "We rejected the ferry pass.")
+        try add(back, second, june, "We decided on the ferry pass.")
+        let agreed = try await back.ask(question)
+        #expect(agreed.times.first == june && agreed.results.first?["wording"] == "decision")
+        let three = try AskDay()
+        defer { three.remove() }
+        try add(three, first, april, "We decided on the ferry pass.")
+        try add(three, second, may, "We decided against the ferry pass.")
+        try add(three, first, june, "Final call: we decided on the ferry pass after all.")
+        let reversed = try await three.ask(question)
+        #expect(reversed.times.first == june && reversed.results.first?["wording"] == "decision")
+        let held = try AskDay()
+        defer { held.remove() }
+        try add(held, first, april, "We decided on the ferry pass.")
+        try add(held, second, june, "We haven't decided on the ferry pass yet.")
+        let open = try await held.ask(question)
+        #expect(open.times.first == april && open.results.first?["wording"] == "decision")
+        let later = try #require(open.results.first { $0["startedAt"] == .string(june) })
+        #expect(later["wording"] == "undecided")
+        let other = try AskDay()
+        defer { other.remove() }
+        try add(other, first, april, "We decided on the ferry pass.")
+        try add(other, second, june, "We decided against the bus tour.")
+        let subject = try await other.ask(question)
+        #expect(subject.times.first == april && subject.results.first?["wording"] == "decision")
+    }
+
+    @Test func aWordPairSplitAcrossResultsIsNoted() async throws {
+        let question = "What did we decide about the oak desk?"
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-20T15:00:00Z", "We decided on the oak table for the office.")
+        try day.speech("2026-12-20T16:00:00Z", "we decided the desk arrives monday")
+        let split = try await day.ask(question)
+        #expect(split.results.count == 2)
+        #expect(
+            split.note.contains(
+                "1 word pair from the question never appears together in one result"
+            )
+        )
+        #expect(split.results.allSatisfy { $0["match"] == "some words" })
+        #expect(
+            !split.note.lowercased().contains("oak") && !split.note.lowercased().contains("desk")
+        )
+        try day.screen("2026-12-19T15:00:00Z", "We decided on the oak desk for the office.")
+        let whole = try await day.ask(question)
+        #expect(whole.times.first == "2026-12-19T15:00:00Z" && !whole.note.contains("word pair"))
     }
 
     @Test func aMissingHeadReadsAsPartialAndIsNoted() async throws {

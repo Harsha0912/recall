@@ -164,6 +164,7 @@ enum AskTool {
         var meaningCalls = 0
         var checks = 0
         var unmatched = 0
+        var split = 0
         var question: AskQuestion
         var words: [AskQuestion.Term]
         var meaningNote: String?
@@ -544,6 +545,9 @@ enum AskTool {
         let total =
             words.reduce(0) { $0 + $1.weight } + question.phrases.reduce(0) { $0 + $1.weight }
         let specific = words.indices.filter { words[$0].weight >= 1.5 }
+        let cues = words.indices.filter {
+            AskQuestion.decisionCues.contains(words[$0].shown.lowercased())
+        }
         var scored: [Found] = items.map { item in
             var item = item
             item.matched = words.indices.filter {
@@ -578,15 +582,26 @@ enum AskTool {
                 .flatMap { starts(of: $0, in: item.body) }
             item.wording = wording(of: item.body, near: anchors)
             var score = 4 * item.coverage - 0.5 * Double(rivals)
+            let credit =
+                question.wording.contains(.decision)
+                    && item.wording.map(settledWording.contains) == true
+                ? cues.filter { !item.matched.contains($0) } : []
+            if total > 0 {
+                score += 4 * credit.reduce(0) { $0 + words[$1].weight } / total
+            }
             if !item.phrases.isEmpty { score += 2 }
-            score += item.stage == 0 ? 0.5 : item.stage == 1 ? 0.3 : 0
+            let complete = !credit.isEmpty && item.matched.count + credit.count == words.count
+            score += item.stage == 0 ? 0.5 : item.stage == 1 || complete ? 0.3 : 0
             if let rank = item.meaningRank { score += max(0, 1.2 - 0.3 * Double(rank)) }
             if inside(item.record, question.time) { score += 0.6 }
             item.mentionsTime =
                 question.time?.mentioned(in: item.body, text: item.record.body) ?? false
             if item.mentionsTime { score += 0.6 }
             if let source = question.source, item.record.source == source { score += 0.3 }
-            if let wording = item.wording, question.wording.contains(wording) {
+            if let wording = item.wording,
+                question.wording.contains(wording)
+                    || (wording == .declined && question.wording.contains(.decision))
+            {
                 score += 0.8
             } else if question.wording.contains(.decision),
                 item.wording == .proposal || item.wording == .undecided
@@ -692,6 +707,14 @@ enum AskTool {
         let qualifiers = Set(
             answer.question.slots.flatMap { [$0.term] + ($0.head.map { [$0] } ?? []) }
         )
+        let pairs = Set(
+            answer.question.slots.compactMap { slot in slot.head.map { [slot.term, $0] } }
+        )
+        answer.split =
+            pairs.filter { pair in
+                pair.allSatisfy(seen.contains)
+                    && !scored.contains { item in pair.allSatisfy(item.matched.contains) }
+            }.count
         answer.unmatched =
             answer.words.indices.filter { index in
                 !seen.contains(index)
@@ -933,6 +956,12 @@ enum AskTool {
             let count = answer.unmatched
             lines.append(
                 "\(count) key word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, which may be about something else."
+            )
+        }
+        if answer.split > 0, !answer.shown.isEmpty {
+            let count = answer.split
+            lines.append(
+                "\(count) word pair\(count == 1 ? "" : "s") from the question never appear\(count == 1 ? "s" : "") together in one result, so each result covers only part of it."
             )
         }
         if question.unused > 0 {
