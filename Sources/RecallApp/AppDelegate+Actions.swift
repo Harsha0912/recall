@@ -30,7 +30,7 @@ extension AppDelegate {
         case .requestPermissions:
             Task {
                 let stillMissing = await PermissionRequester.requestMissing()
-                settingsWindow?.model.refresh()
+                searchPanel.model?.settings?.refresh()
                 refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
@@ -38,8 +38,9 @@ extension AppDelegate {
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            if settingsWindow == nil {
-                let model = SettingsModel(
+            let settings =
+                searchPanel.model?.settings
+                ?? SettingsModel(
                     dataDirectory: dataDirectory,
                     usage: { [dataDirectory] in
                         (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
@@ -47,14 +48,16 @@ extension AppDelegate {
                     },
                     handle: { [weak self] in self?.handle($0) }
                 )
-                settingsWindow = SettingsWindow(model: model)
-            }
-            settingsWindow?.model.hotKeys = statusWriter.hotKeys ?? []
-            settingsWindow?.model.quickSearchShortcut = hotKeys.quickSearchShortcut
-            settingsWindow?.model.contextRange = contextRange
-            settingsWindow?.model.meetings = meetingPreferencesEnabled ? meetings : nil
+            settings.hotKeys = statusWriter.hotKeys ?? []
+            settings.quickSearchShortcut = hotKeys.quickSearchShortcut
+            settings.contextRange = contextRange
+            settings.meetings = meetingPreferencesEnabled ? meetings : nil
             if section == .general { checkLocalUpdate() }
-            settingsWindow?.show(section, state: controller.state)
+            settings.present(section, state: controller.state)
+            searchPanel.show(search: panelSearch, state: controller.state, settings: settings) {
+                [weak self] context in
+                self?.canAccess(context) == true
+            }
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -192,7 +195,7 @@ extension AppDelegate {
                 var lines = configuredLines
                 lines.insert("Search \(combo?.text ?? "off")", at: 2)
                 self.statusWriter.hotKeys = lines
-                self.settingsWindow?.model.hotKeys = lines
+                self.searchPanel.model?.settings?.hotKeys = lines
                 self.statusWriter.write(self.controller.state)
             }
         )

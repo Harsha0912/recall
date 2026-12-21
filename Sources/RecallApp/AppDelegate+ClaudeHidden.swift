@@ -17,7 +17,9 @@ extension AppDelegate {
                 dataDirectory: dataDirectory,
                 replacing: approved
             )
-            if settingsWindow?.model.section == .hiddenApps { settingsWindow?.model.refresh() }
+            if let settings = searchPanel.model?.settings, settings.section == .hiddenApps {
+                settings.refresh()
+            }
             alert.messageText = app.hideNotice(duration)
             alert.informativeText = FrontApp.sharingScope
         } catch let change as ConfigFile.ReducedProtection {

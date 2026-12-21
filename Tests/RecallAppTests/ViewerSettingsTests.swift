@@ -1,0 +1,164 @@
+import AppKit
+import RecallCore
+import RecallKit
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+struct ViewerSettingsTests {
+    private func settings(in folder: URL) -> SettingsModel {
+        SettingsModel(
+            dataDirectory: folder,
+            usage: { nil },
+            handle: { _ in Issue.record("Unexpected settings action") }
+        )
+    }
+
+    private func viewer() -> SearchPanelController {
+        _ = NSApplication.shared
+        let panel = SearchPanelController()
+        panel.frontmost = { nil }
+        panel.pointer = { NSPoint(x: 100, y: 100) }
+        panel.displays = {
+            [PanelDisplay(id: 1, visible: NSRect(x: 0, y: 0, width: 900, height: 640))]
+        }
+        panel.present = { _ in }
+        panel.restore = { _ in Issue.record("Unexpected app activation") }
+        return panel
+    }
+
+    @Test func pinnedSettingsSurviveSectionAndAppSwitchesUntilCommandW() throws {
+        let panel = viewer()
+        defer { panel.dismiss() }
+        let state = MenuState()
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.present(.aiApps, state: state)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        let window = try #require(panel.window)
+        let model = try #require(panel.model)
+        #expect(!model.searchStarted && page.firstSearchExpanded)
+        #expect(window.styleMask.contains(.resizable))
+        panel.toggleKeepOpen()
+        let small = NSSize(width: 620, height: 360)
+        window.setContentSize(small)
+        page.present(.advanced, state: state)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        let resign = Notification(name: NSWindow.didResignKeyNotification, object: window)
+        panel.windowDidResignKey(resign)
+        #expect(panel.window === window && window.frame.size == small)
+        #expect(model.settings?.section == .advanced && panel.keepOpen.on)
+        #expect(!page.firstSearchExpanded)
+        panel.show(search: nil, state: state) { _ in false }
+        #expect(panel.model === model && model.searchStarted && model.settings == nil)
+        #expect(panel.keepOpen.on && panel.window === window)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        #expect(panel.handle(13, .command))
+        #expect(panel.window == nil && panel.model == nil && !panel.keepOpen.on)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        let next = try #require(panel.window)
+        panel.windowDidResignKey(
+            Notification(name: NSWindow.didResignKeyNotification, object: next)
+        )
+        #expect(panel.window == nil)
+    }
+
+    @Test func keyboardReturnsToFilteredSearchAfterShortcutEntry() throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        let panel = viewer()
+        defer { panel.dismiss() }
+        var state = MenuState()
+        state.isDatabaseOpen = true
+        let page = settings(in: fixture.context.dataDirectory)
+        page.present(.advanced, state: state)
+        let shortcut = QuickSearchShortcut(
+            configured: HotKeyCombo(parsing: "control+option+f"),
+            saved: nil,
+            save: { _ in Issue.record("Unexpected shortcut change") },
+            register: { _ in {} },
+            changed: { _, _ in }
+        )
+        page.quickSearchShortcut = shortcut
+        panel.show(search: fixture.panel.search, state: state) { _ in false }
+        let model = try #require(panel.model)
+        let window = try #require(panel.window)
+        model.request.query = "planning"
+        model.request.kind = .screen
+        let request = model.request
+        let items = try [fixture.moment(0), fixture.moment(3)]
+        model.accept(SearchResponse(items: items, mode: .keyword), for: request)
+        model.move(1)
+        model.marks.toggle(at: 1)
+        let marked = model.marks.selection
+        let focus = model.focus
+        panel.openSettings = { [weak panel] in
+            panel?.show(search: fixture.panel.search, state: state, settings: page) { _ in false }
+        }
+        #expect(panel.handle(43, .command))
+        #expect(model.settings === page && model.listCovered)
+        shortcut.startListening()
+        #expect(panel.handle(53))
+        #expect(!shortcut.listening && model.settings === page)
+        #expect(!panel.handle(126) && !panel.handle(36) && !panel.handle(48))
+        #expect(panel.handle(53))
+        #expect(panel.window === window && model.settings == nil && model.focus > focus)
+        #expect(model.request == request && model.selection == 1 && model.detail == nil)
+        #expect(!marked.isEmpty && model.marks.selection == marked)
+        #expect(shortcut.active != nil)
+        #expect(panel.handle(43, .command))
+        panel.keepOpen.on = true
+        shortcut.startListening()
+        state.isAway = true
+        panel.update(state, away: false, search: fixture.panel.search)
+        #expect(panel.window == nil && !shortcut.listening && !panel.keepOpen.on)
+    }
+
+    @Test func returningFromSettingsKeepsThePausedTimelinePosition() async throws {
+        let fixture = try TimelineFixture()
+        defer { fixture.clean() }
+        let panel = SearchPanelController()
+        defer { panel.dismiss() }
+        var state = MenuState()
+        state.isDatabaseOpen = true
+        let model = try #require(panel.prepare(search: fixture.panel.search, state: state))
+        let player = TickScript().player(SilentSounds())
+        let line = try fixture.speech(0, length: 8)
+        model.showTimeline([line], player: player)
+        let session = try #require(model.timeline)
+        await player.load(items: [line], context: fixture.context) { model.timeline === session }
+        player.seek(to: 2)
+        player.play()
+        try #require(player.playing && player.offset > 0)
+        let offset = player.offset
+        let page = settings(in: fixture.context.dataDirectory)
+        _ = panel.prepare(search: fixture.panel.search, state: state, settings: page)
+        #expect(!player.playing && !panel.handle(49))
+        _ = panel.prepare(search: fixture.panel.search, state: state)
+        #expect(model.timeline === session && player.offset == offset && !player.playing)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func settingsKeepTheScrolledListMountedAndInactive() async throws
+    {
+        let stage = try await PagedStage(hosted: true)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.scroll(to: 300)
+        try await stage.settle()
+        let offset = stage.offset
+        try #require(offset > 0)
+        let page = settings(in: stage.fixture.context.dataDirectory)
+        page.present(.advanced, state: MenuState())
+        stage.model.showSettings(page, starting: false)
+        stage.window.contentView?.layoutSubtreeIfNeeded()
+        try await stage.settle()
+        #expect(!stage.rows.canInteract())
+        #expect(stage.panel.handle(53))
+        stage.window.contentView?.layoutSubtreeIfNeeded()
+        try await stage.settle()
+        #expect(stage.rows.window === stage.window && stage.rows.canInteract())
+        #expect(stage.offset == offset)
+    }
+}
