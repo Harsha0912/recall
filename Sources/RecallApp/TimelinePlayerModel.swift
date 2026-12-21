@@ -232,6 +232,14 @@ final class TimelinePlayerModel {
         showFrame(retry: true, immediate: true)
     }
 
+    func resumeSelectionFrameWatch() {
+        guard recent == nil, var shown = evidence, allowed() else { return }
+        shown.saving.formUnion(TimelineEvidence.recent(shown.selection, now: now()))
+        evidence = shown
+        watchForFrames(token: loadID)
+        watchSpeech(token: loadID)
+    }
+
     func checkAgain() {
         guard allowed(), canCheckAgain, var shown = evidence, let place else { return }
         shown.saving.insert(place.stretch)
@@ -638,7 +646,7 @@ final class TimelinePlayerModel {
                     quick = min(cap, clock.now + window.settle)
                 }
             }
-            guard let self, token == self.loadID else { return }
+            guard let self, !Task.isCancelled, token == self.loadID else { return }
             self.speechTask = nil
         }
     }

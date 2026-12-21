@@ -198,12 +198,20 @@ func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
 
 @MainActor @Test(.timeLimit(.minutes(1)))
 func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let shot = try fixture.moment(20, updated: 23)
+    let player = TimelinePlayerModel(
+        refreshDelay: .milliseconds(20),
+        watchWindow: (.milliseconds(100), .milliseconds(300)),
+        now: { fixture.start.addingTimeInterval(30) }
+    )
     let panel = SearchPanelModel()
     let frames = TimelineFrameSaves()
     let saves = HeldSaves()
     defer { saves.release() }
     var accessible = true
-    panel.showTimeline([screen()], canAccess: { accessible })
+    panel.showTimeline([shot], canAccess: { accessible }, player: player)
     defer { panel.closeTimeline() }
     let session = try #require(panel.timeline)
     panel.requestSelectionFrames(
@@ -214,17 +222,25 @@ func selectedTimelineRetriesOnlyWhileTheSameSelectionIsAccessible() async throws
     )
     try await waitFor(1, in: saves)
     let page = SettingsModel(
-        dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
-            UUID().uuidString
-        ),
+        dataDirectory: fixture.context.dataDirectory,
         usage: { nil },
         handle: { _ in Issue.record("Unexpected settings action") }
     )
+    await player.load(items: [shot], context: fixture.context)
+    player.seek(to: 0.5)
     panel.showSettings(page, starting: false)
     #expect(await !saves.checks[0]())
     saves.release()
+    await player.watched()
+    #expect(player.frameStage == .missing)
+    try await fixture.movie(20.5, first: 0xFFFF_0000, second: 0xFF00_00FF)
     panel.returnToSearch()
+    #expect(player.frameStage == .saving)
     try await waitFor(2, in: saves)
+    await player.watched()
+    await player.settled()
+    #expect(player.frameStage == .shown)
+    #expect(player.frame?.record.capturedAt == fixture.start.addingTimeInterval(20.5))
     #expect(panel.timeline === session)
     #expect(saves.entries == [[at(0)...at(30)], [at(0)...at(30)]])
     #expect(await !saves.checks[0]())

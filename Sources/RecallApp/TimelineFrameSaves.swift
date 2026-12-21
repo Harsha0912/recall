@@ -184,6 +184,7 @@ extension SearchPanelModel {
         }
         timeline.requestSelectionFrames = { [weak timeline] in
             guard let timeline, isShowing() else { return }
+            timeline.player.resumeSelectionFrameWatch()
             frames.timelineOpened(timeline.items, ranges: ranges, isShowing: isShowing, save: save)
         }
         timeline.requestSelectionFrames?()
