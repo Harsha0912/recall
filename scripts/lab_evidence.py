@@ -1,7 +1,10 @@
 import json
 import re
 
-from lab_cases import DRIVERS, INPUTS, MEETINGS, MEETING_TEST, SEARCH_TOTALS, SWIFT, expected
+from lab_cases import (
+    DRIVERS, INPUTS, MEETINGS, MEETING_TEST, SEARCH_EMPTY, SEARCH_SINGLE_HITS, SEARCH_TOTALS,
+    SWIFT, expected,
+)
 
 
 EXITS = {"pass": 0, "fail": 1, "inconclusive": 2}
@@ -79,21 +82,27 @@ ARGUMENTS = re.compile(r"(?:Test case passing|Passing) ([1-9]\d?) arguments? (.+
 DIAGNOSTIC = re.compile(r" at [^\n]+?:\d+:\d+: (.*)")
 
 
-def events(output):
-    lines = iter(output.splitlines())
-    for line in lines:
-        line = re.sub(r"^[^\w\s] ", "", line)
+def events(output, selected=None):
+    lines = output.splitlines()
+    i = 0
+    while i < len(lines):
+        line = re.sub(r"^[^\w\s] ", "", lines[i])
+        i += 1
         passing = line.startswith(("Test case passing ", "Passing "))
         issue = re.match(r"Test " + SIGNATURE + r" recorded an issue with \d+ arguments? ", line)
         if passing or issue:
             complete = ARGUMENTS.fullmatch if passing else DIAGNOSTIC.search
             for _ in range(32):
-                if complete(line):
+                if complete(line) or i == len(lines) or len(line) >= 8192:
                     break
-                more = next(lines, None)
-                require(more is not None and not re.match(r"^[^\w\s] (?:Test|Suite|Passing) ", more)
-                        and len(line) < 8192, "incomplete Swift event")
-                line += "\n" + more
+                if re.match(r"^(?:[^\w\s] )?(?:Test|Suite|Passing) ", lines[i]):
+                    break
+                line += "\n" + lines[i]
+                i += 1
+            if not complete(line):
+                if passing and selected is not None and not any(name in line for name in selected):
+                    continue
+                raise Inconclusive("incomplete Swift event")
         yield line
 
 
@@ -118,7 +127,8 @@ def swift_results(code, output, tests, *, other_group=None):
     summary = None
     running = False
     require(not re.search(r"^(?:warning: )?no matching test", output, re.I | re.M), "no matching tests")
-    for line in events(output):
+    selected = set(tests).union(other_group) if other_group is not None else None
+    for line in events(output, selected):
         if line == "Test run started.":
             require(not running and summary is None, "duplicate Swift run")
             running = True
@@ -256,15 +266,24 @@ def search_score(code, row, split="base"):
     require(len(missed) == len(failures), "duplicate search case")
     for path, total in SEARCH_TOTALS.items():
         stats = paths[path]
+        errors = sum(key[0] == path for key in missed)
+        singles, empty = SEARCH_SINGLE_HITS[path], SEARCH_EMPTY[path]
         counts = {"correct", "total", "duplicates", "unknown", "unsafe", "empty", "positives",
                   "first", "top5"}
         require(type(stats) is dict and all(type(stats.get(k)) is int and stats[k] >= 0 for k in counts)
-                and stats["total"] == total and stats["first"] <= stats["top5"] <= stats["positives"] <= total
-                and stats["correct"] == total - sum(key[0] == path for key in missed)
-                and stats["empty"] <= stats["correct"]
+                and stats["total"] == total and stats["correct"] == total - errors
+                and stats["positives"] == singles
+                and singles - errors <= stats["first"] <= stats["top5"] <= singles
+                and empty - errors <= stats["empty"] <= min(empty, stats["correct"])
                 and all(re.fullmatch("[a-z0-9_]+", key) and (value is None or type(value) in (float, int))
                         for key, value in stats.items()),
                 "invalid search counts")
+        if path == "mic":
+            for phase, expected_hits in (("before", 0), ("after", 1)):
+                hits = stats.get(phase + "_hits")
+                require(type(hits) is int and hits >= 0
+                        and (hits == expected_hits or (path, phase, "window") in missed),
+                        "contradictory transcript window")
         if stats["correct"] == total:
             require(not any(stats[key] for key in ("duplicates", "unknown", "unsafe")),
                     "contradictory search result")

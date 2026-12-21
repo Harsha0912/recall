@@ -194,6 +194,8 @@ MEETINGS = {
 }
 MEETING_TEST = "RecallAppTests.MeetingLabTests.generatedMeetings()"
 SEARCH_TOTALS = {"panel": 30, "mcp": 30, "mic": 2}
+SEARCH_SINGLE_HITS = {"panel": 18, "mcp": 16, "mic": 1}
+SEARCH_EMPTY = {"panel": 8, "mcp": 10, "mic": 1}
 SEARCH_CONTROLS = {
     "test_both_splits", "test_opposite_intent_and_late_or_protected_evidence",
     "test_repeats_and_false_provenance", "test_missing_or_malformed_evidence", "test_cli_status",

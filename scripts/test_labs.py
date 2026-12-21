@@ -63,10 +63,13 @@ def meeting_log(row):
 
 
 def search():
-    return dict(status="pass", split="base", peak_rss_bytes=100, failures=[],
-                paths={k: dict(total=v, correct=v, duplicates=0, unknown=0, unsafe=0, empty=1,
-                               positives=1, first=1, top5=1)
-                       for k, v in {"panel": 30, "mcp": 30, "mic": 2}.items()})
+    paths = {
+        k: dict(total=v, correct=v, duplicates=0, unknown=0, unsafe=0, empty=empty,
+                positives=hits, first=hits, top5=hits)
+        for k, v, hits, empty in (("panel", 30, 18, 8), ("mcp", 30, 16, 10), ("mic", 2, 1, 1))
+    }
+    paths["mic"].update(before_hits=0, after_hits=1)
+    return dict(status="pass", split="base", peak_rss_bytes=100, failures=[], paths=paths)
 
 
 class LabEvidence(unittest.TestCase):
@@ -222,6 +225,41 @@ class LabEvidence(unittest.TestCase):
         with self.assertRaises(evidence.Inconclusive):
             evidence.search_score(0, row)
 
+    def test_success_needs_the_expected_single_hits_and_empty_answers(self):
+        for path in ("panel", "mcp", "mic"):
+            for edited in (dict(positives=0, first=0, top5=0), dict(empty=0), dict(first=0)):
+                row = search()
+                row["paths"][path].update(edited)
+                with self.assertRaises(evidence.Inconclusive):
+                    evidence.search_score(0, row)
+        for edited in (dict(before_hits=1), dict(after_hits=0), dict(after_hits=True)):
+            row = search()
+            row["paths"]["mic"].update(edited)
+            with self.assertRaises(evidence.Inconclusive):
+                evidence.search_score(0, row)
+
+    def test_ci_requires_both_fragments_and_a_corroborated_notice(self):
+        name = "aiSetupPreservesPreexistingEntries(_:)"
+        sample = {name: 2}
+        notice = "Finished. The temporary profile was removed."
+        record = f"◇ Test case passing 1 argument app → .codex to {name} started."
+        complete = log(sample)
+        self.assertIn(record, complete)
+        broken = record.replace(" started.", " sta" + notice + "\nrted.")
+        noisy = notice + "\n" + complete.replace(record, broken)
+        joined = []
+        results = lab_ci.group_results(noisy, sample, {}, joined)
+        self.assertEqual(joined, [name])
+        self.assertEqual(results[name], (2, "passed", 3))
+        with self.assertRaises(evidence.Inconclusive):
+            evidence.swift_results(0, noisy, sample)
+        for bad in (noisy.replace(notice + "\n", "", 1), noisy.replace("\nrted.", ""),
+                    noisy.replace("\nrted.", "\nrted?"), noisy.replace(".codex", ".other"),
+                    noisy.replace(broken, broken + "\n" + record),
+                    noisy.replace(broken, record.replace(".codex", ".co" + notice + "\ndex"))):
+            with self.assertRaises(evidence.Inconclusive):
+                lab_ci.group_results(bad, sample, {}, [])
+
 
 class LabIntegration(unittest.TestCase):
     def test_one_batch_runs_the_actual_graders_against_generated_answers(self):
@@ -308,6 +346,13 @@ class LabIntegration(unittest.TestCase):
         app += "MEETING_LAB_RESULT " + json.dumps(meeting()) + "\n"
         observations = lab_ci.extract(core, app)
         self.assertNotIn("status", observations)
+        self.assertEqual(observations["rejoined_case_starts"], [])
+        damaged = "◇ Test case passing ent seed → 7 to unrelatedCore(seed:) started.\n"
+        noisy = core.replace("◇ Test unrelatedCore()", damaged + "◇ Test unrelatedCore()")
+        self.assertEqual(lab_ci.extract(noisy, app), observations)
+        selected = damaged.replace("unrelatedCore(seed:)", "aiSetupRequiresInstallation(_:)")
+        with self.assertRaises(evidence.Inconclusive):
+            lab_ci.extract(noisy.replace(damaged, selected), app)
         self.assertEqual(observations["search"]["status"], "pass")
         self.assertIsNone(observations["held_search"])
         both = lab_ci.extract(core, app + line(held).decode())
