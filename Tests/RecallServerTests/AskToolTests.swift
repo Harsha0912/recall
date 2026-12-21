@@ -1663,6 +1663,66 @@ struct AskToolTests {
         #expect(both.results.map { $0["weak"] } == [nil, .bool(true)])
     }
 
+    @Test func anOnlyNearAlternativeComesWithAnUnmatchedKeyWordNote() async throws {
+        let question = "What did we decide about the oak desk?"
+        let near = try AskDay()
+        defer { near.remove() }
+        try near.speech(
+            "2026-12-20T15:00:00Z",
+            "ok so we decided to order the walnut desk for the front office"
+        )
+        let only = try await near.ask(question)
+        #expect(only.results.count == 1 && only.results.first?["missingExact"] == nil)
+        #expect(only.note.contains("1 key word from the question appears in none of these results"))
+        #expect(!only.note.lowercased().contains("oak"))
+        try near.speech("2026-12-19T15:00:00Z", "we decided to keep the oak desk in storage")
+        let both = try await near.ask(question)
+        #expect(both.times.first == "2026-12-19T15:00:00Z" && !both.weak)
+        #expect(both.results.last?["missingExact"] == .integer(1))
+        #expect(!both.note.contains("key word"))
+        let plain = try AskDay()
+        defer { plain.remove() }
+        try plain.speech(
+            "2026-12-20T15:00:00Z",
+            "ok so we decided to order the desk for the front office"
+        )
+        let loose = try await plain.ask(question)
+        #expect(!loose.weak && loose.results.first?["wording"] == "decision")
+        #expect(loose.note.contains("1 key word from the question appears in none"))
+        let exact = try AskDay()
+        defer { exact.remove() }
+        try exact.speech(
+            "2026-12-20T15:00:00Z",
+            "we proposed ordering the oak desk for the front office"
+        )
+        let suggested = try await exact.ask(question)
+        #expect(!suggested.weak && suggested.results.first?["wording"] == "proposal")
+        #expect(!suggested.note.contains("key word"))
+    }
+
+    @Test func theAskedOptionLeadsALaterLowercaseNearAlternative() async throws {
+        let question = "What did we decide about the harbor ferry?"
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-18T15:00:00Z",
+            "Trip plan: we proposed the harbor ferry to the island."
+        )
+        try day.speech("2026-12-19T15:00:00Z", "okay we decided on the river ferry to the island")
+        let open = try await day.ask(question)
+        #expect(open.times == ["2026-12-18T15:00:00Z", "2026-12-19T15:00:00Z"])
+        #expect(!open.weak && open.results.first?["wording"] == "proposal")
+        #expect(open.results.last?["weak"] == .bool(true))
+        #expect(open.note.contains("None of these results states a decision"))
+        #expect(!open.note.contains("key word"))
+        try day.speech("2026-12-17T15:00:00Z", "we decided on the harbor ferry for the island trip")
+        let settled = try await day.ask(question)
+        #expect(settled.times.first == "2026-12-17T15:00:00Z")
+        #expect(settled.results.first?["wording"] == "decision" && !settled.weak)
+        #expect(settled.results.last?["weak"] == .bool(true))
+        #expect(settled.times.last == "2026-12-19T15:00:00Z")
+    }
+
     @Test func meaningHitsBelowTheModelFloorNeverCountAsStrong() async throws {
         let model = EmbeddingModel.bgeSmallEnglish.id
         let day = try AskDay.concept(model: model)

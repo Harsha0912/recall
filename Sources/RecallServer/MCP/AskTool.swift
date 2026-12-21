@@ -163,6 +163,7 @@ enum AskTool {
         var lookups = 0
         var meaningCalls = 0
         var checks = 0
+        var unmatched = 0
         var question: AskQuestion
         var words: [AskQuestion.Term]
         var meaningNote: String?
@@ -433,14 +434,24 @@ enum AskTool {
         }
     }
 
-    static func alternatives(_ item: Found, _ question: AskQuestion, _ words: [AskQuestion.Term])
-        -> Int
-    {
+    static func alternatives(
+        _ item: Found,
+        _ question: AskQuestion,
+        _ words: [AskQuestion.Term],
+        open: Set<Int> = []
+    ) -> Int {
         guard !question.slots.isEmpty else { return 0 }
         let cased = AskQuestion.cased(item.record.body)
-        guard cased.count == item.body.count else { return 0 }
+        let aligned = cased.count == item.body.count
         func named(_ index: Int) -> Bool {
-            AskQuestion.isContent(item.body[index]) && cased[index].first?.isUppercase == true
+            aligned && AskQuestion.isContent(item.body[index])
+                && cased[index].first?.isUppercase == true
+        }
+        func modifier(_ index: Int, of term: Int) -> Bool {
+            if named(index) { return true }
+            let word = item.body[index]
+            return open.contains(term) && word.count > 1 && AskQuestion.isContent(word)
+                && !words.contains { contains([word], $0) }
         }
         var rivals = Set<Int>()
         for slot in question.slots where !rivals.contains(slot.term) {
@@ -448,7 +459,9 @@ enum AskTool {
                 continue
             }
             if let head = slot.head, words.indices.contains(head),
-                starts(of: words[head], in: item.body).contains(where: { $0 > 0 && named($0 - 1) })
+                starts(of: words[head], in: item.body).contains(where: {
+                    $0 > 0 && modifier($0 - 1, of: slot.term)
+                })
             {
                 rivals.insert(slot.term)
             } else if let preposition = slot.preposition,
@@ -460,6 +473,15 @@ enum AskTool {
             }
         }
         return rivals.count
+    }
+
+    static func paired(_ slot: AskQuestion.Slot, _ words: [AskQuestion.Term], in body: [String])
+        -> Bool
+    {
+        guard let head = slot.head, words.indices.contains(head), words.indices.contains(slot.term)
+        else { return false }
+        let heads = Set(starts(of: words[head], in: body))
+        return starts(of: words[slot.term], in: body).contains { heads.contains($0 + 1) }
     }
 
     static func wording(of tokens: [String], near anchors: [Int]) -> AskQuestion.Wording? {
@@ -528,11 +550,24 @@ enum AskTool {
             item.phrases = question.phrases.indices.filter {
                 contains(item.body, question.phrases[$0])
             }
+            return item
+        }
+        let open = Set(
+            question.slots.filter { slot in
+                guard let head = slot.head else { return false }
+                return scored.contains {
+                    $0.matched.contains(slot.term) && $0.matched.contains(head)
+                        && paired(slot, words, in: $0.body)
+                }
+            }.map(\.term)
+        )
+        scored = scored.map { item in
+            var item = item
             let got =
                 item.matched.reduce(0) { $0 + words[$1].weight }
                 + item.phrases.reduce(0) { $0 + question.phrases[$1].weight }
             item.coverage = total > 0 ? got / total : 0
-            let rivals = alternatives(item, question, words)
+            let rivals = alternatives(item, question, words, open: open)
             item.missing =
                 specific.filter { !item.matched.contains($0) }.count
                 + question.phrases.count - item.phrases.count + rivals
@@ -651,6 +686,13 @@ enum AskTool {
         }
         let scored = score(verified, answer.question, words: answer.words)
         answer.shown = Array(runs(scored, answer.question).prefix(limit))
+        let seen = Set(scored.flatMap(\.matched))
+        let qualifiers = Set(answer.question.slots.map(\.term))
+        answer.unmatched =
+            answer.words.indices.filter { index in
+                !seen.contains(index)
+                    && (answer.words[index].weight >= 1.5 || qualifiers.contains(index))
+            }.count
         return answer
     }
 
@@ -880,6 +922,12 @@ enum AskTool {
             lines.append("No close match. Items marked weak \(reasons), and may be unrelated.")
         } else if answer.shown.contains(where: \.weak) {
             lines.append("Items marked weak \(reasons).")
+        }
+        if answer.unmatched > 0, !answer.shown.isEmpty {
+            let count = answer.unmatched
+            lines.append(
+                "\(count) key word\(count == 1 ? "" : "s") from the question appear\(count == 1 ? "s" : "") in none of these results, which may be about something else."
+            )
         }
         if question.unused > 0 {
             lines.append(
