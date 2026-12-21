@@ -416,12 +416,14 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        model?.timeline?.player.opening?.cancel()
         current.level = .floating
         model?.settings?.refresh()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        model?.timeline?.player.opening?.cancel()
         model?.settings?.quickSearchShortcut?.cancel()
         guard !keepOpen.on else { return }
         if model?.settings != nil, current.attachedSheet != nil || hasModalWindow() { return }
@@ -450,6 +452,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
 final class SearchWindow: NSPanel {
     weak var model: SearchPanelModel?
+    var timelineKeyWindow: (NSWindow) -> Bool = { $0.isKeyWindow }
     var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
     var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
@@ -472,8 +475,12 @@ final class SearchWindow: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if captureShortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
+        if event.type == .keyDown, !flags.isEmpty || (event.keyCode != 123 && event.keyCode != 124)
+        {
+            model?.timeline?.player.opening?.cancel()
+        }
+        if captureShortcut(event) { return true }
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
             if key == "w" { return keys?(13, .command) ?? false }
             if key == "," { return keys?(43, .command) ?? false }
@@ -505,18 +512,39 @@ final class SearchWindow: NSPanel {
         code == 36 || code == 76 || additional?(code) == true
     }
 
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let previous = firstResponder
+        let changed = super.makeFirstResponder(responder)
+        if changed, previous !== firstResponder { model?.timeline?.player.opening?.cancel() }
+        return changed
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if captureShortcut(event) { return }
-        if event.type == .keyDown,
-            (firstResponder as? NSTextView)?.hasMarkedText() != true
-        {
+        switch event.type {
+        case .keyDown:
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
+            let composing = (firstResponder as? NSTextView)?.hasMarkedText() == true
+            if let opening = model?.visibleTimeline?.player.opening {
+                if !composing, flags.isEmpty, event.keyCode == 123 || event.keyCode == 124 {
+                    opening.step(event, in: self)
+                    return
+                }
+                opening.cancel()
+            }
+            if composing { break }
             if event.isARepeat, flags.isEmpty,
                 Self.blocksRepeat(event.keyCode, additional: suppressRepeat)
             {
                 return
             }
             if keys?(event.keyCode, flags) == true { return }
+        case .keyUp where event.keyCode == 124:
+            model?.visibleTimeline?.player.opening?.release(at: event.timestamp)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .magnify,
+            .swipe, .flagsChanged:
+            model?.visibleTimeline?.player.opening?.cancel()
+        default: break
         }
         super.sendEvent(event)
     }
