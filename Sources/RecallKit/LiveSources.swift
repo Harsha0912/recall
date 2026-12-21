@@ -118,7 +118,8 @@ public actor LiveSources {
                 isAway: isAway,
                 recentFrames: frames,
                 reportsSurveyCounts: VerificationLaunch.marked,
-                liveCoverage: liveCoverage
+                liveCoverage: liveCoverage,
+                savedControl: savedControl
             ),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]

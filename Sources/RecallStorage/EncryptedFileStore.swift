@@ -78,6 +78,15 @@ public struct EncryptedFileStore: Sendable {
         try folder.delete(relativePath)
     }
 
+    package func encryptedBytes(for plaintext: Int) -> Int64? {
+        guard plaintext >= 0 else { return nil }
+        let chunks = (max(1, plaintext) - 1) / chunkSize + 1
+        let overhead = EncryptedFileFormat.nonceSize + EncryptedFileFormat.tagSize
+        let header = EncryptedFileFormat.headerSize
+        guard chunks <= (Int.max - header - plaintext) / overhead else { return nil }
+        return Int64(header + plaintext + chunks * overhead)
+    }
+
     public func write(_ data: Data, at relativePath: String) throws {
         var offset = data.startIndex
         try write(at: relativePath) {

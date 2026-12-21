@@ -21,8 +21,9 @@ final class SegmentEncoder {
 
     static let quality = 0.6
     static let keyFrameInterval = 30.0
+    static let steadyKeyFrameInterval = 60
 
-    init(width: Int, height: Int) throws {
+    init(width: Int, height: Int, steady: Bool = false) throws {
         self.width = width
         self.height = height
         writer = AVAssetWriter(contentType: UTType.mpeg4Movie)
@@ -31,17 +32,22 @@ final class SegmentEncoder {
         writer.initialSegmentStartTime = .zero
         writer.delegate = collector
 
+        var compression: [String: Any] = [
+            AVVideoQualityKey: Self.quality,
+            AVVideoMaxKeyFrameIntervalDurationKey: Self.keyFrameInterval,
+            AVVideoAllowFrameReorderingKey: false,
+        ]
+        if steady {
+            compression[AVVideoMaxKeyFrameIntervalKey] = Self.steadyKeyFrameInterval
+            compression[AVVideoMaxKeyFrameIntervalDurationKey] = Double(Self.steadyKeyFrameInterval)
+        }
         input = AVAssetWriterInput(
             mediaType: .video,
             outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.hevc,
                 AVVideoWidthKey: width,
                 AVVideoHeightKey: height,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoQualityKey: Self.quality,
-                    AVVideoMaxKeyFrameIntervalDurationKey: Self.keyFrameInterval,
-                    AVVideoAllowFrameReorderingKey: false,
-                ],
+                AVVideoCompressionPropertiesKey: compression,
             ]
         )
         input.mediaTimeScale = Self.timeScale

@@ -20,3 +20,7 @@ typealias MakeVideoEncoder =
 let makeHEVCEncoder: MakeVideoEncoder = { width, height in
     try SegmentEncoder(width: width, height: height)
 }
+
+let makeSteadyHEVCEncoder: MakeVideoEncoder = { width, height in
+    try SegmentEncoder(width: width, height: height, steady: true)
+}

@@ -33,7 +33,9 @@ extension FrameRecorder {
 
     public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
         let none = EarlySaveAnswer(save: nil)
-        guard capturing, state.recordsScreenPixels, !state.paused, !isAway() else { return none }
+        guard capturing, videoGap.hold == nil, state.recordsScreenPixels, !isAway() else {
+            return none
+        }
         let asked = now()
         let frames = ranges.filter { $0.lowerBound <= asked }.map {
             $0.lowerBound...min($0.upperBound, asked)

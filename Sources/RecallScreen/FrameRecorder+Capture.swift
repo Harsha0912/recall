@@ -12,15 +12,16 @@ extension FrameRecorder {
         await change.value
     }
 
-    private var wantsCapture: Bool {
+    var wantsCapture: Bool {
         started && context.visualRecord.enabled && state.recordsScreenPixels
     }
 
     private func startOrStopCapture() async {
+        defer { watchVideoSpace() }
         if wantsCapture && capturing && state.visualTrial != trialInEffect {
             await stopCapture(keepOpenSegments: true)
         }
-        let wanted = wantsCapture
+        let wanted = wantsCapture && (capturing ? videoGap.hold == nil : canStartVideo())
         if wanted && !capturing {
             await startCapture()
         } else if !wanted && capturing {
@@ -40,6 +41,7 @@ extension FrameRecorder {
         restartTask?.cancel()
         restartTask = nil
         let trial = state.visualTrial
+        let discards = bufferDiscards
         let rate =
             trial.steadySampling
             ? FrameKeeper.steadyFramesPerSecond : context.visualRecord.maxFramesPerSecond
@@ -84,6 +86,16 @@ extension FrameRecorder {
             inbox.finish()
             scheduleRestart(because: "\(error)")
             return
+        }
+        if videoGap.hold != nil {
+            guard wantsCapture, state.visualTrial == trial, bufferDiscards == discards,
+                canStartVideo()
+            else {
+                inbox.finish()
+                await source.stop()
+                return
+            }
+            videoGap.recovered(at: now())
         }
         problem = nil
         capturing = true

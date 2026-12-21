@@ -40,6 +40,7 @@ extension FrameRecorder {
             ledger.dropped(.browserAddressUnavailable)
             return
         }
+        guard videoGap.hold == nil else { return }
         privacySkip.allowed()
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
@@ -66,7 +67,7 @@ extension FrameRecorder {
                 recentFrames?.forget(displayID: frame.displayID)
             } else {
                 localOnlyDisplays.remove(frame.displayID)
-                if capturing && !isAway() { recentFrames?.keep(frame) }
+                if capturing && videoGap.hold == nil && !isAway() { recentFrames?.keep(frame) }
             }
             counts.kept += 1
             if keeper.steady { counts.countSteady(frame, changed: changed, after: previous) }
@@ -89,6 +90,7 @@ extension FrameRecorder {
         if openSegments[frame.displayID] == nil {
             settlingEnds(displayID: frame.displayID, at: frame.capturedAt)
         }
+        guard videoGap.hold == nil else { return false }
         let segment =
             try openSegments[frame.displayID]
             ?? OpenSegment(
@@ -97,6 +99,7 @@ extension FrameRecorder {
                 session: session,
                 coverage: liveCoverage,
                 makeEncoder: makeEncoder
+                    ?? (keeper.steady ? makeSteadyHEVCEncoder : makeHEVCEncoder)
             )
         openSegments[frame.displayID] = segment
         appending.insert(ObjectIdentifier(segment))
@@ -181,25 +184,38 @@ extension FrameRecorder {
         let saver = saver
         let queue = saveQueue
         let context = context
+        let space = videoSpace
         let discards = bufferDiscards
+        let retractable = evidence != nil || videoGap.hold != nil
         saving = Task {
             await previous?.value
             defer { segment.releasePending() }
-            if evidence != nil, bufferDiscards != discards { return }
-            let result: Result<SavedSegment, any Error> = await withCheckedContinuation {
-                continuation in
-                queue.async {
-                    continuation.resume(
-                        returning: Result {
+            if retractable, bufferDiscards != discards { return }
+            let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?) =
+                await withCheckedContinuation {
+                    continuation in
+                    queue.async {
+                        var hold: VideoSpace.Hold?
+                        let result = Result<SavedSegment, any Error> {
+                            hold = try space.checkWrite(
+                                movieBytes: closed.movie.count,
+                                files: context.mediaFiles.store()
+                            )
                             guard let evidence else {
                                 return .shareable(try saver.save(closed), attested: true)
                             }
                             return try saver.save(closed, evidence: evidence)
                         }
-                    )
+                        continuation.resume(returning: (result, hold))
+                    }
                 }
+            let (result, hold) = report
+            if case .failure(let error) = result, let reason = VideoSpace.failure(error) {
+                holdAfterSave(reason, unsaved: closed)
+            } else if let hold {
+                holdAfterSave(hold)
             }
-            if evidence != nil, bufferDiscards != discards, case .success(let saved) = result {
+            if retractable, bufferDiscards != discards, case .success(let saved) = result {
                 let removed = await withCheckedContinuation { continuation in
                     queue.async {
                         continuation.resume(
