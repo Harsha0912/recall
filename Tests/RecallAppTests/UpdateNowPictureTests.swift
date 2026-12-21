@@ -91,6 +91,29 @@ func updateSettingsDrawOffscreenForGeneratedStates() async throws {
             }
         ),
         (
+            "12-failed-startup",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.waiting = .startupFailed
+            }
+        ),
+        (
+            "13-failed-startup-after-request",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.waiting = .startupFailed
+                $0.nowResult = .libraryFailed(installsOnQuit: "1.0.1")
+                $0.nowResultAt = now
+            }
+        ),
+        (
+            "14-handed-off",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.nowStep = .handedOff("1.0.1")
+            }
+        ),
+        (
             "8-rc4-preview",
             AppUpdateMenuState(
                 availability: .unavailable(.notConfigured),

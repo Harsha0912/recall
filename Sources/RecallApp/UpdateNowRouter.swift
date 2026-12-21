@@ -29,6 +29,7 @@ protocol UpdateNowOwner: AnyObject {
     func updateNowEnded(_ result: UpdateNowResult)
     func updateNowFailed(_ reason: String)
     func updateNowCanRetry(_ retry: @escaping () -> Void)
+    func updateNowSessionClosed()
 }
 
 @MainActor
@@ -251,8 +252,11 @@ final class UpdateNowRouter {
             mode = .idle
             cancellation = nil
             owner?.updateNowFailed("The update didn’t finish installing.")
-        case .stopping, .idle:
+        case .stopping:
             mode = .idle
+            cancellation = nil
+            owner?.updateNowSessionClosed()
+        case .idle:
             cancellation = nil
         }
     }

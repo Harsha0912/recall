@@ -61,6 +61,7 @@ public struct AppUpdateReport: Codable, Equatable, Sendable {
     public var session: UUID?
     public var answers: [Date]?
     public var readiness: Readiness?
+    public var cancelable: Bool?
 
     public init(
         phase: Phase,
@@ -69,7 +70,8 @@ public struct AppUpdateReport: Codable, Equatable, Sendable {
         answered: Date? = nil,
         session: UUID? = nil,
         answers: [Date]? = nil,
-        readiness: Readiness? = nil
+        readiness: Readiness? = nil,
+        cancelable: Bool? = nil
     ) {
         self.phase = phase
         self.line = line
@@ -78,6 +80,7 @@ public struct AppUpdateReport: Codable, Equatable, Sendable {
         self.session = session
         self.answers = answers
         self.readiness = readiness
+        self.cancelable = cancelable
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,6 +92,7 @@ public struct AppUpdateReport: Codable, Equatable, Sendable {
         session = try? container.decodeIfPresent(UUID.self, forKey: .session)
         answers = try? container.decodeIfPresent([Date].self, forKey: .answers)
         readiness = try? container.decodeIfPresent(Readiness.self, forKey: .readiness)
+        cancelable = try? container.decodeIfPresent(Bool.self, forKey: .cancelable)
     }
 
     public var isRunning: Bool {
@@ -100,6 +104,6 @@ public struct AppUpdateReport: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case phase, line, version, answered, session, answers, readiness
+        case phase, line, version, answered, session, answers, readiness, cancelable
     }
 }

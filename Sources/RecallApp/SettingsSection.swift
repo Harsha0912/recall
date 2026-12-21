@@ -305,7 +305,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 extension AppUpdateMenuState {
     var statusLine: String {
-        if let version = pendingVersion { return "Recall \(version) is ready to install." }
+        if let version = pendingVersion { return pendingLine(version) }
         switch consent {
         case .undecided:
             return
@@ -323,6 +323,11 @@ extension AppUpdateMenuState {
 
     var hasRestart: Bool { pendingVersion != nil || waiting != nil }
 
+    func pendingLine(_ version: String) -> String {
+        waiting == .startupFailed
+            ? "Recall \(version) is downloaded." : "Recall \(version) is ready to install."
+    }
+
     func recentResult(at now: Date) -> UpdateNowResult? {
         guard let nowResult, let nowResultAt, now >= nowResultAt,
             now.timeIntervalSince(nowResultAt) < UpdateNowResult.shownFor
@@ -338,7 +343,7 @@ extension AppUpdateMenuState {
         }
         if let result = recentResult(at: now) { return [result.line] }
         if !mayUpdateNow { return [UpdateNowResult.notSigned.line] }
-        if let version = pendingVersion { return ["Recall \(version) is ready to install."] + wait }
+        if let version = pendingVersion { return [pendingLine(version)] + wait }
         if hasRestart { return wait }
         if let version = offeredVersion { return ["Recall \(version) is available."] }
         return []
@@ -359,7 +364,8 @@ extension AppUpdateMenuState {
     func nowButtons(reachable: Bool) -> [MenuButton] {
         guard isReady, mayUpdateNow else { return [] }
         let update = MenuButton(title: "Update Now", action: .updateAppNow, isEnabled: reachable)
-        guard let step = nowStep else { return [update] }
+        guard let step = nowStep else { return waiting == .startupFailed ? [] : [update] }
+        if case .handedOff = step { return [] }
         let cancel = MenuButton(title: "Cancel Update", action: .cancelAppUpdate)
         return commandStarted && step.isStaged ? [update, cancel] : [cancel]
     }
@@ -367,7 +373,7 @@ extension AppUpdateMenuState {
     var activityLabel: String? {
         switch nowStep {
         case .checking?, .downloading?: "Updating"
-        case .restarting?: "Restarting"
+        case .restarting?, .handedOff?: "Restarting"
         case .waiting?, nil: nil
         }
     }
@@ -397,12 +403,14 @@ extension AppUpdateMenuState {
                 case .checking: .checking
                 case .downloading: .downloading
                 case .waiting: .waiting
-                case .restarting: .restarting
+                case .restarting, .handedOff: .restarting
                 }
+            let handedOff = if case .handedOff = step { true } else { false }
             return AppUpdateReport(
                 phase: phase,
                 line: menuLines(at: now).joined(separator: " "),
-                version: step.version
+                version: step.version,
+                cancelable: !handedOff
             )
         }
         if let result = recentResult(at: now) {

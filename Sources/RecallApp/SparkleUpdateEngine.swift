@@ -54,6 +54,8 @@ final class SparkleUpdateEngine: NSObject, UpdateEngine {
         sparkle.checkForUpdates()
     }
 
+    var holdsUpdateNowSession: Bool { made?.driver.router.isIntercepting ?? false }
+
     func beginUpdateNow() -> Bool {
         let updater = sparkle
         return made?.driver.begin(updater) ?? false

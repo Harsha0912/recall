@@ -163,6 +163,9 @@ package struct UpdateNowClient {
     }
 
     private func canceled(before: AppUpdateReport, answer: AppUpdateReport) -> Outcome {
+        if answer.isRunning, answer.cancelable == false {
+            return Outcome(succeeded: false, line: answer.line)
+        }
         if answer.phase == .canceled, answer.session == before.session, before.isRunning {
             return Outcome(succeeded: true, line: answer.line)
         }

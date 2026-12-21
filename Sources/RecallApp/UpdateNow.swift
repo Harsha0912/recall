@@ -18,6 +18,7 @@ enum UpdateNowStep: Equatable, Sendable {
     case downloading(String)
     case waiting(String)
     case restarting(String)
+    case handedOff(String)
 
     var line: String {
         switch self {
@@ -26,19 +27,23 @@ enum UpdateNowStep: Equatable, Sendable {
         case .waiting(let version): "Recall \(version) is ready to install."
         case .restarting(let version):
             "Recall restarts in a few seconds to install \(version). Your other apps stay open."
+        case .handedOff(let version):
+            "Recall is restarting now to install \(version). It’s too late to cancel."
         }
     }
 
     var version: String? {
         switch self {
         case .checking: nil
-        case .downloading(let version), .waiting(let version), .restarting(let version): version
+        case .downloading(let version), .waiting(let version), .restarting(let version),
+            .handedOff(let version):
+            version
         }
     }
 
     var isStaged: Bool {
         switch self {
-        case .waiting, .restarting: true
+        case .waiting, .restarting, .handedOff: true
         case .checking, .downloading: false
         }
     }
@@ -53,6 +58,7 @@ enum UpdateNowResult: Equatable, Sendable {
     case spaceUnknown(String)
     case notRestarted(String, canRetry: Bool)
     case libraryUnready
+    case libraryFailed(installsOnQuit: String?)
     case busy
     case notSigned
 
@@ -77,6 +83,10 @@ enum UpdateNowResult: Equatable, Sendable {
             "Recall hasn’t restarted to install \(version). It may install when you quit Recall."
         case .libraryUnready:
             "Recall couldn’t confirm that its library is open and readable, so it didn’t start the update. Try again when Recall has finished starting."
+        case .libraryFailed(nil):
+            "Recall couldn’t open its library, so it didn’t start the update. Quit Recall, then open it again."
+        case .libraryFailed(let version?):
+            "Recall couldn’t open its library, so it didn’t install Recall \(version). Quit Recall, then open it again. The downloaded update may install when Recall quits."
         case .busy:
             "Recall is already checking for or downloading an update. Try again in a minute."
         case .notSigned:
@@ -86,7 +96,7 @@ enum UpdateNowResult: Equatable, Sendable {
 
     var version: String? {
         switch self {
-        case .canceled(let version): version
+        case .canceled(let version), .libraryFailed(let version): version
         case .needsAttention(let version), .lowSpace(let version, _), .spaceUnknown(let version),
             .notRestarted(let version, _):
             version
@@ -100,7 +110,9 @@ enum UpdateNowResult: Equatable, Sendable {
         case .canceled: .canceled
         case .needsAttention: .attention
         case .notSigned: .unavailable
-        case .stopped, .lowSpace, .spaceUnknown, .notRestarted, .libraryUnready, .busy: .stopped
+        case .stopped, .lowSpace, .spaceUnknown, .notRestarted, .libraryUnready, .libraryFailed,
+            .busy:
+            .stopped
         }
     }
 }

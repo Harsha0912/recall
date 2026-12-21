@@ -24,19 +24,28 @@ Builds without the feed never show the action. On builds with the feed, Recall r
 
 A download that Sparkle already finished, or an Install and Relaunch that was postponed, goes straight to the wait and the notice. Once the notice has run and the install starts, a second postpone request from Sparkle is declined so the restart goes ahead.
 
-If Recall is still running a minute after the restart began, the menu says so. When Sparkle offers to ask Recall to quit again, choosing Update Now retries after a new notice. Otherwise the line says the update may install when Recall quits.
-
 A request from `recall update-now` also waits for a 90-second break from the keyboard and mouse with no Recall window open, so it never restarts Recall while someone is using the Mac. Choosing Update Now in the menu skips that wait. The command is for an agent to run only when the person asks. Recall does not offer it as an MCP tool.
+
+## When the library failed to open
+
+Every one-click request needs the library check, including one for an update that was already downloaded. When Recall couldn't open its library, Update Now is not offered for a downloaded update, and a request from the menu or the command is refused. Nothing installs on its own in that state. The menu says to quit Recall and open it again, and that the downloaded update may install when Recall quits. Sparkle's documentation says such an update may still be installed after the app terminates, so the wording says "may". With nothing downloaded, the same refusal says to quit and reopen. The standard updater window keeps its existing behavior.
+
+## After the restart begins
+
+If Recall is still running a minute after the restart began, the menu says so. When Sparkle offers to ask Recall to quit again, choosing Update Now retries after a new notice. Otherwise the line says the update may install when Recall quits.
 
 ## Cancel
 
-**Cancel Update**, or `recall update-now --cancel`, works until the restart:
+**Cancel Update**, or `recall update-now --cancel`, works until the 10-second notice ends:
 
 - While checking or downloading, Recall stops Sparkle's session.
 - While Sparkle is extracting the download, which it cannot interrupt, Recall remembers the cancel and declines the update when Sparkle says it is ready. The version is not marked as skipped.
+- When Sparkle installs an update that was already downloaded, it skips the ready step. A cancel then holds the restart that Sparkle asks for next.
 - After the update is staged, Recall holds the restart. The menu says the downloaded update may install when Recall quits, and Update Now installs it after a new notice.
 
-Check for Updates… after a cancel never restarts Recall on its own. Late replies from Sparkle after a cancel never restart Recall either. An error after the update is staged ends the session with that error and drops the held restart.
+Once the notice ends and Recall hands the restart to Sparkle, cancel is refused. The menu drops Cancel Update and says it is too late to cancel. The command gets the same line and fails, and its report marks the update as not cancelable.
+
+A cancel holds restarts only while something is staged or the canceled Sparkle session is still open. Neither Check for Updates… nor a late reply from Sparkle can release that hold. Once the canceled session closes with nothing staged, the hold ends, so a later update chosen in Sparkle's own window installs as before. An error after the update is staged ends the session with that error and drops the held restart.
 
 ## How the command reaches the app
 

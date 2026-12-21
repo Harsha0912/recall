@@ -170,7 +170,7 @@ private final class FakeApp {
             checked = true
             duringCheck.removeValue(forKey: launches.count - 1)?(self)
         case .cancel:
-            if report?.isRunning == true {
+            if report?.isRunning == true, report?.cancelable != false {
                 report = AppUpdateReport(phase: .canceled, line: "Update canceled.")
                 plan = []
             }
@@ -685,6 +685,34 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
     #expect(again == UpdateNowClient.Outcome(succeeded: true, line: "No update was in progress."))
 }
 
+@Test func aCancelThatComesTooLateIsRefused() throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let app = FakeApp(folder)
+    app.report = AppUpdateReport(
+        phase: .restarting,
+        line: "Recall is restarting now to install 1.0.1. It’s too late to cancel.",
+        version: "1.0.1",
+        cancelable: false
+    )
+    app.session = UUID()
+    app.plan = [app.report].compactMap { $0 }
+    try app.write()
+
+    let (outcome, said) = try run(app, .cancel)
+
+    #expect(
+        outcome
+            == UpdateNowClient.Outcome(
+                succeeded: false,
+                line: "Recall is restarting now to install 1.0.1. It’s too late to cancel."
+            )
+    )
+    #expect(said == [outcome.line])
+    #expect(app.requests.map(\.action) == [.cancel])
+    #expect(app.report?.phase == .restarting)
+}
+
 @Test func readinessDecodesAcrossVersions() throws {
     let asked = Date(timeIntervalSince1970: 1_800_000_000)
     let report = AppUpdateReport(
@@ -703,6 +731,7 @@ func theLatestLiveLaunchDecidesAfterTheProof(scenario name: String) throws {
 
     let older = Data(#"{"phase":"available","line":"","answered":"2027-01-15T08:00:00Z"}"#.utf8)
     let decoded = try decoder.decode(AppUpdateReport.self, from: older)
+    #expect(decoded.cancelable == nil)
     #expect(decoded.answers == nil)
     #expect(decoded.readiness == nil)
     #expect(decoded.acknowledges(asked))

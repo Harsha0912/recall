@@ -10,6 +10,7 @@ private final class FakeOwner: UpdateNowOwner {
     var ended: [UpdateNowResult] = []
     var failed: [String] = []
     var retries: [() -> Void] = []
+    var closed = 0
 
     func updateNowFound(_ offer: UpdateOffer) -> UpdateOffer.Decision {
         offers.append(offer)
@@ -26,6 +27,10 @@ private final class FakeOwner: UpdateNowOwner {
 
     func updateNowCanRetry(_ retry: @escaping () -> Void) {
         retries.append(retry)
+    }
+
+    func updateNowSessionClosed() {
+        closed += 1
     }
 }
 
@@ -339,6 +344,34 @@ struct UpdateNowRouterTests {
         #expect(session.replies == [.install])
         #expect(session.windows.dismissed == 1)
         #expect(session.router.mode == .installing)
+    }
+
+    @Test func onlyACanceledSessionReportsThatItClosed() {
+        let canceled = Session()
+        #expect(canceled.begin())
+        canceled.router.cancel()
+        #expect(canceled.router.isIntercepting)
+        canceled.router.dismissed()
+        #expect(canceled.owner.closed == 1)
+        #expect(!canceled.router.isIntercepting)
+        canceled.router.dismissed()
+        #expect(canceled.owner.closed == 1)
+
+        let staged = Session()
+        staged.throughDownload()
+        _ = staged.ready()
+        staged.router.cancel()
+        #expect(staged.router.isIntercepting)
+        staged.router.dismissed()
+        #expect(staged.owner.closed == 0)
+        #expect(staged.owner.failed == ["The update didn’t finish installing."])
+
+        let finished = Session()
+        #expect(finished.begin())
+        #expect(finished.router.notFound(.upToDate) == .handled)
+        finished.router.dismissed()
+        #expect(finished.owner.closed == 0)
+        #expect(finished.owner.ended == [.upToDate])
     }
 
     @Test func aBusyUpdaterRefusesASecondRequest() {

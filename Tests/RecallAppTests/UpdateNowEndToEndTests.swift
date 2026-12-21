@@ -18,7 +18,10 @@ private final class SparkleStandIn: UpdateEngine {
     var begins = 0
     var cancels = 0
     var step = 0
+    var live = false
     weak var owner: AppUpdater?
+
+    var holdsUpdateNowSession: Bool { live }
 
     func start() throws {}
 
@@ -27,6 +30,7 @@ private final class SparkleStandIn: UpdateEngine {
     func beginUpdateNow() -> Bool {
         begins += 1
         step = 1
+        live = true
         return true
     }
 
@@ -81,6 +85,8 @@ private final class Machine {
     var alive: Set<Int32> = []
     var scheduled: [(at: Date, work: @MainActor @Sendable () -> Void)] = []
     var relaunchAt: Date?
+    var quitAfter: TimeInterval = 0
+    var quitAt: Date?
     var nextLibrary: RecallDatabase?
     var launch: Launch?
     var all: [Launch] = []
@@ -173,6 +179,12 @@ private final class Machine {
             try? write()
             return
         }
+        if let at = quitAt, now >= at {
+            quitAt = nil
+            alive.remove(current.pid)
+            relaunchAt = now + 5
+            return
+        }
         let due = scheduled.filter { $0.at <= now }
         scheduled.removeAll { $0.at <= now }
         for item in due { item.work() }
@@ -182,8 +194,12 @@ private final class Machine {
         }
         let pid = current.pid
         current.engine.advance { [unowned self] in
-            self.alive.remove(pid)
-            self.relaunchAt = self.now + 5
+            guard self.quitAfter > 0 else {
+                self.alive.remove(pid)
+                self.relaunchAt = self.now + 5
+                return
+            }
+            self.quitAt = self.now + self.quitAfter
         }
         current.updater.tick()
         try? write()
@@ -241,6 +257,40 @@ struct UpdateNowEndToEndTests {
         #expect(machine.all[1].updater.nowStep == nil)
         #expect(machine.all[1].engine.begins == 0)
         #expect(machine.all.allSatisfy { $0.updater.consent == .undecided })
+    }
+
+    @Test func aCancelAfterTheHandoffIsRefusedToTheCommand() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        machine.quitAfter = 5
+
+        let started = try machine.client().run(.install, wait: 0) { _ in }
+        #expect(!started.succeeded)
+        #expect(started.line.hasPrefix("Still updating"))
+        let limit = machine.now + 60
+        while machine.now < limit, machine.all[0].updater.nowStep != .handedOff(target) {
+            machine.tick(0.5)
+        }
+        #expect(machine.all[0].updater.nowStep == .handedOff(target))
+
+        let canceled = try machine.client().run(.cancel, wait: 600) { _ in }
+
+        #expect(
+            canceled
+                == UpdateNowClient.Outcome(
+                    succeeded: false,
+                    line: "Recall is restarting now to install \(target). It’s too late to cancel."
+                )
+        )
+        #expect(machine.all[0].engine.cancels == 0)
+        #expect(machine.all[0].updater.answers.count == 3)
+        for _ in 0..<40 { machine.tick(0.5) }
+        #expect(machine.all.count == 2)
     }
 
     @Test func noInstallIsRequestedWhileTheLibraryIsNotOpen() throws {
