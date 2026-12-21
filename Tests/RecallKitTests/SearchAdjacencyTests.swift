@@ -118,22 +118,23 @@ import Testing
     #expect(excerpt.count <= AnswerLines.maxCharacters)
 }
 
-@Test(arguments: [false, true])
-func withdrawalKeepsTheLatestRepeatedObservation(prefix: Bool) async throws {
+@Test(arguments: [false, true], [5.0, 10.0])
+func withdrawalKeepsTheLatestRepeatedObservation(prefix: Bool, interval: Double) async throws {
     let f = try MeaningFixture()
     defer { try? FileManager.default.removeItem(at: f.folder) }
     let title = "Atlas release"
     let blocked = "Atlas release blocked"
     let approved = "Atlas release approved"
     try f.addMoment(blocked, title: title)
-    try f.addMoment(approved, title: title, minutes: 10)
-    let latest = try f.addMoment(blocked, title: title, minutes: 20)
+    try f.addMoment(approved, title: title, minutes: interval)
+    let latest = try f.addMoment(blocked, title: title, minutes: interval * 2)
     let service = f.service(useFake: false)
     var request = SearchRequest(query: "atlas release", mode: .keyword)
     request.matchLastWordPrefix = prefix
     let items = try await service.search(request).items
-    #expect(items.map(\.text) == [blocked, approved])
-    #expect(items.first?.similar == 1)
+    let sameVisit = interval == 5
+    #expect(items.map(\.text) == (sameVisit ? [blocked, approved] : [blocked, approved, blocked]))
+    #expect(items.first?.similar == (sameVisit ? 1 : 0))
     #expect(items.first?.time == latest.timestamp)
     request.since = MeaningFixture.start.addingTimeInterval(60)
     #expect(try await service.search(request).items.map(\.text) == [blocked, approved])

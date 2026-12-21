@@ -8,6 +8,7 @@ struct SearchPanelRow: View {
     let query: String
     let selected: Bool
     var marked = false
+    var phrase = false
     @State private var hovered = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
@@ -25,12 +26,41 @@ struct SearchPanelRow: View {
     private var title: String {
         switch item.source {
         case .screen(let moment):
-            moment.windowTitle.isEmpty || moment.windowTitle == name
-                ? name : "\(name)  ·  \(moment.windowTitle)"
+            var parts = [name]
+            if !item.foundBy.isEmpty, let site = Self.site(moment.url), site != name {
+                parts.append(site)
+            }
+            if !moment.windowTitle.isEmpty && !parts.contains(moment.windowTitle) {
+                parts.append(moment.windowTitle)
+            }
+            return parts.joined(separator: "  ·  ")
         case .audio(let record):
-            record.speaker == nil
+            return record.speaker == nil
                 ? name : "\(name)  ·  \(record.stream == .mic ? "Microphone" : "System audio")"
         }
+    }
+
+    private static func site(_ address: String?) -> String? {
+        guard let address, let parts = URLComponents(string: address),
+            let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http",
+            parts.user == nil, parts.password == nil,
+            let host = parts.percentEncodedHost?.lowercased(), host.utf8.count <= 253,
+            host.contains(".")
+        else { return nil }
+        for label in host.split(separator: ".", omittingEmptySubsequences: false) {
+            guard (1...63).contains(label.utf8.count), label.first != "-", label.last != "-",
+                label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+            else { return nil }
+        }
+        return host
+    }
+
+    private var reason: String {
+        if item.foundBy.contains(.keyword) {
+            if phrase { return "Phrase" }
+            return item.foundBy.contains(.meaning) ? "Keywords + meaning" : "Keywords"
+        }
+        return item.foundBy.contains(.meaning) ? "Meaning" : ""
     }
 
     private var appIcon: NSImage? {
@@ -56,10 +86,13 @@ struct SearchPanelRow: View {
     }
 
     var summary: String {
-        let snippet = item.snippet.replacingOccurrences(of: "**", with: "")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let snippet =
+            item.foundBy.isEmpty
+            ? item.snippet.replacingOccurrences(of: "**", with: "")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            : String(highlighted.characters)
         let similar = item.similar > 0 ? "\(item.similar) similar moments" : ""
-        return [title, similar, time, String(snippet.prefix(160))].filter { !$0.isEmpty }
+        return [title, similar, reason, time, String(snippet.prefix(160))].filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
 
@@ -84,6 +117,11 @@ struct SearchPanelRow: View {
                             .accessibilityLabel("\(item.similar) similar moments")
                     }
                     Spacer(minLength: 6)
+                    if !reason.isEmpty {
+                        Text(reason).font(.system(size: 12)).foregroundStyle(.secondary)
+                            .fixedSize()
+                        Text("·").foregroundStyle(.secondary)
+                    }
                     Text(time).font(.system(size: 12)).foregroundStyle(.secondary)
                         .fixedSize().help(item.time.formatted(date: .complete, time: .standard))
                 }
@@ -115,26 +153,55 @@ struct SearchPanelRow: View {
         }
     }
 
-    private var highlighted: AttributedString {
+    var highlighted: AttributedString {
         let raw = item.snippet.isEmpty ? name : String(item.snippet.prefix(400))
         let flat = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !query.isEmpty else { return AttributedString(flat) }
-        let clean = flat.replacingOccurrences(of: "**", with: "")
-        var result = AttributedString(clean)
-        for token in query.split(whereSeparator: \.isWhitespace).prefix(12) {
-            var start = clean.startIndex
-            while start < clean.endIndex,
-                let match = clean.range(
-                    of: String(token),
-                    options: [.caseInsensitive, .diacriticInsensitive],
-                    range: start..<clean.endIndex
-                ),
-                match.upperBound > start, let span = Range(match, in: result)
-            {
+        guard item.foundBy.contains(.keyword), !query.isEmpty else {
+            return AttributedString(flat)
+        }
+        let terms = query.split { !$0.isLetter && !$0.isNumber }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        if phrase {
+            var result = AttributedString(flat)
+            let words = flat.split { !$0.isLetter && !$0.isNumber }
+            guard !terms.isEmpty, terms.count <= words.count else { return result }
+            for index in 0...(words.count - terms.count) {
+                let group = words[index..<(index + terms.count)]
+                guard
+                    group.elementsEqual(
+                        terms,
+                        by: {
+                            $0.compare($1, options: options) == .orderedSame
+                        }
+                    ),
+                    let first = group.first, let last = group.last,
+                    !flat[first.startIndex..<last.endIndex].contains("…"),
+                    let span = Range(first.startIndex..<last.endIndex, in: result)
+                else { continue }
                 result[span].font = .system(size: 14, weight: .semibold)
                 result[span].backgroundColor = Color.yellow.opacity(0.32)
-                start = match.upperBound
             }
+            return result
+        }
+        var result = AttributedString()
+        let pieces = flat.components(separatedBy: "**")
+        var closing = false
+        for (index, text) in pieces.enumerated() {
+            var piece = AttributedString(text)
+            if index > 0, !closing, index + 1 < pieces.count,
+                text.last?.isWhitespace == false,
+                terms.prefix(12).contains(where: {
+                    text.range(of: $0, options: options.union(.anchored)) != nil
+                })
+            {
+                piece.font = .system(size: 14, weight: .semibold)
+                piece.backgroundColor = Color.yellow.opacity(0.32)
+                closing = true
+            } else {
+                if index > 0 && !closing { result += AttributedString("**") }
+                closing = false
+            }
+            result += piece
         }
         return result
     }

@@ -427,18 +427,23 @@ final class SearchRowsView: NSView {
             hosts[index] = nil
         }
         for index in wanted {
-            let row = SearchPanelRow(
-                item: rows.items[index],
-                query: query,
-                selected: cursor == index,
-                marked: marks.selection.contains(rows.ids[index])
-            )
+            let row = resultRow(at: index)
             let host = hosts[index] ?? spare.popLast() ?? makeHost(row)
             host.rootView = row
             host.frame = layout.frame(index, width: bounds.width)
             host.isHidden = false
             hosts[index] = host
         }
+    }
+
+    private func resultRow(at index: Int) -> SearchPanelRow {
+        SearchPanelRow(
+            item: marks.rows.items[index],
+            query: completed?.query ?? query,
+            selected: cursor == index,
+            marked: marks.selection.contains(marks.rows.ids[index]),
+            phrase: completed?.phrase == true
+        )
     }
 
     private func makeHost(_ row: SearchPanelRow) -> NSHostingView<SearchPanelRow> {
@@ -545,7 +550,7 @@ final class SearchRowsView: NSView {
     fileprivate func label(_ index: Int) -> String? {
         let items = marks.rows.items
         guard items.indices.contains(index) else { return nil }
-        return SearchPanelRow(item: items[index], query: "", selected: false).summary
+        return resultRow(at: index).summary
     }
 
     fileprivate func isSelected(_ index: Int) -> Bool {
