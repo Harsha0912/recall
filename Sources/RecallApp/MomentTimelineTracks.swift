@@ -39,9 +39,9 @@ struct MomentTimelineTracks: View {
     @State private var missed = false
     @State private var scrubbed: TimeInterval?
 
-    private static let lane: CGFloat = 15
-    private static let spacing: CGFloat = 4
-    private static let ruler: CGFloat = 12
+    private static let lane: CGFloat = 14
+    private static let spacing: CGFloat = 3
+    private static let ruler: CGFloat = 18
 
     private static var height: CGFloat {
         ruler + lane * CGFloat(TimelineTrack.allCases.count)
@@ -153,7 +153,7 @@ struct MomentTimelineTracks: View {
 
     private var zoomControls: some View {
         let shown = viewport
-        return HStack(spacing: 2) {
+        return HStack(spacing: Self.spacing) {
             zoomButton("minus", "Zoom out", "out", enabled: shown.zoomed) {
                 apply(.zoom(1 / TimelineViewport.step, at: nil))
             }
@@ -165,10 +165,14 @@ struct MomentTimelineTracks: View {
                     apply(.fit)
                 } label: {
                     Text(Self.factor(shown.zoom.scale))
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .padding(.horizontal, 4)
+                        .frame(minWidth: 34)
                         .frame(height: Self.ruler)
                         .background(.primary.opacity(0.08), in: Capsule())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -190,8 +194,8 @@ struct MomentTimelineTracks: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 8, weight: .bold))
-                .frame(width: 14, height: Self.ruler)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: Self.ruler, height: Self.ruler)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -267,7 +271,13 @@ struct MomentTimelineTracks: View {
             if let skipped = evidence.selection.skipped(before: index),
                 origin >= visible.lowerBound, origin - layout.gap <= visible.upperBound
             {
-                gap(skipped, endingAt: origin, width: layout.gap, in: &context)
+                gap(
+                    skipped,
+                    endingAt: origin,
+                    width: layout.gap,
+                    viewportWidth: viewport.width,
+                    in: &context
+                )
             }
             guard origin + width >= visible.lowerBound, origin <= visible.upperBound else {
                 continue
@@ -333,6 +343,7 @@ struct MomentTimelineTracks: View {
         _ skipped: TimeInterval,
         endingAt x: CGFloat,
         width: CGFloat,
+        viewportWidth: CGFloat,
         in context: inout GraphicsContext
     ) {
         let inset = min(2, width / 4)
@@ -343,7 +354,7 @@ struct MomentTimelineTracks: View {
             height: Self.height - Self.ruler - Self.spacing
         )
         hatch(rect, color: .primary.opacity(0.16), in: &context)
-        guard width >= TimelineLayout.gapWidth else { return }
+        guard width >= TimelineLayout.gapWidth, x >= width, x <= viewportWidth else { return }
         context.draw(
             Text(TimelineClock.skipped(skipped))
                 .font(.system(size: 9, weight: .medium))
