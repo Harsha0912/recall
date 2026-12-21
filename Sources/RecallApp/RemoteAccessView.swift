@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct RemoteSetupConnection {
+    var pairingID = UUID()
+    var legacy = false
     let host: String
     let verifiedHost: String?
     let images: Bool
@@ -22,7 +24,6 @@ protocol RemoteSetupModel: AnyObject {
     var invalid: Bool { get }
     var quitBlocked: Bool { get }
     var lastHandshake: Date? { get }
-    var canCopy: Bool { get }
     var urlStatus: String { get }
     var copyStatus: String { get }
     func setupClosed()
@@ -30,7 +31,7 @@ protocol RemoteSetupModel: AnyObject {
     @discardableResult func checkRoute() -> Task<Void, Never>?
     func pair(images: Bool, full: Bool)
     func copyURL(_ expected: FunnelServer)
-    func copyAuthorization()
+    func copyAuthorization(for pairingID: UUID)
     func stop()
     func retry()
 }
@@ -123,20 +124,23 @@ struct RemoteAccessView: View {
                 if connection.images && !access.imagesEnabled {
                     Text("Screen Images for AI Apps is off. Only text is available.")
                 }
-                if access.canCopy && access.server != nil {
+                if access.server != nil {
+                    if connection.legacy {
+                        Text(
+                            "The original value can’t be recovered. Copy Authorization creates a new value for more clients. Existing clients keep working."
+                        )
+                    }
+                    Button("Copy Authorization", systemImage: "doc.on.doc") {
+                        access.copyAuthorization(for: connection.pairingID)
+                    }
+                    .accessibilityLabel("Copy Authorization")
+                    .accessibilityValue(access.copyStatus)
+                    if !access.copyStatus.isEmpty { Text(access.copyStatus).bold() }
                     Text(
-                        "Paste the URL in your client first. You can copy the authorization value once within five minutes. Save it in your password manager for additional clients."
+                        "Use Streamable HTTP. Paste the URL first, then the Authorization header. You can copy it again from Keychain for each trusted client."
                     )
-                    Button("Copy Authorization Value") { access.copyAuthorization() }
-                        .disabled(access.suspended || access.stopping)
                 }
-                if !access.copyStatus.isEmpty { Text(access.copyStatus).bold() }
-                Text(
-                    "Use Streamable HTTP. Paste the separate value into the Authorization header. If you lost it, stop and pair again. Retry keeps the same key."
-                )
-                Text(
-                    "All clients share this access across launches. Stop revokes the key for every client."
-                )
+                Text("All clients share the same access. Stop and Revoke disconnects them all.")
             } else if !access.invalid {
                 Text(
                     "Open a public HTTPS endpoint with Tailscale Funnel. Anyone with the copied header can search all shared history, including screen text and speech transcripts, until you stop access here. This persists across launches."
@@ -161,7 +165,7 @@ struct RemoteAccessView: View {
                     .font(.caption)
                 }
                 Text(
-                    "Paste the separate authorization value only into a trusted client. Clipboard managers may retain it."
+                    "Recall saves the authorization value in Keychain. Paste it only into a trusted client. Clipboard managers may retain it."
                 )
                 .font(.caption)
             }

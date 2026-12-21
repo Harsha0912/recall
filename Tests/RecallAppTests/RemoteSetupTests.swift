@@ -54,9 +54,9 @@ private struct SetupNode {
 }
 
 @MainActor
-private struct SetupPanel {
+struct SetupPanel {
     let window: NSWindow
-    let nodes: [SetupNode]
+    fileprivate let nodes: [SetupNode]
 
     init(_ model: any RemoteSetupModel, frame: String, appearance: NSAppearance.Name = .darkAqua)
         throws
@@ -334,7 +334,6 @@ private final class ReturningSetup: RemoteSetupModel {
     var invalid = false
     var quitBlocked = false
     var lastHandshake: Date?
-    var canCopy = true
     var urlStatus: String { clipboard.urlStatus }
     var copyStatus: String { clipboard.authorizationStatus }
 
@@ -353,13 +352,12 @@ private final class ReturningSetup: RemoteSetupModel {
         clipboard.copyURL(expected)
     }
 
-    func copyAuthorization() {
+    func copyAuthorization(for pairingID: UUID) {
         let item = NSPasteboardItem()
-        guard canCopy, server != nil,
+        guard connection?.pairingID == pairingID, server != nil,
             item.setData(Data(), forType: .init("test.generated.marker")),
             clipboard.copyAuthorization(item)
         else { return }
-        canCopy = false
     }
 
     func retry() { stopping = true }
@@ -399,7 +397,7 @@ extension RemoteSetupTests {
         #expect(failed.hasButton("Stop and Revoke"))
         #expect(failed.hasButton("Retry Connection"))
         #expect(!failed.hasButton("Copy URL"))
-        #expect(!failed.hasButton("Copy Authorization Value"))
+        #expect(!failed.hasButton("Copy Authorization"))
         #expect(!failed.contains("https://desk.example.ts.net:8443/mcp"))
         let version = board.changeCount
         #expect(try !failed.commandC())
@@ -416,14 +414,12 @@ extension RemoteSetupTests {
         try #require(ready.contains(expected))
         try #require(ready.press("Copy URL"))
         #expect(board.string(forType: .string) == expected)
-        try #require(model.canCopy)
         let copied = try SetupPanel(model, frame: "url-copied")
         #expect(copied.contains(model.urlStatus))
-        try #require(copied.press("Copy Authorization Value"))
+        try #require(copied.press("Copy Authorization"))
         let version = board.changeCount
-        #expect(!model.canCopy)
         let protected = try SetupPanel(model, frame: "authorization-copied")
-        #expect(!protected.hasButton("Copy Authorization Value"))
+        #expect(protected.hasButton("Copy Authorization"))
         try #require(protected.press("Copy URL"))
         #expect(try protected.commandC())
         #expect(board.changeCount == version)
@@ -439,10 +435,12 @@ extension RemoteSetupTests {
         model.lastHandshake = Date(timeIntervalSince1970: 1_700_000_000)
         let returning = try SetupPanel(model, frame: "reopened", appearance: .aqua)
         #expect(returning.contains(expected))
-        #expect(!returning.hasButton("Copy Authorization Value"))
+        #expect(returning.hasButton("Copy Authorization"))
         #expect(try returning.commandC())
         clipboard.clearAuthorization()
         #expect(board.string(forType: .string) == expected)
+        try #require(returning.press("Copy Authorization"))
+        #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
     }
 
     @Test func noCopyForUnverifiedPausedOrRevokedConnections() throws {
@@ -458,7 +456,7 @@ extension RemoteSetupTests {
             let panel = try SetupPanel(model, frame: frame)
             #expect(model.server == nil)
             #expect(!panel.hasButton("Copy URL"))
-            #expect(!panel.hasButton("Copy Authorization Value"))
+            #expect(!panel.hasButton("Copy Authorization"))
             #expect(!panel.contains("https://desk.example.ts.net:8443/mcp"))
             #expect(try !panel.commandC())
             #expect(board.changeCount == version)
@@ -545,7 +543,7 @@ extension RemoteSetupTests {
         #expect(model.urlStatus.contains("Try Copy URL again"))
         try #require(failure.press("Copy URL"))
         #expect(board.string(forType: .string) == "https://\(name):8443/mcp")
-        model.copyAuthorization()
+        model.copyAuthorization(for: try #require(model.connection?.pairingID))
         model.copyURL(try #require(model.server))
         let protected = try SetupPanel(model, frame: "protected-long", appearance: .aqua)
         #expect(protected.contains(model.urlStatus))

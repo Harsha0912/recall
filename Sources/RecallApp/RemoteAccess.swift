@@ -9,6 +9,11 @@ struct RemoteGrant: Equatable, Codable, Sendable {
     let host: String
     let pairing: RemotePairing
     let images: Bool
+    var additional: RemoteAuthorization?
+
+    var copyKey: RemoteAuthorization? {
+        version == 2 ? additional ?? pairing.authorization : nil
+    }
 
     static func file(in directory: URL) -> URL {
         directory.appendingPathComponent("personal-remote-mcp.json")
@@ -21,12 +26,13 @@ struct RemoteGrant: Equatable, Codable, Sendable {
             info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_nlink == 1,
             info.st_size <= 1024, let bytes = try? Data(contentsOf: url),
             let grant = try? JSONDecoder().decode(Self.self, from: bytes),
-            grant.version == 1, !grant.host.isEmpty, grant.images || !grant.pairing.fullImages
+            grant.version == 2 || (grant.version == 1 && grant.additional == nil),
+            !grant.host.isEmpty, grant.images || !grant.pairing.fullImages
         else { return nil }
         return grant
     }
 
-    func save(in directory: URL) throws {
+    func save(in directory: URL, replacing previous: Self? = nil) throws {
         let staging = directory.appendingPathComponent(".remote-\(UUID())")
         defer { unlink(staging.path) }
         guard
@@ -35,7 +41,12 @@ struct RemoteGrant: Equatable, Codable, Sendable {
                 contents: try JSONEncoder().encode(self),
                 attributes: [.posixPermissions: 0o600]
             ),
-            link(staging.path, Self.file(in: directory).path) == 0
+            previous == nil || Self.load(in: directory) == previous,
+            renamex_np(
+                staging.path,
+                Self.file(in: directory).path,
+                UInt32(previous == nil ? RENAME_EXCL : RENAME_SWAP)
+            ) == 0
         else { throw CocoaError(.fileWriteUnknown) }
     }
 
@@ -58,7 +69,7 @@ final class RemoteAccess: RemoteSetupModel {
     private let directory: URL
     private let window = VisualShareWindow()
     private var coordinator: VisualShareCoordinator?
-    private var endpoint: RemoteMCP?
+    private(set) var endpoint: RemoteMCP?
     private var route: (any RemoteRouting)?
     private let makeRoute: @MainActor (String) -> any RemoteRouting
     private let proposedHost: @MainActor () async throws -> String
@@ -89,8 +100,8 @@ final class RemoteAccess: RemoteSetupModel {
     private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
     private var panel: NSWindow?
-    @ObservationIgnored private var pendingToken: String?
-    private(set) var canCopy = false
+    private let keys: RemoteAuthorizationStore
+    private var activeGrant: OSAllocatedUnfairLock<RemoteGrant>?
     private var queries: (@MainActor () -> RecallQueries)?
     private var available: (@Sendable () -> Bool)?
     private let blocked = OSAllocatedUnfairLock(initialState: true)
@@ -110,6 +121,8 @@ final class RemoteAccess: RemoteSetupModel {
     var connection: RemoteSetupConnection? {
         guard let grant else { return nil }
         return RemoteSetupConnection(
+            pairingID: grant.pairing.id,
+            legacy: grant.copyKey == nil,
             host: grant.host,
             verifiedHost: ready ? route?.host : nil,
             images: grant.images,
@@ -125,10 +138,12 @@ final class RemoteAccess: RemoteSetupModel {
         proposedHost: @escaping @MainActor () async throws -> String = {
             try await RemoteFunnel.proposedHost()
         },
+        keys: RemoteAuthorizationStore = .keychain,
         clipboard: RemoteClipboard = RemoteClipboard()
     ) {
         self.makeRoute = makeRoute
         self.proposedHost = proposedHost
+        self.keys = keys
         self.clipboard = clipboard
         self.directory = directory
         grant = RemoteGrant.load(in: directory)
@@ -163,7 +178,7 @@ final class RemoteAccess: RemoteSetupModel {
         }
         if suspended {
             resetProposal()
-            clearCopy()
+            clipboard.clearAuthorization()
             panel?.orderOut(nil)
         }
         coordinator?.sessionChanged(locked: suspended || !images)
@@ -209,23 +224,54 @@ final class RemoteAccess: RemoteSetupModel {
             !images || imagesEnabled, images || !full
         else { return }
         let (pairing, token) = RemotePairing.create(fullImages: full)
-        let saved = RemoteGrant(version: 1, host: proposed, pairing: pairing, images: images)
+        let saved = RemoteGrant(version: 2, host: proposed, pairing: pairing, images: images)
+        guard persist(saved, token: token, replacing: nil) else { return }
         resetProposal()
-        do {
-            try saved.save(in: directory)
-        } catch {
-            clearCopy()
-            status = "Couldn’t save the pairing. Check the library folder."
-            return
-        }
-        pendingToken = token
-        canCopy = true
         grant = saved
         start()
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(300))
-            guard self?.grant == saved, self?.canCopy == true else { return }
-            self?.clearCopy()
+    }
+
+    private func persist(_ saved: RemoteGrant, token: String, replacing old: RemoteGrant?) -> Bool {
+        guard let key = saved.copyKey,
+            (try? keys.add(key.id, Data(token.utf8))) == true
+        else {
+            storageUnavailable()
+            return false
+        }
+        do {
+            guard try keys.read(key.id) == Data(token.utf8) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            guard !quitting, !suspended, !stopping, available?() == true, grant == old,
+                old == nil ? proposed == saved.host : server != nil
+            else {
+                try? keys.remove(key.id)
+                return false
+            }
+            if let old {
+                guard let activeGrant else { throw CocoaError(.fileWriteUnknown) }
+                try activeGrant.withLock { current in
+                    guard current == old else { throw CocoaError(.fileWriteUnknown) }
+                    try saved.save(in: directory, replacing: old)
+                    current = saved
+                }
+            } else {
+                try saved.save(in: directory)
+            }
+            return true
+        } catch {
+            try? keys.remove(key.id)
+            storageUnavailable()
+            return false
+        }
+    }
+
+    private func storageUnavailable() {
+        if grant == nil {
+            resetProposal()
+            status = "Couldn’t save the pairing. Check Keychain and library access, then try again."
+        } else {
+            clipboard.storageUnavailable()
         }
     }
 
@@ -239,34 +285,52 @@ final class RemoteAccess: RemoteSetupModel {
         clipboard.copyURL(expected)
     }
 
-    func copyAuthorization() {
-        guard let token = pendingToken, let saved = grant else { return }
-        guard !quitting, ready, server != nil, available?() == true,
-            RemoteGrant.load(in: directory) == saved,
+    func copyAuthorization(for pairingID: UUID) {
+        guard let saved = grant, saved.pairing.id == pairingID,
+            activeGrant != nil, canCopy(saved)
+        else { return }
+        let token: String
+        if let key = saved.copyKey {
+            guard let data = try? keys.read(key.id),
+                let stored = String(data: data, encoding: .utf8),
+                key.accepts("Bearer " + stored)
+            else {
+                clipboard.storageUnavailable()
+                return
+            }
+            token = stored
+        } else {
+            let (key, fresh) = RemoteAuthorization.create()
+            let updated = RemoteGrant(
+                version: 2,
+                host: saved.host,
+                pairing: saved.pairing,
+                images: saved.images,
+                additional: key
+            )
+            guard persist(updated, token: fresh, replacing: saved) else { return }
+            grant = updated
+            token = fresh
+        }
+        guard let current = grant, current.pairing.id == pairingID, canCopy(current),
             let item = Self.authorizationItem(for: token)
+        else { return }
+        _ = clipboard.copyAuthorization(item)
+    }
+
+    private func canCopy(_ saved: RemoteGrant) -> Bool {
+        guard !quitting, ready, server != nil, available?() == true,
+            RemoteGrant.load(in: directory) == saved
         else {
             clipboard.authorizationUnavailable()
-            return
+            return false
         }
-        guard clipboard.copyAuthorization(item) else { return }
-        pendingToken = nil
-        canCopy = false
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(90))
-            guard self?.grant == saved else { return }
-            self?.clearCopy()
-        }
+        return true
     }
 
     static func authorizationItem(for token: String) -> NSPasteboardItem? {
         let item = NSPasteboardItem()
         return item.setString("Bearer " + token, forType: .string) ? item : nil
-    }
-
-    private func clearCopy() {
-        pendingToken = nil
-        canCopy = false
-        clipboard.clearAuthorization()
     }
 
     private func start() {
@@ -280,12 +344,16 @@ final class RemoteAccess: RemoteSetupModel {
         let deliveries = VisualDeliveries()
         let origin = grant.images ? AppDelegate.screenImageOrigin : nil
         let generation = self.generation
+        let activeGrant = OSAllocatedUnfairLock(initialState: grant)
+        self.activeGrant = activeGrant
         let remote = RemoteMCP(
             queries: queries,
             pairing: grant.pairing,
             available: { [blocked, directory] in
-                !blocked.withLock { $0 } && available() && RemoteGrant.load(in: directory) == grant
+                !blocked.withLock { $0 } && available()
+                    && activeGrant.withLock { RemoteGrant.load(in: directory) == $0 }
             },
+            additionalAuthorization: { activeGrant.withLock { $0.additional } },
             origin: origin,
             publicHost: { host.withLock { $0 } },
             imagesAllowed: { [imagesOn] in imagesOn.withLock { $0 } },
@@ -328,6 +396,7 @@ final class RemoteAccess: RemoteSetupModel {
                     host.withLock { $0 = dns }
                     self.ready = dns != nil
                     if dns == nil {
+                        self.clipboard.clearAuthorization()
                         self.clipboard.resetURLStatus()
                         self.endpoint?.invalidateSessions()
                         self.status =
@@ -361,9 +430,10 @@ final class RemoteAccess: RemoteSetupModel {
         show()
     }
 
-    private func disconnect(keepCopy: Bool = false) -> Task<Bool, Never> {
+    private func disconnect() -> Task<Bool, Never> {
         resetProposal()
-        if !keepCopy { clearCopy() }
+        clipboard.clearAuthorization()
+        activeGrant = nil
         if let teardown { return teardown }
         generation = UUID()
         lastHandshake = nil
@@ -403,17 +473,21 @@ final class RemoteAccess: RemoteSetupModel {
     func stop() {
         let task = disconnect()
         removalPending = !RemoteGrant.remove(in: directory)
+        let key = grant?.copyKey
         invalid = removalPending
         grant = nil
         status =
             invalid ? "Removal failed. Retry Stop before quitting or access could resume." : "Off"
+        if let key, (try? keys.remove(key.id)) == nil, !invalid {
+            status = "Access revoked. Recall couldn’t remove the unused Keychain item."
+        }
         Task { if !(await task.value) { invalid = true } }
     }
 
     func retry() {
         guard !quitting, !stopping, grant != nil else { return }
         status = "Retrying connection…"
-        let task = disconnect(keepCopy: true)
+        let task = disconnect()
         Task { if await task.value, !quitting { start() } }
     }
 
