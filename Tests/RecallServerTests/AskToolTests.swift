@@ -1769,4 +1769,12 @@ struct AskToolTests {
         let plain = try await day.ask("What was the proposed venue for the Quince gala?")
         #expect(plain.results.first?["wording"] == "proposal")
     }
+
+    @Test func discoveryOffersAskWithoutReplacingTheFirstStep() throws {
+        let text = MCPServer.instructions(timeZone: chicago)
+        #expect(text.contains("Memory question: call ask once."))
+        #expect(text.contains("Call get_current_context first"))
+        #expect(text.contains("pass cwd to get_recent_activity or search"))
+        #expect(!text.contains(VisualTool.name) && !text.contains(VisualCheckTool.name))
+    }
 }
