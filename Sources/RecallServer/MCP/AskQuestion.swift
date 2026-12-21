@@ -77,6 +77,7 @@ struct AskQuestion: Equatable, Sendable {
     var phrases: [Term] = []
     var terms: [Term] = []
     var slots: [Slot] = []
+    var unused = 0
     var time: Time?
     var source: Source?
     var negated = false
@@ -110,9 +111,13 @@ struct AskQuestion: Equatable, Sendable {
         }
         for phrase in quoted {
             let pieces = Self.fold(phrase)
-            guard phrases.count < Self.maxPhrases, !pieces.isEmpty,
-                !phrases.contains(where: { $0.pieces == pieces })
-            else { continue }
+            guard !pieces.isEmpty, !phrases.contains(where: { $0.pieces == pieces }) else {
+                continue
+            }
+            guard phrases.count < Self.maxPhrases else {
+                unused += 1
+                continue
+            }
             let joined = pieces.joined(separator: " ")
             phrases.append(
                 Term(shown: joined, search: joined, pieces: pieces, prefix: false, weight: 3)
@@ -189,6 +194,7 @@ struct AskQuestion: Equatable, Sendable {
                 return left > right
             }
             let kept = Set(ranked.prefix(Self.maxTerms))
+            unused += found.count - Self.maxTerms
             places = found.indices.filter(kept.contains).map { places[$0] }
             found = found.indices.filter(kept.contains).map { found[$0] }
         }

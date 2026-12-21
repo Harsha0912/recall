@@ -954,6 +954,7 @@ struct AskToolTests {
         #expect(schema["required"] == .array(["q"]))
         #expect(schema["additionalProperties"] == .bool(false))
         let properties = try #require(schema["properties"]?.objectValue)
+        #expect(properties["q"]?.objectValue?["maxLength"] == .integer(500))
         #expect(
             Set(properties.keys) == ["q", "limit", "since", "until", "app", "kind", "evidence"]
         )
@@ -1271,7 +1272,7 @@ struct AskToolTests {
             "88231", "Halvorsen", "halvorsen", "Freight", "freight", "blue harbor", "yesterday",
         ]
         let allowed: Set<String> = [
-            "words", "exact", "time", "source", "negated", "who", "wording",
+            "words", "exact", "time", "source", "negated", "who", "wording", "unused",
         ]
         let empty = try AskDay()
         defer { empty.remove() }
@@ -1666,5 +1667,22 @@ struct AskToolTests {
         let top = try #require(reply.results.first)
         #expect(top["match"] == "label only" && top["weak"] == .bool(true))
         #expect(top["missingExact"] == .integer(1))
+    }
+
+    @Test func repliesSayWhatWasNotSearched() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T09:00:00Z", "kiosk rollout plan alpha")
+        let nothing = try await day.ask("kiosk rollout plan", ["kind": "audio", "app": "Notes"])
+        #expect(nothing.results.isEmpty && nothing.weak)
+        #expect(nothing.note.hasPrefix("Nothing was searched."))
+        let crowded = try await day.ask(
+            "Was \"kiosk rollout\" with \"plan alpha\" or \"plan beta\" or \"plan gamma\" for the north south east west lobby atrium gate dock ramp?"
+        )
+        #expect(crowded.fields["read"]?.objectValue?["unused"] == .integer(2))
+        #expect(crowded.note.contains("2 parts of the question were not searched"))
+        let plain = try await day.ask("kiosk rollout plan")
+        #expect(plain.fields["read"]?.objectValue?["unused"] == nil)
+        #expect(!plain.note.contains("not searched"))
     }
 }

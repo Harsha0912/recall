@@ -832,6 +832,7 @@ enum AskTool {
         if let source = question.source { fields["source"] = .string(source.rawValue) }
         if question.negated { fields["negated"] = .bool(true) }
         if question.asksWho { fields["who"] = .bool(true) }
+        if question.unused > 0 { fields["unused"] = .integer(question.unused) }
         let wording = AskQuestion.Wording.allCases.filter(question.wording.contains).map(\.rawValue)
         if !wording.isEmpty { fields["wording"] = .array(wording.map(JSONValue.string)) }
         return .object(fields)
@@ -842,7 +843,11 @@ enum AskTool {
         let reasons =
             "lack a name, number, quoted phrase or asked time from the question, or share only some of its words"
         var lines: [String] = []
-        if answer.shown.isEmpty {
+        if !scope.screen && !scope.audio {
+            lines.append(
+                "Nothing was searched. app applies only to screen text, and kind=audio leaves out screen text."
+            )
+        } else if answer.shown.isEmpty {
             if question.isEmpty {
                 lines.append(
                     "No close match. The question has no searchable words. Add a name, a quoted phrase or a time range."
@@ -856,6 +861,11 @@ enum AskTool {
             lines.append("No close match. Items marked weak \(reasons), and may be unrelated.")
         } else if answer.shown.contains(where: \.weak) {
             lines.append("Items marked weak \(reasons).")
+        }
+        if question.unused > 0 {
+            lines.append(
+                "\(question.unused) part\(question.unused == 1 ? " of the question was" : "s of the question were") not searched: only the first \(AskQuestion.maxPhrases) quoted phrases and \(AskQuestion.maxTerms) words are used."
+            )
         }
         if question.negated {
             lines.append(
@@ -1098,7 +1108,7 @@ enum AskTool {
             "type": "object",
             "properties": .object([
                 "q": .object([
-                    "type": "string",
+                    "type": "string", "maxLength": .integer(500),
                     "description": "The user's question, unchanged. Quoted words match exactly.",
                 ]),
                 "limit": .object([
