@@ -77,10 +77,13 @@ struct RemoteMCPTests {
             let expected = try await visualRPC(local, method: method).raw
             let actual = try await visualRPC(session, method: method).raw
             let decoder = JSONDecoder()
-            #expect(
-                try decoder.decode(JSONValue.self, from: expected)
-                    == decoder.decode(JSONValue.self, from: actual)
-            )
+            let response = try decoder.decode(JSONValue.self, from: actual)
+            #expect(try decoder.decode(JSONValue.self, from: expected) == response)
+            #expect(response.objectValue?["error"] == nil)
+            let result = try #require(response.objectValue?["result"])
+            if method == "resources/templates/list" {
+                #expect(result == .object(["resourceTemplates": .array([])]))
+            }
         }
         let declined = try await screenImage(session, ["at": fixture.at(2)])
         #expect(declined.images.isEmpty)

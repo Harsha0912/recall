@@ -214,6 +214,8 @@ public struct MCPServer: Sendable {
         case "resources/list":
             let resources = JSONValue.array([Self.contextResource])
             return .ready(.success(id: id, result: .object(["resources": resources])))
+        case "resources/templates/list":
+            return .ready(.success(id: id, result: .object(["resourceTemplates": .array([])])))
         case "resources/read":
             return .readResource(tools)
         default:
