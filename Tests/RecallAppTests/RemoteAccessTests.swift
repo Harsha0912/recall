@@ -282,7 +282,11 @@ extension RemoteAccessTests {
         #expect(distinct)
         let updated = try #require(RemoteGrant.load(in: directory))
         #expect(updated.pairing == original)
-        let metadata = try Data(contentsOf: RemoteGrant.file(in: directory))
+        let bytes = try Data(contentsOf: RemoteGrant.file(in: directory))
+        let metadata = try JSONSerialization.data(
+            withJSONObject: JSONSerialization.jsonObject(with: bytes),
+            options: .withoutEscapingSlashes
+        )
         let containsSecret = [additional, existing].contains {
             metadata.range(of: Data($0.dropFirst(7).utf8)) != nil
         }
