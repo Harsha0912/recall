@@ -1,0 +1,25 @@
+# Ask a question on the search-day fixture
+
+This compares the raw question with bounded variants on the fictional day in `bench/search-day/`. It uses a new encrypted database with an in-memory key, no model, no recording and no installed app. The answer key stays with the scorer.
+
+```sh
+set -euo pipefail
+evidence=$(mktemp -d)
+git rev-parse HEAD > "$evidence/revision"
+RECALL_ASK_BENCH=base taskpolicy -b nice -n 10 swift test --disable-automatic-resolution -j 6 --filter askBenchSearchDay > "$evidence/base.log"
+for variant in search-question search-query search-terms ask-question ask-query; do
+  grep "^ASK_BENCH $variant " "$evidence/base.log" | cut -d' ' -f3- | python3 -I -B scripts/score_search_day.py base
+done
+```
+
+| Variant | Tool | Text sent |
+| --- | --- | --- |
+| search-question | `search` | The question as written |
+| search-query | `search` | The hand-written query |
+| search-terms | `search` | Only the words `ask` keeps from the question |
+| ask-question | `ask` | The question as written |
+| ask-query | `ask` | The hand-written query |
+
+Each call asks for five results and runs five times. The reported time is the median per question, through the in-process MCP handler. `ASK_COST` lines give reply bytes, the weak flag and the number of results. The test pins the clock after the fixture day in UTC.
+
+Set `RECALL_ASK_BENCH_NOISE` to a row count to add generated screen and speech rows with common words from before the fixture day. Noise hits are removed before scoring and counted on `ASK_NOISE` lines. Run the `held` split only after freezing a candidate.

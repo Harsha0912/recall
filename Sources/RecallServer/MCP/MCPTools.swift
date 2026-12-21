@@ -27,7 +27,7 @@ struct MCPTools: Sendable {
     }
 
     static let names = [
-        "search", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+        "search", AskTool.name, "get_timeline", "get_transcript", "get_digest", "get_web_searches",
         "get_recent_activity", "get_current_context", "get_recent_errors", "get_open_threads",
     ]
 
@@ -84,6 +84,8 @@ struct MCPTools: Sendable {
                 default:
                     throw APIError.badRequest("format must be json, lines, compact or evidence.")
                 }
+            case AskTool.name:
+                return Self.content(try await AskTool.reply(parameters, queries: queries))
             case "get_timeline": return try Self.result(queries.timeline(parameters))
             case "get_transcript":
                 guard case .bool(let mic) = micOnly ?? .bool(false) else {
@@ -259,6 +261,7 @@ struct MCPTools: Sendable {
             ],
             required: ["q"]
         ),
+        AskTool.definition,
         tool(
             "get_timeline",
             "Screen text and speech newest first. If hasMore use until=nextUntil.",

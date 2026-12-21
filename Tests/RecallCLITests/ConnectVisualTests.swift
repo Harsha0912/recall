@@ -145,7 +145,7 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     #expect(store.owner(of: registration.id) == .t3)
 }
 
-@Test func standardMCPStillListsOnlyItsNineTextTools() async throws {
+@Test func standardMCPStillListsOnlyItsTenTextTools() async throws {
     let root = try visualFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let server = MCPServer(nothingRecordedIn: root)
@@ -156,7 +156,14 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     let tools = try #require((json["result"] as? [String: Any])?["tools"] as? [[String: Any]])
     let names = tools.compactMap { $0["name"] as? String }
 
-    #expect(names.count == 9)
+    #expect(names.count == 10)
+    #expect(Set(names).count == names.count)
+    #expect(
+        Set(names) == [
+            "search", "ask", "get_timeline", "get_transcript", "get_digest", "get_web_searches",
+            "get_recent_activity", "get_current_context", "get_recent_errors", "get_open_threads",
+        ]
+    )
     #expect(!names.contains("get_screen_image"))
 }
 

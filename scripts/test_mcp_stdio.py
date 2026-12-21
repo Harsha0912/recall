@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 PROTOCOL = "2025-11-25"
 TOOLS = {
-    "get_current_context", "search", "get_timeline", "get_transcript",
+    "get_current_context", "search", "ask", "get_timeline", "get_transcript",
     "get_digest", "get_web_searches", "get_recent_activity", "get_recent_errors",
     "get_open_threads",
 }
@@ -38,6 +38,8 @@ def check(server, data, client):
     tools = request(server, "tools/list", {})["tools"]
     if {tool["name"] for tool in tools} != TOOLS or len(tools) != len(TOOLS):
         sys.exit("Unexpected Recall tools")
+    if any("image" in tool["name"] for tool in tools):
+        sys.exit("A plain MCP connection listed an image tool")
     prompts = request(server, "prompts/list", {})["prompts"]
     if "standup" not in {prompt["name"] for prompt in prompts}:
         sys.exit("Missing Recall standup prompt")
@@ -52,6 +54,10 @@ def check(server, data, client):
     if (result["isError"] is not True or item["type"] != "text"
             or not item["text"].startswith(f'Recall had not recorded anything in "{data}"')):
         sys.exit("Expected an empty history in the temporary data folder")
+    answer = request(server, "tools/call", {"name": "ask", "arguments": {"q": "What did I see?"}})
+    item, = answer["content"]
+    if answer["isError"] is not True or item["text"] != result["content"][0]["text"]:
+        sys.exit("Expected ask to report the same empty history")
     sessions = data / "sessions"
     if sessions.is_symlink() or not sessions.is_dir() or sessions.stat().st_mode & 0o077:
         sys.exit("Expected a private session directory")
