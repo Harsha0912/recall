@@ -109,6 +109,7 @@ enum AskTool {
         var wording: AskQuestion.Wording?
         var score = 0.0
         var weak = true
+        var mentionsTime = false
         var repeats: [Date] = []
 
         init(_ record: Record, stage: Int, order: Int) {
@@ -449,6 +450,9 @@ enum AskTool {
             score += item.stage == 0 ? 0.5 : item.stage == 1 ? 0.3 : 0
             if let rank = item.meaningRank { score += max(0, 1.2 - 0.3 * Double(rank)) }
             if inside(item.record, question.time) { score += 0.6 }
+            item.mentionsTime =
+                question.time?.mentioned(in: item.body, text: item.record.body) ?? false
+            if item.mentionsTime { score += 0.6 }
             if let source = question.source, item.record.source == source { score += 0.3 }
             if let wording = item.wording, question.wording.contains(wording) {
                 score += 0.8
@@ -460,21 +464,8 @@ enum AskTool {
             let related = item.matched.isEmpty && item.phrases.isEmpty
             let meaning = item.meaningRank.map { related ? $0 == 0 : $0 < 3 } ?? false
             let contradicted = question.wording.contains(.decision) && item.wording == .proposal
-            let stated =
-                question.time.map { time in
-                    !time.stated.isEmpty
-                        && contains(
-                            item.body,
-                            AskQuestion.Term(
-                                shown: "",
-                                search: "",
-                                pieces: time.stated,
-                                prefix: false,
-                                weight: 0
-                            )
-                        )
-                } ?? false
-            let outside = question.time != nil && !inside(item.record, question.time) && !stated
+            let outside =
+                question.time != nil && !inside(item.record, question.time) && !item.mentionsTime
             item.weak =
                 item.missing > 0 || outside || contradicted
                 || (item.phrases.isEmpty && partial && !meaning)
@@ -684,6 +675,7 @@ enum AskTool {
         if let wording = item.wording { fields["wording"] = .string(wording.rawValue) }
         if question.time != nil {
             fields["inAskedTime"] = .bool(inside(item.record, question.time))
+            if item.mentionsTime { fields["mentionsAskedTime"] = .bool(true) }
         }
         if item.weak { fields["weak"] = .bool(true) }
         if let last = item.repeats.last {
@@ -789,7 +781,7 @@ enum AskTool {
         }
         if question.time != nil, scope.since == nil, scope.until == nil {
             lines.append(
-                "Time words in the question rank results inside read.time first. They do not filter them."
+                "Time words in the question rank results captured inside read.time, or naming that time, first. They do not filter them."
             )
         }
         if answer.withheld > 0 {

@@ -1412,4 +1412,89 @@ struct AskToolTests {
         #expect(quoted.time == nil)
         #expect(quoted.phrases.map(\.shown) == ["december 16 2022"])
     }
+
+    @Test func aWeekdayNamedInTheRecordCountsAsTheAskedTime() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-16T16:00:00Z", "We should not ship the kiosk build on Friday.")
+        try day.screen("2026-12-18T17:00:00Z", "Ship list for the lobby signs.")
+        let full = try await day.ask("Who said we should not ship the kiosk build on Friday?")
+        let top = try #require(full.results.first)
+        #expect(top["startedAt"] == "2026-12-16T16:00:00Z")
+        #expect(top["inAskedTime"] == .bool(false) && top["mentionsAskedTime"] == .bool(true))
+        #expect(top["weak"] == nil && !full.weak)
+        let short = try await day.ask("Who said we should not ship on Friday?")
+        #expect(short.times.first == "2026-12-16T16:00:00Z")
+        #expect(!short.weak)
+    }
+
+    @Test func monthWordsNextToNumbersNeedADateCue() throws {
+        func time(_ text: String) -> AskQuestion.Time? {
+            AskQuestion(text, now: now, zone: chicago).time
+        }
+        #expect(time("Did anyone say phase 2 may slip?") == nil)
+        let slip = AskQuestion("Did anyone say phase 2 may slip?", now: now, zone: chicago)
+        #expect(Set(["phase", "2", "slip"]).isSubset(of: Set(slip.terms.map(\.shown))))
+        #expect(time("What card offered 15% APR?") == nil)
+        #expect(time("Which plan costs $12 dec fees?") == nil)
+        #expect(time("what shipped mar 3") == nil)
+        for (text, since) in [
+            ("What happened on may 2?", "2026-05-02T05:00:00Z"),
+            ("What happened May 2?", "2026-05-02T05:00:00Z"),
+            ("what shipped march 3rd", "2026-03-03T06:00:00Z"),
+            ("What shipped Mar 3?", "2026-03-03T06:00:00Z"),
+            ("what shipped mar 3 2025", "2025-03-03T06:00:00Z"),
+            ("what shipped december 3", "2026-12-03T06:00:00Z"),
+        ] {
+            #expect(time(text)?.since == utc(since), "\(text)")
+        }
+    }
+
+    @Test func aClockOnlyQuestionMatchesTheTimeWrittenInARecord() async throws {
+        let question = AskQuestion("Which train leaves at 9:45 AM?", now: now, zone: chicago)
+        let time = try #require(question.time)
+        #expect(time.clock == AskQuestion.Time.Clock(hour: 9, minute: 45, half: true))
+        func says(_ text: String) -> Bool {
+            time.mentioned(in: AskQuestion.fold(text), text: text)
+        }
+        for text in ["the 9:45am service", "departs 09:45", "at 9:45 a.m. sharp", "9:45 AM"] {
+            #expect(says(text), "\(text)")
+        }
+        for text in [
+            "fare $9.45", "version 9.45", "departs 21:45", "at 9:15 am", "1:09:45 elapsed",
+        ] {
+            #expect(!says(text), "\(text)")
+        }
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-17T14:00:00Z",
+            "Platform board: the 9:45 AM train to Harrow leaves from bay 4."
+        )
+        try day.screen(
+            "2026-12-17T14:01:00Z",
+            "Platform board: the 10:15 AM train to Harrow leaves from bay 2."
+        )
+        try day.screen(
+            "2026-12-17T14:02:00Z",
+            "Day ticket for the train costs $9.45 and leaves no change."
+        )
+        let reply = try await day.ask("Which train leaves at 9:45 AM?")
+        let top = try #require(reply.results.first)
+        #expect(top["startedAt"] == "2026-12-17T14:00:00Z")
+        #expect(top["weak"] == nil && top["mentionsAskedTime"] == .bool(true) && !reply.weak)
+        #expect(reply.results.dropFirst().allSatisfy { $0["weak"] == .bool(true) })
+    }
+
+    @Test func aClockTimeKeepsAWeekScaleWindow() throws {
+        let question = AskQuestion("What did we ship last week at 3pm?", now: now, zone: chicago)
+        let time = try #require(question.time)
+        #expect(time.since == utc("2026-12-14T06:00:00Z"))
+        #expect(time.until == utc("2026-12-21T06:00:00Z"))
+        #expect(time.clock == nil)
+        #expect(question.terms.map(\.shown) == ["ship"])
+        let day = AskQuestion("What did we ship yesterday at 3pm?", now: now, zone: chicago)
+        #expect(day.time?.since == utc("2026-12-20T20:00:00Z"))
+        #expect(day.time?.until == utc("2026-12-20T22:00:00Z"))
+    }
 }

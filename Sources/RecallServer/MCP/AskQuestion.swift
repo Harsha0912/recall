@@ -10,10 +10,53 @@ struct AskQuestion: Equatable, Sendable {
     }
 
     struct Time: Equatable, Sendable {
+        struct Day: Equatable, Sendable {
+            let month: Int
+            let number: Int
+        }
+
+        struct Clock: Equatable, Sendable {
+            let hour: Int
+            let minute: Int
+            let half: Bool
+        }
+
         let said: String
         let since: Date
         let until: Date
-        var stated: [String] = []
+        var weekday: Int?
+        var day: Day?
+        var clock: Clock?
+
+        func mentioned(in tokens: [String], text: String) -> Bool {
+            if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
+            if let day {
+                for (index, token) in tokens.enumerated()
+                where AskQuestion.month(token) == day.month {
+                    let near = tokens[max(0, index - 2)...min(tokens.count - 1, index + 2)]
+                    if near.contains(where: { AskQuestion.dayNumber($0) == day.number }) {
+                        return true
+                    }
+                }
+                for index in tokens.indices.dropLast(2)
+                where tokens[index].count == 4 && Int(tokens[index]) != nil
+                    && Int(tokens[index + 1]) == day.month && Int(tokens[index + 2]) == day.number
+                {
+                    return true
+                }
+            }
+            if let clock {
+                for found in AskQuestion.clocks(in: text) where found.minute == clock.minute {
+                    let definite = found.half || found.hour >= 13 || found.hour == 0
+                    if clock.half && definite
+                        ? found.hour == clock.hour : found.hour % 12 == clock.hour % 12
+                    {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
     }
 
     enum Source: String, Sendable {
@@ -205,7 +248,7 @@ struct AskQuestion: Equatable, Sendable {
         let used: Set<Int>
     }
 
-    private static let weekdays = [
+    static let weekdays = [
         "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
     ]
 
@@ -214,13 +257,13 @@ struct AskQuestion: Equatable, Sendable {
         "october", "november", "december",
     ]
 
-    private static func month(_ word: String) -> Int? {
+    static func month(_ word: String) -> Int? {
         guard word.count >= 3 else { return nil }
         return months.firstIndex { $0 == word || (word.count <= 4 && $0.hasPrefix(word)) }
             .map { $0 + 1 }
     }
 
-    private static func dayNumber(_ word: String) -> Int? {
+    static func dayNumber(_ word: String) -> Int? {
         var digits = word
         for suffix in ["st", "nd", "rd", "th"] where digits.hasSuffix(suffix) {
             digits = String(digits.dropLast(2))
@@ -229,13 +272,72 @@ struct AskQuestion: Equatable, Sendable {
         return day
     }
 
+    static func clocks(in text: String) -> [(hour: Int, minute: Int, half: Bool)] {
+        let characters = Array(text.lowercased())
+        func digits(from start: Int) -> Int {
+            var end = start
+            while end < characters.count, characters[end].isASCII, characters[end].isNumber {
+                end += 1
+            }
+            return end - start
+        }
+        func half(at start: Int) -> (value: String, end: Int)? {
+            var index = start
+            while index < characters.count, characters[index] == " " { index += 1 }
+            guard index < characters.count, characters[index] == "a" || characters[index] == "p"
+            else { return nil }
+            let value = characters[index] == "a" ? "am" : "pm"
+            index += 1
+            if index < characters.count, characters[index] == "." { index += 1 }
+            guard index < characters.count, characters[index] == "m" else { return nil }
+            index += 1
+            if index < characters.count, characters[index] == "." { index += 1 }
+            if index < characters.count, characters[index].isLetter { return nil }
+            return (value, index)
+        }
+        var found: [(hour: Int, minute: Int, half: Bool)] = []
+        var index = 0
+        while index < characters.count {
+            let count = digits(from: index)
+            guard count > 0 else {
+                index += 1
+                continue
+            }
+            defer { index += count }
+            let before = index > 0 ? characters[index - 1] : " "
+            guard (1...2).contains(count), !before.isLetter, !before.isNumber,
+                !":.,$\u{20AC}\u{00A3}\u{00A5}".contains(before),
+                var hour = Int(String(characters[index..<(index + count)]))
+            else { continue }
+            var minute = 0
+            var after = index + count
+            var colon = false
+            if after < characters.count, characters[after] == ":", digits(from: after + 1) == 2,
+                let value = Int(String(characters[(after + 1)..<(after + 3)]))
+            {
+                minute = value
+                after += 3
+                colon = true
+            }
+            let marker = half(at: after)
+            guard colon || marker != nil, minute < 60 else { continue }
+            if let marker {
+                guard (1...12).contains(hour) else { continue }
+                hour = hour % 12 + (marker.value == "pm" ? 12 : 0)
+            }
+            guard hour < 24 else { continue }
+            found.append((hour, minute, marker != nil))
+        }
+        return found
+    }
+
     private static func clock(_ keys: [String], _ raws: [String], at index: Int)
-        -> (hour: Int, minute: Int, used: [Int])?
+        -> (hour: Int, minute: Int, half: Bool, used: [Int])?
     {
         let key = keys[index]
         let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
-        if key == "noon" { return (12, 0, [index]) }
-        if key == "midnight" { return (0, 0, [index]) }
+        if key == "noon" { return (12, 0, true, [index]) }
+        if key == "midnight" { return (0, 0, true, [index]) }
         var parts = key.split(separator: " ").map(String.init)
         var used = [index]
         var half: String?
@@ -257,8 +359,12 @@ struct AskQuestion: Equatable, Sendable {
             hour = hour % 12 + (half == "pm" ? 12 : 0)
         }
         guard hour < 24 else { return nil }
-        return (hour, minute, used)
+        return (hour, minute, half != nil, used)
     }
+
+    private static let datePrepositions: Set<String> = [
+        "on", "since", "before", "after", "by", "until", "till", "through", "from",
+    ]
 
     private static let counts: [String: Int] = [
         "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -296,7 +402,9 @@ struct AskQuestion: Equatable, Sendable {
         }
         var window: (said: [Int], since: Date, until: Date)?
         var dayLevel = false
-        var absolute = false
+        var coarse = false
+        var weekdayAsked: Int?
+        var dayAsked: Time.Day?
         for (index, key) in keys.enumerated() where window == nil {
             let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
             let previous = index > 0 ? keys[index - 1] : nil
@@ -328,8 +436,10 @@ struct AskQuestion: Equatable, Sendable {
             case ("this", "week"):
                 let start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? day(-7)
                 window = ([index, index + 1], start, day(1))
+                coarse = true
             case ("last", "week"), ("past", "week"):
                 window = ([index, index + 1], day(-7), today)
+                coarse = true
             default:
                 break
             }
@@ -342,6 +452,7 @@ struct AskQuestion: Equatable, Sendable {
                 let said = previous == "last" || previous == "on" ? [index - 1, index] : [index]
                 window = (said, start, day(1, from: start))
                 dayLevel = true
+                weekdayAsked = weekday
             } else if key == "ago", index >= 2,
                 let amount = Int(keys[index - 2]) ?? counts[keys[index - 2]]
             {
@@ -350,7 +461,9 @@ struct AskQuestion: Equatable, Sendable {
                 switch keys[index - 1] {
                 case "minute", "minutes", "min", "mins": span = 60
                 case "hour", "hours": span = 3_600
-                case "week", "weeks": span = 7 * 86_400
+                case "week", "weeks":
+                    span = 7 * 86_400
+                    coarse = true
                 case "day", "days":
                     let start = day(-amount)
                     window = (said, start, day(1, from: start))
@@ -365,48 +478,71 @@ struct AskQuestion: Equatable, Sendable {
                 )
             } else if let date = isoDay(key, calendar) {
                 window = ([index], date, day(1, from: date))
-                absolute = true
                 dayLevel = true
+                dayAsked = Time.Day(
+                    month: calendar.component(.month, from: date),
+                    number: calendar.component(.day, from: date)
+                )
             } else if let month = month(key) {
                 var said: [Int] = []
-                var number: Int?
+                var dayIndex: Int?
                 var places: [Int] = []
-                if let next, let value = dayNumber(next) {
-                    number = value
+                if let next, dayNumber(next) != nil {
+                    dayIndex = index + 1
                     said = [index, index + 1]
                     places = [index + 2, index - 1]
-                } else if let previous, let value = dayNumber(previous) {
-                    number = value
+                } else if let previous, dayNumber(previous) != nil {
+                    dayIndex = index - 1
                     said = [index - 1, index]
                     places = [index + 1, index - 2]
                 }
-                guard let number else { continue }
-                if let place = places.first(where: { year(at: $0) != nil }),
-                    let stated = year(at: place)
-                {
+                guard let dayIndex, let number = dayNumber(keys[dayIndex]),
+                    !raws[dayIndex].contains(where: { "%$\u{20AC}\u{00A3}\u{00A5}".contains($0) })
+                else { continue }
+                let place = places.first { year(at: $0) != nil }
+                if key == "may" || key == "march" || months[month - 1] != key {
+                    let raw = raws[index]
+                    let named =
+                        raw.first?.isUppercase == true
+                        && !raw.dropFirst().contains(where: \.isUppercase)
+                    let ordinal = keys[dayIndex].last?.isLetter == true
+                    let lead = (said.min() ?? 0) - 1
+                    let cue = keys.indices.contains(lead) && datePrepositions.contains(keys[lead])
+                    guard named || ordinal || cue || place != nil else { continue }
+                }
+                if let place, let stated = year(at: place) {
                     guard let start = date(stated, month, number) else { continue }
                     window = (said + [place], start, day(1, from: start))
-                    absolute = true
                     dayLevel = true
+                    dayAsked = Time.Day(month: month, number: number)
                     continue
                 }
                 let current = calendar.component(.year, from: now)
                 for candidate in [current, current - 1] {
                     guard let start = date(candidate, month, number), start <= now else { continue }
                     window = (said, start, day(1, from: start))
-                    absolute = true
                     dayLevel = true
+                    dayAsked = Time.Day(month: month, number: number)
                     break
                 }
             }
         }
-        var clockAt: (hour: Int, minute: Int, used: [Int])?
-        var clocked = false
+        var clockAt: (hour: Int, minute: Int, half: Bool, used: [Int])?
         for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
             clockAt = clock(keys, raws, at: index)
         }
-        if let clockAt {
-            clocked = true
+        var extra: [Int] = []
+        var clockAsked: Time.Clock?
+        if let found = clockAt, coarse {
+            extra = found.used
+        } else if let clockAt {
+            if window == nil {
+                clockAsked = Time.Clock(
+                    hour: clockAt.hour,
+                    minute: clockAt.minute,
+                    half: clockAt.half
+                )
+            }
             let base = dayLevel ? window?.since ?? today : today
             var moment =
                 calendar.date(
@@ -429,12 +565,11 @@ struct AskQuestion: Equatable, Sendable {
                 said: words,
                 since: window.since,
                 until: until,
-                stated: absolute && !clocked
-                    ? window.said.sorted().flatMap {
-                        keys[$0].split(separator: " ").map(String.init)
-                    } : []
+                weekday: weekdayAsked,
+                day: dayAsked,
+                clock: clockAsked
             ),
-            used: Set(window.said)
+            used: Set(window.said + extra)
         )
     }
 
