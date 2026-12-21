@@ -59,8 +59,16 @@ def validate_cases(cases, processing_us):
                     if k != "owner_identification"))
         require(metrics["expected_turns"] == len(ref.turns))
         require(metrics["expected_audio_ms"] == len(audio_cells(ref)) * TICK_MS)
-        require(metrics["interruption_errors"] or metrics["interrupted_input_ms"] == baseline["interrupted_input_ms"])
-        require(metrics["possible_actions"] + metrics["missing_actions"] - metrics["extra_actions"] == len(ref.actions))
+        require(metrics["missing_audio_ms"] <= metrics["expected_audio_ms"])
+        require(metrics["interrupted_input_ms"] <= ref.ticks * TICK_MS)
+        require(metrics["interruption_errors"] or
+                metrics["interrupted_input_ms"] == baseline["interrupted_input_ms"])
+        matched = len(ref.turns) - metrics["missing_turns"]
+        require(0 <= metrics["ungrouped_turns"] <= matched)
+        require(metrics["false_me_actions"] <= metrics["false_me"] <= matched)
+        require(metrics["false_me_actions"] <= len(ref.actions))
+        require(metrics["possible_actions"] + metrics["missing_actions"] - metrics["extra_actions"]
+                == len(ref.actions))
         require(metrics["possible_names"] + metrics["missing_name_hints"] - metrics["wrong_name_hints"]
                 == baseline["possible_names"])
         require(case == summarize(name, ref, metrics, elapsed))
@@ -81,6 +89,15 @@ def run_controls():
         passed.append("positive." + name)
         positive.append(result)
     require(validate_cases(positive, len(refs)) == "pass")
+    impossible = deepcopy(positive)
+    metrics = dict(impossible[1]["metrics"], interruption_errors=1, interrupted_input_ms=99_999_999)
+    impossible[1] = summarize("mixed", refs["mixed"], metrics, 1)
+    try:
+        validate_cases(impossible, len(refs))
+    except ValueError:
+        passed.append("receipt.impossible_gap")
+    else:
+        raise ValueError("impossible interruption accepted")
     for key in ("expected_turns", "expected_audio_ms", "interrupted_input_ms", "processing_us"):
         damaged = deepcopy(positive)
         if key != "processing_us":
