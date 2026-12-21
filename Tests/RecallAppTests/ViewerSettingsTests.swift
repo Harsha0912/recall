@@ -69,6 +69,38 @@ struct ViewerSettingsTests {
         #expect(panel.window == nil)
     }
 
+    @Test func smallSettingsKeepsThePinInsideTheViewer() async throws {
+        let panel = viewer()
+        defer { panel.dismiss() }
+        let state = MenuState()
+        panel.show(search: nil, state: state) { _ in false }
+        let window = try #require(panel.window)
+        let host = try #require(window.contentView)
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.present(.advanced, state: state)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        window.setContentSize(NSSize(width: 620, height: 360))
+        func pin(in view: NSView) -> KeepOpenToggle.Toggle? {
+            if let pin = view as? KeepOpenToggle.Toggle { return pin }
+            for child in view.subviews {
+                if let pin = pin(in: child) { return pin }
+            }
+            return nil
+        }
+        for _ in 0..<80 {
+            host.layoutSubtreeIfNeeded()
+            if let pin = pin(in: host), host.bounds.contains(pin.convert(pin.bounds, to: host)) {
+                pin.performClick(nil)
+                #expect(panel.keepOpen.on && panel.model?.settings === page)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("The pin was outside the smallest viewer")
+    }
+
     @Test func keyboardReturnsToFilteredSearchAfterShortcutEntry() throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }

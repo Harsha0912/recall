@@ -24,6 +24,7 @@ struct SearchPanelView: View {
         ZStack {
             if model.searchStarted {
                 search
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .opacity(model.settings == nil ? 1 : 0)
                     .disabled(model.settings != nil)
                     .allowsHitTesting(model.settings == nil)
