@@ -211,35 +211,49 @@ struct RemoteSetupTests {
         #expect(board.string(forType: .string) == "https://new.example.ts.net:8443/mcp")
     }
 
-    @Test func closingImmediatelyAfterPressCannotStartARouteCheck() async throws {
+    @Test func routeButtonsRegisterTheCheckBeforeClosing() async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         for recheck in [false, true] {
-            var attempts = 0
             let access = RemoteAccess(
                 directory: FileManager.default.temporaryDirectory.appendingPathComponent(
                     UUID().uuidString
                 ),
-                proposedHost: {
-                    attempts += 1
-                    return "desk.example.ts.net"
-                },
+                proposedHost: { "desk.example.ts.net" },
                 clipboard: RemoteClipboard(pasteboard: { board })
             )
             access.update(suspended: false, images: false)
             if recheck { await access.checkRoute()?.value }
-            let before = attempts
             let panel = try SetupPanel(access, frame: recheck ? "press-recheck" : "press-check")
             try #require(panel.press(recheck ? "Check Again" : "Check Tailscale"))
             #expect(access.checking)
             #expect(access.server == nil)
             panel.window.close()
             #expect(!access.checking)
-            await Task { @MainActor in }.value
-            #expect(attempts == before)
             #expect(access.proposed == nil)
             #expect(access.server == nil)
         }
+    }
+
+    @Test func closingBeforeTheQueuedCheckRunsSkipsHostLookup() async throws {
+        var attempts = 0
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: {
+                attempts += 1
+                return "desk.example.ts.net"
+            }
+        )
+        access.update(suspended: false, images: false)
+        let queued = try #require(access.checkRoute())
+        access.setupClosed()
+        await queued.value
+        #expect(attempts == 0)
+        #expect(!access.checking)
+        #expect(access.proposed == nil)
+        #expect(access.server == nil)
     }
 
     @Test func recheckingRecoversWithoutCopyingAnOldHost() async throws {
