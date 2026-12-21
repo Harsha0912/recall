@@ -101,6 +101,80 @@ private func row(
     #expect(labels.speakerCount == 1)
 }
 
+@Test func offlineTurnsMatchFractionalTimesAfterStorageInBothDirections() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000.9876)
+    func saved(_ id: Int64, _ from: Double, _ to: Double) -> TranscriptRecord {
+        TranscriptRecord(
+            id: id,
+            audioSegmentID: 42,
+            stream: .mic,
+            startedAt: Date(timeIntervalSince1970: (start + from).timeIntervalSince1970),
+            endedAt: Date(timeIntervalSince1970: (start + to).timeIntervalSince1970),
+            text: "Line \(id)"
+        )
+    }
+    let first = saved(1, 0, 0.8)
+    let second = saved(2, 0.2, 1)
+    for (turn, matched) in [
+        (SpeakerTurn(start: 0, end: 0.8, speakerID: "voice"), first),
+        (SpeakerTurn(start: 0.2, end: 1, speakerID: "voice"), second),
+    ] {
+        var labels = SpeakerLabels(stream: .mic)
+        var expected = matched
+        expected.speaker = "Speaker 1"
+        let changed = SpeakerRelabel.changedRecords(
+            [first, second],
+            turns: [turn],
+            stretchStart: start,
+            labels: &labels
+        )
+        #expect(changed == [expected])
+    }
+}
+
+@Test func offlineTurnsShareASavedBoundaryButKeepADistinctSample() {
+    let first = row(1, 0, 0.8, nil)
+    let next = row(2, 0.2, 1, nil)
+    let turn = SpeakerTurn(start: 0, end: 0.8, speakerID: "voice")
+    let same = SpeakerTurn(start: 0, end: 0.8.nextDown, speakerID: "voice")
+    var labels = SpeakerLabels(stream: .system)
+    let changed = SpeakerRelabel.changedRecords(
+        [first, next],
+        turns: [turn, same],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(changed.map(\.id) == [1])
+
+    let sample = 1 / Double(AudioChunk.transcriptionSampleRate)
+    let shorter = row(1, 0, 0.8 - sample, nil)
+    let shared = SpeakerRelabel.changedRecords(
+        [shorter, next],
+        turns: [turn],
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(shared.map(\.id) == [1, 2])
+}
+
+@Test func matchingStoredTimesDoesNotBreakAnExactTieBetweenOfflineVoices() {
+    let rows = [row(1, 0, 0.5, nil), row(2, 1, 2, "Speaker 7")]
+    let turns = [
+        SpeakerTurn(start: 0, end: 0.2, speakerID: "B"),
+        SpeakerTurn(start: 0.2, end: 0.4, speakerID: "A"),
+        SpeakerTurn(start: 1, end: 2, speakerID: "A"),
+    ]
+    var labels = SpeakerLabels(stream: .system)
+    let changed = SpeakerRelabel.changedRecords(
+        rows,
+        turns: turns,
+        stretchStart: stretchStart,
+        labels: &labels
+    )
+    #expect(changed.map(\.id) == [1])
+    #expect(changed.first?.speaker == "Speaker 7")
+}
+
 @Test func onTheMicANewVoiceNeverBecomesASecondMe() {
     var labels = SpeakerLabels(stream: .mic)
     let live = labels.label(for: "live")
