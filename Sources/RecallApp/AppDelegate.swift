@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var awaySince: Date?
     private var controlObservation: RecordingObservation?
     private var requests = AppRequestInbox(alreadyThere: nil)
-    private var updateNowRequests = UpdateNowInbox(alreadyThere: nil)
+    private var updateNowDesk = UpdateNowDesk(alreadyThere: nil, launch: UpdateLaunchID.current)
     var handledUpdateStop: Date?
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
@@ -329,7 +329,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
-        updateNowRequests = UpdateNowInbox(alreadyThere: observation.initial.updateNow)
+        updateNowDesk = UpdateNowDesk(
+            alreadyThere: observation.initial.updateNow,
+            launch: UpdateLaunchID.current
+        )
         handledUpdateStop = observation.initial.updateStop?.requestedAt
         controller.controlChanged(observation.initial)
     }
@@ -347,18 +350,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func followUpdateNow(_ state: RecordingState) {
-        guard
-            let request = updateNowRequests.take(
-                state.updateNow,
-                now: Date(),
-                launch: UpdateLaunchID.current
-            )
-        else { return }
-        logger.log("update request from the recall command: \(request.action.rawValue, privacy: .public)")
-        switch request.action {
-        case .install: appUpdater.updateNow(from: .command, answering: request.requestedAt)
-        case .cancel: appUpdater.cancelUpdateNow(answering: request.requestedAt)
+        guard let request = updateNowDesk.follow(state, now: Date(), updater: appUpdater) else {
+            return
         }
+        logger.log(
+            "update request from the recall command: \(request.action.rawValue, privacy: .public)"
+        )
     }
 
     func noteMenuBarItem() {

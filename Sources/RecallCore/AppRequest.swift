@@ -40,6 +40,7 @@ public struct UpdateStopRequest: Equatable, Codable, Sendable {
 
 public struct UpdateNowRequest: Equatable, Codable, Sendable {
     public enum Action: String, Codable, Sendable {
+        case check
         case install
         case cancel
     }
@@ -49,11 +50,13 @@ public struct UpdateNowRequest: Equatable, Codable, Sendable {
     public var action: Action
     public var requestedAt: Date
     public var launchID: UUID
+    public var historyBefore: Date?
 
-    public init(action: Action, requestedAt: Date, launchID: UUID) {
+    public init(action: Action, requestedAt: Date, launchID: UUID, historyBefore: Date? = nil) {
         self.action = action
         self.requestedAt = requestedAt
         self.launchID = launchID
+        self.historyBefore = historyBefore
     }
 }
 

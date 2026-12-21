@@ -68,6 +68,29 @@ func updateSettingsDrawOffscreenForGeneratedStates() async throws {
             }
         ),
         (
+            "9-not-restarted",
+            ready {
+                $0.pendingVersion = "1.0.1"
+                $0.waiting = .restartChoice
+                $0.nowResult = .notRestarted("1.0.1", canRetry: true)
+                $0.nowResultAt = now
+            }
+        ),
+        (
+            "10-space-unknown",
+            ready {
+                $0.nowResult = .spaceUnknown("1.0.1")
+                $0.nowResultAt = now
+            }
+        ),
+        (
+            "11-library-unready",
+            ready {
+                $0.nowResult = .libraryUnready
+                $0.nowResultAt = now
+            }
+        ),
+        (
             "8-rc4-preview",
             AppUpdateMenuState(
                 availability: .unavailable(.notConfigured),

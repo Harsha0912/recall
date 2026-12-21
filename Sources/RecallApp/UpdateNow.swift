@@ -6,6 +6,13 @@ enum UpdateNowOrigin: Equatable, Sendable {
     case command
 }
 
+struct UpdateLibraryProof: Equatable, Sendable {
+    static let shownFor: TimeInterval = 60
+
+    var schema: Int
+    var history: Bool
+}
+
 enum UpdateNowStep: Equatable, Sendable {
     case checking
     case downloading(String)
@@ -43,6 +50,9 @@ enum UpdateNowResult: Equatable, Sendable {
     case stopped(String)
     case needsAttention(String)
     case lowSpace(String, Int64)
+    case spaceUnknown(String)
+    case notRestarted(String, canRetry: Bool)
+    case libraryUnready
     case busy
     case notSigned
 
@@ -53,12 +63,20 @@ enum UpdateNowResult: Equatable, Sendable {
         case .upToDate: "Recall is up to date."
         case .canceled(nil): "Update canceled."
         case .canceled(let version?):
-            "Update canceled. Recall \(version) installs when you quit Recall, or when you update again."
+            "Update canceled. Recall \(version) is downloaded and may install when you quit Recall. To install it now, choose Update Now."
         case .stopped(let reason): "The update stopped. \(reason) Try again in a few minutes."
         case .needsAttention(let version):
             "Recall \(version) needs your review before it installs. Its details are open in the update window."
         case .lowSpace(let version, let bytes):
             "Recall needs about \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) free to install \(version). Free up space, then try again."
+        case .spaceUnknown(let version):
+            "Recall couldn’t check the free space needed to install \(version), so it didn’t start the update. Try again in a few minutes."
+        case .notRestarted(let version, canRetry: true):
+            "Recall hasn’t restarted to install \(version) yet. It may still be saving. To try again, choose Update Now."
+        case .notRestarted(let version, canRetry: false):
+            "Recall hasn’t restarted to install \(version). It may install when you quit Recall."
+        case .libraryUnready:
+            "Recall couldn’t confirm that its library is open and readable, so it didn’t start the update. Try again when Recall has finished starting."
         case .busy:
             "Recall is already checking for or downloading an update. Try again in a minute."
         case .notSigned:
@@ -69,8 +87,10 @@ enum UpdateNowResult: Equatable, Sendable {
     var version: String? {
         switch self {
         case .canceled(let version): version
-        case .needsAttention(let version), .lowSpace(let version, _): version
-        case .upToDate, .stopped, .busy, .notSigned: nil
+        case .needsAttention(let version), .lowSpace(let version, _), .spaceUnknown(let version),
+            .notRestarted(let version, _):
+            version
+        case .upToDate, .stopped, .libraryUnready, .busy, .notSigned: nil
         }
     }
 
@@ -80,7 +100,7 @@ enum UpdateNowResult: Equatable, Sendable {
         case .canceled: .canceled
         case .needsAttention: .attention
         case .notSigned: .unavailable
-        case .stopped, .lowSpace, .busy: .stopped
+        case .stopped, .lowSpace, .spaceUnknown, .notRestarted, .libraryUnready, .busy: .stopped
         }
     }
 }
@@ -90,6 +110,7 @@ struct UpdateOffer: Equatable, Sendable {
         case install
         case attend
         case lowSpace(Int64)
+        case unknownSpace
         case decline
     }
 
@@ -108,7 +129,7 @@ struct UpdateOffer: Equatable, Sendable {
 
     func decision(freeBytes: Int64?) -> Decision {
         if informationOnly || majorUpgrade { return .attend }
-        guard let freeBytes, freeBytes < neededBytes else { return .install }
-        return .lowSpace(neededBytes)
+        guard let freeBytes else { return .unknownSpace }
+        return freeBytes < neededBytes ? .lowSpace(neededBytes) : .install
     }
 }

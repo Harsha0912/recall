@@ -1,38 +1,34 @@
 import Foundation
 import Sparkle
 
-@MainActor
-final class UpdateChoiceRelay {
-    private var reply: ((SPUUserUpdateChoice) -> Void)?
+extension SPUStandardUserDriver: StandardUpdateWindows {}
 
-    init(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        self.reply = reply
+extension UpdateChoice {
+    var sparkle: SPUUserUpdateChoice {
+        switch self {
+        case .install: .install
+        case .dismiss: .dismiss
+        case .skip: .skip
+        }
     }
 
-    var isWaiting: Bool { reply != nil }
-
-    func send(_ choice: SPUUserUpdateChoice) {
-        let reply = reply
-        self.reply = nil
-        reply?(choice)
+    init(_ choice: SPUUserUpdateChoice) {
+        switch choice {
+        case .install: self = .install
+        case .skip: self = .skip
+        default: self = .dismiss
+        }
     }
 }
 
 @MainActor
 final class UpdateNowDriver: NSObject, SPUUserDriver {
-    private enum Pending {
-        case found(SUAppcastItem, SPUUserUpdateState, UpdateChoiceRelay)
-        case ready(UpdateChoiceRelay)
-    }
-
     let standard: SPUStandardUserDriver
-    weak var owner: AppUpdater?
-    private(set) var isExpress = false
-    private var cancellation: (() -> Void)?
-    private var pending: Pending?
+    let router: UpdateNowRouter
 
     init(standard: SPUStandardUserDriver) {
         self.standard = standard
+        router = UpdateNowRouter(windows: standard)
         super.init()
     }
 
@@ -47,56 +43,13 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
     }
 
     func begin(_ updater: SPUUpdater) -> Bool {
-        guard let owner, !isExpress else { return false }
-        switch pending {
-        case .found(let item, let state, let relay)?:
-            guard relay.isWaiting else { return false }
-            isExpress = true
-            pending = nil
-            switch owner.updateNowFound(Self.offer(item, stage: state.stage)) {
-            case .install:
-                standard.dismissUpdateInstallation()
-                relay.send(.install)
-            case .attend:
-                end()
-                pending = .found(item, state, relay)
-                standard.showUpdateInFocus()
-            case .lowSpace, .decline:
-                end()
-                pending = .found(item, state, relay)
-            }
-            return true
-        case .ready(let relay)?:
-            guard relay.isWaiting else { return false }
-            isExpress = true
-            pending = nil
-            standard.dismissUpdateInstallation()
-            relay.send(.install)
-            return true
-        case nil:
-            guard updater.canCheckForUpdates, !updater.sessionInProgress else { return false }
-            isExpress = true
+        router.begin(canCheck: updater.canCheckForUpdates && !updater.sessionInProgress) {
             updater.checkForUpdates()
-            return true
         }
     }
 
     func cancel() {
-        guard isExpress else { return }
-        let cancellation = cancellation
-        end()
-        cancellation?()
-    }
-
-    private func end() {
-        isExpress = false
-        cancellation = nil
-    }
-
-    private func ended(_ result: UpdateNowResult) {
-        guard isExpress else { return }
-        end()
-        owner?.updateNowEnded(result)
+        router.cancel()
     }
 
     func show(
@@ -107,11 +60,8 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
     }
 
     func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
-        guard isExpress else {
-            standard.showUserInitiatedUpdateCheck(cancellation: cancellation)
-            return
-        }
-        self.cancellation = cancellation
+        guard router.checking(cancellation: cancellation) == .standard else { return }
+        standard.showUserInitiatedUpdateCheck(cancellation: cancellation)
     }
 
     func showUpdateFound(
@@ -119,34 +69,21 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
         state: SPUUserUpdateState,
         reply: @escaping (SPUUserUpdateChoice) -> Void
     ) {
-        let relay = UpdateChoiceRelay(reply)
-        guard isExpress, state.userInitiated, let owner else {
-            ended(.busy)
-            pending = .found(appcastItem, state, relay)
-            standard.showUpdateFound(with: appcastItem, state: state) { relay.send($0) }
-            return
-        }
-        cancellation = nil
-        switch owner.updateNowFound(Self.offer(appcastItem, stage: state.stage)) {
-        case .install:
-            relay.send(.install)
-        case .attend:
-            end()
-            pending = .found(appcastItem, state, relay)
-            standard.showUpdateFound(with: appcastItem, state: state) { relay.send($0) }
-        case .lowSpace, .decline:
-            end()
-            relay.send(.dismiss)
-        }
+        let (route, relay) = router.found(
+            Self.offer(appcastItem, stage: state.stage),
+            userInitiated: state.userInitiated
+        ) { reply($0.sparkle) }
+        guard route == .standard else { return }
+        standard.showUpdateFound(with: appcastItem, state: state) { relay.send(UpdateChoice($0)) }
     }
 
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
-        guard !isExpress else { return }
+        guard router.progress() == .standard else { return }
         standard.showUpdateReleaseNotes(with: downloadData)
     }
 
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {
-        guard !isExpress else { return }
+        guard router.progress() == .standard else { return }
         standard.showUpdateReleaseNotesFailedToDownloadWithError(error)
     }
 
@@ -154,70 +91,62 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
         _ error: any Error,
         acknowledgement: @escaping () -> Void
     ) {
-        guard isExpress else {
-            standard.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement)
+        guard router.notFound(Self.noUpdate(error)) == .standard else {
+            acknowledgement()
             return
         }
-        ended(Self.noUpdate(error))
-        acknowledgement()
+        standard.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement)
     }
 
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
-        guard isExpress else {
-            standard.showUpdaterError(error, acknowledgement: acknowledgement)
+        guard router.failed(error.localizedDescription) == .standard else {
+            acknowledgement()
             return
         }
-        ended(.stopped(error.localizedDescription))
-        acknowledgement()
+        standard.showUpdaterError(error, acknowledgement: acknowledgement)
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
-        guard isExpress else {
-            standard.showDownloadInitiated(cancellation: cancellation)
-            return
-        }
-        self.cancellation = cancellation
+        guard router.downloading(cancellation: cancellation) == .standard else { return }
+        standard.showDownloadInitiated(cancellation: cancellation)
     }
 
     func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
-        guard !isExpress else { return }
+        guard router.progress() == .standard else { return }
         standard.showDownloadDidReceiveExpectedContentLength(expectedContentLength)
     }
 
     func showDownloadDidReceiveData(ofLength length: UInt64) {
-        guard !isExpress else { return }
+        guard router.progress() == .standard else { return }
         standard.showDownloadDidReceiveData(ofLength: length)
     }
 
     func showDownloadDidStartExtractingUpdate() {
-        guard !isExpress else {
-            cancellation = nil
-            return
-        }
+        guard router.extracting() == .standard else { return }
         standard.showDownloadDidStartExtractingUpdate()
     }
 
     func showExtractionReceivedProgress(_ progress: Double) {
-        guard !isExpress else { return }
+        guard router.progress() == .standard else { return }
         standard.showExtractionReceivedProgress(progress)
     }
 
     func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        let relay = UpdateChoiceRelay(reply)
-        guard isExpress else {
-            pending = .ready(relay)
-            standard.showReady(toInstallAndRelaunch: { relay.send($0) })
-            return
-        }
-        cancellation = nil
-        relay.send(.install)
+        let (route, relay) = router.ready { reply($0.sparkle) }
+        guard route == .standard else { return }
+        standard.showReady(toInstallAndRelaunch: { relay.send(UpdateChoice($0)) })
     }
 
     func showInstallingUpdate(
         withApplicationTerminated applicationTerminated: Bool,
         retryTerminatingApplication: @escaping () -> Void
     ) {
-        guard !isExpress else { return }
+        guard
+            router.installing(
+                terminated: applicationTerminated,
+                retry: retryTerminatingApplication
+            ) == .standard
+        else { return }
         standard.showInstallingUpdate(
             withApplicationTerminated: applicationTerminated,
             retryTerminatingApplication: retryTerminatingApplication
@@ -228,7 +157,7 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
         _ relaunched: Bool,
         acknowledgement: @escaping () -> Void
     ) {
-        guard !isExpress else {
+        guard router.installed() == .standard else {
             acknowledgement()
             return
         }
@@ -236,13 +165,12 @@ final class UpdateNowDriver: NSObject, SPUUserDriver {
     }
 
     func showUpdateInFocus() {
-        guard !isExpress else { return }
+        guard router.focus() == .standard else { return }
         standard.showUpdateInFocus()
     }
 
     func dismissUpdateInstallation() {
-        pending = nil
-        ended(.stopped("The update ended before it finished."))
+        router.dismissed()
         standard.dismissUpdateInstallation()
     }
 

@@ -1,0 +1,283 @@
+import Foundation
+import RecallCore
+import RecallStorage
+import Testing
+
+@testable import RecallApp
+@testable import RecallKit
+
+private let copy = "/recall-update-now-test/end-to-end/Recall.app"
+private let target = "9.9.9"
+
+@MainActor
+private final class SparkleStandIn: UpdateEngine {
+    var answer: Bool?
+    var canCheckForUpdates = true
+    var automaticallyChecksForUpdates = false
+    var automaticallyDownloadsUpdates = false
+    var begins = 0
+    var cancels = 0
+    var step = 0
+    weak var owner: AppUpdater?
+
+    func start() throws {}
+
+    func checkForUpdates() {}
+
+    func beginUpdateNow() -> Bool {
+        begins += 1
+        step = 1
+        return true
+    }
+
+    func cancelUpdateNow() {
+        cancels += 1
+        step = 0
+    }
+
+    func advance(relaunch: @escaping () -> Void) {
+        guard let owner else { return }
+        switch step {
+        case 1:
+            let offer = UpdateOffer(
+                version: target,
+                bytes: 1_000_000,
+                downloaded: false,
+                informationOnly: false,
+                majorUpgrade: false
+            )
+            step = owner.updateNowFound(offer) == .install ? 2 : 0
+        case 2:
+            step = 3
+            _ = owner.postponeRelaunch(version: target, relaunch: relaunch)
+        default:
+            break
+        }
+    }
+}
+
+@MainActor
+private final class Machine {
+    struct Launch {
+        let pid: Int32
+        let id: UUID
+        let version: String
+        let stamp: AppBuildStamp?
+        let updater: AppUpdater
+        let engine: SparkleStandIn
+        var desk: UpdateNowDesk
+    }
+
+    let data: URL
+    let firstStamp = AppBuildStamp(
+        revision: String(repeating: "abcd1234", count: 5),
+        verificationRevision: nil
+    )
+    let nextStamp = AppBuildStamp(
+        revision: String(repeating: "2468ace0", count: 5),
+        verificationRevision: nil
+    )
+    var now = Date()
+    var alive: Set<Int32> = []
+    var scheduled: [(at: Date, work: @MainActor @Sendable () -> Void)] = []
+    var relaunchAt: Date?
+    var nextLibrary: RecallDatabase?
+    var launch: Launch?
+    var all: [Launch] = []
+
+    init(library: RecallDatabase?) throws {
+        data = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-e2e-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(
+            at: data,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try RecordingControl(dataDirectory: data).write(RecordingState())
+        open(pid: 5100, version: RecallVersion.current, stamp: firstStamp, library: library)
+        try write()
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: data)
+    }
+
+    private func open(pid: Int32, version: String, stamp: AppBuildStamp?, library: RecallDatabase?)
+    {
+        let engine = SparkleStandIn()
+        let updater = AppUpdater(
+            availability: .ready(feed: URL(fileURLWithPath: "/")),
+            clock: { [unowned self] in self.now }
+        ) { _ in engine }
+        engine.owner = updater
+        updater.mayStart = { true }
+        updater.appWait = { nil }
+        updater.idleSeconds = { 999 }
+        updater.interacting = { false }
+        updater.verifySigning = { $0(.eligible(team: "TEST")) }
+        updater.freeBytes = { 8 * 1024 * 1024 * 1024 }
+        updater.measureLibrary = { cutoff, done in
+            done(
+                library.flatMap { database in
+                    try? UpdateLibraryProof(
+                        schema: database.schemaVersion(),
+                        history: database.holdsHistory(before: cutoff)
+                    )
+                }
+            )
+        }
+        updater.after = { [unowned self] delay, work in
+            self.scheduled.append((self.now + delay, work))
+        }
+        let id = UUID()
+        let initial = try? RecordingControl(dataDirectory: data).read().updateNow
+        let opened = Launch(
+            pid: pid,
+            id: id,
+            version: version,
+            stamp: stamp,
+            updater: updater,
+            engine: engine,
+            desk: UpdateNowDesk(alreadyThere: initial, launch: id)
+        )
+        launch = opened
+        all.append(opened)
+        alive.insert(pid)
+        scheduled = []
+    }
+
+    func write() throws {
+        guard let launch, alive.contains(launch.pid) else { return }
+        let control = try RecordingControl(dataDirectory: data).read()
+        var status = AppStatus(
+            pid: launch.pid,
+            version: launch.version,
+            accessibilityTrusted: true,
+            state: control.paused ? .paused : .recording,
+            writtenAt: now,
+            appPath: copy
+        )
+        status.launchID = launch.id
+        status.buildStamp = launch.stamp
+        status.appUpdate = AppUpdateMenuState(launch.updater, info: [:]).report(at: now)
+        try AppStatusFile.write(status, in: data)
+    }
+
+    func tick(_ seconds: TimeInterval) {
+        now += seconds
+        guard var current = launch else { return }
+        if !alive.contains(current.pid) {
+            guard let at = relaunchAt, now >= at else { return }
+            relaunchAt = nil
+            open(pid: current.pid + 1, version: target, stamp: nextStamp, library: nextLibrary)
+            try? write()
+            return
+        }
+        let due = scheduled.filter { $0.at <= now }
+        scheduled.removeAll { $0.at <= now }
+        for item in due { item.work() }
+        if let state = try? RecordingControl(dataDirectory: data).read() {
+            current.desk.follow(state, now: now, updater: current.updater)
+            launch?.desk = current.desk
+        }
+        let pid = current.pid
+        current.engine.advance { [unowned self] in
+            self.alive.remove(pid)
+            self.relaunchAt = self.now + 5
+        }
+        current.updater.tick()
+        try? write()
+    }
+
+    func client() -> UpdateNowClient {
+        var client = UpdateNowClient(directory: data, thisCopy: copy, build: firstStamp)
+        client.clock = { [unowned self] in self.now }
+        client.pause = { [unowned self] in self.tick($0) }
+        client.isRunning = { [unowned self] in self.alive.contains($0) }
+        return client
+    }
+}
+
+private func library(at folder: URL, recordedAt date: Date) throws -> RecallDatabase {
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    try database.moments.insert(
+        Moment(
+            timestamp: date,
+            appName: "Editor",
+            bundleID: "example.Editor",
+            windowTitle: "Generated",
+            text: "Generated note",
+            source: .accessibility
+        )
+    )
+    return database
+}
+
+@MainActor
+struct UpdateNowEndToEndTests {
+    @Test func theCommandUpdatesThroughTheAppAndConfirmsTheSameLibrary() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = database
+        var said: [String] = []
+
+        let outcome = try machine.client().run(.install, wait: 600) { said.append($0) }
+
+        #expect(outcome.succeeded)
+        #expect(
+            outcome.line
+                == "Recall \(target) is running from the same copy. Its library reopened on schema \(try database.schemaVersion()) and still holds history recorded before the update. "
+                + UpdateNowClient.reconnect
+        )
+        #expect(said.contains { $0.hasPrefix("Recall restarts in a few seconds to install") })
+        #expect(machine.all.count == 2)
+        #expect(machine.all[0].engine.begins == 1)
+        #expect(machine.all[0].updater.answers.count == 2)
+        #expect(machine.all[1].updater.answers.count == 1)
+        #expect(machine.all[1].updater.nowStep == nil)
+        #expect(machine.all[1].engine.begins == 0)
+        #expect(machine.all.allSatisfy { $0.updater.consent == .undecided })
+    }
+
+    @Test func noInstallIsRequestedWhileTheLibraryIsNotOpen() throws {
+        let machine = try Machine(library: nil)
+        defer { machine.remove() }
+
+        let outcome = try machine.client().run(.install, wait: 600) { _ in }
+
+        #expect(outcome == UpdateNowClient.Outcome(succeeded: false, line: UpdateNowClient.unready))
+        #expect(machine.all.count == 1)
+        #expect(machine.all[0].engine.begins == 0)
+        #expect(machine.all[0].updater.nowStep == nil)
+        #expect(machine.all[0].updater.answers.count == 1)
+        #expect(
+            try RecordingControl(dataDirectory: machine.data).read().updateNow?.action == .check
+        )
+        #expect(machine.alive.count == 1)
+    }
+
+    @Test func aFreshLibraryAfterTheRestartIsNotTakenForTheOldOne() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        let fresh = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-now-library-" + UUID().uuidString.prefix(8))
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: fresh)
+        }
+        let database = try library(at: folder, recordedAt: Date().addingTimeInterval(-7_200))
+        let machine = try Machine(library: database)
+        defer { machine.remove() }
+        machine.nextLibrary = try library(at: fresh, recordedAt: Date().addingTimeInterval(60))
+
+        let outcome = try machine.client().run(.install, wait: 600) { _ in }
+
+        #expect(!outcome.succeeded)
+        #expect(outcome.line.contains("no longer shows history recorded before the update"))
+        #expect(machine.all.count == 2)
+    }
+}

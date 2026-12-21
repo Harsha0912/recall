@@ -210,7 +210,9 @@ struct AppUpdateMenuState: Equatable {
     var nowStep: UpdateNowStep?
     var nowResult: UpdateNowResult?
     var nowResultAt: Date?
-    var answered: Date?
+    var answers: [Date] = []
+    var readiness: AppUpdateReport.Readiness?
+    var readinessAt: Date?
     var mayUpdateNow = true
     var commandStarted = false
     var session: UUID?
@@ -241,7 +243,9 @@ extension AppUpdateMenuState {
             nowStep: updater.nowStep,
             nowResult: updater.nowResult,
             nowResultAt: updater.nowResultAt,
-            answered: updater.answered,
+            answers: updater.answers,
+            readiness: updater.readiness,
+            readinessAt: updater.readinessAt,
             mayUpdateNow: updater.mayUpdateNow,
             commandStarted: updater.nowOrigin == .command,
             session: updater.nowSession

@@ -19,7 +19,7 @@ final class SparkleUpdateEngine: NSObject, UpdateEngine {
         let driver = UpdateNowDriver(
             standard: SPUStandardUserDriver(hostBundle: bundle, delegate: self)
         )
-        driver.owner = owner
+        driver.router.owner = owner
         let updater = SPUUpdater(
             hostBundle: bundle,
             applicationBundle: bundle,

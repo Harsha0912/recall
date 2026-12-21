@@ -373,15 +373,23 @@ extension AppUpdateMenuState {
     }
 
     func report(at now: Date) -> AppUpdateReport {
+        var report = summary(at: now)
+        report.answered = answers.last
+        report.answers = answers.isEmpty ? nil : answers
+        report.session = session
+        if let readinessAt, now >= readinessAt,
+            now.timeIntervalSince(readinessAt) < UpdateLibraryProof.shownFor
+        {
+            report.readiness = readiness
+        }
+        return report
+    }
+
+    private func summary(at now: Date) -> AppUpdateReport {
         if case .unavailable(let reason) = availability {
             let line = ([reason.explanation] + [reason.nextStep].compactMap { $0 })
                 .joined(separator: " ")
-            return AppUpdateReport(
-                phase: .unavailable,
-                line: line,
-                answered: answered,
-                session: session
-            )
+            return AppUpdateReport(phase: .unavailable, line: line)
         }
         if let step = nowStep {
             let phase: AppUpdateReport.Phase =
@@ -394,34 +402,19 @@ extension AppUpdateMenuState {
             return AppUpdateReport(
                 phase: phase,
                 line: menuLines(at: now).joined(separator: " "),
-                version: step.version,
-                answered: answered,
-                session: session
+                version: step.version
             )
         }
         if let result = recentResult(at: now) {
-            return AppUpdateReport(
-                phase: result.phase,
-                line: result.line,
-                version: result.version,
-                answered: answered,
-                session: session
-            )
+            return AppUpdateReport(phase: result.phase, line: result.line, version: result.version)
         }
         guard mayUpdateNow else {
-            return AppUpdateReport(
-                phase: .unavailable,
-                line: UpdateNowResult.notSigned.line,
-                answered: answered,
-                session: session
-            )
+            return AppUpdateReport(phase: .unavailable, line: UpdateNowResult.notSigned.line)
         }
         return AppUpdateReport(
             phase: .available,
             line: menuLines(at: now).joined(separator: " "),
-            version: pendingVersion ?? offeredVersion,
-            answered: answered,
-            session: session
+            version: pendingVersion ?? offeredVersion
         )
     }
 
