@@ -37,10 +37,11 @@ struct UpdateNowCommand: ParsableCommand {
     }
 
     func run() throws {
+        let copy = RunningCommandCopy.current()
         let client = UpdateNowClient(
             directory: data.directory,
-            thisCopy: LoginItemReport.appBundlePath(),
-            build: AppBuildStamp(info: Bundle.main.infoDictionary ?? [:])
+            thisCopy: copy?.appPath,
+            build: copy?.build
         )
         let mode: UpdateNowClient.Mode = cancel ? .cancel : follow ? .follow : .update
         let outcome = try client.run(mode, wait: wait) { print($0) }

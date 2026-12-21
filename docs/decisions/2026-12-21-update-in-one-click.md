@@ -46,7 +46,7 @@ If Recall is still running a minute after the restart began, the menu says so. W
 
 - While checking or downloading, Recall stops Sparkle's session.
 - While Sparkle is extracting the download, which it cannot interrupt, Recall remembers the cancel and declines the update when Sparkle says it is ready. The version is not marked as skipped. This includes an update Sparkle had already downloaded, which it extracts again before the ready step.
-- When Sparkle resumes an install it had already begun, it skips the ready step. A cancel then holds the restart that Sparkle asks for next.
+- When Sparkle resumes an install it had already begun, it skips the ready step. A cancel then holds the restart that Sparkle asks for next. If the cancel lands before Sparkle asks, the command only reports that the update was canceled. The menu adds that the downloaded update may install when Recall quits once Sparkle asks.
 - After the update is staged, Recall holds the restart. The menu says the downloaded update may install when Recall quits, and Update Now installs it after a new notice.
 
 `recall update-now --cancel` names the last update session it saw in the status. The app cancels only that session. If a different update is running by the time the request arrives, for example one chosen in the menu after the command looked, the app leaves it running and the command fails and says to run `--cancel` again. The same applies after the restart was handed off: only a command that saw that update is told it is too late.
@@ -58,6 +58,8 @@ Once the notice ends and Recall hands the restart to Sparkle, cancel is refused.
 A cancel holds restarts only while something is staged or the canceled Sparkle session is still open. Neither Check for Updates…, a late reply from Sparkle, nor another Update Now that Sparkle turns away while the canceled session is still open can release that hold. Once the canceled session closes with nothing staged, the hold ends, so a later update chosen in Sparkle's own window installs as before. An error after the update is staged ends the session with that error and drops the held restart.
 
 ## How the command reaches the app
+
+The command works out which copy it belongs to from the file that is actually running, not from how it was launched. The kernel reports the path, device and inode of the running executable, so the `recall` link in a `bin` folder, a relative link and a launch by name from `PATH` all lead to the same file. That file must be `Contents/MacOS/recall` inside an `.app` folder. None of those folders may be a link, the path must still name the running file, and the file must have exactly one name. The build stamp comes from that bundle's own `Info.plist`. A copy outside a bundle, a hard link, a command pointed at another copy, or a bundle without a release stamp gets the same "different copy" answer as before. The app's own checks of path, launch, version, build and signature are unchanged. See `RunningCommandCopy`.
 
 The command never opens the library, reads the Keychain or starts a second database connection. It never writes `control.json`, so it cannot race the recording switches that live there. It only exchanges small request files and answers with the running app.
 
