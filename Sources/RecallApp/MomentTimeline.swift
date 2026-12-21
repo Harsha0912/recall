@@ -95,13 +95,11 @@ struct MomentTimeline: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Button {
-                player.stop()
-                onBack()
-            } label: {
+            Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 30, height: 32)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focused($backFocused)
@@ -153,8 +151,7 @@ struct MomentTimeline: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Encrypted recording")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(EdgeInsets(top: 14, leading: 12, bottom: 6, trailing: 18))
     }
 
     private var stage: some View {
