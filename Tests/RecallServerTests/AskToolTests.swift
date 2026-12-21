@@ -838,7 +838,26 @@ struct AskToolTests {
             until: start.addingTimeInterval(0.0008)
         )
         #expect(AskTool.follow(answer, scope: tight).isEmpty)
-        let plan = try? #require(AskTool.selection(answer, scope: tight)?.objectValue)
+        #expect(AskTool.selection(answer, scope: tight) == nil)
+        var seen = AskTool.Found(
+            .screen(
+                Moment(
+                    timestamp: start.addingTimeInterval(0.0005),
+                    appName: "Notes",
+                    bundleID: "example.notes",
+                    windowTitle: "Gate",
+                    text: "rooftop gate",
+                    source: .accessibility,
+                    updatedAt: start.addingTimeInterval(0.0006)
+                )
+            ),
+            stage: 1,
+            order: 0
+        )
+        seen.weak = false
+        var screen = answer
+        screen.shown = [seen]
+        let plan = try? #require(AskTool.selection(screen, scope: tight)?.objectValue)
         guard case .array(let moments)? = plan?["moments"] else {
             Issue.record("no selection")
             return
@@ -1776,5 +1795,133 @@ struct AskToolTests {
         #expect(text.contains("Call get_current_context first"))
         #expect(text.contains("pass cwd to get_recent_activity or search"))
         #expect(!text.contains(VisualTool.name) && !text.contains(VisualCheckTool.name))
+    }
+
+    @Test func onlyAnExplicitVisualRequestAddsAScreenSelection() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T12:00:00Z", "Harbor dashboard: berth 4 delayed.")
+        try day.speech("2026-12-21T12:01:00Z", "the harbor dashboard shows berth 4 delayed")
+        for question in [
+            "What did I see on the harbor dashboard?", "Where did the harbor dashboard appear?",
+            "What were the steps on the harbor dashboard?",
+        ] {
+            #expect((try await day.ask(question)).fields["selection"] == nil, "\(question)")
+        }
+        for question in [
+            "Show me the harbor dashboard", "Crop the harbor dashboard",
+            "Compare the harbor dashboard",
+        ] {
+            let reply = try await day.ask(question)
+            let plan = try #require(reply.fields["selection"]?.objectValue, "\(question)")
+            #expect(plan["intent"] == .array(["see"]))
+            guard case .array(let moments)? = plan["moments"] else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            #expect(moments.allSatisfy { $0.objectValue?["kind"] == "screen" })
+            #expect(
+                !reply.text.contains(VisualTool.name) && !reply.text.contains(VisualCheckTool.name)
+            )
+        }
+        let spoken = try await day.ask(
+            "Show me what was said about the harbor dashboard",
+            ["kind": "audio"]
+        )
+        #expect(spoken.fields["selection"] == nil)
+        let scoped = try await day.ask(
+            "Show me the harbor dashboard",
+            ["since": "2026-12-21T11:00:00Z", "until": "2026-12-21T12:00:00.500Z"]
+        )
+        let moment = try #require(
+            scoped.fields["selection"]?.objectValue?["moments"].flatMap {
+                if case .array(let items) = $0 { items.first?.objectValue } else { nil }
+            }
+        )
+        #expect(moment["until"] == nil || moment["until"] == "2026-12-21T12:00:00.500Z")
+    }
+
+    @Test func wordsAndSpeechAreNotScreenshotRequests() throws {
+        func read(_ text: String) -> AskQuestion { AskQuestion(text, now: now, zone: chicago) }
+        for text in [
+            "Show the words I said about the budget", "Show what Lina said about the budget",
+            "What did I see on the budget dashboard?", "Show the transcript of the budget call",
+        ] {
+            #expect(!read(text).wantsToSee, "\(text)")
+        }
+        for text in [
+            "Show me the budget dashboard", "Screenshot of the budget dashboard",
+            "Compare the two budget dashboards", "Crop the budget chart",
+        ] {
+            #expect(read(text).wantsToSee && !read(text).mixedMedia, "\(text)")
+        }
+        let mixed = read("Show me the screen when Lina mentioned the budget")
+        #expect(mixed.wantsToSee && mixed.mixedMedia)
+    }
+
+    @Test func speechTimesJoinASelectionOnlyAsPointersForMixedRequests() throws {
+        let start = utc("2026-12-21T12:00:00Z")
+        var screen = AskTool.Found(
+            .screen(
+                Moment(
+                    timestamp: start,
+                    appName: "Notes",
+                    bundleID: "example.notes",
+                    windowTitle: "Budget",
+                    text: "budget dashboard",
+                    source: .accessibility
+                )
+            ),
+            stage: 1,
+            order: 0
+        )
+        screen.weak = false
+        var spoken = AskTool.Found(
+            .audio(
+                TranscriptRecord(
+                    id: 4,
+                    stream: .mic,
+                    startedAt: start.addingTimeInterval(30),
+                    endedAt: start.addingTimeInterval(34),
+                    text: "the budget is final"
+                )
+            ),
+            stage: 1,
+            order: 1
+        )
+        spoken.weak = false
+        func answer(_ text: String) -> AskTool.Answer {
+            AskTool.Answer(
+                candidates: [],
+                shown: [screen, spoken],
+                question: AskQuestion(text, now: now, zone: chicago),
+                words: [],
+                meaningNote: nil
+            )
+        }
+        let all = AskTool.Scope(kind: .all, app: nil, since: nil, until: nil)
+        func kinds(_ plan: JSONValue?) -> [String] {
+            guard case .array(let items)? = plan?.objectValue?["moments"] else { return [] }
+            return items.compactMap { $0.objectValue?["kind"]?.stringValue }
+        }
+        let mixed = answer("Show me the screen when Lina mentioned the budget")
+        #expect(kinds(AskTool.selection(mixed, scope: all)) == ["screen", "audio"])
+        let plain = answer("Show me the budget dashboard")
+        #expect(kinds(AskTool.selection(plain, scope: all)) == ["screen"])
+        let screens = AskTool.Scope(kind: .screen, app: nil, since: nil, until: nil)
+        #expect(kinds(AskTool.selection(mixed, scope: screens)) == ["screen"])
+        let speech = AskTool.Scope(kind: .audio, app: nil, since: nil, until: nil)
+        #expect(AskTool.selection(mixed, scope: speech) == nil)
+        let text = try AskTool.encode(mixed, scope: all, evidence: .auto, now: now, zone: chicago)
+        #expect(text.contains("Speech times in selection only mark where to look."))
+        let strict = try AskTool.encode(mixed, scope: all, evidence: .text, now: now, zone: chicago)
+        #expect(!strict.contains("selection"))
+        let screenOnly = try AskTool.encode(
+            plain,
+            scope: all,
+            evidence: .auto,
+            now: now,
+            zone: chicago
+        )
+        #expect(!screenOnly.contains("Speech times in selection"))
     }
 }

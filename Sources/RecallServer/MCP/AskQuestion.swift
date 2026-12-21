@@ -85,6 +85,7 @@ struct AskQuestion: Equatable, Sendable {
     var wording: Set<Wording> = []
     var wantsToSee = false
     var wantsSequence = false
+    var mixedMedia = false
 
     static let maxPhrases = 3
     static let maxTerms = 8
@@ -144,6 +145,11 @@ struct AskQuestion: Equatable, Sendable {
             used.formUnion(found.used)
         }
         var negatedAt: Int?
+        var pictured = false
+        var shown = false
+        var textual = false
+        var screenNoun = false
+        var spoken = false
         for (position, key) in keys.enumerated() where !used.contains(position) {
             let joined = key.hasSuffix(" t") ? String(key.dropLast(2)) + "t" : key
             if Self.negations.contains(joined) {
@@ -153,7 +159,11 @@ struct AskQuestion: Equatable, Sendable {
                 continue
             }
             if ["who", "whom", "whose"].contains(key) { asksWho = true }
-            if Self.seeing.contains(key) { wantsToSee = true }
+            if Self.pictures.contains(key) { pictured = true }
+            if Self.showing.contains(key) { shown = true }
+            if Self.textObjects.contains(key) { textual = true }
+            if Self.screenNouns.contains(key) { screenNoun = true }
+            if Self.sourceWords[key] == .audio { spoken = true }
             if Self.sequence.contains(key) { wantsSequence = true }
             for (kind, set) in Self.questionWording where set.contains(key) {
                 wording.insert(kind)
@@ -166,6 +176,8 @@ struct AskQuestion: Equatable, Sendable {
             }
         }
         if wording.contains(.decision) { wording.insert(.correction) }
+        wantsToSee = pictured || (shown && !textual && source != .audio)
+        mixedMedia = wantsToSee && screenNoun && spoken
 
         var found: [Term] = []
         var places: [[Int]] = []
@@ -644,14 +656,22 @@ struct AskQuestion: Equatable, Sendable {
         "wouldnt", "shouldnt", "arent", "hadnt", "aint", "nobody", "nowhere",
     ]
 
-    private static let seeing: Set<String> = [
-        "show", "see", "look", "looked", "looks", "screenshot", "image", "picture", "photo",
-        "visible", "display", "displayed", "appear", "appeared",
+    private static let pictures: Set<String> = [
+        "screenshot", "screenshots", "image", "images", "picture", "pictures", "photo", "photos",
+        "crop", "zoom",
     ]
 
-    private static let sequence: Set<String> = [
-        "play", "replay", "playback", "rewatch", "rewind", "steps", "sequence", "walkthrough",
+    private static let showing: Set<String> = ["show", "compare"]
+
+    private static let textObjects: Set<String> = [
+        "words", "text", "transcript", "transcripts", "quote", "quotes", "wording",
     ]
+
+    private static let screenNouns: Set<String> = [
+        "screen", "screens", "screenshot", "screenshots", "window", "page", "tab", "slide",
+    ]
+
+    private static let sequence: Set<String> = ["replay", "playback", "rewatch", "rewind"]
 
     private static let sourceWords: [String: Source] = [
         "said": .audio, "say": .audio, "says": .audio, "saying": .audio, "told": .audio,
