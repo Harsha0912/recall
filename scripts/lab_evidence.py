@@ -95,12 +95,24 @@ def events(output):
         yield line
 
 
+def issue_matches(name, detail, observed):
+    count = name.count(":")
+    if not count:
+        return detail == ""
+    prefix = f" with {count} argument" + ("s " if count > 1 else " ")
+    if not detail.startswith(prefix):
+        return False
+    arguments = detail[len(prefix):]
+    return arguments in observed and (name not in INPUTS or arguments in INPUTS[name])
+
+
 def swift_results(code, output, tests, *, other_group=None):
     started = set()
     results = {}
     cases = {}
     issues = set()
     assertions = set()
+    mismatched = set()
     summary = None
     running = False
     require(not re.search(r"^(?:warning: )?no matching test", output, re.I | re.M), "no matching tests")
@@ -151,17 +163,26 @@ def swift_results(code, output, tests, *, other_group=None):
                     total = len(observed) if complete and distinct == INPUTS.get(name, distinct) else 0
                 else:
                     total = 1 if count is None else 0
-                if outcome == "failed" and name not in assertions:
+                if name in mismatched:
+                    total = 0
+                if outcome == "failed" and (name not in assertions or name in mismatched):
                     outcome = "unscored"
                 results[name] = (total, outcome, round(float(seconds) * 1000))
             elif " recorded an issue" in line:
                 issue = re.match(r"Test " + SIGNATURE + r" recorded an issue", line)
                 require(running and issue and issue[1] in started and issue[1] not in results,
                         "unattributed Swift issue")
-                issues.add(issue[1])
+                name = issue[1]
+                issues.add(name)
                 diagnostic = DIAGNOSTIC.search(line)
-                if diagnostic and re.match(r"(?:Expectation failed|Issue recorded)(?::|$)", diagnostic[1]):
-                    assertions.add(issue[1])
+                if not diagnostic:
+                    continue
+                detail = line[issue.end():diagnostic.start()]
+                if not issue_matches(name, detail, cases.get(name, [])):
+                    mismatched.add(name)
+                elif "NSEvent.keyEvent(" not in diagnostic[1] and re.match(
+                        r"(?:Expectation failed|Issue recorded)(?::|$)", diagnostic[1]):
+                    assertions.add(name)
             else:
                 raise Inconclusive("skipped or unrecognized Swift test")
     require(summary and results and started == results.keys(), "incomplete Swift run")

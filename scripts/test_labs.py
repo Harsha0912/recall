@@ -392,6 +392,31 @@ class LabCommand(unittest.TestCase):
             self.assertEqual(result["score"]["status"], "pass")
             self.assertNotIn(text, json.dumps(result))
 
+    def test_failure_must_match_a_case_that_started(self):
+        key = "aiSetupReconnectsAfterRecallMoves(_:age:)"
+        report = log(RELIABILITY, key) + RESTORE
+        detail = " with 2 arguments app → .codex, age → 300"
+        valid = report.replace("recorded an issue at", "recorded an issue" + detail + " at")
+        self.assertEqual(self.batch(1, valid)["reliability"]["status"], "fail")
+        issue = next(row for row in valid.splitlines() if "recorded an issue" in row)
+        early = valid.replace(issue + "\n", "").replace(f"Test {key} started.", f"Test {key} started.\n{issue}")
+        for wrong in (report, early, valid.replace(detail, detail.replace("300", "302")),
+                      valid.replace(detail, detail.replace("2 arguments", "1 argument")),
+                      valid.replace(detail, detail.replace(".codex", ".unknown"))):
+            result = self.batch(1, wrong)["reliability"]
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["unscored_errors"], [key])
+            self.assertEqual(result["missing_or_wrong_count"], [key])
+            self.assertEqual(result["score"]["status"], "pass")
+
+    def test_keyboard_fixture_error_is_not_a_failed_shortcut(self):
+        key = "returnSearchesAndEscapeDismissesWithoutOpeningSetup()"
+        report = log(cases.expected(["onboarding"]), key)
+        for expression, status in (("NSEvent.keyEvent(with: .keyDown) → nil", "inconclusive"),
+                                   ("window.performKeyEquivalent(with: event)", "fail")):
+            text = report.replace("Expectation failed", "Expectation failed: " + expression)
+            self.assertEqual(self.batch(1, text, ["onboarding"])["onboarding"]["status"], status)
+
     def test_wrong_source_cannot_receive_a_product_verdict(self):
         def simulate(selected, report, temp):
             report["labs"]["search"] = {"status": "fail", "failed_tests": ["syntheticSearchMemory()"]}
