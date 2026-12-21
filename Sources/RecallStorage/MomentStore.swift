@@ -120,7 +120,8 @@ public final class MomentStore: @unchecked Sendable {
         since: Date? = nil,
         until: Date? = nil,
         mentioning words: [String] = [],
-        phrase: Bool
+        phrase: Bool,
+        snippets: Bool = true
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.locked {
@@ -131,7 +132,8 @@ public final class MomentStore: @unchecked Sendable {
                 app: app,
                 since: since,
                 until: until,
-                words: words
+                words: words,
+                snippets: snippets
             )
         }
     }
@@ -143,9 +145,11 @@ public final class MomentStore: @unchecked Sendable {
         app: String?,
         since: Date?,
         until: Date?,
-        words: [String]
+        words: [String],
+        snippets: Bool
     ) throws -> [SearchHit] {
         let shown = try shownSQL("m.")
+        let excerpt = snippets ? "snippet(moments_fts, -1, ?1, ?2, '…', 12)" : "''"
         let matches = """
             FROM moments_fts
             JOIN moments AS m ON m.rowid = moments_fts.rowid
@@ -167,7 +171,7 @@ public final class MomentStore: @unchecked Sendable {
                 )
                 SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
                        m.url, moments_fts.text, m.source, m.updated_at,
-                       snippet(moments_fts, -1, ?1, ?2, '…', 12)
+                       \(excerpt)
                 FROM moments_fts
                 JOIN ranked ON ranked.hit = moments_fts.rowid
                 JOIN moments AS m ON m.rowid = ranked.hit
@@ -178,7 +182,7 @@ public final class MomentStore: @unchecked Sendable {
             sql = """
                 SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
                        m.url, \(Self.text), m.source, m.updated_at,
-                       snippet(moments_fts, -1, ?1, ?2, '…', 12)
+                       \(excerpt)
                 \(matches)
                 ORDER BY bm25(moments_fts), m.timestamp DESC
                 LIMIT ?7

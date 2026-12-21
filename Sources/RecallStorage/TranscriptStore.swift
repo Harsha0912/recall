@@ -147,15 +147,17 @@ public final class TranscriptStore: @unchecked Sendable {
         since: Date? = nil,
         until: Date? = nil,
         speaker: String? = nil,
-        phrase: Bool
+        phrase: Bool,
+        snippets: Bool = true
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
+        let excerpt = snippets ? "snippet(transcripts_fts, 0, ?1, ?2, '…', 12)" : "''"
         return try database.locked {
             let statement = try database.prepare(
                 """
                 SELECT t.id, t.audio_segment_id, t.stream, t.started_at, t.ended_at,
                        t.speaker, t.text,
-                       snippet(transcripts_fts, 0, ?1, ?2, '…', 12)
+                       \(excerpt)
                 FROM transcripts_fts
                 JOIN transcript_segments AS t ON t.id = transcripts_fts.rowid
                 WHERE transcripts_fts MATCH ?3

@@ -233,7 +233,8 @@ enum AskTool {
                     since: scope.since,
                     until: scope.until,
                     mentioning: [],
-                    phrase: phrase
+                    phrase: phrase,
+                    snippets: false
                 ).map { .screen($0.moment) }
             }
             if scope.audio {
@@ -244,7 +245,8 @@ enum AskTool {
                     since: scope.since,
                     until: scope.until,
                     speaker: nil,
-                    phrase: phrase
+                    phrase: phrase,
+                    snippets: false
                 ).map { .audio($0.record) }
             }
             for record in records where found[record.key] == nil {
