@@ -8,9 +8,20 @@ import Testing
 
 @testable import RecallServer
 
-private let chicago = TimeZone(identifier: "America/Chicago") ?? .current
+private let chicago = requiredZone("America/Chicago")
+
+private func requiredZone(_ identifier: String) -> TimeZone {
+    guard let zone = TimeZone(identifier: identifier) else {
+        preconditionFailure("This system has no \(identifier) time zone, which the ask tests need.")
+    }
+    return zone
+}
+
 private func utc(_ text: String) -> Date {
-    QueryParameters.date(from: text) ?? .distantPast
+    guard let date = QueryParameters.date(from: text) else {
+        preconditionFailure("Test date \(text) does not parse. Write it like 2026-12-21T18:00:00Z.")
+    }
+    return date
 }
 
 private let now = utc("2026-12-21T18:00:00Z")
