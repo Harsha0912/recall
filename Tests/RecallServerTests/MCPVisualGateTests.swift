@@ -832,3 +832,26 @@ struct MCPVisualGateTests {
     rig.gate.revokeAll()
     #expect(rig.gate.outcomes.isEmpty)
 }
+
+@Test func awaitingReviewListsOnlyLiveSessionsWithAnOpenReviewRequest() throws {
+    let rig = GateRig()
+    let connection = try rig.connect()
+    let other = try rig.connect()
+    #expect(rig.gate.awaitingReview.isEmpty)
+    let pending = try rig.request(on: connection)
+    #expect(rig.gate.awaitingReview == [connection.recipient.session])
+    rig.locked.update { $0 = true }
+    #expect(rig.gate.awaitingReview.isEmpty)
+    rig.locked.update { $0 = false }
+    guard case .recorded = rig.approve(pending) else {
+        Issue.record("not recorded")
+        return
+    }
+    #expect(rig.gate.awaitingReview.isEmpty)
+    _ = try rig.request(on: other)
+    rig.gate.disconnect(other)
+    #expect(rig.gate.awaitingReview.isEmpty)
+    rig.trust.access.update { $0 = .full(UUID()) }
+    _ = try rig.request(on: connection)
+    #expect(rig.gate.awaitingReview.isEmpty)
+}

@@ -298,4 +298,30 @@ struct MCPVisualCheckTests {
         #expect(asked.reply["result"] == nil)
         #expect(fixture.gate.checkResults.isEmpty)
     }
+
+    @Test func aCardAnsweredWhileLockedLeavesNoStaleResultAndReconnectStartsClean() async throws {
+        let fixture = try await VisualFixture.make(frames: 1)
+        defer { fixture.remove() }
+        fixture.trust.access.update { $0 = .full(UUID()) }
+        let server = try fixture.server()
+        let session = server.channel.connection.recipient.session
+        let read = try await readCard(server)
+        fixture.locked.update { $0 = true }
+        #expect(try await checkCall(server, ["answer": read]).status == "no_card")
+        fixture.locked.update { $0 = false }
+        #expect(fixture.gate.checkResults[session] == nil)
+        #expect(try await checkCall(server, ["answer": read]).status == "no_card")
+
+        let again = try await readCard(server)
+        #expect(try await checkCall(server, ["answer": again]).status == "confirmed")
+        fixture.trust.access.update { $0 = .full(UUID()) }
+        fixture.gate.permissionChanged(registration: fixture.registration)
+        #expect(fixture.gate.checkResults[session] == nil)
+
+        let reconnect = try fixture.server()
+        #expect(fixture.gate.checkResults[reconnect.channel.connection.recipient.session] == nil)
+        let restarted = try await VisualFixture.make(frames: 1)
+        defer { restarted.remove() }
+        #expect(restarted.gate.checkResults.isEmpty)
+    }
 }

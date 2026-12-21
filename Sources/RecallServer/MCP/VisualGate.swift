@@ -40,13 +40,6 @@ package struct VisualOutcome: Equatable, Sendable {
         self.status = status
         self.at = at
     }
-
-    package static func isFinal(_ status: VisualAttemptStatus) -> Bool {
-        switch status {
-        case .awaiting, .approved, .delivering, .sending: false
-        default: true
-        }
-    }
 }
 
 package enum VisualCheckResult: Equatable, Sendable {
@@ -228,6 +221,18 @@ package final class VisualGate: Sendable {
         return update { state, _ in state.outcomes }
     }
 
+    package var awaitingReview: Set<UUID> {
+        guard !locked() else { return [] }
+        return update { state, _ in
+            Set(
+                state.attempts.values.filter {
+                    $0.permission == .review && $0.status == .awaiting
+                        && state.connections[$0.connection] == $0.recipient
+                }.map(\.recipient.session)
+            )
+        }
+    }
+
     package var checkResults: [UUID: VisualCheckResult] {
         guard !locked() else { return [:] }
         return update { state, _ in state.checkResults }
@@ -268,7 +273,10 @@ package final class VisualGate: Sendable {
             }
             guard !refused, state.connections[connection.id] == recipient,
                 check.recipient == recipient, check.permission == permission, now < check.until
-            else { return .noCard }
+            else {
+                state.checkResults[recipient.session] = nil
+                return .noCard
+            }
             let given = Array(answer.utf8)
             let same =
                 given.count == check.code.count

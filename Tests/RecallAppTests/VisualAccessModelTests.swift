@@ -231,32 +231,37 @@ private func makeModel(
     defer { try? FileManager.default.removeItem(at: root) }
     model.refresh()
     for kind in VisualClientKind.allCases {
-        #expect(model.status(kind).title.hasPrefix("Off."))
+        #expect(model.choice(kind) == .off)
+        #expect(model.status(kind).title.contains("Text access, set above, isn’t affected"))
         #expect(model.status(kind).next?.contains("Set Up") == true)
     }
 
     let t3 = try store.register(.t3, now: .now)
     model.refresh()
-    #expect(model.status(.t3).title.contains("Waiting for a T3 Code session"))
+    #expect(model.choice(.t3) == .ask)
+    #expect(model.status(.t3).title == "No T3 Code session is connected.")
     #expect(model.status(.t3).next?.contains("T3 Code project") == true)
-    #expect(model.status(.codex).title.hasPrefix("Off."))
+    #expect(model.choice(.codex) == .off)
 
     ended.connect(t3)
     model.refresh()
     let session = try #require(model.sessions(for: .t3).first)
     #expect(model.state(of: session) == .review)
-    #expect(model.status(.t3).title.contains("waits for your approval"))
-    #expect(model.status(.t3).next?.contains("Allow Full Access") == true)
+    #expect(model.status(.t3).title.contains("Each image needs your review"))
+    #expect(model.soleCandidate(.t3)?.sessions == [session])
     #expect(model.sessions(for: .codex).isEmpty)
 
     model.allowFullAccess(session)
     #expect(model.state(of: session) == .ready)
-    #expect(model.status(.t3).title.contains("That check sends nothing"))
+    #expect(model.choice(.t3) == .automatic)
+    #expect(model.status(.t3).title.contains("Nothing was sent to check this"))
     #expect(model.status(.t3).next?.contains("check Recall image access") == true)
     #expect(model.status(.t3).next?.contains("check_screen_image_access") == false)
 
     model.end(session)
-    #expect(model.status(.t3).title.contains("No session is connected"))
+    #expect(
+        model.status(.t3).title.hasPrefix("No T3 Code session is connected. Sessions started by")
+    )
 
     ended.connect(t3, host: "bad\nlabel")
     model.refresh()
@@ -313,7 +318,7 @@ private func makeModel(
     #expect(model.sessions.isEmpty)
     #expect(model.sessions(for: .codex) == [stale])
     #expect(model.state(of: stale) == .incompatible)
-    #expect(model.status(.codex).title.contains("Waiting"))
+    #expect(model.status(.codex).title.contains("older setup"))
 }
 
 @MainActor
@@ -342,8 +347,8 @@ private func makeModel(
     let owned = try #require(model.sessions.first { $0.id == owner })
     model.end(owned)
     model.refresh()
-    #expect(model.status(.t3).title.contains("Access denied"))
-    #expect(model.status(.t3).next?.contains("Review Each Image") == true)
+    #expect(model.status(.t3).title.contains("doesn’t have full access"))
+    #expect(model.status(.t3).next?.contains("Ask Before Sharing") == true)
 
     let reconnect = ended.connect(entry, host: "com.example.host")
     model.refresh()
@@ -376,7 +381,7 @@ private func makeModel(
     model.allowFullAccess(live)
     #expect(model.notice?.text.contains("couldn’t confirm") == true)
     #expect(model.registered[.codex] == nil)
-    #expect(model.status(.codex).title.hasPrefix("Off."))
+    #expect(model.choice(.codex) == .off)
 }
 
 @MainActor
@@ -413,11 +418,16 @@ private func makeModel(
         for other in VisualClientKind.allCases where other != kind {
             #expect(!heading.contains(other.displayName))
         }
-        let disclosure = VisualAccessModel.fullAccessDisclosure(kind)
+        let disclosure = VisualAccessModel.allowDisclosure(kind, launcher: "app.example (TEAM)")
         #expect(disclosure.contains("passwords"))
         #expect(disclosure.contains("model provider"))
         #expect(disclosure.contains("project"))
         #expect(disclosure.contains("turn it off"))
+        #expect(disclosure.contains("app.example (TEAM)"))
+        let automatic = VisualAccessModel.automaticDisclosure(kind, launcher: "app.example (TEAM)")
+        #expect(automatic.contains("passwords"))
+        #expect(automatic.contains("without asking"))
+        #expect(automatic.contains(kind.displayName))
     }
     #expect(VisualAccessModel.setupHeading(.t3).contains("doesn’t change T3 Code settings"))
 
@@ -453,11 +463,16 @@ private func makeModel(
     ]
     for status in statuses {
         let note = VisualAccessModel.outcomeNote(status)?.lowercased() ?? ""
-        #expect(!note.contains("received"))
+        #expect(!note.contains("received") || note.contains("can’t tell whether"))
         #expect(!note.contains("decoded"))
         #expect(!note.contains("opened"))
     }
-    #expect(VisualAccessModel.outcomeNote(.delivered)?.contains("hasn’t confirmed") == true)
+    #expect(
+        VisualAccessModel.outcomeNote(.delivered)?.contains(
+            "can’t tell whether the app received it"
+        )
+            == true
+    )
     #expect(VisualAccessModel.outcomeNote(.disconnected) == nil)
     #expect(VisualAccessModel.outcomeNote(.sending) == nil)
 }
@@ -485,7 +500,7 @@ private func makeModel(
     model.refresh()
     #expect(model.checks.isEmpty)
     let session = try #require(model.sessions.first)
-    #expect(model.status(.t3).next?.contains("Allow Full Access") == true)
+    #expect(model.soleCandidate(.t3) != nil)
 
     model.allowFullAccess(session)
     #expect(Set(model.checks.keys) == [id])
@@ -500,14 +515,16 @@ private func makeModel(
                 || VisualAccessModel.checkNote(result).contains("not confirmed")
         )
     }
-    #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Real images still depend"))
+    #expect(
+        VisualAccessModel.checkNote(.confirmed(.now)).contains("still depends on what was recorded")
+    )
     #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
 
     let other = ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")
     ended.connections.removeAll { $0.session == id }
     checks = [other: .confirmed(.now)]
     model.refresh()
-    #expect(model.status(.t3).title.contains("Access denied"))
+    #expect(model.status(.t3).title.contains("doesn’t have full access"))
 }
 
 @MainActor
@@ -549,13 +566,13 @@ private func settingFile(_ root: URL, _ kind: VisualClientKind) -> URL {
     #expect(model.unreadable == [.codex])
     #expect(model.notice == nil)
     #expect(model.checks.isEmpty)
-    #expect(!model.status(.codex).title.hasPrefix("Off."))
+    #expect(model.choice(.codex) == .unknown)
     #expect(model.status(.codex).title.contains("can’t read the Codex image setting"))
     #expect(model.status(.codex).title.contains("refuses Codex screen images"))
     #expect(model.status(.codex).next?.contains("Check Again") == true)
     let stuck = try #require(model.sessions(for: .codex).first)
     #expect(model.state(of: stuck) == .unchecked)
-    #expect(model.status(.t3).title.hasPrefix("Off."))
+    #expect(model.choice(.t3) == .off)
 
     model.allowFullAccess(stuck)
     #expect(model.notice?.text.contains("Nothing was changed") == true)
@@ -674,4 +691,198 @@ private func settingFile(_ root: URL, _ kind: VisualClientKind) -> URL {
     #expect(try Data(contentsOf: settingFile(root, .codex)) == others)
     #expect(model.registered[.codex]?.fullAccess == nil)
     #expect(model.state(of: try #require(model.sessions.first { $0.kind == .codex })) == .review)
+}
+
+@MainActor
+@Test func repeatedSessionsFromOneLauncherShareOneDecision() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.claudeCode, now: .now)
+    let first = ended.connect(entry)
+    let second = ended.connect(entry)
+    model.refresh()
+    let groups = model.groups(for: .claudeCode)
+    #expect(groups.count == 1)
+    #expect(Set(groups.first?.sessions.map(\.id) ?? []) == [first, second])
+    let sole = try #require(model.soleCandidate(.claudeCode))
+    #expect(sole.label == "com.example.host (TEAMID1234)")
+
+    ended.connections.removeAll { $0.session == first }
+    model.allowFullAccess(sole)
+    #expect(ended.changed == [entry.id])
+    #expect(model.choice(.claudeCode) == .automatic)
+    #expect(model.groups(for: .claudeCode).map(\.state) == [.ready])
+    #expect(model.notice?.text.hasPrefix("Full access is on for com.example.host") == true)
+
+    let third = ended.connect(entry)
+    model.refresh()
+    #expect(model.notice == nil)
+    #expect(model.groups(for: .claudeCode).first?.sessions.map(\.id).contains(third) == true)
+    #expect(model.groups(for: .claudeCode).count == 1)
+}
+
+@MainActor
+@Test func aLauncherOrSessionChangeClearsANoticeEvenWithoutASettingChange() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.claudeCode, now: .now)
+    let owner = ended.connect(entry, host: "com.example.terminal")
+    model.refresh()
+    model.allowFullAccess(try #require(model.soleCandidate(.claudeCode)))
+    let saved = try Data(contentsOf: settingFile(root, .claudeCode))
+    #expect(model.notice?.text.hasPrefix("Full access is on") == true)
+
+    ended.connections.removeAll { $0.session == owner }
+    ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")
+    model.refresh()
+    #expect(try Data(contentsOf: settingFile(root, .claudeCode)) == saved)
+    #expect(model.notice == nil)
+    #expect(model.choice(.claudeCode) == .automatic)
+    #expect(model.groups(for: .claudeCode).map(\.state) == [.denied])
+    #expect(model.status(.claudeCode).title.contains("com.example.other (OTHERTEAM1)"))
+    #expect(model.status(.claudeCode).title.contains("Only com.example.terminal (TEAMID1234)"))
+    #expect(model.soleCandidate(.claudeCode) == nil)
+}
+
+@MainActor
+@Test func aGrantConflictNeverMovesFullAccessToAnotherLauncher() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.codex, now: .now)
+    ended.connect(entry, host: "codex")
+    model.refresh()
+    model.allowFullAccess(try #require(model.soleCandidate(.codex)))
+    let grant = try #require(try store.registration(for: .codex)?.fullAccess)
+    ended.connect(entry, host: "codex.other")
+    model.refresh()
+    let other = try #require(model.groups(for: .codex).first { $0.state == .denied })
+    model.allowFullAccess(other)
+    #expect(try store.registration(for: .codex)?.fullAccess == grant)
+    #expect(model.notice?.text.contains("different launcher") == true)
+    #expect(model.notice?.text.contains("Ask Before Sharing") == true)
+    #expect(ended.changed == [entry.id])
+
+    model.stopFullAccess(.codex)
+    let switched = try #require(
+        model.groups(for: .codex).first { $0.label.hasPrefix("codex.other") }
+    )
+    #expect(model.soleCandidate(.codex) == nil)
+    model.allowFullAccess(switched)
+    #expect(try store.registration(for: .codex)?.fullAccess?.identifier == "codex.other")
+}
+
+@MainActor
+@Test func ambiguousLaunchersEachNeedTheirOwnChoiceAndAVanishedGroupIsRefused() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.t3, now: .now)
+    ended.connect(entry, host: "com.example.host")
+    ended.connect(entry, host: "com.example.host", team: "OTHERTEAM1")
+    let gone = ended.connect(entry, host: "com.example.third")
+    model.refresh()
+    let groups = model.groups(for: .t3)
+    #expect(groups.count == 3)
+    #expect(Set(groups.map(\.label)).count == 3)
+    #expect(groups.allSatisfy { $0.state == .review })
+    #expect(model.soleCandidate(.t3) == nil)
+    #expect(model.status(.t3).title.contains("3 different launchers"))
+    #expect(model.status(.t3).next?.contains("won’t pick one") == true)
+
+    let vanished = try #require(groups.first { $0.label.hasPrefix("com.example.third") })
+    ended.connections.removeAll { $0.session == gone }
+    model.allowFullAccess(vanished)
+    #expect(try store.registration(for: .t3)?.fullAccess == nil)
+    #expect(model.notice?.text.contains("changed or ended. Nothing was changed") == true)
+    #expect(ended.changed.isEmpty)
+
+    let chosen = try #require(model.groups(for: .t3).first { $0.label.contains("OTHERTEAM1") })
+    model.allowFullAccess(chosen)
+    let grant = try #require(try store.registration(for: .t3)?.fullAccess)
+    #expect(grant.team == "OTHERTEAM1")
+    #expect(grant.identifier == "com.example.host")
+    #expect(model.groups(for: .t3).filter { $0.state == .ready }.map(\.label) == [chosen.label])
+}
+
+@MainActor
+@Test func onlyAnActualPendingRequestIsShownAsWaitingForReview() throws {
+    let ended = Ended()
+    var pending: Set<UUID> = []
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("recall-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = VisualRegistrations(dataDirectory: root)
+    let model = VisualAccessModel(
+        connections: { ended.connections },
+        registrations: store,
+        recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+        permissionChanged: { _ in },
+        endSession: { _ in },
+        pending: { pending }
+    )
+    let entry = try store.register(.t3, now: .now)
+    let id = ended.connect(entry)
+    pending = [UUID()]
+    model.refresh()
+    #expect(model.pending.isEmpty)
+    #expect(!model.status(.t3).title.contains("waiting for your review"))
+    #expect(VisualAccessModel.sessionNote(.review) == "Asks before sharing images.")
+    pending = [id]
+    model.refresh()
+    #expect(model.pending == [id])
+    #expect(model.status(.t3).title.contains("waiting for your review"))
+    #expect(model.status(.t3).next?.contains("Approve once") == true)
+}
+
+@MainActor
+@Test func aDelayedChoiceFromAReplacedSetupNeverEnablesTheNewOne() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = try store.register(.t3, now: .now)
+    ended.connect(first)
+    model.refresh()
+    let shown = try #require(model.soleCandidate(.t3))
+
+    model.remove(.t3)
+    let replacement = try store.register(.t3, now: .now)
+    let newer = ended.connect(replacement)
+    model.refresh()
+    #expect(model.soleCandidate(.t3)?.sessions.map(\.id) == [newer])
+    model.allowFullAccess(shown)
+    #expect(try store.registration(for: .t3)?.fullAccess == nil)
+    #expect(try store.registration(for: .t3)?.id == replacement.id)
+    #expect(ended.changed.isEmpty)
+    #expect(model.notice?.text.contains("Nothing was changed") == true)
+}
+
+@MainActor
+@Test func aChoiceStillWorksWhileOneShownSessionRemainsAndReconnectsKeepTheGrant() throws {
+    let ended = Ended()
+    let (model, store, root) = try makeModel(ended)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let entry = try store.register(.codex, now: .now)
+    let gone = ended.connect(entry, host: "codex")
+    let kept = ended.connect(entry, host: "codex")
+    model.refresh()
+    let shown = try #require(model.soleCandidate(.codex))
+    #expect(Set(shown.sessions.map(\.id)) == [gone, kept])
+
+    ended.connections.removeAll { $0.session == gone }
+    let stranger = ended.connect(entry, host: "codex")
+    model.allowFullAccess(shown)
+    #expect(try store.registration(for: .codex)?.fullAccess?.identifier == "codex")
+    #expect(ended.changed == [entry.id])
+
+    ended.connections.removeAll { $0.session == kept || $0.session == stranger }
+    let back = ended.connect(entry, host: "codex")
+    model.refresh()
+    let session = try #require(model.sessions.first { $0.id == back })
+    #expect(model.state(of: session) == .ready)
+    #expect(model.choice(.codex) == .automatic)
+    #expect(ended.changed == [entry.id])
 }

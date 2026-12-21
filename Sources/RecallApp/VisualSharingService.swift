@@ -97,9 +97,7 @@ final class VisualSharingService {
                 sessionsChanged: sessionsChanged,
                 onEvent: { event in
                     onEvent(event)
-                    if case .changed(_, let status, _) = event, VisualOutcome.isFinal(status) {
-                        sessionsChanged()
-                    }
+                    sessionsChanged()
                 }
             )
             let glue = VisualPeerGlue(
@@ -131,7 +129,8 @@ final class VisualSharingService {
                     endSession: endSession,
                     lookupIssues: { gate.lookupIssues },
                     outcomes: { gate.outcomes },
-                    checks: { gate.checkResults }
+                    checks: { gate.checkResults },
+                    pending: { gate.awaitingReview }
                 )
             )
         }
