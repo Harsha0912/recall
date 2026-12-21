@@ -100,8 +100,10 @@ extension AppDelegate {
             appUpdater.checkForUpdates()
         case .setUpdateConsent(let consent):
             appUpdater.setConsent(consent)
-        case .installPendingUpdate:
-            appUpdater.installPendingNow()
+        case .updateAppNow:
+            appUpdater.updateNow(from: .menu)
+        case .cancelAppUpdate:
+            appUpdater.cancelUpdateNow()
         case .retry:
             controller.retryStartup { start() }
         case .quit:

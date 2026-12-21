@@ -57,8 +57,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     entries += updateItems(updates, state: state, now: now)
                 }
             }
-            if let update = state.appUpdate {
-                entries += Self.appUpdateEntries(update, state: state)
+            if let update = state.updateView {
+                entries += Self.appUpdateEntries(update, state: state, now: now)
             }
         case .recording:
             button(
@@ -188,9 +188,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         ]
     }
 
-    static func appUpdateEntries(_ update: AppUpdateMenuState, state: MenuState) -> [MenuEntry] {
+    static func appUpdateEntries(
+        _ update: AppUpdateMenuState,
+        state: MenuState,
+        now: Date
+    ) -> [MenuEntry] {
         if case .unavailable(let reason) = update.availability {
-            return [.info(reason.explanation)]
+            return [.info(reason.explanation)] + (reason.nextStep.map { [.info($0)] } ?? [])
         }
         var entries: [MenuEntry] = [.info(update.statusLine)]
         entries += update.choices.map { choice in
@@ -207,21 +211,18 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 .info("This build asks before installing, so Recall will ask you first.")
             )
         }
+        let reachable = !state.isAway && !state.isAsleep
+        entries += update.settingsLines(at: now).map { .info($0) }
+        entries += update.nowButtons(reachable: reachable).map { .button($0) }
         entries.append(
             .button(
                 MenuButton(
                     title: "Check for Updates…",
                     action: .checkForUpdates,
-                    isEnabled: update.canCheck && !state.isAway && !state.isAsleep
+                    isEnabled: update.canCheck && reachable
                 )
             )
         )
-        if update.hasRestart {
-            entries.append(
-                .button(MenuButton(title: "Restart to Update", action: .installPendingUpdate))
-            )
-            if let wait = update.waitLine { entries.append(.info(wait)) }
-        }
         return entries
     }
 
@@ -304,7 +305,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 extension AppUpdateMenuState {
     var statusLine: String {
-        if let version = pendingVersion { return "Recall \(version) is ready to install." }
+        if let version = pendingVersion { return pendingLine(version) }
         switch consent {
         case .undecided:
             return
@@ -322,7 +323,114 @@ extension AppUpdateMenuState {
 
     var hasRestart: Bool { pendingVersion != nil || waiting != nil }
 
+    func pendingLine(_ version: String) -> String {
+        libraryUnavailable || waiting == .startupFailed
+            ? "Recall \(version) is downloaded." : "Recall \(version) is ready to install."
+    }
+
+    func recentResult(at now: Date) -> UpdateNowResult? {
+        guard let nowResult, let nowResultAt, now >= nowResultAt,
+            now.timeIntervalSince(nowResultAt) < UpdateNowResult.shownFor
+        else { return nil }
+        return nowResult
+    }
+
+    func menuLines(at now: Date) -> [String] {
+        let wait = waitLine.map { [$0] } ?? []
+        if let step = nowStep {
+            if case .waiting = step { return [step.line] + wait }
+            return [step.line]
+        }
+        if let result = recentResult(at: now) { return [result.line] }
+        if !mayUpdateNow { return [UpdateNowResult.notSigned.line] }
+        if let version = pendingVersion { return [pendingLine(version)] + wait }
+        if hasRestart { return wait }
+        if let version = offeredVersion { return ["Recall \(version) is available."] }
+        return []
+    }
+
+    func settingsLines(at now: Date) -> [String] {
+        if let step = nowStep {
+            if case .waiting = step { return waitLine.map { [$0] } ?? [step.line] }
+            return [step.line]
+        }
+        if let result = recentResult(at: now) { return [result.line] }
+        if !mayUpdateNow { return [UpdateNowResult.notSigned.line] }
+        if hasRestart { return waitLine.map { [$0] } ?? [] }
+        if let version = offeredVersion { return ["Recall \(version) is available."] }
+        return []
+    }
+
+    func nowButtons(reachable: Bool) -> [MenuButton] {
+        guard isReady, mayUpdateNow else { return [] }
+        let update = MenuButton(title: "Update Now", action: .updateAppNow, isEnabled: reachable)
+        let blocked = libraryUnavailable || waiting == .startupFailed
+        guard let step = nowStep else { return blocked ? [] : [update] }
+        if case .handedOff = step { return [] }
+        let cancel = MenuButton(title: "Cancel Update", action: .cancelAppUpdate)
+        return commandStarted && step.isStaged && !blocked ? [update, cancel] : [cancel]
+    }
+
+    var activityLabel: String? {
+        switch nowStep {
+        case .checking?, .downloading?: "Updating"
+        case .restarting?, .handedOff?: "Restarting"
+        case .waiting?, nil: nil
+        }
+    }
+
+    func report(at now: Date) -> AppUpdateReport {
+        var report = summary(at: now)
+        let recent = answers.filter {
+            now >= $0.at && now.timeIntervalSince($0.at) < Self.answersShownFor
+        }
+        report.answers = recent.isEmpty ? nil : recent
+        report.session = session
+        if case .ready = availability { report.requests = AppUpdateReport.requestsVersion }
+        return report
+    }
+
+    private func summary(at now: Date) -> AppUpdateReport {
+        if case .unavailable(let reason) = availability {
+            let line = ([reason.explanation] + [reason.nextStep].compactMap { $0 })
+                .joined(separator: " ")
+            return AppUpdateReport(phase: .unavailable, line: line)
+        }
+        if let step = nowStep {
+            let phase: AppUpdateReport.Phase =
+                switch step {
+                case .checking: .checking
+                case .downloading: .downloading
+                case .waiting: .waiting
+                case .restarting, .handedOff: .restarting
+                }
+            let handedOff = if case .handedOff = step { true } else { false }
+            return AppUpdateReport(
+                phase: phase,
+                line: menuLines(at: now).joined(separator: " "),
+                version: step.version,
+                cancelable: !handedOff
+            )
+        }
+        if let result = recentResult(at: now) {
+            return AppUpdateReport(phase: result.phase, line: result.line, version: result.version)
+        }
+        guard mayUpdateNow else {
+            return AppUpdateReport(phase: .unavailable, line: UpdateNowResult.notSigned.line)
+        }
+        return AppUpdateReport(
+            phase: .available,
+            line: menuLines(at: now).joined(separator: " "),
+            version: pendingVersion ?? offeredVersion
+        )
+    }
+
+    static let answersShownFor: TimeInterval = 60
+
     var waitLine: String? {
+        if libraryUnavailable, pendingVersion != nil || nowStep != nil {
+            return UpdateWait.startupFailed.explanation
+        }
         var reasons: [String] = []
         for hold in heldBy where !reasons.contains(hold.settingsPhrase) {
             reasons.append(hold.settingsPhrase)

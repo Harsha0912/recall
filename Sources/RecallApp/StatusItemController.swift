@@ -54,6 +54,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func show(_ newState: MenuState) {
         state = newState
+        let label = newState.updateView?.activityLabel
+        if updateLabel != label {
+            updateLabel = label
+            updateActivity()
+        }
         let icon = StatusIconModel(state: newState)
         guard icon != lastIcon, let button = item.button else { return }
         lastIcon = icon
@@ -63,6 +68,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private var marker: ContextRangeMenu = .off
+    private var updateLabel: String?
 
     func updateMarker(_ newValue: ContextRangeMenu) {
         guard marker != newValue else { return }
@@ -81,6 +87,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var labels: [String] = []
         if meeting.active != nil { labels.append("Notes") }
         if marker == .marking { labels.append("Marking") }
+        if let updateLabel { labels.append(updateLabel) }
         item.button?.title = labels.isEmpty ? "" : " " + labels.joined(separator: " · ")
         item.button?.setAccessibilityValue(labels.joined(separator: ", "))
     }

@@ -90,6 +90,7 @@ final class AppStatusWriter {
         status.buildStamp = state.buildStamp
         status.launchID = UpdateLaunchID.current
         status.updateReady = updateReady?()
+        status.appUpdate = state.updateView?.report(at: now)
         status.databaseSchema = databaseSchema?() ?? nil
         status.lastSavedAt = databaseSchema == nil ? nil : lastSavedAt
         if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {

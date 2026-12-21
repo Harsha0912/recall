@@ -1,10 +1,34 @@
 import AppKit
 import RecallKit
 import RecallServer
+import RecallStorage
 
 extension AppDelegate {
     func wireAppUpdater() {
         let updater = appUpdater
+        updater.verifySigning = { done in
+            let bundle = Bundle.main.bundleURL
+            Task.detached(priority: .userInitiated) {
+                let status = SignedUpdateIdentity.check(bundle: bundle)
+                await done(status)
+            }
+        }
+        updater.libraryUnavailable = { [unowned self] in
+            controller.state.openFailure != nil && context == nil
+        }
+        updater.measureLibrary = { [unowned self] cutoff, done in
+            guard let database = context?.database else {
+                done(nil)
+                return
+            }
+            Task.detached(priority: .userInitiated) {
+                let proof = try? UpdateLibraryProof(
+                    schema: database.schemaVersion(),
+                    history: database.holdsHistory(before: cutoff)
+                )
+                await done(proof)
+            }
+        }
         guard updater.isAvailable else {
             if case .unavailable(let reason) = updater.availability {
                 logger.log("signed updates off: \(String(describing: reason), privacy: .public)")
@@ -40,6 +64,12 @@ extension AppDelegate {
                         && ($0.styleMask.contains(.titled)
                             || ($0 as? SearchWindow)?.model?.settings != nil)
                 }
+        }
+        updater.freeBytes = {
+            let values = try? Bundle.main.bundleURL.deletingLastPathComponent().resourceValues(
+                forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+            )
+            return values?.volumeAvailableCapacityForImportantUsage
         }
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }

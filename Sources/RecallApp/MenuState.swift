@@ -207,6 +207,14 @@ struct AppUpdateMenuState: Equatable {
     var waiting: UpdateWait?
     var allowsAutomatic = true
     var offeredVersion: String?
+    var nowStep: UpdateNowStep?
+    var nowResult: UpdateNowResult?
+    var nowResultAt: Date?
+    var answers: [AppUpdateReport.Answer] = []
+    var libraryUnavailable = false
+    var mayUpdateNow = true
+    var commandStarted = false
+    var session: UUID?
 
     var isReady: Bool {
         if case .ready = availability { return true }
@@ -230,8 +238,23 @@ extension AppUpdateMenuState {
             heldBy: updater.holds.active,
             waiting: updater.waitingFor,
             allowsAutomatic: (info["SUAllowsAutomaticUpdates"] as? Bool) != false,
-            offeredVersion: updater.offeredVersion
+            offeredVersion: updater.offeredVersion,
+            nowStep: updater.nowStep,
+            nowResult: updater.nowResult,
+            nowResultAt: updater.nowResultAt,
+            answers: updater.answers,
+            mayUpdateNow: updater.mayUpdateNow,
+            commandStarted: updater.nowOrigin == .command,
+            session: updater.nowSession
         )
+    }
+}
+
+extension MenuState {
+    var updateView: AppUpdateMenuState? {
+        guard var update = appUpdate else { return nil }
+        update.libraryUnavailable = openFailure != nil && !isDatabaseOpen
+        return update
     }
 }
 

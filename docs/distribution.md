@@ -24,6 +24,8 @@ The RC4 preview DMG is not an upgrade. To keep building from source, follow the 
 3. Choose **Quit Recall** from the ring menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
 
+Once a Developer ID signed copy with signed updates is installed, later releases install with **Update Now** in the Recall menu, or with `recall update-now` when you ask your agent to run it.
+
 ## Notarized release files
 
 The rest of this guide covers the separate Developer ID channel. Its release tools require a signed update feed and reject ad hoc builds, including the RC4 preview. A notarized release has four files.

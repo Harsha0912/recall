@@ -175,30 +175,10 @@ enum MenuModel {
             )
         }
         entries += [.submenu("Delete Recent", deletes), .separator]
-        if let update = state.appUpdate, update.isReady {
+        if let update = state.updateView, update.isReady {
             let reachable = !state.isAway && !state.isAsleep
-            if update.hasRestart {
-                entries.append(
-                    .button(
-                        MenuButton(
-                            title: "Restart to Update",
-                            action: .installPendingUpdate,
-                            isEnabled: reachable
-                        )
-                    )
-                )
-                if let wait = update.waitLine { entries.append(.info(wait)) }
-            } else if let version = update.offeredVersion {
-                entries.append(
-                    .button(
-                        MenuButton(
-                            title: "Recall \(version) Is Available…",
-                            action: .checkForUpdates,
-                            isEnabled: update.canCheck && reachable
-                        )
-                    )
-                )
-            }
+            entries += update.menuLines(at: now).map { .info($0) }
+            entries += update.nowButtons(reachable: reachable).map { .button($0) }
             if update.consent == .undecided {
                 entries.append(
                     .button(
