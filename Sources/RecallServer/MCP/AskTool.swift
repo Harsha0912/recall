@@ -641,11 +641,11 @@ enum AskTool {
         if question.asksWho, answer.shown.contains(where: { $0.record.source == .audio }) {
             lines.append("Speaker labels are automatic and never confirm who spoke.")
         }
-        if answer.shown.contains(where: { $0.wording != nil }) {
-            lines.append(
-                "wording comes from captured words, not confirmed status or agreement. history lists those items oldest first."
-            )
+        let labelled = answer.shown.filter { $0.wording != nil }.count
+        if labelled > 0 {
+            lines.append("wording comes from captured words, not confirmed status or agreement.")
         }
+        if labelled > 1 { lines.append("history lists those items oldest first.") }
         if let time = question.time, scope.since == nil, scope.until == nil {
             lines.append(
                 "\"\(field(time.said) ?? "")\" ranks results inside read.time first. It does not filter them."
