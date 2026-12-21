@@ -156,3 +156,42 @@ private func open(
     #expect(merged == [at(0)...at(8), at(9)...at(10), at(20)...at(25)])
     #expect(TimelineFrameSaves.merged([]).isEmpty)
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func replayRetriesAnInterruptedWindowWhenSettingsCloses() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let panel = SearchPanelModel()
+    panel.update(audioState(nil), search: fixture.panel.search)
+    let player = TimelinePlayerModel(now: { at(30) })
+    let session = try #require(panel.showRecent(player: player))
+    defer { panel.closeTimeline() }
+    let frames = TimelineFrameSaves()
+    let saves = HeldSaves()
+    defer { saves.release() }
+    player.requestSave = frames.timelineOpened(
+        [],
+        ranges: { _ in [] },
+        isShowing: { [weak panel, weak session] in
+            guard let session else { return false }
+            return panel?.visibleTimeline === session
+        },
+        save: { await saves.save($0, $1) }
+    )
+    await player.load(items: [], context: fixture.context)
+    try await waitFor(1, in: saves)
+    let page = SettingsModel(
+        dataDirectory: fixture.context.dataDirectory,
+        usage: { nil },
+        handle: { _ in Issue.record("Unexpected settings action") }
+    )
+    panel.showSettings(page, starting: false)
+    #expect(await !saves.checks[0]())
+    saves.release()
+    await player.refreshRecent()
+    #expect(saves.entries == [[at(0)...at(30)]])
+    panel.returnToSearch()
+    try await waitFor(2, in: saves)
+    #expect(saves.entries == [[at(0)...at(30)], [at(0)...at(30)]])
+    #expect(await saves.checks[1]())
+}

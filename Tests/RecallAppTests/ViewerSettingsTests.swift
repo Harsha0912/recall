@@ -69,6 +69,35 @@ struct ViewerSettingsTests {
         #expect(panel.window == nil)
     }
 
+    @Test func pinnedSettingsYieldToSetupAndFloatAgainOnReturn() throws {
+        let panel = viewer()
+        defer { panel.dismiss() }
+        let state = MenuState()
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.present(.advanced, state: state)
+        panel.show(search: nil, state: state, settings: page) { _ in false }
+        let window = try #require(panel.window)
+        let setup = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: true
+        )
+        panel.toggleKeepOpen()
+        panel.windowDidResignKey(
+            Notification(name: NSWindow.didResignKeyNotification, object: window)
+        )
+        panel.yieldToSetupWindow(setup)
+        #expect(window.level == .normal && panel.keepOpen.on)
+        #expect(panel.model?.settings === page && !window.isVisible && !setup.isVisible)
+        panel.windowDidBecomeKey(
+            Notification(name: NSWindow.didBecomeKeyNotification, object: window)
+        )
+        #expect(window.level == .floating && panel.keepOpen.on)
+    }
+
     @Test func smallSettingsKeepsThePinInsideTheViewer() async throws {
         let panel = viewer()
         defer { panel.dismiss() }

@@ -201,6 +201,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 }
             ),
             (
+                local,
+                local.addObserver(
+                    forName: NSWindow.didBecomeKeyNotification,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] note in
+                    guard let other = note.object as? NSWindow else { return }
+                    MainActor.assumeIsolated { self?.yieldToSetupWindow(other) }
+                }
+            ),
+            (
                 workspace,
                 workspace.addObserver(
                     forName: NSWorkspace.didActivateApplicationNotification,
@@ -215,8 +226,19 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         ]
     }
 
+    func yieldToSetupWindow(_ other: NSWindow) {
+        guard let window, window !== other, keepOpen.on, model?.settings != nil,
+            other.level == .normal, other.styleMask.contains(.titled)
+        else { return }
+        window.level = .normal
+        if window.isVisible, other.isVisible {
+            window.order(.below, relativeTo: other.windowNumber)
+        }
+    }
+
     func activated(_ app: NSRunningApplication?) {
         guard window != nil, let app, app != NSRunningApplication.current else { return }
+        window?.level = .floating
         previous = app
     }
 
@@ -394,6 +416,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        current.level = .floating
         model?.settings?.refresh()
     }
 

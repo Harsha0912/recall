@@ -1084,14 +1084,14 @@ extension TimelinePlayerModel {
     }
 
     func setReplayCovered(_ covered: Bool) {
-        guard let recent, replayCovered != covered else { return }
+        guard recent != nil, replayCovered != covered else { return }
         replayCovered = covered
         if covered {
             applied = refreshes
             liveTask?.cancel()
             liveTask = nil
         } else if context != nil {
-            if let asked, recent.window(now: now()).start > asked.upperBound { self.asked = nil }
+            asked = nil
             watchLive(token: loadID, refreshNow: true)
         }
     }
