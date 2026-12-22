@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 3 ] || [ $# = 4 ] || { echo "Usage: Tests/PageMap/kept.sh BROWSER COMMIT EMPTY_FOLDER [same]"; exit 2; }
+[ $# = 3 ] || [ $# = 4 ] || { echo "Usage: Tests/PageMap/kept.sh BROWSER COMMIT EMPTY_FOLDER [same|silent]"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 browser=$1 commit=$2 work=$3 binary=
 here=$(cd "$(dirname "$0")" && pwd)

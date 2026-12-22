@@ -1,7 +1,7 @@
 import base64, collections, datetime, gzip, http.server, json, os, pathlib, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 work, app, browser, binary, commit = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
-SAME = sys.argv[6:] == ["same"]
+SAME, SILENT = sys.argv[6:] in (["same"], ["silent"]), sys.argv[6:] == ["silent"]
 running = []
 HERE = pathlib.Path(__file__).resolve().parent
 DATA, PORT = work / "data", 45123
@@ -34,7 +34,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             if "next" in page:
                 host = "localhost" if page["next"] == "turnsite" else "127.0.0.1"
                 lines += f"<script>setTimeout(()=>location.href='http://{host}:{web}/{PAGES[page['next']]['address']}',4000)</script>"
-            body = f"<!doctype html><meta charset=utf-8><title>Page {page['title']}</title><style>html{{background:#{page['color']};color:white;font:18px system-ui}}</style>{lines}<audio src=/{name}.wav autoplay loop></audio>".encode()
+            sound = "" if SILENT else f"<audio src=/{name}.wav autoplay loop></audio>"
+            body = f"<!doctype html><meta charset=utf-8><title>Page {page['title']}</title><style>html{{background:#{page['color']};color:white;font:18px system-ui}}</style>{lines}{sound}".encode()
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
