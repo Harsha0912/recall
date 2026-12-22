@@ -5,8 +5,8 @@ enum VisualTool {
 
     static let unavailable =
         "Unavailable. Nothing was shared. Check the time and recording. The user can check "
-        + "the session in Recall under Settings → AI Apps → Manage. Do not assume permission "
-        + "is pending or that an image exists."
+        + "the session in Recall under Settings → AI Apps on This Mac → Manage. Do not assume "
+        + "permission is pending or that an image exists."
 
     static let awaiting =
         "Waiting for the user to approve this preview in Recall. Call get_screen_image "
