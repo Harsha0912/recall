@@ -3,11 +3,11 @@ import RecallCore
 import RecallEmbeddings
 import RecallKit
 import RecallServer
-import RecallStorage
 import RecallTestSupport
 import Testing
 
 @testable import RecallApp
+@testable import RecallStorage
 
 private actor Gate {
     private var asked: Set<String> = []
@@ -137,6 +137,7 @@ private final class Typing {
 @MainActor @Test func listsKeepComingWhenEveryLetterOutlastsThePause() async throws {
     let typing = try await Typing()
     let model = typing.model
+    model.longestEarlySearch = .seconds(60)
     for words in ["viol", "viole", "violet"] {
         typing.type(words, pause: .milliseconds(20))
         try await typing.waitFor { model.completed?.query == words }
@@ -285,6 +286,48 @@ func aListWaitsForATimelineOpenedOverItButNotForANewSearchUnderIt() async throws
     await typing.end()
 }
 
+@MainActor @Test(.timeLimit(.minutes(1)))
+func theNewestWordsAreSearchedWhenAnEarlySearchEnds() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    let database = typing.fixture.context.database
+    let (held, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    Thread.detachNewThread {
+        database.database.locked {
+            held.signal()
+            release.wait()
+        }
+    }
+    await Task.detached { waitFor(held) }.value
+    for words in ["viol", "viole", "violet"] {
+        typing.type(words, pause: .seconds(60))
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(model.completed == nil)
+    release.signal()
+    try await typing.waitFor { model.completed?.query == "violet" }
+    #expect(model.loading)
+    #expect(!model.items.isEmpty)
+    await typing.end()
+}
+
+private func waitFor(_ semaphore: DispatchSemaphore) { semaphore.wait() }
+
+@MainActor @Test func returnWithNothingShownWaitsForTheFullList() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    model.open()
+    try await typing.gate.waitUntilAsked("violet")
+    #expect(model.searching)
+    #expect(model.items.isEmpty)
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.detail == model.items.first)
+    #expect(model.detail != nil)
+    await typing.end()
+}
+
 private func row(_ name: String) -> SearchItem {
     SearchItem(
         source: .screen(
@@ -346,4 +389,75 @@ private func row(_ name: String) -> SearchItem {
     model.back()
     #expect(model.selection == -1)
     #expect(model.detail == nil)
+}
+
+@MainActor private func list(_ model: SearchPanelModel, _ words: String, _ items: [SearchItem]) {
+    model.request.query = words
+    model.accept(SearchResponse(items: items, mode: .hybrid), for: model.request)
+}
+
+@MainActor @Test func aClearedListNeverComesBack() {
+    let model = SearchPanelModel()
+    list(model, "violet", [row("first")])
+    model.request.query = ""
+    model.request.query = "v"
+    #expect(model.searching)
+    model.request.query = "vi"
+    #expect(model.searching)
+    model.request.query = "violet"
+    #expect(!model.searching)
+    model.request.query = "violet i"
+    #expect(!model.searching)
+    model.request.query = "orange"
+    model.request.query = "vase"
+    #expect(model.searching)
+}
+
+@MainActor @Test func choosingAnotherKindOfMatchHidesAFinishedList() {
+    let model = SearchPanelModel()
+    model.request.mode = .keyword
+    list(model, "violet", [row("first")])
+    #expect(!model.searching)
+    model.request.mode = .hybrid
+    #expect(model.searching)
+}
+
+@MainActor @Test func typingAfterAChoiceClearedPicksTheTopRowAgain() {
+    let model = SearchPanelModel()
+    let (first, second) = (row("first"), row("second"))
+    list(model, "vio", [first, second])
+    model.move(1)
+    list(model, "viol", [first])
+    #expect(model.selection == -1)
+    model.request.query = "viole"
+    model.request.query = "viol"
+    #expect(model.selection == 0)
+    model.open()
+    #expect(model.detail == first)
+}
+
+@MainActor @Test func marksStayWhenTheFullListReplacesTheEarlyOne() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    #expect(model.completed?.mode == .keyword)
+    try #require(model.items.count > 2)
+    let marked = [model.items[1].rowKey, model.items[2].rowKey]
+    model.marks.setMarked(true, at: 1)
+    model.marks.setMarked(true, at: 2)
+
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
+
+    #expect(model.completed?.mode == .hybrid)
+    let kept = model.items.indices.filter { model.marks.isMarked($0) }
+    #expect(Set(kept.map { model.items[$0].rowKey }) == Set(marked))
+    model.request.query = "violet i"
+    model.accept(
+        SearchResponse(items: model.items, mode: .hybrid),
+        for: model.request
+    )
+    #expect(model.marks.selection.isEmpty)
+    await typing.end()
 }

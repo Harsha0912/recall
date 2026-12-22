@@ -83,7 +83,11 @@ final class SearchPanelModel: ObservableObject {
         willSet { if newValue !== detailPlayer { objectWillChange.send() } }
     }
     @Published var timeline: TimelineSession? {
-        didSet { if timeline == nil { uncover() } }
+        didSet {
+            guard timeline == nil else { return }
+            typedUnderTimeline = false
+            uncover()
+        }
     }
     @Published var focus = 0
     let marks = SearchSelectionModel()
@@ -110,6 +114,9 @@ final class SearchPanelModel: ObservableObject {
     private var typedUnderTimeline = false
     private var uncovered: CheckedContinuation<Void, Never>?
     var typingPause: Duration = .milliseconds(130)
+    var longestEarlySearch: Duration = .milliseconds(250)
+    private var shownEarly = false
+    private var hasLeft = false
     private var cursor: PanelCursor?
     private var session = 0
     private var demands = 0
@@ -125,7 +132,6 @@ final class SearchPanelModel: ObservableObject {
     private static let lookahead = 15
     static let latestInterval: Duration = .seconds(1)
     private static let shortestEarlyQuery = 4
-    private static let longestEarlySearch: Duration = .milliseconds(250)
 
     private enum Choice {
         case top
@@ -170,7 +176,9 @@ final class SearchPanelModel: ObservableObject {
     var searching: Bool { loading && !showsEarlierWords }
 
     private var showsEarlierWords: Bool {
-        guard let completed, !items.isEmpty, error == nil else { return false }
+        guard let completed, !items.isEmpty, error == nil, !hasLeft,
+            shownEarly || completed.mode == request.mode
+        else { return false }
         return Self.follows(completed, request)
     }
 
@@ -300,7 +308,7 @@ final class SearchPanelModel: ObservableObject {
                 do {
                     try await Task.sleep(for: typingPause)
                     while let running, running.input != input,
-                        ContinuousClock.now - running.since < Self.longestEarlySearch
+                        ContinuousClock.now - running.since < longestEarlySearch
                     {
                         try await Task.sleep(for: .milliseconds(5))
                     }
@@ -329,7 +337,15 @@ final class SearchPanelModel: ObservableObject {
         typedAt = .now
         typedUnderTimeline = timeline != nil
         if typedUnderTimeline { uncover() }
+        if let completed {
+            if completed == request {
+                (shownEarly, hasLeft) = (false, false)
+            } else if !Self.follows(completed, request) {
+                hasLeft = true
+            }
+        }
         if let running, !Self.follows(running.input, request) { stopSearching() }
+        if choice == .cleared, !items.isEmpty { selection = 0 }
         if choice == .cleared || !showsEarlierWords { choice = .top }
     }
 
@@ -370,7 +386,7 @@ final class SearchPanelModel: ObservableObject {
             let result = SearchResponse(items: page.items, mode: page.mode, note: page.note)
             if input == request {
                 accept(result, for: input, next: page.next, mark: mark)
-            } else if !page.items.isEmpty, Self.follows(input, request) {
+            } else if !page.items.isEmpty, openWhenReady == nil, Self.follows(input, request) {
                 show(result, for: input, next: page.next, mark: mark)
             }
         case .failure(let failure) where input == request && !(failure is CancellationError):
@@ -412,7 +428,10 @@ final class SearchPanelModel: ObservableObject {
         furthest = 0
         current(mark)
         extended = false
+        if shownEarly, let completed, completed == Self.early(input) { marks.rescope(to: input) }
         completed = input
+        shownEarly = input.mode != request.mode
+        hasLeft = false
         items = result.items
         note = result.note
         error = nil

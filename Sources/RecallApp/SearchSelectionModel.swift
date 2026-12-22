@@ -93,6 +93,11 @@ final class SearchSelectionModel: ObservableObject {
         }
     }
 
+    func rescope(to request: SearchRequest) {
+        scope = request
+        scope?.limit = 0
+    }
+
     func settle(items: [SearchItem], scope request: SearchRequest) {
         sync(items: items, scope: request)
         guard withdrawn > 0, rejected > 0 else { return }
