@@ -152,6 +152,12 @@ def one(number, name):
                 tool("front", pid)
                 events.append([time.time(), "second click " + tool("click", pid, 640, 300), page])
                 watch(HOLD[page])
+            shot = work / "now.png"
+            subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True, timeout=20)
+            subprocess.run(["/usr/bin/sips", "-Z", "420", "-s", "format", "jpeg", "-s", "formatOptions", "40", str(shot), "--out", str(work / "now.jpg")], capture_output=True)
+            if (work / "now.jpg").exists():
+                run.setdefault("screens", {})[page] = base64.b64encode((work / "now.jpg").read_bytes()).decode()
+            run.setdefault("windows", {})[page] = tool("screen", pid).splitlines()
             events.append([time.time(), "still full " + str(is_full(pid)), page])
         run["events"] = list(events)
         subprocess.run(["/usr/bin/pkill", "-x", "Safari"])

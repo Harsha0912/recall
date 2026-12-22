@@ -185,6 +185,12 @@ case "press":
         index += 1
     }
     print(false)
+case "screen":
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    for row in rows {
+        let box = row["kCGWindowBounds"] as? [String: Double] ?? [:]
+        print(row["kCGWindowOwnerName"] ?? "", row["kCGWindowLayer"] ?? "", ["X", "Y", "Width", "Height"].map { String(Int(box[$0] ?? -1)) }.joined(separator: ","), row["kCGWindowAlpha"] ?? "")
+    }
 case "map", "small":
     var result: [String: Any] = ["front": front()]
     if let focused = attribute(app, "AXFocusedWindow") {
