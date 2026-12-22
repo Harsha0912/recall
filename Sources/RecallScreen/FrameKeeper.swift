@@ -11,7 +11,7 @@ public struct FrameKeeper: Sendable {
     public var minChangedFraction: Double
     public private(set) var steady = false
 
-    private var lastKept: [UInt32: (thumbnail: LumaThumbnail?, at: Date)] = [:]
+    private var lastKept: [UInt32: (thumbnail: LumaThumbnail?, at: Date, spacedFrom: Date)] = [:]
 
     var shortestGap: TimeInterval {
         steady ? Self.steadyShortestGap : 1 / maxFramesPerSecond - 0.01
@@ -35,10 +35,15 @@ public struct FrameKeeper: Sendable {
         )
     }
 
-    public func shouldKeep(changed: Double?, displayID: UInt32, at date: Date) -> Bool {
+    public func shouldKeep(
+        changed: Double?,
+        displayID: UInt32,
+        at date: Date,
+        requested: Bool = false
+    ) -> Bool {
         guard let last = lastKept[displayID] else { return true }
-        let gap = date.timeIntervalSince(last.at)
-        guard gap < 0 || gap >= shortestGap else { return false }
+        let gap = date.timeIntervalSince(last.spacedFrom)
+        guard requested || gap < 0 || gap >= shortestGap else { return false }
         return steady || (changed ?? 1) >= minChangedFraction
     }
 
@@ -51,8 +56,14 @@ public struct FrameKeeper: Sendable {
         lastKept[displayID]?.at
     }
 
-    public mutating func markKept(_ thumbnail: LumaThumbnail, displayID: UInt32, at date: Date) {
-        lastKept[displayID] = (thumbnail, date)
+    public mutating func markKept(
+        _ thumbnail: LumaThumbnail,
+        displayID: UInt32,
+        at date: Date,
+        requested: Bool = false
+    ) {
+        let spacedFrom = requested ? lastKept[displayID]?.spacedFrom ?? .distantPast : date
+        lastKept[displayID] = (thumbnail, date, spacedFrom)
     }
 
     mutating func forgetThumbnail(displayID: UInt32) {

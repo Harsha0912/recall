@@ -177,3 +177,48 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     #expect(FrameRecorder.segmentDuration(environment: [key: "1"]) == 300)
     #expect(FrameRecorder.segmentDuration(environment: [key: "soon"]) == 300)
 }
+
+@Test func aNormalPictureRightAfterARequestedOneIsKept() async throws {
+    let test = try VisualTestFolder()
+    let frames = recorder(test)
+    var requested = squareFrame(x: 50, at: 1.5)
+    requested.origin = .snapshot
+
+    await frames.handle(squareFrame(x: 0, at: 0))
+    await frames.handle(requested)
+    await frames.handle(squareFrame(x: 150, at: 2))
+
+    #expect(await frames.frameCounts().kept == 3)
+}
+
+@Test(arguments: [ExclusionReason.frontWindowChanged, .privateWindow, .unidentifiedApp])
+func onlyAPictureDroppedForAChangedFrontWindowIsMissed(reason: ExclusionReason) async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frontWindow = FakeFrontWindow()
+    let frames = recorder(test, source: source, frontWindow: frontWindow)
+    try await frames.start()
+    let missed = try #require(await source.settings?.missed)
+    let frame = squareFrame(x: 0, at: 0)
+    missed.changed(on: 1, at: frame.heldAt)
+    missed.released([frame])
+    frontWindow.set(reason)
+    await source.send(frame)
+    try await waitUntil { await frames.frameCounts().seen == 1 }
+    let later = frame.heldAt + .seconds(2)
+    #expect(missed.isDue(on: 1, at: later) == (reason == .frontWindowChanged))
+    await frames.stop()
+}
+
+@Test func steadyRecordingNeverAsksForMissedPictures() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frames = recorder(test, source: source)
+    var state = RecordingState()
+    state.visualTrial.steadySampling = true
+    await frames.apply(state)
+    try await frames.start()
+    #expect(await source.settings?.trial.steadySampling == true)
+    #expect(await source.settings?.missed == nil)
+    await frames.stop()
+}

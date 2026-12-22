@@ -12,7 +12,7 @@ actor FrameFlow {
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
-    private nonisolated let missed = MissedPictures()
+    private nonisolated let missed: MissedPictures?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -26,7 +26,8 @@ actor FrameFlow {
         ledger: FrameLedger,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        ownWindows: OwnWindows = .shared
+        ownWindows: OwnWindows = .shared,
+        missed: MissedPictures? = MissedPictures()
     ) {
         gate = CaptureGate(
             exclusions: exclusions,
@@ -40,6 +41,7 @@ actor FrameFlow {
             ledger: ledger
         )
         self.ledger = ledger
+        self.missed = missed
         self.exclusions = exclusions
         self.now = now
     }
@@ -65,7 +67,7 @@ actor FrameFlow {
         sync.reset()
         gate.reset()
         held.reset()
-        missed.reset()
+        missed?.reset()
         witness.reset()
     }
 
@@ -75,7 +77,8 @@ actor FrameFlow {
 
     nonisolated func takeMissedPicture(on displayID: UInt32) -> Bool {
         let time = now()
-        guard missed.isDue(on: displayID, at: time), held.isReady(for: displayID, at: time),
+        guard let missed, missed.isDue(on: displayID, at: time),
+            held.isReady(for: displayID, at: time),
             gate.allowsPicture(on: displayID)
         else { return false }
         missed.asked(on: displayID, at: time)
@@ -85,7 +88,7 @@ actor FrameFlow {
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
-        if frame.origin == .stream { missed.changed(on: frame.displayID, at: frame.heldAt) }
+        if frame.origin == .stream { missed?.changed(on: frame.displayID, at: frame.heldAt) }
         guard frame.origin != .snapshot || frame.fillTicket != nil else {
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
@@ -232,7 +235,7 @@ actor FrameFlow {
             tightened: tightened
         )
         gate.released(result.released)
-        missed.released(result.released)
+        missed?.released(result.released)
         ledger.report()
         return result
     }

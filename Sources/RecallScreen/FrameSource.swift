@@ -39,6 +39,7 @@ public struct FrameSourceSettings: Equatable, Sendable {
     public var ledger: FrameLedger
     public var trial: VisualTrial
     var arrival = ArrivalBlock()
+    var missed: MissedPictures?
 
     public init(
         resolutionScale: Double,

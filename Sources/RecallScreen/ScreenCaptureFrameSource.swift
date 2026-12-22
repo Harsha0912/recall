@@ -141,7 +141,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
             exclusions: exclusions,
-            ledger: settings.ledger
+            ledger: settings.ledger,
+            missed: settings.missed
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(

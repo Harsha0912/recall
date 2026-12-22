@@ -1,6 +1,6 @@
 import Foundation
 
-final class MissedPictures: @unchecked Sendable {
+final class MissedPictures: @unchecked Sendable, Equatable {
     typealias Instant = ContinuousClock.Instant
 
     static let grace: Duration = .seconds(1)
@@ -14,10 +14,16 @@ final class MissedPictures: @unchecked Sendable {
 
     private let lock = NSLock()
     private var changes: [UInt32: Change] = [:]
+    private var cleared: [UInt32: Change] = [:]
     private var askedAt: [UInt32: Instant] = [:]
 
+    static func == (lhs: MissedPictures, rhs: MissedPictures) -> Bool { lhs === rhs }
+
     func changed(on displayID: UInt32, at time: Instant) {
-        lock.withLock { changes[displayID] = Change(at: time) }
+        lock.withLock {
+            changes[displayID] = Change(at: time)
+            cleared[displayID] = nil
+        }
     }
 
     func released(_ frames: [ScreenFrame]) {
@@ -26,7 +32,17 @@ final class MissedPictures: @unchecked Sendable {
                 guard let change = changes[frame.displayID], frame.earliestCapture >= change.at
                 else { continue }
                 changes[frame.displayID] = nil
+                cleared[frame.displayID] = change
             }
+        }
+    }
+
+    func droppedLate(_ frame: ScreenFrame) {
+        lock.withLock {
+            guard let change = cleared[frame.displayID], frame.earliestCapture >= change.at
+            else { return }
+            changes[frame.displayID] = change
+            cleared[frame.displayID] = nil
         }
     }
 
@@ -49,6 +65,7 @@ final class MissedPictures: @unchecked Sendable {
     func reset() {
         lock.withLock {
             changes = [:]
+            cleared = [:]
             askedAt = [:]
         }
     }

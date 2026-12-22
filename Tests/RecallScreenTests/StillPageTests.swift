@@ -235,7 +235,7 @@ private struct Rig {
         await rig.survey()
         await rig.ticks()
     }
-    #expect(rig.requests[0] <= 12)
+    #expect((8...12).contains(rig.requests[0]))
 }
 
 @Test func nothingIsAskedForWhileThePersonIsAway() async throws {
@@ -284,4 +284,31 @@ private struct Rig {
     await rig.survey()
     await rig.ticks()
     #expect(rig.requests == [1])
+}
+
+@Test func aLateDropKeepsTheTriesAlreadyUsed() {
+    let missed = MissedPictures()
+    let frame = squareFrame(x: 0, at: 0)
+    var time = frame.heldAt
+    missed.changed(on: 1, at: time)
+    for _ in 0..<MissedPictures.mostTries {
+        time += .seconds(6)
+        #expect(missed.isDue(on: 1, at: time))
+        missed.asked(on: 1, at: time)
+        missed.released([frame])
+        #expect(!missed.isDue(on: 1, at: time + .seconds(6)))
+        missed.droppedLate(frame)
+    }
+    #expect(!missed.isDue(on: 1, at: time + .seconds(6)))
+}
+
+@Test func aLateDropNeverReplacesANewerChange() {
+    let missed = MissedPictures()
+    let frame = squareFrame(x: 0, at: 0)
+    missed.changed(on: 1, at: frame.heldAt)
+    missed.released([frame])
+    missed.changed(on: 1, at: frame.heldAt + .seconds(3))
+    missed.droppedLate(frame)
+    #expect(!missed.isDue(on: 1, at: frame.heldAt + .milliseconds(3_500)))
+    #expect(missed.isDue(on: 1, at: frame.heldAt + .seconds(4)))
 }
