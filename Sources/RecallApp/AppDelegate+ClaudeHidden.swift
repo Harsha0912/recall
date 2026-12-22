@@ -21,7 +21,7 @@ extension AppDelegate {
                 settings.refresh()
             }
             alert.messageText = app.hideNotice(duration)
-            alert.informativeText = FrontApp.sharingScope
+            alert.informativeText = app.hideDetail(duration)
         } catch let change as ConfigFile.ReducedProtection {
             alert.alertStyle = .warning
             alert.messageText = "Reduce protection for \(app.name)?"
@@ -73,6 +73,24 @@ extension FrontApp {
     static let hiddenAppsNote =
         "Always hides old and new screens from AI apps. A set time hides only screens recorded from then on, and those stay hidden for good. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
         + "Recall still records these screens. Quick Search and all audio transcripts stay available. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
+
+    func hideDetail(_ duration: AppHideDuration?) -> String {
+        let scope =
+            " This starts with their next request. Recall keeps recording, and Quick Search and audio transcripts stay available."
+        switch duration {
+        case .fifteenMinutes, .oneHour, .untilTomorrow:
+            return
+                "AI apps can’t see new screens from \(name) during this time, even after it ends. They can still see older ones."
+                + scope
+        case .always:
+            return
+                "AI apps can’t see old or new screens from \(name). If you remove this later, they can see older screens again."
+                + scope
+        case nil:
+            return
+                "AI apps can see screens from \(name) again, including older ones. Screens hidden for a set time stay hidden."
+        }
+    }
 
     func hideNotice(_ duration: AppHideDuration?) -> String {
         switch duration {

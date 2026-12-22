@@ -95,10 +95,25 @@ import Testing
     }
 }
 
-@Test func hidingSaysWhichScreensItCoversBeforeYouChoose() {
+@Test func hidingSaysWhichScreensItCoversBeforeYouChoose() throws {
+    let app = FrontApp(name: "Notes", bundleID: "com.example.notes")
     #expect(AppHideDuration.groups.flatMap(\.choices) == AppHideDuration.allCases)
     #expect(AppHideDuration.groups.map(\.title) == ["New screens only", "Old and new screens"])
     #expect(AppHideDuration.groups.last?.choices == [.always])
+    for timed in [AppHideDuration.fifteenMinutes, .oneHour, .untilTomorrow] {
+        let detail = app.hideDetail(timed)
+        #expect(detail.contains("can’t see new screens from Notes"))
+        #expect(detail.contains("even after it ends"))
+        #expect(detail.contains("can still see older ones"))
+        #expect(detail.contains("Recall keeps recording"))
+        #expect(detail.contains("audio transcripts"))
+    }
+    let always = app.hideDetail(.always)
+    #expect(always.contains("old or new screens"))
+    #expect(always.contains("If you remove this later, they can see older screens again"))
+    let removed = app.hideDetail(nil)
+    #expect(removed.contains("including older ones"))
+    #expect(removed.contains("Screens hidden for a set time stay hidden"))
     let note = FrontApp.hiddenAppsNote
     for part in [
         "next request", "recall search, recall context and the full-token API",

@@ -123,10 +123,16 @@ enum MenuModel {
             }
         }
         if let app = state.frontApp, !state.isAway, !state.isAsleep {
-            var options = AppHideDuration.allCases.map { duration in
-                MenuEntry.button(
-                    MenuButton(title: duration.menuTitle, action: .setAppHide(app, duration))
-                )
+            var options = AppHideDuration.groups.flatMap { group in
+                [MenuEntry.header(group.title)]
+                    + group.choices.map { duration in
+                        .button(
+                            MenuButton(
+                                title: duration.menuTitle,
+                                action: .setAppHide(app, duration)
+                            )
+                        )
+                    }
             }
             options.append(.separator)
             options.append(

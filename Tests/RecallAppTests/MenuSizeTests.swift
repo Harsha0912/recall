@@ -122,8 +122,15 @@ import Testing
     #expect(hint.contains("recall context, recall search and the full-token API"))
     #expect(hint.contains("audio transcripts and local search stay available"))
     let filters = try #require(hide.submenu)
-    #expect(filters.items.count == 6)
-    for item in filters.items where !item.isSeparatorItem { try invoke(item) }
+    #expect(filters.items.count == 8)
+    #expect(
+        filters.items.filter(\.isSectionHeader).map(\.title) == [
+            "New screens only", "Old and new screens",
+        ]
+    )
+    for item in filters.items where !item.isSeparatorItem && !item.isSectionHeader {
+        try invoke(item)
+    }
     #expect(
         Array(actions.suffix(5)) == [
             .setAppHide(app, .fifteenMinutes), .setAppHide(app, .oneHour),
