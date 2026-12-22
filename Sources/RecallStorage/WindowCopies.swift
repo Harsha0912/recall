@@ -75,6 +75,33 @@ extension RecallDatabase {
         return deleted
     }
 
+    public func copyVideo(endedBefore cutoff: Date) throws -> [VideoSegment] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT \(VideoStore.segmentColumns) FROM video_segments
+                WHERE ended_at < ?1 AND id IN (
+                    SELECT frames.video_segment_id FROM frames
+                    JOIN moments ON moments.rowid = frames.moment_rowid
+                    WHERE moments.bundle_id = '\(OwnApp.bundleID)'
+                )
+                """
+            )
+            try statement.bind(cutoff, at: 1)
+            return try VideoStore.segments(from: statement)
+        }
+    }
+
+    public func deleteCopyVideo(endedBefore cutoff: Date) throws -> [VideoSegment] {
+        try database.inWriteScope {
+            let expired = try copyVideo(endedBefore: cutoff)
+            for segment in expired {
+                if let id = segment.id { try video.deleteSegment(id: id) }
+            }
+            return expired
+        }
+    }
+
     public func deleteTextWithCopies(before cutoff: Date, copiesBefore copyCutoff: Date) throws
         -> (records: Int, videoSegments: [VideoSegment])
     {

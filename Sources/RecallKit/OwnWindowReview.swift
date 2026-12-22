@@ -41,6 +41,21 @@ public struct OwnWindowReview: Sendable {
         return now.addingTimeInterval(copyLife(textDays: textDays) - Double(textDays) * day)
     }
 
+    static func oldestVideo(videoDays: Int, now: Date) -> Date {
+        now.addingTimeInterval(-Double(videoDays) * day / 2)
+    }
+
+    struct Sources: Equatable {
+        var moments: Set<UUID> = []
+        var transcripts: Set<Int64> = []
+        var frames: Set<Int64> = []
+
+        func isMissing(from later: Sources) -> Bool {
+            !moments.isSubset(of: later.moments) || !transcripts.isSubset(of: later.transcripts)
+                || !frames.isSubset(of: later.frames)
+        }
+    }
+
     private let database: RecallDatabase
     private let mediaFiles: LazyMediaFiles
     let dataDirectory: URL
@@ -130,10 +145,34 @@ public struct OwnWindowReview: Sendable {
             let stored = try database.transcripts.segments(ids: wanted)
             guard wanted.allSatisfy({ stored[$0] != nil }) else { return false }
         }
-        return try view.spans.allSatisfy { try allows($0, rules: rules) }
+        let oldestVideo = Self.oldestVideo(videoDays: policy.videoDays, now: now)
+        return try view.spans.allSatisfy { try allows($0, rules: rules, oldestVideo: oldestVideo) }
     }
 
-    private func allows(_ span: ClosedRange<Date>, rules: Rules) throws -> Bool {
+    func sources(of view: OwnWindowView) throws -> Sources {
+        var found = Sources()
+        for span in view.spans {
+            let end = span.upperBound.addingTimeInterval(0.001)
+            let moments = try database.moments.moments(
+                from: span.lowerBound,
+                to: end,
+                withText: false
+            )
+            found.moments.formUnion(moments.map(\.id))
+            let transcripts = try database.transcripts.segments(from: span.lowerBound, to: end)
+            found.transcripts.formUnion(transcripts.compactMap(\.id))
+            let frames = try database.video.frames(
+                from: span.lowerBound,
+                to: end,
+                displayID: nil,
+                limit: Self.mostFrames + 1
+            )
+            found.frames.formUnion(frames.compactMap(\.id))
+        }
+        return found
+    }
+
+    private func allows(_ span: ClosedRange<Date>, rules: Rules, oldestVideo: Date) throws -> Bool {
         let end = span.upperBound.addingTimeInterval(0.001)
         let moments = try database.moments.moments(
             from: span.lowerBound,
@@ -151,7 +190,9 @@ public struct OwnWindowReview: Sendable {
             displayID: nil,
             limit: Self.mostFrames + 1
         )
-        guard frames.count <= Self.mostFrames else { return false }
+        guard frames.count <= Self.mostFrames,
+            frames.allSatisfy({ $0.capturedAt >= oldestVideo })
+        else { return false }
         for (displayID, frames) in Dictionary(grouping: frames, by: \.displayID) {
             let answers = try reader.coverage(
                 from: span.lowerBound.addingTimeInterval(-0.001),

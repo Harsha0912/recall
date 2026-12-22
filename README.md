@@ -482,7 +482,8 @@ With it on, Recall saves Quick Search, an opened memory, the timeline and most S
 A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
 
 - anything from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
-- a stretch of video with no saved list of the apps in it
+- a stretch of video with no saved list of the apps in it. Recall saves that list only while **Steady Video Sampling** or **Keep Browser Video Without an Address** is on, so an opened memory or timeline with pictures needs one of them to have been on when it was recorded
+- video older than half your video limit
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date
 
@@ -490,9 +491,12 @@ Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Se
 
 What happens to these recordings:
 
-- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its pictures. Those later recordings might show it. Other apps' text, video and audio outside the minutes you chose stay.
+- The picture is of the whole display, so other apps visible beside the Recall window are in it. That video belongs to the Recall-window recording and goes when it goes.
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
 - Changing any setting in `config.json`, which includes hiding an app, hides earlier Recall-window recordings from AI apps while any hide rule is on.
-- They expire with your text settings: after 7 days, or half the text limit if that is shorter. They go the first time the cleanup finds expired text.
+- Their video is deleted after half your video limit: 7 days with the 14-day limit.
+- Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. That same cleanup deletes every Recall-window recording made before the last change to `config.json`, whatever its age, because the limits may have changed.
+- If you shorten the video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing a removed picture until its own video goes.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
 - While you drag a Recall window, or for 2 seconds after it closes, video of the displays it touched counts as part of its recording and is deleted with it.
 

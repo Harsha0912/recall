@@ -79,6 +79,13 @@ actor FrameFlow {
         }
         switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
+            if let token = admitted.ownWindow,
+                !gate.wasClearedBeforeDrawing(token, at: frame.drawnAt ?? frame.earliestCapture)
+            {
+                witness.forget(frame.displayID)
+                ledger.dropped(.filterChanging)
+                return false
+            }
             let front = gate.frontWindow()
             if let ticket = frame.fillTicket,
                 let refusal = ticket.refusal(

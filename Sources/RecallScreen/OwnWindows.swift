@@ -8,6 +8,7 @@ public final class OwnWindows: @unchecked Sendable {
         var windowID: UInt32
         var token: UUID
         var since: ContinuousClock.Instant
+        var approvedAt: ContinuousClock.Instant?
         var approved = false
         var streams = false
     }
@@ -38,6 +39,7 @@ public final class OwnWindows: @unchecked Sendable {
         let tell: (@Sendable () -> Void)?? = lock.withLock {
             guard shown?.token == token else { return .none }
             shown?.approved = true
+            shown?.approvedAt = now()
             shown?.streams = true
             return .some(changed)
         }
@@ -58,6 +60,7 @@ public final class OwnWindows: @unchecked Sendable {
         lock.withLock {
             guard shown?.token == token, shown?.streams == true else { return }
             shown?.approved = true
+            shown?.approvedAt = now()
         }
     }
 
@@ -92,6 +95,13 @@ public final class OwnWindows: @unchecked Sendable {
         lock.withLock {
             guard let shown, shown.windowID == windowID, shown.approved else { return nil }
             return shown.token
+        }
+    }
+
+    func wasApproved(_ token: UUID, before drawn: ContinuousClock.Instant) -> Bool {
+        lock.withLock {
+            guard let shown, shown.token == token else { return true }
+            return shown.approved && shown.approvedAt.map { $0 <= drawn } ?? false
         }
     }
 

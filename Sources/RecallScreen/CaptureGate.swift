@@ -98,6 +98,10 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
+    func wasClearedBeforeDrawing(_ token: UUID, at drawn: ContinuousClock.Instant) -> Bool {
+        ownWindows.wasApproved(token, before: drawn)
+    }
+
     func ownWindowPictured(_ token: UUID) {
         lock.withLock { pictured = token }
     }

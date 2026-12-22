@@ -97,7 +97,9 @@ final class OwnWindowScene {
 
     private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
         let section = settings.section
-        guard recordedSections.contains(section) else { return nil }
+        guard recordedSections.contains(section),
+            section != .recording || settings.meetings?.status.offer == nil
+        else { return nil }
         var lines = ["Settings", section.rawValue]
         if section == .recording {
             lines.append(
@@ -186,7 +188,7 @@ final class OwnWindowScene {
 extension OwnWindowRecording {
     static let settingsTitle = "Record Recall’s Own Windows"
     static let settingsNote =
-        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
+        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is part of the picture. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
 
     var title: String {
         switch self {

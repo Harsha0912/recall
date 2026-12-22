@@ -362,3 +362,31 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
     own.clear()
     #expect(!flow.gate.ownWindowNeedsPicture)
 }
+
+@Test func aFrameDrawnBeforeTheApprovalIsDroppedHoweverLateItArrives() async {
+    let token = UUID()
+    let own = OwnWindows()
+    own.show(9, as: token)
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(),
+        listWindows: { [search, notes] },
+        ownWindows: own
+    )
+    let plan = plan([9: token])
+    await flow.started(plan: plan, displays: [1])
+    let before = ContinuousClock.now
+    own.approve(token)
+    var late = squareFrame(x: 10, at: 0)
+    late.drawnAt = before
+    #expect(!flow.arrived(late, onDisplayAt: display))
+    #expect(flow.gate.ownWindowNeedsPicture)
+    var fresh = squareFrame(x: 20, at: 1)
+    fresh.drawnAt = .now
+    #expect(!flow.arrived(fresh, onDisplayAt: display))
+    let released = await flow.surveyed(startedAt: .now, plan: plan, displays: [1]) { _ in true }
+        .released
+    #expect(released.map(\.capturedAt) == [fresh.capturedAt])
+}

@@ -155,14 +155,14 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
             lock.withLock { cadence?.streamReported(reported, at: heldAt) }
         }
         guard let pixelBuffer, let send = lock.withLock({ onFrame }) else { return }
-        send(
-            ScreenFrame(
-                pixelBuffer: pixelBuffer,
-                capturedAt: Date(),
-                displayID: displayID,
-                heldAt: heldAt
-            )
+        var frame = ScreenFrame(
+            pixelBuffer: pixelBuffer,
+            capturedAt: Date(),
+            displayID: displayID,
+            heldAt: heldAt
         )
+        frame.drawnAt = Self.drawnAt(sampleBuffer, heldAt: heldAt)
+        send(frame)
     }
 
     private func startSteady() {
@@ -281,6 +281,15 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
             wait.components.seconds * 1_000_000_000
             + wait.components.attoseconds / 1_000_000_000
         return .now() + .nanoseconds(Int(nanoseconds))
+    }
+
+    private static func drawnAt(_ sampleBuffer: CMSampleBuffer, heldAt: ContinuousClock.Instant)
+        -> ContinuousClock.Instant
+    {
+        let shown = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let age = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), shown).seconds
+        guard age.isFinite, age >= 0 else { return heldAt - .seconds(5) }
+        return heldAt - .seconds(age)
     }
 
     private static func frameStatus(_ sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {

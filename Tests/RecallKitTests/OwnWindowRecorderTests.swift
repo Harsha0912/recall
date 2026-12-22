@@ -87,6 +87,35 @@ private struct Rig {
         return moment
     }
 
+    @discardableResult
+    func video(
+        display: UInt32 = 1,
+        daysAgo: Double,
+        showing copies: [UUID] = []
+    ) throws -> VideoSegment {
+        let start = Date().addingTimeInterval(-daysAgo * 86_400)
+        let files = try context.mediaFiles.store()
+        let path = try files.write(
+            Data("movie".utf8),
+            kind: .video,
+            startedAt: start,
+            fileExtension: "mp4"
+        )
+        return try database.insertVideo(
+            VideoSegment(
+                displayID: display,
+                file: path,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(4),
+                bytes: 5,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: start, offsetMilliseconds: 0)],
+            showing: copies
+        )
+    }
+
     func picture(apps: [String]?, browserWindows: Int = 0) throws {
         let files = try context.mediaFiles.store()
         let path = try files.write(
@@ -425,8 +454,8 @@ private struct Rig {
 @Test func copiesMadeAfterASettingsChangeAreSharedAndEarlierOnesAreNot() async throws {
     let rig = try Rig()
     defer { rig.remove() }
-    let changed = Date().addingTimeInterval(-100)
-    for offset in [-10.0, 10] {
+    let changed = Date()
+    for offset in [-100.0, 100] {
         try rig.database.moments.insert(
             Moment(
                 timestamp: changed.addingTimeInterval(offset),
@@ -438,7 +467,10 @@ private struct Rig {
             )
         )
     }
-    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]], changedAt: changed)
+    try rig.write(
+        ["claudeHiddenBundleIDs": ["com.example.Vault"]],
+        changedAt: changed.addingTimeInterval(-86_400)
+    )
     let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
     let titles = try rig.database.hiding(filter).moments
         .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
@@ -481,4 +513,100 @@ private struct Rig {
     )
     state.ownWindows = .off
     #expect(try JSONEncoder().encode(state).count == before)
+}
+
+@Test func aCopiedPictureNeverOutlivesTheVideoItShows() throws {
+    for days in [1, 7, 14] {
+        let now = Date()
+        let oldest = OwnWindowReview.oldestVideo(videoDays: days, now: now)
+        let limit = Double(days) * 86_400
+        let copyExpires = now.addingTimeInterval(limit / 2)
+        #expect(copyExpires <= oldest.addingTimeInterval(limit).addingTimeInterval(1))
+    }
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 1]])
+    defer { rig.remove() }
+    let shown = try rig.original()
+    #expect(try rig.review.allows(rig.view([shown], spans: true)))
+    try rig.picture(apps: ["com.apple.Notes"])
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+    try rig.write(["visualRecord": ["retentionDays": 4]])
+    #expect(try rig.review.allows(rig.view([shown], spans: true)))
+}
+
+@Test func cleanupRemovesOnlyPicturesOfRecallWindowsEarly() throws {
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 10]])
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    var copies: [Double: UUID] = [:]
+    for age in [6.0, 2] {
+        try rig.original(at: (1 - age) * day - 60)
+        copies[age] = try rig.original(
+            "copy",
+            app: "Recall",
+            bundleID: OwnApp.bundleID,
+            at: (1 - age) * day
+        ).id
+    }
+    let old = try rig.video(daysAgo: 6, showing: [try #require(copies[6])])
+    let fresh = try rig.video(daysAgo: 2, showing: [try #require(copies[2])])
+    let other = try rig.video(display: 2, daysAgo: 6)
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let folder = MediaFolder(dataDirectory: rig.folder)
+    let job = RetentionJob(
+        database: rig.database,
+        mediaFolder: folder,
+        policy: RetentionPolicy.resolve(config: config, hardware: .heavy)
+    )
+    #expect(try job.run(dryRun: true).videoSegments.map(\.file) == [old.file])
+    #expect(try job.run(keepsMedia: true).videoSegments.isEmpty)
+    #expect(try job.run().videoSegments.map(\.file) == [old.file])
+    let kept = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(kept.map(\.file)) == [fresh.file, other.file])
+    #expect(try !FileManager.default.fileExists(atPath: folder.url(for: old.file).path))
+    #expect(try FileManager.default.fileExists(atPath: folder.url(for: other.file).path))
+    #expect(try rig.copies().count == 2)
+}
+
+@Test func withoutCopiesTheCleanupJobRemovesWhatItAlwaysDid() throws {
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 10]])
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    for age in [95.0, 60, 9, 1] { try rig.original("note", at: (1 - age) * day) }
+    let gone = try rig.video(daysAgo: 11)
+    let kept = [try rig.video(daysAgo: 9), try rig.video(display: 2, daysAgo: 6)]
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let report = try RetentionJob(
+        database: rig.database,
+        mediaFolder: MediaFolder(dataDirectory: rig.folder),
+        policy: RetentionPolicy.resolve(config: config, hardware: .heavy)
+    ).run()
+    #expect(report.textRecords == 1)
+    #expect(report.videoSegments.map(\.file) == [gone.file])
+    let left = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(left.map(\.file)) == Set(kept.map(\.file)))
+    #expect(
+        try rig.database.moments.moments(from: .distantPast, to: .distantFuture).count == 3
+    )
+}
+
+@Test func deletingSomethingShownBesideAMemoryKeepsTheStaleWindowOut() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    let shown = try rig.original()
+    try rig.original("neighbour", at: 7)
+    let view = rig.view([shown], spans: true)
+    rig.recorder.show(view)
+    #expect(try await rig.becomes(true))
+    rig.recorder.show(nil)
+    #expect(!rig.isRecording)
+    _ = try rig.database.deleteRecords(
+        from: rig.old.addingTimeInterval(8),
+        to: rig.old.addingTimeInterval(9)
+    )
+    #expect(try rig.review.allows(view))
+    rig.recorder.show(view)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!rig.isRecording)
+    #expect(try rig.copies().isEmpty)
 }

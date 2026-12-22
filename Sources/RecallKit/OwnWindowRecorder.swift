@@ -53,6 +53,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private var state = State()
     private let work = DispatchQueue(label: "io.github.harsha0912.recall.own-windows")
     private var saved: Saved?
+    private var opened: (view: OwnWindowView, sources: OwnWindowReview.Sources)?
 
     public init(
         context: CaptureContext,
@@ -158,6 +159,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             work.async { self.finish(ended.token, at: end) }
         }
         if let began {
+            work.async { self.noteSources(of: began.view) }
             work.asyncAfter(deadline: .now() + timing.settle) { self.begin(began) }
         }
     }
@@ -168,6 +170,17 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
 
     private func copies(of token: UUID) -> [UUID] {
         lock.withLock { state.rows[token] } ?? []
+    }
+
+    private func noteSources(of view: OwnWindowView) {
+        guard opened?.view != view else { return }
+        opened = (try? review.sources(of: view)).map { (view, $0) }
+    }
+
+    private func allows(_ view: OwnWindowView) throws -> Bool {
+        noteSources(of: view)
+        guard let opened, opened.view == view, try review.allows(view) else { return false }
+        return try !opened.sources.isMissing(from: review.sources(of: view))
     }
 
     private func begin(_ showing: Showing) {
@@ -197,7 +210,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         }
         let time = now()
         do {
-            guard !isAway(), try review.allows(showing.view),
+            guard !isAway(), try allows(showing.view),
                 time.timeIntervalSince(current.moment.timestamp) <= MomentStore.longestCopy,
                 try extend(current, to: time)
             else {
@@ -245,7 +258,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             updatedAt: max(now(), time)
         )
         let inserted = try database.inTransaction {
-            guard try review.allows(view) else { return false }
+            guard try allows(view) else { return false }
             try database.moments.insert(moment)
             return true
         }

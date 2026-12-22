@@ -35,9 +35,12 @@ public enum ConfigFile {
     }
 
     package static func changedAt(in directory: URL) -> Date? {
-        let path = url(in: directory).path
-        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
-        return attributes?[.modificationDate] as? Date
+        var file = stat()
+        guard stat(url(in: directory).path, &file) == 0 else { return nil }
+        let latest = [file.st_mtimespec, file.st_ctimespec].map {
+            TimeInterval($0.tv_sec) + TimeInterval($0.tv_nsec) / 1_000_000_000
+        }
+        return latest.max().map(Date.init(timeIntervalSince1970:))
     }
 
     private static func dated(_ filter: ShareFilter, in directory: URL) -> ShareFilter {

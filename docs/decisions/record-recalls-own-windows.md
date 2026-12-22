@@ -13,7 +13,11 @@ What was chosen:
 - The link from a frame to its text row, which already exists, says which video belongs to a copy. A video of a Recall window links to its copy, and every other video links to other apps' text. Deleting copies removes only video with such a link, never by time, so another display's video and unsaved audio stay.
 - Video of a Recall window is saved only while its text row exists. If the database is busy, that video is dropped instead of waiting, because a waiting file could not say what it belongs to.
 - Copies do not record which memories they show, since that would need a new stored format. So deleting anything removes every copy made since the earliest deleted item, and any change to the settings file hides earlier copies from AI apps when a hide rule is on. This removes more copies than strictly needed.
-- A copy lives 7 days, or half the text limit when that is shorter. A window that shows text too close to expiry is left out, so a copy does not outlive the text it shows.
+- A copy's text lives 7 days, or half the text limit when that is shorter. A window that shows text too close to expiry is left out, so a copy does not outlive the text it shows. The cleanup removes old copies only when it also finds expired text, and then it also removes every copy made before the last settings change, because a longer limit may have applied.
+- A copy's video lives half the video limit, and a window that shows older video is left out, so a copied picture does not outlive the video it shows. Two gaps remain: shortening the video limit, and cleanup that removes video early to save space.
+- The settings file's change date is the later of its modified and status-change dates, so restoring an old file does not show hidden copies again.
+- A frame counts only when it was drawn after the window was cleared, not when it arrived.
+- When something that was beside an opened memory disappears, that window is left out until it shows something else.
 
 Left out for now: Replay, meeting windows, setup, Hidden Apps, Diagnostics and Remote MCP. Their content is live, private or not provable from saved history.
 
