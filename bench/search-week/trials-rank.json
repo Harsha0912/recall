@@ -1,0 +1,59 @@
+[
+ {
+  "name": "now"
+ },
+ {
+  "name": "min2",
+  "fewest": 2
+ },
+ {
+  "name": "rare",
+  "rarity": true
+ },
+ {
+  "name": "rare.4",
+  "rarity": true,
+  "bonus": 0.4
+ },
+ {
+  "name": "rare+min2",
+  "rarity": true,
+  "fewest": 2
+ },
+ {
+  "name": "b.2",
+  "bonus": 0.2
+ },
+ {
+  "name": "pow4",
+  "power": 4
+ },
+ {
+  "name": "b0",
+  "bonus": 0
+ },
+ {
+  "name": "lead0",
+  "lead": 0
+ },
+ {
+  "name": "lead.06",
+  "lead": 0.06
+ },
+ {
+  "name": "lead.1",
+  "lead": 0.1
+ },
+ {
+  "name": "norep",
+  "repeats": false
+ },
+ {
+  "name": "k60",
+  "k": 60
+ },
+ {
+  "name": "line1",
+  "lines": 1
+ }
+]

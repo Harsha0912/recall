@@ -1,0 +1,164 @@
+[
+ {
+  "name": "all|old",
+  "small": 0.6,
+  "tenfold": 0,
+  "plain": true
+ },
+ {
+  "name": "all|fix",
+  "small": 0.558,
+  "tenfold": 0.024,
+  "plain": false
+ },
+ {
+  "name": "all|s.020",
+  "small": 0.558,
+  "tenfold": 0.02,
+  "plain": false
+ },
+ {
+  "name": "all|b.564",
+  "small": 0.564,
+  "tenfold": 0.024,
+  "plain": false
+ },
+ {
+  "name": "all|b.570",
+  "small": 0.57,
+  "tenfold": 0.02,
+  "plain": false
+ },
+ {
+  "name": "all|s.030",
+  "small": 0.55,
+  "tenfold": 0.03,
+  "plain": false
+ },
+ {
+  "name": "24h|old",
+  "small": 0.6,
+  "tenfold": 0,
+  "plain": true,
+  "hours": 24
+ },
+ {
+  "name": "24h|fix",
+  "small": 0.558,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 24
+ },
+ {
+  "name": "24h|s.020",
+  "small": 0.558,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 24
+ },
+ {
+  "name": "24h|b.564",
+  "small": 0.564,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 24
+ },
+ {
+  "name": "24h|b.570",
+  "small": 0.57,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 24
+ },
+ {
+  "name": "24h|s.030",
+  "small": 0.55,
+  "tenfold": 0.03,
+  "plain": false,
+  "hours": 24
+ },
+ {
+  "name": "3h|old",
+  "small": 0.6,
+  "tenfold": 0,
+  "plain": true,
+  "hours": 3
+ },
+ {
+  "name": "3h|fix",
+  "small": 0.558,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 3
+ },
+ {
+  "name": "3h|s.020",
+  "small": 0.558,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 3
+ },
+ {
+  "name": "3h|b.564",
+  "small": 0.564,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 3
+ },
+ {
+  "name": "3h|b.570",
+  "small": 0.57,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 3
+ },
+ {
+  "name": "3h|s.030",
+  "small": 0.55,
+  "tenfold": 0.03,
+  "plain": false,
+  "hours": 3
+ },
+ {
+  "name": "30m|old",
+  "small": 0.6,
+  "tenfold": 0,
+  "plain": true,
+  "hours": 0.5
+ },
+ {
+  "name": "30m|fix",
+  "small": 0.558,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 0.5
+ },
+ {
+  "name": "30m|s.020",
+  "small": 0.558,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 0.5
+ },
+ {
+  "name": "30m|b.564",
+  "small": 0.564,
+  "tenfold": 0.024,
+  "plain": false,
+  "hours": 0.5
+ },
+ {
+  "name": "30m|b.570",
+  "small": 0.57,
+  "tenfold": 0.02,
+  "plain": false,
+  "hours": 0.5
+ },
+ {
+  "name": "30m|s.030",
+  "small": 0.55,
+  "tenfold": 0.03,
+  "plain": false,
+  "hours": 0.5
+ }
+]

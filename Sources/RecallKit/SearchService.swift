@@ -5,7 +5,7 @@ import RecallStorage
 
 public struct SearchService: Sendable {
     static let candidateFactor = 3
-    static let speechLead: Float = 0.03
+    nonisolated(unsafe) static var speechLead: Float = 0.03
     public static let weakMatchNote =
         "No close match. These are only the nearest by meaning and may be unrelated."
 
@@ -164,7 +164,8 @@ public struct SearchService: Sendable {
         let rewardedScreens = Self.rewarding(share, in: screens)
         let rewardedSpeech = Self.rewarding(share, in: speech)
         if let floor = MeaningSearch.weakMatchFloor(model: engine.modelID, searched: searched) {
-            for match in rewardedScreens + rewardedSpeech where match.similarity < floor {
+            let judged = MeaningSearch.plain ? screens + speech : rewardedScreens + rewardedSpeech
+            for match in judged where match.similarity < floor {
                 lists.markWeak(match.result.0)
             }
         }
@@ -176,9 +177,10 @@ public struct SearchService: Sendable {
     }
 
     private static func rewarding(_ share: WordShare, in matches: [Found]) -> [Found] {
-        matches
+        let weights = share.weights(over: matches.map(\.result.0))
+        return matches
             .map { match -> Found in
-                (match.similarity + share.bonus(for: match.result.0), match.result)
+                (match.similarity + share.bonus(for: match.result.0, weights: weights), match.result)
             }
             .enumerated()
             .sorted { ($1.element.similarity, $0.offset) < ($0.element.similarity, $1.offset) }

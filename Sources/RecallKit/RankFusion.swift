@@ -1,5 +1,5 @@
 public enum RankFusion {
-    public static let k = 10.0
+    public nonisolated(unsafe) static var k = 10.0
 
     public static func fuse<Key: Hashable>(_ lists: [[Key]]) -> [(key: Key, score: Double)] {
         var scores: [Key: Double] = [:]

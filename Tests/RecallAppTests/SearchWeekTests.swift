@@ -25,6 +25,7 @@ private struct SearchWeek: Decodable {
 
     struct Question: Decodable {
         let id, q: String
+        let target: [String]
     }
 
     let screens: [Screen]
@@ -152,6 +153,98 @@ func generatedSearchWeek() async throws {
                 }
             }
             rows[client, default: []].append(
+                SearchWeekRow(
+                    id: question.id,
+                    hits: hits,
+                    warned: response.note == SearchService.weakMatchNote,
+                    ms: Double(time.seconds) * 1_000 + Double(time.attoseconds) / 1e15
+                )
+            )
+        }
+    }
+    try JSONEncoder().encode(rows).write(to: output)
+}
+
+private struct SearchTrial: Decodable {
+    let name: String
+    var bonus: Float?
+    var power: Float?
+    var lines: Int?
+    var fewest: Int?
+    var rarity: Bool?
+    var lead: Float?
+    var k: Double?
+    var repeats: Bool?
+    var small: Float?
+    var tenfold: Float?
+    var plain: Bool?
+    var hours: Double?
+
+    func apply() {
+        WordShare.bonus = bonus ?? 0.3
+        WordShare.power = power ?? 3
+        WordShare.nearbyLines = lines ?? 2
+        WordShare.fewestWords = fewest ?? 1
+        WordShare.rarity = rarity ?? false
+        SearchService.speechLead = lead ?? 0.03
+        RankFusion.k = k ?? 10
+        Diversify.movesRepeats = repeats ?? true
+        MeaningSearch.plain = plain ?? false
+        if let small, let tenfold {
+            MeaningSearch.tried = (small: small, perTenfold: tenfold)
+        } else {
+            MeaningSearch.tried = nil
+        }
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["RECALL_SEARCH_TRIALS"] != nil))
+func generatedSearchTrials() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    let file = URL(fileURLWithPath: try #require(environment["RECALL_SEARCH_TRIALS"]))
+    let output = URL(fileURLWithPath: try #require(environment["RECALL_SEARCH_WEEK_OUT"]))
+    let list = URL(fileURLWithPath: try #require(environment["RECALL_SEARCH_TRIAL_LIST"]))
+    let trials = try JSONDecoder().decode([SearchTrial].self, from: Data(contentsOf: list))
+    let week = try JSONDecoder().decode(SearchWeek.self, from: Data(contentsOf: file))
+    let test = try PanelSearchFixture()
+    defer { test.clean() }
+    let database = test.context.database
+    let names = try week.seed(database)
+    let recorded = try RecordedVectors(
+        file: URL(fileURLWithPath: try #require(environment["RECALL_SEARCH_WEEK_VECTORS"])),
+        model: environment["RECALL_SEARCH_WEEK_MODEL"] == "small" ? .potionBase8M : .bgeSmallEnglish
+    )
+    let last = try #require(week.screens.map(\.until).max())
+    let end = Date(timeIntervalSince1970: last + 7 * 86_400)
+    try await EmbeddingIndexer(database: database, engine: recorded, battery: .never)
+        .indexAll(now: { end })
+    let search = ServiceSearch(database: database, engine: recorded)
+    let times = Dictionary(
+        week.screens.map { ($0.id, $0.at) } + week.speech.map { ($0.id, $0.at) },
+        uniquingKeysWith: { first, _ in first }
+    )
+    let all = times.values.sorted()
+    var rows: [String: [SearchWeekRow]] = [:]
+    for trial in trials {
+        trial.apply()
+        for (number, question) in week.questions.enumerated() {
+            var request = SearchRequest(query: question.q, limit: 10)
+            request.groupsRepeatedSpeech = true
+            if let hours = trial.hours {
+                let other = all[(number * 7_919) % all.count]
+                let middle = question.target.first.flatMap { times[$0] } ?? other
+                request.since = Date(timeIntervalSince1970: middle - hours * 1_800)
+                request.until = Date(timeIntervalSince1970: middle + hours * 1_800)
+            }
+            let start = ContinuousClock.now
+            let response = try await search.localSearch(request)
+            let time = start.duration(to: .now).components
+            let hits = try response.items.prefix(10).map { item in
+                try ([item.rowKey] + item.groupedScreenIDs.map(PanelRowKey.screen)).map {
+                    try #require(names[$0])
+                }
+            }
+            rows[trial.name, default: []].append(
                 SearchWeekRow(
                     id: question.id,
                     hits: hits,

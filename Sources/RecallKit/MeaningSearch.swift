@@ -17,14 +17,18 @@ struct MeaningSearch {
         var searched: Int
     }
 
+    nonisolated(unsafe) static var tried: (small: Float, perTenfold: Float)?
+    nonisolated(unsafe) static var plain = false
+
     static func weakMatchFloor(model: String, searched: Int) -> Float? {
-        let small: Float
-        let perTenfold: Float
+        var small: Float
+        var perTenfold: Float
         switch model {
         case EmbeddingModel.potionBase8M.id: (small, perTenfold) = (0.25, 0.012)
         case EmbeddingModel.bgeSmallEnglish.id: (small, perTenfold) = (0.558, 0.024)
         default: return nil
         }
+        if let tried { (small, perTenfold) = tried }
         let measured = min(max(searched, 20), 20_000)
         return small + perTenfold * log10(Float(measured) / 20)
     }

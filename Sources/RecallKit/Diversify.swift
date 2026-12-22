@@ -35,7 +35,10 @@ public enum Diversify {
         return kept
     }
 
+    nonisolated(unsafe) static var movesRepeats = true
+
     static func repeatsLast(_ items: [SearchItem], query: String, limit: Int) -> [SearchItem] {
+        guard movesRepeats else { return Array(items.prefix(limit)) }
         let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }
             .filter { $0.count > 1 }.map(String.init)
         guard !words.isEmpty else { return Array(items.prefix(limit)) }
