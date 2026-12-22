@@ -45,7 +45,7 @@ struct OnboardingStep: Identifiable, Equatable {
 
     @MainActor var buttonTitle: String {
         switch state {
-        case .granted: "Allowed"
+        case .granted: "Granted"
         case .notAsked: "Allow…"
         case .denied:
             PermissionGuide.guided.contains(permission) ? "Allow…" : "Open System Settings…"
