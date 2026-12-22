@@ -82,7 +82,7 @@ struct MenuState: Equatable {
     }
 
     var audioIssue: AudioIssue? {
-        let autoAudio = meeting.active.map { !$0.app.usesMicrophoneOnly } == true
+        let autoAudio = meeting.active != nil && !meeting.microphoneOnly
         guard control.recordsSystemAudio || autoAudio,
             phase == .recording || phase == .needsPermission,
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })

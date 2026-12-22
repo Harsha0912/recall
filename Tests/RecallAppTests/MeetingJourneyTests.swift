@@ -49,8 +49,16 @@ struct MeetingJourneyTests {
             duration: .always,
             dataDirectory: context.dataDirectory
         )
-        let full = try await MeetingNotesPreview.load(context: context, range: range, app: .teams)
-        let local = try await MeetingNotesPreview.load(context: context, range: range, app: .zoom)
+        let full = try await MeetingNotesPreview.load(
+            context: context,
+            range: range,
+            micOnly: false
+        )
+        let local = try await MeetingNotesPreview.load(
+            context: context,
+            range: range,
+            micOnly: true
+        )
         let draft = MeetingHighlights.draft(lines: full.lines, partial: full.partial)
         #expect(draft.contains("We decided to try seven labels."))
         #expect(draft.contains("I will check the press proof."))
@@ -73,7 +81,7 @@ struct MeetingJourneyTests {
         let changed = try await MeetingNotesPreview.load(
             context: context,
             range: range,
-            app: .teams
+            micOnly: false
         )
         #expect(!changed.lines.contains { $0.time == start.addingTimeInterval(4) })
         #expect(changed.lines.count == 1)
