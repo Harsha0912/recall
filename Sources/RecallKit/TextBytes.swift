@@ -83,6 +83,23 @@ enum TextBytes {
         }
     }
 
+    static func letterHash(of text: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func add(_ value: UInt64) { hash = (hash ^ value) &* 0x0000_0100_0000_01b3 }
+        guard text.utf8.allSatisfy({ $0 < 128 }) else {
+            let plain = text.lowercased().decomposedStringWithCanonicalMapping
+            for scalar in plain.unicodeScalars
+            where scalar.properties.isAlphabetic
+                || scalar.properties.numericType != nil
+            {
+                add(UInt64(scalar.value))
+            }
+            return hash
+        }
+        for byte in text.utf8 where ascii(byte) == .word { add(UInt64(lowercase(byte))) }
+        return hash
+    }
+
     static func lineHashes(in text: String) -> Set<UInt64> {
         var text = text
         return text.withUTF8 { bytes in

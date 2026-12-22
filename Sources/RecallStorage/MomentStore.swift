@@ -137,8 +137,7 @@ public final class MomentStore: @unchecked Sendable {
         until: Date? = nil,
         mentioning words: [String] = [],
         phrase: Bool,
-        snippets: Bool = true,
-        newestFirst: Bool = false
+        snippets: Bool = true
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.whileWanted {
@@ -150,14 +149,10 @@ public final class MomentStore: @unchecked Sendable {
                 since: since,
                 until: until,
                 words: words,
-                snippets: snippets,
-                newestFirst: newestFirst
+                snippets: snippets
             )
         }
     }
-
-    private static let newestScanned = 120
-    private static let fewestPerWindow = 3
 
     private func search(
         ftsQuery: String,
@@ -167,8 +162,7 @@ public final class MomentStore: @unchecked Sendable {
         since: Date?,
         until: Date?,
         words: [String],
-        snippets: Bool,
-        newestFirst: Bool
+        snippets: Bool
     ) throws -> [SearchHit] {
         let shown = try shownSQL("m.")
         let excerpt = snippets ? "snippet(moments_fts, -1, ?1, ?2, '…', 12)" : "''"
@@ -184,37 +178,7 @@ public final class MomentStore: @unchecked Sendable {
               AND \(shown)
             """
         let sql: String
-        if newestFirst {
-            sql = """
-                WITH newest AS MATERIALIZED (
-                    SELECT m.rowid AS hit, m.app_name AS app, m.window_title AS title
-                    \(matches)
-                    ORDER BY moments_fts.rowid DESC
-                    LIMIT \(max(limit * 3, Self.newestScanned))
-                ),
-                spread AS MATERIALIZED (
-                    SELECT hit,
-                           row_number() OVER (PARTITION BY app, title ORDER BY hit DESC) AS place
-                    FROM newest
-                ),
-                chosen AS MATERIALIZED (
-                    SELECT hit FROM spread
-                    WHERE place <= \(max(limit / 8, Self.fewestPerWindow))
-                    ORDER BY hit DESC
-                    LIMIT ?7
-                )
-                SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
-                       m.url, \(Self.text), m.source, m.updated_at,
-                       \(excerpt)
-                FROM moments_fts
-                JOIN chosen ON chosen.hit = moments_fts.rowid
-                JOIN moments AS m ON m.rowid = chosen.hit
-                WHERE moments_fts MATCH ?3
-                ORDER BY chosen.hit DESC
-                """
-        } else if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil,
-            words.isEmpty
-        {
+        if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {
             sql = """
                 WITH ranked AS MATERIALIZED (
                     SELECT m.rowid AS hit, bm25(moments_fts) AS score

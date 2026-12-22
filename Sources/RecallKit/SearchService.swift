@@ -70,63 +70,84 @@ public struct SearchService: Sendable {
         let candidates = Self.candidates(for: request)
         let keywords =
             request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
+        let words = request.phrase ? "" : request.query
         if request.searchesScreen {
-            let hits = try database.moments.search(
-                keywords,
-                limit: candidates,
-                app: request.app,
-                since: request.since,
-                until: request.until,
-                mentioning: request.titleOrURLContains,
-                phrase: request.phrase
-            )
+            let hits = try screenHits(keywords, candidates, for: request)
             lists.add(
-                hits.map { (.screen($0.moment), $0.snippet) },
+                hits.best.map { (.screen($0.moment), $0.snippet) },
                 foundBy: .keyword,
-                query: request.phrase ? "" : request.query
+                query: words
             )
-            if request.newerFirst > 0, hits.count == candidates {
-                let newest = try database.moments.search(
+            lists.addUnranked(hits.newest.map { (.screen($0.moment), $0.snippet) })
+        }
+        try Task.checkCancellation()
+        if request.searchesAudio {
+            let hits = try speechHits(keywords, candidates, for: request)
+            lists.add(
+                hits.best.map { (.audio($0.record), $0.snippet) },
+                foundBy: .keyword,
+                query: words
+            )
+            lists.addUnranked(hits.newest.map { (.audio($0.record), $0.snippet) })
+        }
+    }
+
+    private func screenHits(
+        _ keywords: String,
+        _ candidates: Int,
+        for request: SearchRequest
+    ) throws -> BestAndNewest<SearchHit> {
+        guard request.newerFirst > 0 else {
+            return BestAndNewest(
+                best: try database.moments.search(
                     keywords,
-                    limit: request.limit,
+                    limit: candidates,
                     app: request.app,
                     since: request.since,
                     until: request.until,
                     mentioning: request.titleOrURLContains,
-                    phrase: request.phrase,
-                    newestFirst: true
+                    phrase: request.phrase
                 )
-                lists.addUnranked(newest.map { (.screen($0.moment), $0.snippet) })
-            }
+            )
         }
-        try Task.checkCancellation()
-        if request.searchesAudio {
-            let hits = try database.transcripts.search(
-                keywords,
-                limit: candidates,
-                since: request.since,
-                until: request.until,
-                speaker: request.speaker,
-                phrase: request.phrase
-            )
-            lists.add(
-                hits.map { (.audio($0.record), $0.snippet) },
-                foundBy: .keyword,
-                query: request.phrase ? "" : request.query
-            )
-            if request.newerFirst > 0, hits.count == candidates {
-                let newest = try database.transcripts.search(
+        return try database.moments.bestAndNewest(
+            keywords,
+            best: candidates,
+            newest: request.limit,
+            app: request.app,
+            since: request.since,
+            until: request.until,
+            mentioning: request.titleOrURLContains,
+            phrase: request.phrase
+        )
+    }
+
+    private func speechHits(
+        _ keywords: String,
+        _ candidates: Int,
+        for request: SearchRequest
+    ) throws -> BestAndNewest<TranscriptHit> {
+        guard request.newerFirst > 0 else {
+            return BestAndNewest(
+                best: try database.transcripts.search(
                     keywords,
-                    limit: request.limit,
+                    limit: candidates,
                     since: request.since,
                     until: request.until,
                     speaker: request.speaker,
-                    phrase: request.phrase,
-                    newestFirst: true
+                    phrase: request.phrase
                 )
-                lists.addUnranked(newest.map { (.audio($0.record), $0.snippet) })
-            }
+            )
         }
+        return try database.transcripts.bestAndNewest(
+            keywords,
+            best: candidates,
+            newest: request.limit,
+            since: request.since,
+            until: request.until,
+            speaker: request.speaker,
+            phrase: request.phrase
+        )
     }
 
     static func candidates(for request: SearchRequest) -> Int {

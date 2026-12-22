@@ -448,21 +448,16 @@ func onlyAnEmptyLineAboutOneWordCountsHalf(
         )
     }
     let database = history.fixture.database
-    let best = try database.moments.search("ottilie", limit: 120, phrase: false)
+    let main = try database.moments.search("ottilie", limit: 120)
 
-    let newest = try database.moments.search(
-        "ottilie",
-        limit: limit,
-        phrase: false,
-        newestFirst: true
-    )
+    let found = try database.moments.bestAndNewest("ottilie", best: 120, newest: limit)
 
-    #expect(!best.contains { $0.moment.windowTitle == "Letters" })
-    #expect(newest.contains { $0.moment.windowTitle == "Letters" })
-    #expect(newest.count(where: { $0.moment.windowTitle == "Team" }) <= 5)
-    #expect(newest.count == limit)
-    #expect(newest.map(\.moment.timestamp) == newest.map(\.moment.timestamp).sorted(by: >))
-    #expect(newest.allSatisfy { $0.snippet.contains("**Ottilie**") })
+    let all = found.best + found.newest
+    #expect(found.best == main)
+    #expect(!found.best.contains { $0.moment.windowTitle == "Letters" })
+    #expect(found.newest.contains { $0.moment.windowTitle == "Letters" })
+    #expect(Set(all.map(\.moment.id)).count == all.count)
+    #expect(all.allSatisfy { $0.snippet.contains("**Ottilie**") })
 }
 
 @Test func theNewestSpokenLinesAreLookedAtToo() async throws {
@@ -481,4 +476,43 @@ func onlyAnEmptyLineAboutOneWordCountsHalf(
     let answer = try await history.search("ottilie")
 
     #expect(answer.items.prefix(20).contains { $0.text == recent })
+}
+
+@Test(arguments: ["ottilie", "ott*", "ottilie fence", "ot* fe*", "nothing", "", "the \"ottilie"])
+func theBestMatchesAreTheSameAsBefore(query: String) throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.pagesFromJustNow()
+    let database = history.fixture.database
+    let since = history.now.addingTimeInterval(-12 * 86_400)
+
+    for limit in [3, 60, 500] {
+        #expect(
+            try database.moments.bestAndNewest(query, best: limit, newest: 10).best
+                == database.moments.search(query, limit: limit)
+        )
+        #expect(
+            try database.moments.bestAndNewest(
+                query,
+                best: limit,
+                newest: 10,
+                app: "chat",
+                since: since,
+                until: history.now,
+                mentioning: ["group 1", "studio"]
+            ).best
+                == database.moments.search(
+                    query,
+                    limit: limit,
+                    app: "chat",
+                    since: since,
+                    until: history.now,
+                    mentioning: ["group 1", "studio"]
+                )
+        )
+        #expect(
+            try database.transcripts.bestAndNewest(query, best: limit, newest: 10, speaker: "ME")
+                .best == database.transcripts.search(query, limit: limit, speaker: "ME")
+        )
+    }
 }
