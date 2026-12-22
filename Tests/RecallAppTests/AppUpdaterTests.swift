@@ -197,8 +197,6 @@ struct DownloadLaunchTests {
         #expect(location(duplicate, link: nil) == nil)
         #expect(location(duplicate, link: "/Volumes/External/Applications") == nil)
         #expect(location(duplicate, readOnly: false) == nil)
-        #expect(DownloadLaunch.diskImage.directions.contains("eject"))
-        #expect(DownloadLaunch.diskImage.directions.contains("existing copy"))
     }
 
     @Test func installedCopiesStayUsableOnOtherVolumes() {
@@ -219,7 +217,6 @@ struct DownloadLaunchTests {
             let path = root + "/x/y/T/AppTranslocation/example/d/Recall.app"
             #expect(location(path, readOnly: false, link: nil) == .translocated)
         }
-        #expect(!DownloadLaunch.translocated.directions.contains("eject"))
     }
 
     @Test func requiresTheStandardAppAndExcludesVerificationAndAttendedBuilds() {

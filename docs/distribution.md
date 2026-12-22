@@ -13,7 +13,7 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 5. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
 6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
 
-If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone.
+If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone. In newer copies the prompt also says whether to replace the Recall you already have, and in which folder.
 
 ## Upgrade an existing copy
 
