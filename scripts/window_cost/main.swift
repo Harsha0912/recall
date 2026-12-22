@@ -155,8 +155,10 @@ final class Copy {
     }
 
     var item: AXUIElement? {
-        guard let bar = attribute(app, "AXExtrasMenuBar") else { return nil }
-        return elements(bar as! AXUIElement).first
+        guard let bar = attribute(app, "AXExtrasMenuBar"),
+            CFGetTypeID(bar) == AXUIElementGetTypeID()
+        else { return nil }
+        return elements(unsafeBitCast(bar, to: AXUIElement.self)).first
     }
 
     func status() -> [String: Any] {
@@ -209,7 +211,7 @@ func cost(_ copy: Copy, _ label: String, seconds: Double) {
     func percent(_ value: Double) -> String { f(value / wall * 100, 3) }
     let helpers = zip(before, after).dropFirst().reduce(0.0) { $0 + $1.1.cpu - $1.0.cpu }
     let server = current.first { $0.name == "WindowServer" }
-    let top = other.filter { $0.key != "WindowServer" }.sorted { $0.value > $1.value }.prefix(4)
+    let top = other.filter { $0.key != "WindowServer" }.sorted { $0.value > $1.value }.prefix(7)
         .map { "\($0.key.replacingOccurrences(of: " ", with: "_"))=\(percent($0.value))" }
     say(
         "idle \(label) app \(percent(after[0].cpu - before[0].cpu)) helpers \(percent(helpers)) "
@@ -219,6 +221,87 @@ func cost(_ copy: Copy, _ label: String, seconds: Double) {
             + "helpers_MB \(f(after.dropFirst().reduce(0) { $0 + $1.footprint }, 1)) "
             + "WindowServer_MB \(f(server?.rss ?? 0, 1)) other \(top.joined(separator: " "))"
     )
+}
+
+func work(_ copy: Copy, _ label: String, settle: Double = 1, _ change: () -> Double?) {
+    let before = usage(copy.pid)
+    let server = table().first { $0.name == "WindowServer" }?.cpu ?? 0
+    let took = change()
+    usleep(useconds_t(settle * 1e6))
+    let after = usage(copy.pid)
+    let later = table().first { $0.name == "WindowServer" }?.cpu ?? 0
+    say(
+        "act \(label) ms \(took.map { f($0, 1) } ?? "never") app_cpu_ms \(f(after.cpu - before.cpu, 1)) "
+            + "WindowServer_cpu_ms \(f(later - server, 0)) app_MB \(f(after.footprint, 1))"
+    )
+}
+
+func openMenu(_ copy: Copy) {
+    guard let item = copy.item else { return say("act menu item missing") }
+    work(copy, "menu") {
+        DispatchQueue.global().async {
+            _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        }
+        return wait(8) { shown(copy.pid).contains { $0.layer >= 100 && $0.height > 60 } }
+    }
+    if let menu = elements(item).first {
+        _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+    }
+    _ = wait(5) { shown(copy.pid).isEmpty }
+    usleep(300_000)
+}
+
+func openSettings(_ copy: Copy, _ label: String) -> Bool {
+    guard let settings = copy.menuItem("Settings") else {
+        say("act settings item missing")
+        return false
+    }
+    work(copy, label) {
+        _ = AXUIElementPerformAction(settings, kAXPressAction as CFString)
+        return wait(8) { shown(copy.pid).contains { $0.height > 300 } }
+    }
+    return true
+}
+
+func pages(_ copy: Copy, idle: Double) {
+    guard let window = copy.window,
+        let outline = search(window, { attribute($0, kAXRoleAttribute) as? String == "AXOutline" }),
+        let heading = search(window, { attribute($0, kAXRoleAttribute) as? String == "AXHeading" })
+    else { return say("act pages missing") }
+    for row in elements(outline, kAXRowsAttribute) {
+        guard let label = search(row, { !text($0).isEmpty }).flatMap({ text($0).first }) else {
+            continue
+        }
+        let name = label.replacingOccurrences(of: " ", with: "_")
+        if idle == 0 {
+            guard !text(heading).contains(label) else { continue }
+            work(copy, "page:\(name)") {
+                AXUIElementSetAttributeValue(
+                    outline,
+                    kAXSelectedRowsAttribute as CFString,
+                    [row] as CFArray
+                )
+                return wait(5, every: 1_000) { text(heading).contains(label) }
+            }
+        } else {
+            AXUIElementSetAttributeValue(
+                outline,
+                kAXSelectedRowsAttribute as CFString,
+                [row] as CFArray
+            )
+            sleep(2)
+            cost(copy, "page:\(name)", seconds: idle)
+        }
+    }
+}
+
+func closeWindow(_ copy: Copy) {
+    guard let window = copy.window,
+        let button = search(window, { text($0).contains("Close Quick Search") })
+    else { return say("act close missing") }
+    _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+    let gone = wait(5) { shown(copy.pid).isEmpty }
+    say("act close ms \(gone.map { f($0, 1) } ?? "never")")
 }
 
 let arguments = CommandLine.arguments
@@ -245,6 +328,76 @@ say(
     "launch ready_ms \(ready.map { f($0 + (icon ?? 0), 0) } ?? "never") cpu_ms \(f(usage(copy.pid).cpu, 0)) "
         + "state \(copy.status()["state"] ?? "none") message \(copy.status()["message"] ?? "none")"
 )
+let opened = wait(40, every: 5_000) {
+    let status = copy.status()
+    return status["state"] != nil && (status["message"] as? String) != "Setup pending"
+}
+say(
+    "launch database_ms \(opened.map { f($0, 0) } ?? "never") app_MB \(f(usage(copy.pid).footprint, 1))"
+)
+if mode == "quick" {
+    sleep(3)
+    openMenu(copy)
+    openMenu(copy)
+    if openSettings(copy, "settings-first") {
+        pages(copy, idle: 0)
+        pages(copy, idle: 0)
+        closeWindow(copy)
+        sleep(2)
+        if openSettings(copy, "settings-again") { closeWindow(copy) }
+        sleep(5)
+        say("after close app_MB \(f(usage(copy.pid).footprint, 1))")
+    }
+}
+if mode == "idle" {
+    sleep(60)
+    cost(copy, "closed-before", seconds: 30)
+    if openSettings(copy, "settings-first") {
+        pages(copy, idle: 20)
+        closeWindow(copy)
+        sleep(5)
+        cost(copy, "closed-after", seconds: 30)
+    }
+    if let item = copy.menuItem("Search Recall") {
+        _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        sleep(3)
+        cost(copy, "search-empty", seconds: 20)
+        if openSettings(copy, "settings-over-search") {
+            sleep(2)
+            cost(copy, "settings-over-search", seconds: 20)
+            closeWindow(copy)
+        }
+    }
+    sleep(5)
+    cost(copy, "closed-end", seconds: 30)
+}
+if mode == "welcome" {
+    sleep(30)
+    say("windows \(shown(copy.pid))")
+    cost(copy, "welcome", seconds: 30)
+}
+if mode == "page" {
+    sleep(30)
+    cost(copy, "no-browser", seconds: 30)
+    let ui = Process()
+    ui.executableURL = URL(fileURLWithPath: arguments[2] + "/Contents/MacOS/recall")
+    ui.arguments = ["ui"]
+    var environment = ProcessInfo.processInfo.environment
+    environment["RECALL_DATA_DIR"] = folder.path
+    environment["RECALL_KEYCHAIN_SERVICE"] = arguments[4]
+    environment["RECALL_MODELS_DIR"] = arguments[5]
+    ui.environment = environment
+    try ui.run()
+    ui.waitUntilExit()
+    say("page command exit \(ui.terminationStatus)")
+    sleep(45)
+    let titles =
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        ?? []).filter { ($0["kCGWindowLayer"] as? Int) == 0 }
+        .map { "\($0[kCGWindowOwnerName as String] ?? ""):\($0[kCGWindowName as String] ?? "")" }
+    say("page windows \(titles)")
+    cost(copy, "page-open", seconds: 60)
+}
 if mode == "probe" {
     for second in [1, 5, 15, 40] {
         usleep(useconds_t(second * 1_000_000))
