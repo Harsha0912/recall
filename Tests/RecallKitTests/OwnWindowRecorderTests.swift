@@ -246,8 +246,8 @@ private struct Rig {
     #expect(try rig.copies().isEmpty)
     #expect(!rig.isRecording)
 
-    try rig.control.update { $0.paused = false }
     let resumed = Date()
+    try rig.control.update { $0.paused = false }
     #expect(try await rig.becomes(true))
     let copies = try rig.copies()
     #expect(copies.count == 1)
@@ -261,8 +261,8 @@ private struct Rig {
     try await rig.start(.always)
     rig.recorder.show(try rig.view())
     try rig.control.update { $0.paused = true }
-    try rig.control.update { $0.paused = false }
     let resumed = Date()
+    try rig.control.update { $0.paused = false }
     #expect(try await rig.becomes(true))
     #expect(try rig.copies().allSatisfy { $0.timestamp >= resumed })
     await rig.recorder.stop()
