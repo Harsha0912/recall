@@ -53,7 +53,8 @@ public final class VideoStore: @unchecked Sendable {
     public func segment(id: Int64) throws -> VideoSegment? {
         try database.locked {
             let statement = try database.prepare(
-                "SELECT \(Self.segmentColumns) FROM video_segments WHERE id = ?"
+                "SELECT \(Self.segmentColumns) FROM video_segments "
+                    + "WHERE id = ? AND \(try keptSQL("file"))"
             )
             try statement.bind(id, at: 1)
             return try Self.segments(from: statement).first
@@ -64,7 +65,8 @@ public final class VideoStore: @unchecked Sendable {
         try database.locked {
             let statement = try database.prepare(
                 "SELECT \(Self.segmentColumns) FROM video_segments "
-                    + "WHERE \(TimeRange.overlapsSQL) ORDER BY started_at"
+                    + "WHERE \(TimeRange.overlapsSQL) AND \(try keptSQL("file")) "
+                    + "ORDER BY started_at"
             )
             try TimeRange.bind(start, end, to: statement)
             return try Self.segments(from: statement)
