@@ -10,7 +10,14 @@ echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MODE $mode"
 echo "HEAD $(git -C "$here" rev-parse HEAD)"
 o="--disable-keychain --cache-path $p/cache"
 parent=parent:61ba1161be68105f98ba97d155623aa704389000; old=old:f0ea44195d4fcb6807fa249843f3d3a80a249032; new=new:cbee3b42621608af0aaaf9cd6714d0d04f8ceb70
-case "$mode" in turns) versions="$parent $old $new";; serverparent) versions="$parent";; *) versions="$new";; esac
+newest=new:81a93cdfbaf1f898e8f467f5ec601ed0f82a03b8; newestparent=parent:84a842769b2cd60e4995fd0acbb53527a8781e27
+seconds=120; order="parent old new"
+case "$mode" in
+  turnsnewest*) versions="$newestparent $newest"; order="parent new"; mode=turns;;
+  servernewest*) versions="$newest";;
+  servermain*) versions="$newestparent";;
+  turns) versions="$parent $old $new";; serverparent) versions="$parent";; *) versions="$new";;
+esac
 for v in $versions; do
   n=${v%%:*}
   git clone -q "$here" "$p/$n"
@@ -20,13 +27,29 @@ for v in $versions; do
     cp "$here/lt/ZZContext.swift" "$p/$n/Tests/RecallServerTests/"
     [ $n = new ] && sed -i '' 's/TestServer.start()/TestServer.start(lanes: .shared)/' "$p/$n/Tests/RecallServerTests/ZZContext.swift"
   fi
+  /usr/bin/python3 -I - "$p/$n/Tests/RecallServerTests/UpdateRestartContinuityTests.swift" <<'PYTHON'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "    let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)\n"
+assert s.count(a) == 1
+s = s.replace(a, """    let began = Date()
+    let answer: (Data, URLResponse)
+    do { answer = try await URLSession(configuration: .ephemeral).data(for: request) } catch {
+        print("STEP \\(method) \\(path) token \\(token?.count ?? 0) FAILED \\((error as? URLError)?.code.rawValue ?? 0) after \\(Date().timeIntervalSince(began))")
+        throw error
+    }
+    let (data, response) = answer
+    print("STEP \\(method) \\(path) token \\(token?.count ?? 0) took \\(Date().timeIntervalSince(began))")
+""")
+open(p, "w").write(s)
+PYTHON
   echo "VERSION $n $(git -C "$p/$n" rev-parse HEAD)"
   (cd "$p/$n" && swift build $o --build-tests) > "$p/$n.log" 2>&1 < /dev/null; code=$?
   echo "BUILD $n EXIT $code"
   [ $code -eq 0 ] || { grep -E 'error: ' "$p/$n.log" | grep -v SwiftCompile | cut -c1-300 | sort -u | head; rc=1; }
 done
 if [ $rc -eq 0 ] && [ "$mode" = turns ]; then
-  for gap in 20 2000; do for n in parent old new; do
+  for gap in 20 2000; do for n in $order; do
     echo "=== $n, a save every $gap ms"
     (cd "$p/$n" && RECALL_STRESS_SECONDS=120 RECALL_WRITE_GAP_MS=$gap swift test $o --skip-build --no-parallel --filter contextAnswersWhileManyAppsAsk) > "$p/run.log" 2>&1 < /dev/null || rc=2
     grep -E '^CONTEXT|✘|Fatal' "$p/run.log" | cut -c1-600
@@ -34,7 +57,7 @@ if [ $rc -eq 0 ] && [ "$mode" = turns ]; then
 elif [ $rc -eq 0 ]; then
   bad=0; good=0; end=$(($(date +%s) + 1200))
   while [ $((good + bad)) -lt 60 ] && [ "$(date +%s)" -lt $end ]; do
-    if (cd "$p/$n" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then good=$((good + 1)); else bad=$((bad + 1)); grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; fi
+    if (cd "$p/$n" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then good=$((good + 1)); else bad=$((bad + 1)); grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; grep -E '^STEP' "$p/run.log"; fi
   done
   echo "SERVER GROUP passed $good failed $bad $(grep -E 'Test run with' "$p/run.log" | tail -1)"
 fi
