@@ -408,6 +408,12 @@ struct MeetingEndTests {
         call.deadline.setFiresAtOnce(false)
         #expect(try call.saved().isEmpty)
         call.survey.stopHanging()
+        let input = call.input
+        try #require(
+            await eventually(within: 10) {
+                input.lock.withLock { !input.surveyCalls.anyOverdue }
+            }
+        )
         call.confirm(at: 20, continuing: false)
         try #require(await call.startsRecording())
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
