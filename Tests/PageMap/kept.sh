@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 3 ] || { echo "Usage: Tests/PageMap/kept.sh BROWSER COMMIT EMPTY_FOLDER"; exit 2; }
+[ $# = 3 ] || [ $# = 4 ] || { echo "Usage: Tests/PageMap/kept.sh BROWSER COMMIT EMPTY_FOLDER [same]"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 browser=$1 commit=$2 work=$3 binary=
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,5 +15,5 @@ git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
 echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD)"
 RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; finish 23; }
 xcrun swiftc -O -swift-version 5 "$here/map.swift" -o "$work/tool" 2>&1 | grep error: && finish 25
-/usr/bin/python3 -B "$here/kept.py" "$work" "$work/app/build/Recall.app" "$browser" "$binary" "$commit" 2>&1
+/usr/bin/python3 -B "$here/kept.py" "$work" "$work/app/build/Recall.app" "$browser" "$binary" "$commit" "${@:4}" 2>&1
 finish $?

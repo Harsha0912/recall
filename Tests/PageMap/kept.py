@@ -1,6 +1,8 @@
 import base64, collections, datetime, gzip, http.server, json, os, pathlib, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 work, app, browser, binary, commit = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+SAME = sys.argv[6:] == ["same"]
+running = []
 HERE = pathlib.Path(__file__).resolve().parent
 DATA, PORT = work / "data", 45123
 PAGES = {
@@ -8,6 +10,8 @@ PAGES = {
     "site": {"title": "dundrimore", "address": "tavisholm", "text": "quandorimel", "color": "E0218A", "sound": "saffron walrus"},
     "private": {"title": "parlogrive", "address": "hesperdune", "text": "ormeskiff", "color": "F2C200", "sound": "copper teapot"},
     "again": {"title": "wexlanther", "address": "jolvantrek", "text": "carvenolis", "color": "8A5A2B", "sound": "cello penguin"},
+    "turn": {"title": "folmarant", "address": "bristenole", "text": "gravendile", "color": "00B7C2", "sound": "marble otter", "next": "turnsite"},
+    "turnsite": {"title": "zelquorim", "address": "ostrivane", "text": "perludock", "color": "7A1FD1", "sound": "timber falcon", "next": "turn"},
 }
 SWITCH = {"edge": "--inprivate", "brave": "--incognito", "vivaldi": "--incognito", "opera": "--private", "chrome": "--incognito"}[browser]
 result = {"browser": browser, "commit": commit, "windows": {}, "saved": {}, "rows": [], "notes": {}}
@@ -26,6 +30,9 @@ class Site(http.server.BaseHTTPRequestHandler):
                 return self.send_error(404)
             page = PAGES[name]
             lines = "".join(f"<p>Entry {n} about {page['text']}: the garden budget needs another look.</p>" for n in range(1, 9))
+            if "next" in page:
+                host = "localhost" if page["next"] == "turnsite" else "127.0.0.1"
+                lines += f"<script>setTimeout(()=>location.href='http://{host}:{web}/{PAGES[page['next']]['address']}',4000)</script>"
             body = f"<!doctype html><meta charset=utf-8><title>Page {page['title']}</title><style>html{{background:#{page['color']};color:white;font:18px system-ui}}</style>{lines}<audio src=/{name}.wav autoplay loop></audio>".encode()
         self.send_response(200)
         self.send_header("Content-Type", kind)
@@ -108,7 +115,10 @@ def status(name):
 def visit(name, host, *switches):
     page = PAGES[name]
     began = time.time()
-    process = subprocess.Popen([binary, f"--user-data-dir={work / ('profile-' + name)}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--autoplay-policy=no-user-gesture-required", *switches, f"http://{host}:{web}/{page['address']}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = subprocess.Popen([binary, f"--user-data-dir={work / ('profile-' + ('same' if SAME else name))}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--autoplay-policy=no-user-gesture-required", *switches, f"http://{host}:{web}/{page['address']}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if SAME:
+        running.append(process)
+        process = running[0]
     time.sleep(6)
     tool("front", process.pid)
     time.sleep(6)
@@ -132,13 +142,16 @@ def visit(name, host, *switches):
     subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
     window = looked.get("window") or {}
     result["windows"][name] = {"front": looked.get("front"), "title": window.get("title"), "document": window.get("document"), "pages": [a.get("url") for a in looked.get("tree", {}).get("areas", [])], "fields": [x for x in looked.get("tree", {}).get("outside", []) if x["r"] == "AXTextField"], "color": tool("colors", process.pid, f"{name}={page['color']}", shot).split(" ", 1)[1:], "from": stamp(began)}
-    time.sleep(20)
+    time.sleep(40 if name == "turn" else 20)
     status(f"at {name}")
-    process.terminate()
-    try:
-        process.wait(15)
-    except subprocess.TimeoutExpired:
-        process.kill()
+    if SAME and name != "turn":
+        result["notes"][f"closed {name}"] = [tool("front", process.pid), tool("key", process.pid, 13, "c")]
+    else:
+        process.terminate()
+        try:
+            process.wait(15)
+        except subprocess.TimeoutExpired:
+            process.kill()
     result["windows"][name]["to"] = stamp(time.time())
     time.sleep(12)
 
@@ -167,7 +180,7 @@ try:
         time.sleep(3)
     result["notes"]["call mode"] = recall("call-mode", "on")
     time.sleep(4)
-    for name, host, switches in [("open", "127.0.0.1", ()), ("site", "localhost", ()), ("private", "127.0.0.1", (SWITCH,)), ("again", "127.0.0.1", ())]:
+    for name, host, switches in [("open", "127.0.0.1", ()), ("site", "localhost", ()), ("private", "127.0.0.1", (SWITCH,)), ("again", "127.0.0.1", ()), ("turn", "127.0.0.1", ())]:
         visit(name, host, *switches)
         say("STEP", len(result["windows"]))
     result["notes"]["pause"] = recall("pause")
