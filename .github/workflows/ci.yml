@@ -77,6 +77,23 @@ jobs:
         run: |
           set -euo pipefail
           probes='updateProcessHealth|^RecallAudioTests\.'
+          image_suites=(
+            MCPVisualTests
+            MCPVisualCheckTests
+            MCPVisualCoverageTests
+            MCPVisualEvidenceTests
+            MCPVisualGateTests
+            MCPVisualIntervalTests
+            MCPVisualRegionCoverageTests
+            MCPVisualRegionTests
+            MCPVisualReviewExpiryTests
+            VisualEndpointsTests
+            MCPFullImageAccessTests
+            MarkedScreenImageTests
+          )
+          for suite in "${image_suites[@]}"; do
+            probes="$probes|^RecallServerTests\.$suite/"
+          done
           serial_cases=(
             aSlowHandlerIsNotCutOffByTheReadDeadline
             aHandlerThatRunsPastItsBudgetGetsServiceUnavailable
@@ -122,6 +139,9 @@ jobs:
           grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
           for test_name in "${serial_cases[@]}"; do
             grep -F "Test $test_name() passed" "$log"
+          done
+          for suite in "${image_suites[@]}"; do
+            grep -F "Suite $suite passed" "$log"
           done
           log="$RUNNER_TEMP/legacy-frame-tests.log"
           swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
