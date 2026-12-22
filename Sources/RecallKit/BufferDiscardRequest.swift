@@ -20,15 +20,12 @@ public struct BufferDiscardRequest: Sendable {
     ) throws -> Outcome {
         guard let status = try? AppStatusFile.read(in: dataDirectory),
             !status.isStale(now: now, isRunning: isRunning)
-        else { return .appNotRunning }
+        else {
+            noteForNextStart(now: now)
+            return .appNotRunning
+        }
 
-        let control = RecordingControl(dataDirectory: dataDirectory)
-        let request = try control.update { state in
-            state.discardBuffersRequestedAt = Self.requestTime(
-                now: now,
-                previous: state.discardBuffersRequestedAt
-            )
-        }.discardBuffersRequestedAt
+        let request = try ask(now: now)
         guard let request else { return .noAnswer }
 
         let deadline = Date().addingTimeInterval(timeout)
@@ -41,6 +38,21 @@ public struct BufferDiscardRequest: Sendable {
             Thread.sleep(forTimeInterval: 0.1)
         }
         return .noAnswer
+    }
+
+    private func ask(now: Date) throws -> Date? {
+        try RecordingControl(dataDirectory: dataDirectory).update { state in
+            state.discardBuffersRequestedAt = Self.requestTime(
+                now: now,
+                previous: state.discardBuffersRequestedAt
+            )
+        }.discardBuffersRequestedAt
+    }
+
+    private func noteForNextStart(now: Date) {
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        guard FileManager.default.fileExists(atPath: control.fileURL.path) else { return }
+        _ = try? ask(now: now)
     }
 
     static func requestTime(now: Date, previous: Date?) -> Date {

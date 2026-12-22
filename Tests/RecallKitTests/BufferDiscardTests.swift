@@ -135,6 +135,24 @@ private actor DiscardCounter: CaptureSource {
     )
 }
 
+@Test func deleteWithoutARunningAppLeavesItsTimeForTheNextStart() throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    let before = RecordingState(paused: true, callMode: true, visualRecordEnabled: false)
+    try control.update { $0 = before }
+    let now = Date(timeIntervalSince1970: 1_797_950_000)
+    let request = BufferDiscardRequest(dataDirectory: folder)
+    #expect(try request.send(now: now, isRunning: { _ in false }) == .appNotRunning)
+    var expected = before
+    expected.discardBuffersRequestedAt = now
+    #expect(try control.read() == expected)
+
+    try Data("{not json".utf8).write(to: control.fileURL)
+    #expect(try request.send(now: now, isRunning: { _ in false }) == .appNotRunning)
+    #expect(try Data(contentsOf: control.fileURL) == Data("{not json".utf8))
+}
+
 @Test func requestTimesAreWholeSecondsAndAlwaysNew() {
     let now = Date(timeIntervalSince1970: 1_000.7)
     #expect(

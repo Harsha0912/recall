@@ -89,7 +89,7 @@ recall search "purple harbor" --kind audio --since 30m
 
 ### Try a time marker (optional)
 
-While recording, open **Settings → Shortcuts → Context time marker**. Choose **Single Tap** or keep the **Double Tap** default. Recall remembers your choice. Turn on **Enable time marker for this launch** each time you want to use it after opening Recall.
+While recording, open **Settings → Shortcuts → Context time marker**. Choose **Single Tap** or keep the **Double Tap** default. Recall remembers your choice. Turn on **Enable time marker for this launch** each time you want to use it after opening Recall. If you were still marking when Recall quit, it goes on by itself.
 
 Read the message below the switch. If Recall needs to confirm this Mac is unlocked, leave it open through your next normal lock and unlock. It checks again automatically.
 
