@@ -14,7 +14,12 @@ func listingUnlessGivenUp<Listing>(
 extension SCShareableContent {
     static func everything() async throws -> SCShareableContent {
         try await listingUnlessGivenUp {
-            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            try await ListProbe.watch("pictures") {
+                try await SCShareableContent.excludingDesktopWindows(
+                    false,
+                    onScreenWindowsOnly: false
+                )
+            }
         }
     }
 

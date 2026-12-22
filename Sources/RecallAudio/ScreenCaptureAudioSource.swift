@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import RecallCore
 import ScreenCaptureKit
 
 final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Sendable {
@@ -24,10 +25,12 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
 
     func listedApps(session: Int) async throws -> [ListedApp] {
         let request = try lifecycle.withLock { try $0.listings.register(session: session) }
-        let content = try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: false
-        )
+        let content = try await ListProbe.watch("sound") {
+            try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: false
+            )
+        }
         try lifecycle.withLock {
             try $0.listings.publish(content, request: request, session: session)
         }
