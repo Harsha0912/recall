@@ -58,10 +58,6 @@ private struct PanelIconLabel: View {
             .padding(reach)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
-            .padding(.top, -reach.top)
-            .padding(.leading, -reach.leading)
-            .padding(.bottom, -reach.bottom)
-            .padding(.trailing, -reach.trailing)
     }
 }
 
