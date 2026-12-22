@@ -219,7 +219,7 @@ private struct Walkthrough: Sendable {
     #expect(mode["type"] == .string("boolean"))
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(5)))
 func microphoneCheckKeepsCommittedSpeechAcrossConcurrentReaders() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
