@@ -54,6 +54,8 @@ def judge(scene, shots, moments):
         rows.append({
             "step": step["name"], "open": round(step["ended"] - step["began"], 1), "picture": bool(right),
             "after": round(max(0, min(s["at"] for s in right) - step["began"]), 1) if right else None,
+            "settled": round(max(0, min(s["at"] for s in right) - step.get("acted", step["began"])), 1) if right else None,
+            "unchanged": round(step["ended"] - step.get("acted", step["began"]), 1),
             "pictures": len(inside), "right": len(right), "black": len(black), "behind": len(behind),
             "cursor": f"{sum(c[0] + 1 < c[1] for c in cursor)}/{len(cursor)}" if cursor else "-",
             "text": text, "wrongTime": len(astray),
@@ -74,7 +76,7 @@ def lines(scene, rows):
     for r in rows:
         out.append(
             f"  {r['step']:<22} open {r['open']:>4}s  picture {'yes' if r['picture'] else 'NO ':<3} after {r['after'] if r['after'] is not None else '-':>4}"
-            f"  of {r['pictures']:>2}: right {r['right']} behind {r['behind']} black {r['black']}  cursor {r['cursor']:<5} text {'yes' if r['text'] else 'NO '}  wrong time {r['wrongTime']}"
+            f"  after last key {r['settled'] if r['settled'] is not None else '-':>4}  unchanged {r['unchanged']:>4}s  of {r['pictures']:>2}: right {r['right']} behind {r['behind']} black {r['black']}  cursor {r['cursor']:<5} text {'yes' if r['text'] else 'NO '}  wrong time {r['wrongTime']}"
         )
     good = sum(r["picture"] for r in rows)
     out.append(f"  SUM pictures {good}/{len(rows)} text {sum(r['text'] for r in rows)}/{len(rows)}")

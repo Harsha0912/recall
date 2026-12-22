@@ -230,6 +230,7 @@ def scene(name, how, script):
     def step(what, action, dwell, kind="recall", both=True, **more):
         start = time.time()
         action()
+        acted = time.time()
         time.sleep(dwell * 0.5)
         area = panel()
         pointer = None
@@ -243,7 +244,7 @@ def scene(name, how, script):
         own = [[w["layer"], w["frame"]] for w in drive("screen") or [] if w["pid"] == recall.pid]
         picture = snap(prefix + shown.replace(" ", "-"))
         bare = snap(prefix + shown.replace(" ", "-") + "-bare", False) if both and pointer else None
-        this["steps"].append(dict(more, name=shown, kind=kind, began=start, ended=time.time(), panel=area, pointer=pointer, own=own, cursorPicture=picture, plainPicture=bare))
+        this["steps"].append(dict(more, name=shown, kind=kind, began=start, acted=acted, ended=time.time(), panel=area, pointer=pointer, own=own, cursorPicture=picture, plainPicture=bare))
 
     step("behind", lambda: None, 1, kind="behind")
     mark(True)
@@ -294,6 +295,16 @@ def still(step):
     step("open", open_search, 1.2, kind="empty", title="Quick Search")
     step("type and wait", lambda: drive("type", 0.15, "silver compass"), 16, kind="silver", query="silver compass")
     step("closed", close, 2, kind="behind")
+
+
+def dwell(step):
+    step("open", open_search, 3, kind="empty", title="Quick Search")
+    for word, seconds in (("copper", 0.7), ("walnut", 1.0), ("silver", 1.3), ("amber", 1.6), ("violet", 2.0), ("juniper", 3.0)):
+        def write():
+            drive("key", 0, "c")
+            drive("type", 0.12, word)
+        step(f"hold {word} {seconds}", write, seconds, kind=word, query=word, both=False)
+    step("closed", close, 1, kind="behind", both=False)
 
 
 def refused(step):
@@ -407,7 +418,7 @@ try:
     note("library", (work / "filter-log.jsonl").read_text()[:200] if (work / "filter-log.jsonl").exists() else "missing")
     for how in modes:
         how = how.replace("-", " ")
-        for name, script in (("still", still), ("normal", normal), ("fast", fast), ("refused", refused)):
+        for name, script in (("still", still), ("normal", normal), ("dwell", dwell), ("fast", fast), ("refused", refused)):
             try:
                 scene(name, how, script)
             except Exception as error:
