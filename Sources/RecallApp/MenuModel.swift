@@ -36,6 +36,9 @@ enum MenuModel {
         if state.asksAboutDate {
             entries.append(.button(MenuButton(title: keptTitle, action: .settings(.storage))))
         }
+        if state.isSetupUnfinished {
+            entries.append(.button(MenuButton(title: "Finish Setup…", action: .finishSetup)))
+        }
         entries += [
             .separator,
             .button(
@@ -407,6 +410,7 @@ extension MenuState {
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
         case .recording where lacksMicrophone: "Recording • No Microphone"
+        case .paused where isSetupUnfinished: "Paused • Setup Not Finished"
         default: stateLine
         }
     }

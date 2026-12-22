@@ -44,6 +44,8 @@ struct MenuState: Equatable {
     var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
     var upgrade: UpgradeProgress?
     var momentCount: Int?
+    var hasEverSaved: Bool?
+    var hasReopenedSetup = false
     var lastScreenText: Date?
     var lastMicEnd: Date?
     var today: TodaySummary?
@@ -271,6 +273,16 @@ struct MenuState: Equatable {
         guard let openFailure else { return false }
         return openFailure.hasPrefix("Keychain error")
             || openFailure.contains("Keychain password prompt")
+    }
+
+    var isSetupUnfinished: Bool {
+        guard hasEverSaved == false, isDatabaseOpen, !isAway, stillClosing.isEmpty, !isPausing
+        else { return false }
+        return phase == .paused(until: nil)
+    }
+
+    var reopenAction: MenuAction {
+        isSetupUnfinished && !hasReopenedSetup ? .finishSetup : .openSearchPage
     }
 
     var isSetupPending: Bool {
