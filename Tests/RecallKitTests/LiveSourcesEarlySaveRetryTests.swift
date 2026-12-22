@@ -94,6 +94,10 @@ private func gap(_ ranges: [ClosedRange<Date>]) -> EarlySaveRetry {
     EarlySaveRetry(at: at(10), ranges: ranges)
 }
 
+private func letOtherWorkFinish() async throws {
+    for _ in 0..<20 { try await Task.sleep(for: .milliseconds(20)) }
+}
+
 private func started(
     _ source: AnsweringSource,
     clock: StepClock,
@@ -105,7 +109,8 @@ private func started(
     let live = LiveSources(
         sources: [source],
         now: { clock.now },
-        retryWait: { await waits.wait($0) }
+        retryWait: { await waits.wait($0) },
+        answerWait: { _ in try await Task.sleep(for: .seconds(3_600)) }
     )
     await live.start(control: control)
     return (live, folder)
@@ -124,7 +129,7 @@ private func started(
     clock.set(4)
     let two = Task { await live.saveBuffered(capturedIn: second) }
     try await waitFor { await source.asked.count == 2 }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     #expect(waits.count == 1)
 
     clock.set(10)
@@ -150,7 +155,7 @@ private func started(
     clock.set(10)
     waits.release()
     await ask.value
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
 
     #expect(await source.asked.count == 2)
     #expect(waits.count == 1)
@@ -289,14 +294,14 @@ private func started(
     clock.set(15)
     let joining = Task { await live.saveBuffered(capturedIn: second) }
     try await waitFor { await source.asked.count == 3 }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     #expect(waits.count == 2)
 
     clock.set(20)
     waits.release()
     await ask.value
     await joining.value
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
 
     #expect(await source.asked == [first, first, second, first + second])
     #expect(waits.count == 2)
@@ -314,10 +319,10 @@ private func started(
     let blocking = Task { await live.saveBuffered(capturedIn: first) }
     try await waitFor { held.count == 1 }
     let discard = Task { await live.discardBuffered() }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: second) }
-    try await Task.sleep(for: .milliseconds(50))
+    try await letOtherWorkFinish()
     #expect(await source.discards == 0)
 
     held.release()
