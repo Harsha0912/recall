@@ -49,6 +49,8 @@ extension AppDelegate {
                 return
             }
             showSettings(.general)
+        case .explainOtherCopy:
+            explainOtherCopy()
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:

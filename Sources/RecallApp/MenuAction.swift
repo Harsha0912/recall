@@ -23,6 +23,7 @@ enum MenuAction: Equatable {
     case requestPermissions
     case settings(SettingsSection)
     case chooseUpdates
+    case explainOtherCopy
     case openDataFolder
     case openSearchPage
     case openRecentReplay
