@@ -22,7 +22,9 @@ private func lines(
     candidates: [FakeCandidate] = [],
     inTime: @escaping () -> Bool = { true }
 ) -> [String] {
-    survey(windows, candidates: candidates, inTime: inTime).unreadWindows.map { $0.line(silencesEverything: false) }
+    survey(windows, candidates: candidates, inTime: inTime).unreadWindows.map {
+        $0.line(silencesEverything: false)
+    }
 }
 
 private func survey(
