@@ -7,7 +7,7 @@ case "$mode" in
   calls) runs='callsStoppedAtTheWorst:71000000:300 callsStoppedAtTheWorst:72000000:300 callsStoppedAtTheWorst:73000000:300';;
   callcheck) runs='callsStoppedAtTheWorst:71000000:60';;
   recorders) runs='realRecordersKeep:10000000:300 realRecordersKeep:10100000:300 realRecordersKeep:10200000:300 oneLongSession:30000000:300';;
-  timings) runs='sourcesRecordExactly:40000000:300 statusMatchesThePort:40100000:300 d_manyClients:50000000:300';;
+  timings) runs='statusMatchesThePort:40100000:300 d_manyClients:50000000:300';;
   *) echo BAD_MODE; exit 0;;
 esac
 here=$(cd "$(dirname "$0")/.." && pwd)

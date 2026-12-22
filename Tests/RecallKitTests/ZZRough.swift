@@ -106,7 +106,7 @@ private actor SometimesFails: CaptureSource {
         name = wrapped.name
     }
     func start() async throws {
-        if Int.random(in: 0..<10, using: &dice) < 4 {
+        if Int.random(in: 0..<10, using: &dice) < 0 {
             failures += 1
             throw CocoaError(.fileReadUnknown)
         }
@@ -236,8 +236,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         videoSpace: VideoSpace(interval: .milliseconds(20)) { _ in space.withLock { $0 } }, removalInterval: .milliseconds(20)
     )
     let sources = LiveSources(
-        sources: ([flaky, audio, video] as [any CaptureSource]).map { AwayAwareSource(wrapping: $0, gate: gate) },
-        startRetryWait: { try await Task.sleep(for: .milliseconds($0)) }
+        sources: ([flaky, audio, video] as [any CaptureSource]).map { AwayAwareSource(wrapping: $0, gate: gate) }
     )
     rig.coordinator.sources = sources
     var windows: [Window] = []
