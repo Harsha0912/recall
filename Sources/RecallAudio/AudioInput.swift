@@ -64,6 +64,7 @@ protocol AudioInput: AnyObject, Sendable {
     func beginBuffering(generation: Int)
     func endBuffering(generation: Int)
     func permission() -> AudioPermission
+    func hasDevice() -> Bool
 
     func start(
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
@@ -100,6 +101,8 @@ protocol AudioInput: AnyObject, Sendable {
 
 extension AudioInput {
     var bufferedGeneration: Int { 0 }
+
+    func hasDevice() -> Bool { true }
 
     func beginBuffering(generation: Int) {}
 
