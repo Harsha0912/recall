@@ -11,7 +11,7 @@ extension RecallQueries {
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let display = try displayID(parameters)
         let limit = try parameters.limit(default: 300, max: 1_000)
-        let frames = try database.video.frames(
+        let frames = try database.video.showingOnlyProvenApps().frames(
             from: range.since,
             to: range.until,
             displayID: display,
@@ -68,7 +68,7 @@ extension RecallQueries {
         guard let id = Int64(idText), id >= 1 else {
             throw APIError.badRequest("id must be a whole number of 1 or more.")
         }
-        guard let frame = try database.video.frame(id: id),
+        guard let frame = try database.video.showingOnlyProvenApps().frame(id: id),
             displayID == nil || frame.displayID == displayID
         else {
             throw APIError.notFound("No frame with id \(id).")
@@ -77,7 +77,10 @@ extension RecallQueries {
     }
 
     private func frame(near date: Date, displayID: UInt32?) throws -> FrameRecord {
-        let frame = try database.video.frame(nearest: date, displayID: displayID)
+        let frame = try database.video.showingOnlyProvenApps().frame(
+            nearest: date,
+            displayID: displayID
+        )
         guard let frame, abs(frame.capturedAt.timeIntervalSince(date)) <= Self.nearestFrameWindow
         else {
             throw APIError.notFound(

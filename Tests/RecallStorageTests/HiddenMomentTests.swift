@@ -203,3 +203,124 @@ private let timed = ShareFilter(intervals: [
     #expect(try shared.pins.newest().map(\.title) == ["Released"])
     #expect(try database.pins.newest().count == 3)
 }
+
+private struct ProofCase: CustomTestStringConvertible {
+    let name: String
+    var filter = ShareFilter(bundleIDs: ["com.example.Vault"])
+    var reads: [(app: String, from: Double, through: Double?)] = [("com.apple.Notes", 0, nil)]
+    let shown: [Double]
+    let withheld: [Double]
+
+    var testDescription: String { name }
+}
+
+private let proofCases = [
+    ProofCase(name: "one read", shown: [0, 1, 2], withheld: [3, 60, 599]),
+    ProofCase(
+        name: "a joined record",
+        reads: [("com.apple.Notes", 0, 40)],
+        shown: [1, 40, 42],
+        withheld: [3, 20, 39, 43]
+    ),
+    ProofCase(
+        name: "a different next read",
+        reads: [("com.apple.Notes", 0, nil), ("com.example.Vault", 10, nil)],
+        shown: [],
+        withheld: [0, 1, 2, 9, 11]
+    ),
+    ProofCase(
+        name: "a different earlier read",
+        reads: [("com.example.Vault", 0, 4), ("com.apple.Notes", 5, nil)],
+        shown: [6.5, 7],
+        withheld: [1, 4, 5, 6]
+    ),
+    ProofCase(
+        name: "a site rule",
+        filter: ShareFilter(hosts: ["bank.example"]),
+        shown: [1],
+        withheld: [30]
+    ),
+    ProofCase(
+        name: "a timed rule",
+        filter: ShareFilter(intervals: [
+            AppHideInterval(bundleID: "com.example.Vault", start: start + 100, end: start + 200)
+        ]),
+        shown: [1, 60, 97, 203, 500],
+        withheld: [99, 101, 150, 201]
+    ),
+    ProofCase(
+        name: "a timed rule that ends before the next read",
+        filter: ShareFilter(intervals: [
+            AppHideInterval(bundleID: "com.example.Vault", start: start + 5, end: start + 18)
+        ]),
+        reads: [("com.apple.Notes", 10, nil), ("com.example.Vault", 19, nil)],
+        shown: [],
+        withheld: [10.5, 11]
+    ),
+    ProofCase(
+        name: "a timed rule that starts right after a read",
+        filter: ShareFilter(intervals: [
+            AppHideInterval(bundleID: "com.example.Vault", start: start + 10, end: start + 60)
+        ]),
+        reads: [("com.example.Vault", 9.5, nil), ("com.apple.Notes", 10.25, nil)],
+        shown: [12],
+        withheld: [10.5, 11.25]
+    ),
+    ProofCase(
+        name: "a long earlier read",
+        reads: [("com.example.Vault", -700, 9.5), ("com.apple.Notes", 9.75, nil)],
+        shown: [11.75],
+        withheld: [10, 11]
+    ),
+    ProofCase(
+        name: "two next reads at once",
+        reads: [
+            ("com.apple.Notes", 0, nil), ("com.apple.Notes", 10, nil),
+            ("com.example.Vault", 10, nil),
+        ],
+        shown: [],
+        withheld: [1]
+    ),
+    ProofCase(name: "no rule", filter: ShareFilter(), shown: [0, 60, 599], withheld: []),
+]
+
+@Test(arguments: proofCases)
+private func frameSharingFollowsTheReadsAroundIt(_ proof: ProofCase) throws {
+    let database = try TempDatabase().openDatabase()
+    for read in proof.reads {
+        try database.moments.insert(
+            Moment(
+                timestamp: start + read.from,
+                appName: read.app,
+                bundleID: read.app,
+                windowTitle: "Window",
+                text: "words \(read.from)",
+                source: .accessibility,
+                updatedAt: read.through.map { start + $0 }
+            )
+        )
+    }
+    let offsets = (proof.shown + proof.withheld).sorted()
+    try database.insertVideo(
+        VideoSegment(
+            displayID: 1,
+            file: "media/video/day/proof.mov.enc",
+            startedAt: start,
+            endedAt: start + 600,
+            bytes: 1_000,
+            width: 1_920,
+            height: 1_080
+        ),
+        frames: offsets.map {
+            PendingFrame(capturedAt: start + $0, offsetMilliseconds: Int($0 * 1_000))
+        }
+    )
+    let video = database.hiding(proof.filter).video.showingOnlyProvenApps()
+
+    let shown = try video.frames(from: start, to: start + 600)
+        .map { $0.capturedAt.timeIntervalSince(start) }
+
+    #expect(shown == proof.shown.sorted())
+    #expect(try video.frameCount() == proof.shown.count)
+    #expect(try database.video.frames(from: start, to: start + 600).count == offsets.count)
+}
