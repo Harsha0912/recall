@@ -12,6 +12,7 @@ import make_search_week as week
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import crowd
 import hard
+import single
 
 END = 1_797_800_400
 MORNING = 1_797_757_200
@@ -241,7 +242,7 @@ def like(rng, background, moment, at, days, windows):
     return rows
 
 
-def build(folder, days, seed, output, answers, busy_life=None):
+def build(folder, days, seed, output, answers, busy_life=None, alone_seed=None):
     global END
     if busy_life is not None:
         END = MORNING
@@ -266,6 +267,9 @@ def build(folder, days, seed, output, answers, busy_life=None):
         fixed += life.returns()
         for row in key:
             row["also"] = life.also[row["m"]]
+        now = END - DAY + HOURS + 60
+        alone = single.Names(alone_seed or seed, days, life.knobs["names"], END - days * DAY, now, life.clear, life.around, background)
+        fixed += alone.rows
     fixed.sort(key=lambda row: row["at"])
     windows.sort()
     screens = life.knobs["screens"] if life else SCREENS
@@ -309,11 +313,11 @@ def build(folder, days, seed, output, answers, busy_life=None):
     if life:
         asked, plants = hard.ask(output, key, moments, seed, END - DAY + HOURS + 60)
         hard.plant(output, plants)
-        key += asked
+        key += asked + alone.key
     key.sort(key=lambda row: row["id"])
     pathlib.Path(answers).write_text(json.dumps(key, ensure_ascii=False))
     print("HISTORY days", days, "screens", counts["s"], "speech", counts["a"], "questions", len(key))
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], crowd.LIVES[sys.argv[6]] if len(sys.argv) > 6 else None)
+    build(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], crowd.LIVES[sys.argv[6]] if len(sys.argv) > 6 else None, *sys.argv[7:8])

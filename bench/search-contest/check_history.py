@@ -5,7 +5,7 @@ import sys
 
 def main(history, answers):
     key = json.load(open(answers, encoding="utf-8"))
-    windows = {row["m"]: (row["from"], row["to"]) for row in key}
+    windows = {row["m"]: (row["from"], row["to"]) for row in key if not row["kind"].startswith("one word")}
     spans = sorted(windows.values())
     foreign = strayed = unordered = 0
     seen, last, spot = collections.Counter(), 0, 0

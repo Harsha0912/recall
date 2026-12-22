@@ -139,6 +139,21 @@ def main(answers, *runs):
                     if only and len(only) < len(group):
                         counts(f"  {kind}, {need} only", only)
             print("RANKS", way, " ".join(str(scores[q["id"]]["rank"]) for q in key))
+            alone = [(q, row) for q, row in zip(key, found) if q["kind"] == "one word"]
+            if alone:
+                first = collections.Counter()
+                for q, row in alone:
+                    hit = row["hits"][0] if row["hits"] else None
+                    sort = "nothing" if not hit else "right" if near(q, hit) else "spoken line" if hit[1] else "older page about it" if near(q, hit, True) else "page that only mentions it"
+                    first[q["fresh"], sort] += 1
+                for (fresh, sort), count in sorted(first.items()):
+                    print("ONE WORD", fresh, "| first is", sort, count)
+            old = [q for q in real if "now" not in q and any("also" in r for r in key)]
+            newest = max(q["to"] for q in key)
+            for name, group in (("a week or less", [q for q in old if newest - q["to"] <= 7 * 86_400]), ("older", [q for q in old if newest - q["to"] > 7 * 86_400])):
+                kept = [q for q in group if q["kind"] in ("asked seen", "asked heard", "vague", "wrong detail")]
+                if kept:
+                    counts(f"half-remembered, {name}", [scores[q["id"]] for q in kept])
             if any("also" in q for q in key):
                 print("LOOSE", way, " ".join(str(scores[q["id"]]["loose"]) for q in key))
             good = [scores[q["id"]] for q in real if not q.get("extra") and 0 < scores[q["id"]]["rank"] <= 5]
