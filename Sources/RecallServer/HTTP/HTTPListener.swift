@@ -3,20 +3,27 @@ import Network
 
 final class HTTPListener: @unchecked Sendable {
     typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
+    typealias Refusal = @Sendable (HTTPRequest) -> HTTPResponse?
 
     private let handler: Handler
+    private let refusal: Refusal
     private let timeouts: HTTPTimeouts
     private let activity: RequestActivity
+    private let lanes: RequestLanes
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server")
     private var listener: NWListener?
 
     init(
         timeouts: HTTPTimeouts = .standard,
         activity: RequestActivity = RequestActivity(),
+        lanes: RequestLanes = .shared,
+        refusal: @escaping Refusal = { _ in nil },
         handler: @escaping Handler
     ) {
         self.timeouts = timeouts
         self.activity = activity
+        self.lanes = lanes
+        self.refusal = refusal
         self.handler = handler
     }
 
@@ -37,11 +44,14 @@ final class HTTPListener: @unchecked Sendable {
         onFailure: @escaping @Sendable (ServerStartError) -> Void = { _ in }
     ) async throws -> UInt16 {
         let listener = try NWListener(using: Self.parameters(port: port))
-        listener.newConnectionHandler = { [handler, timeouts, activity] connection in
+        listener.newConnectionHandler = {
+            [handler, refusal, timeouts, activity, lanes] connection in
             HTTPConnection(
                 connection: connection,
                 timeouts: timeouts,
                 activity: activity,
+                lanes: lanes,
+                refusal: refusal,
                 handler: handler
             ).start()
         }
