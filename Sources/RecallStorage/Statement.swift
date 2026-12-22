@@ -100,8 +100,11 @@ final class Statement {
     }
 
     func withBytes(at column: Int32, _ body: (UnsafeRawBufferPointer) -> Void) {
+        guard let bytes = sqlite3_column_blob(handle, column) else {
+            return body(UnsafeRawBufferPointer(start: nil, count: 0))
+        }
         let count = Int(sqlite3_column_bytes(handle, column))
-        body(UnsafeRawBufferPointer(start: sqlite3_column_blob(handle, column), count: count))
+        body(UnsafeRawBufferPointer(start: bytes, count: count))
     }
 
     func double(at column: Int32) -> Double {

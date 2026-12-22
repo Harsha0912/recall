@@ -19,8 +19,19 @@ struct MeaningSearch {
         }
     }
 
-    func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
-        if let found = try nearestDirectly(.moment, to: query, filter: filter, limit: limit) {
+    func nearestMoments(
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int,
+        betweenPasses: () throws -> Void = {}
+    ) throws -> [Match] {
+        if let found = try nearestDirectly(
+            .moment,
+            to: query,
+            filter: filter,
+            limit: limit,
+            betweenPasses: betweenPasses
+        ) {
             return found
         }
         var matches = TopMatches(limit: limit)
@@ -45,7 +56,8 @@ struct MeaningSearch {
         _ kind: EmbeddedKind,
         to query: [Float],
         filter: VectorFilter,
-        limit: Int
+        limit: Int,
+        betweenPasses: () throws -> Void = {}
     ) throws -> [Match]? {
         guard store.canScanDirectly(filter) else { return nil }
         let deletions = try store.deletions()
@@ -54,6 +66,7 @@ struct MeaningSearch {
             kind,
             model: model,
             score: { $0.count == query.count ? VectorMath.dot($0, query) : .nan },
+            betweenPasses: betweenPasses,
             into: { found in
                 matches.consider(
                     Match(ownerID: found.ownerID, chunk: found.chunk, similarity: found.score)
