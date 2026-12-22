@@ -33,6 +33,9 @@ struct Perf {
         case "residue": try Clean(folder).residue()
         case "sample": try await Ops(folder).sample(arguments[3], into: arguments[4])
         case "typing": try await Ops(folder).typing()
+        case "model":
+            guard #available(macOS 15.0, *) else { fatalError("needs macOS 15") }
+            try await PerfModel.run(in: folder)
         case "ui": await PerfWindow(folder).run()
         default: fatalError("unknown command")
         }
