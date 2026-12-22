@@ -4,6 +4,7 @@ import RecallCore
 
 public actor ParakeetEngine: TranscriptionEngine {
     public static let retryDelay: TimeInterval = 60
+    static let windowsAtOnce = 1
     package static let minimumSamples = ASRConstants.minimumRequiredSamples(
         forSampleRate: AudioChunk.transcriptionSampleRate
     )
@@ -83,6 +84,14 @@ public actor ParakeetEngine: TranscriptionEngine {
         }
     }
 
+    static func config(for version: AsrModelVersion) -> ASRConfig {
+        ASRConfig(
+            tdtConfig: TdtConfig(blankId: version.blankId),
+            encoderHiddenSize: version.encoderHiddenSize,
+            parallelChunkConcurrency: windowsAtOnce
+        )
+    }
+
     private static func load(
         version: AsrModelVersion,
         name: String,
@@ -92,11 +101,7 @@ public actor ParakeetEngine: TranscriptionEngine {
             version: version,
             progressHandler: fluidProgress(progress, model: name)
         )
-        let config = ASRConfig(
-            tdtConfig: TdtConfig(blankId: version.blankId),
-            encoderHiddenSize: version.encoderHiddenSize
-        )
-        let manager = AsrManager(config: config)
+        let manager = AsrManager(config: config(for: version))
         try await manager.loadModels(models)
         return manager
     }
