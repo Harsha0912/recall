@@ -28,6 +28,10 @@ check_release_inputs() (
         echo "error: a shipping build requires RECALL_SIGN_IDENTITY set to a Developer ID Application identity" >&2
         return 1
     fi
+    if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+        echo "error: a shipping build requires RECALL_SIGN_IDENTITY to be the certificate's SHA-1, not its name" >&2
+        return 1
+    fi
     if [[ ! "$key" =~ $RECALL_FEED_KEY_PATTERN || "$key" =~ ^A{43}=$ ]]; then
         echo "error: invalid or missing RECALL_FEED_PUBLIC_KEY" >&2
         return 1
@@ -93,6 +97,26 @@ stamp_update_feed() (
     fi
 )
 
+development_identity() {
+    security find-identity -v -p codesigning |
+        awk '/"Apple Development/ { print $2; exit }'
+}
+
+quiet_codesign() {
+    local output known reason="" code=0
+    output="$(LC_ALL=C codesign "$@" 2>&1)" || code=$?
+    [[ $code == 0 ]] && return 0
+    for known in "no identity found" "ambiguous" "unable to build chain" "errSecInternalComponent" \
+        "User interaction is not allowed" "timestamp" "resource fork" "No space left on device"; do
+        if [[ "$output" == *"$known"* ]]; then
+            reason=": $known"
+            break
+        fi
+    done
+    echo "error: codesign could not sign $(basename "${*: -1}") (exit $code)$reason" >&2
+    return "$code"
+}
+
 sign_code() {
     local identity="$1"
     shift
@@ -101,11 +125,11 @@ sign_code() {
             echo "error: a shipping build cannot be signed ad hoc" >&2
             return 1
         fi
-        codesign --force --timestamp --options runtime --sign "$identity" "$@"
+        quiet_codesign --force --timestamp --options runtime --sign "$identity" "$@"
     elif [[ "$identity" == - ]]; then
-        codesign --force --timestamp=none --sign - "$@"
+        quiet_codesign --force --timestamp=none --sign - "$@"
     else
-        codesign --force --timestamp=none --options runtime --sign "$identity" "$@"
+        quiet_codesign --force --timestamp=none --options runtime --sign "$identity" "$@"
     fi
 }
 

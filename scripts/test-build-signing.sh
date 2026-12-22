@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 source scripts/lib/build-identity.sh
 source scripts/lib/build-signing.sh
 entitlements="$PWD/scripts/Recall.entitlements"
+scripts="$PWD/scripts"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 cd "$fixture"
@@ -47,7 +48,8 @@ expect_refusal() {
 feed_key="$(/usr/bin/python3 -c 'import base64; print(base64.b64encode(bytes(range(1, 33))).decode())')"
 review_key="$(/usr/bin/python3 -c 'import base64; print(base64.b64encode(bytes([1]) * 32).decode())')"
 zero_key="$(printf '%043d=' 0 | tr 0 A)"
-identity=synthetic-developer-id
+identity=00112233445566778899AABBCCDDEEFF00112233
+signer_name="Sample Q. Signer"
 revision="$(clean_source_revision)"
 
 check_release_inputs
@@ -64,6 +66,10 @@ expect_refusal "a shipping build requires RECALL_SIGN_IDENTITY set to a Develope
 RECALL_SIGN_IDENTITY=- RECALL_FEED_PUBLIC_KEY="$feed_key" \
     expect_refusal "a shipping build requires RECALL_SIGN_IDENTITY set to a Developer ID Application identity" check_release_inputs
 export RECALL_SIGN_IDENTITY="$identity"
+for named in "Developer ID Application: $signer_name (ABCDE12345)" "${identity%?}" "${identity}0"; do
+    RECALL_SIGN_IDENTITY="$named" \
+        expect_refusal "a shipping build requires RECALL_SIGN_IDENTITY to be the certificate's SHA-1, not its name" check_release_inputs
+done
 expect_refusal "invalid or missing RECALL_FEED_PUBLIC_KEY" check_release_inputs
 for invalid_key in "" "$zero_key" "${feed_key%=}" "${feed_key%??}B=" "${feed_key}=" "AQ==" $'\n'"$feed_key" "$feed_key"$'\n'; do
     RECALL_FEED_PUBLIC_KEY="$invalid_key" expect_refusal "invalid or missing RECALL_FEED_PUBLIC_KEY" check_release_inputs
@@ -166,16 +172,27 @@ RECALL_FEED_URL="https://updates.example.org/recall/appcast.xml" stamp_update_fe
 
 codesign_calls=()
 codesign() {
-    codesign_calls+=("$*")
+    printf '%s\n' "$*" >>codesign.calls
+    printf 'Warning: unable to build chain to self-signed root for signer "%s"\n' "$signer_name" >&2
+    return "${codesign_exit-0}"
 }
 expect_codesign() {
-    [[ "${codesign_calls[*]-}" == "$1" ]] || fail "Unexpected codesign call: ${codesign_calls[*]-}"
-    codesign_calls=()
+    local calls=""
+    [[ ! -f codesign.calls ]] || calls="$(paste -sd ' ' codesign.calls)"
+    [[ "$calls" == "$1" ]] || fail "Unexpected codesign call: $calls"
+    rm -f codesign.calls
 }
 sign_code "$identity" --identifier example Item
 expect_codesign "--force --timestamp --options runtime --sign $identity --identifier example Item"
 expect_refusal "a shipping build cannot be signed ad hoc" sign_code - Item
 expect_refusal "a shipping build cannot be signed ad hoc" sign_code "" Item
+printed="$(sign_code "$identity" Item 2>&1)" && [[ -z "$printed" ]] || fail "Signing printed something"
+if printed="$(codesign_exit=3 sign_code "$identity" Folder/Item 2>&1)"; then
+    fail "Accepted a failed signature"
+fi
+[[ "$printed" == "error: codesign could not sign Item (exit 3): unable to build chain" ]] ||
+    fail "A failed signature did not give the fixed message"
+rm -f codesign.calls
 (
     unset RECALL_SHIPPING
     sign_code - Item
@@ -327,5 +344,23 @@ codesign() {
     return 1
 }
 expect_signature_refusal "Autoupdate has no readable signature"
+
+security() {
+    [[ "$*" == "find-identity -v -p codesigning" ]] || return 1
+    printf '%s\n' "${identities[@]}"
+}
+identities=(
+    "  1) 1111111111111111111111111111111111111111 \"Developer ID Application: $signer_name (ABCDE12345)\""
+    "  2) 2222222222222222222222222222222222222222 \"Apple Development: $signer_name (ABCDE12345)\""
+    "     2 valid identities found"
+)
+[[ "$(development_identity)" == 2222222222222222222222222222222222222222 ]] ||
+    fail "A development build did not choose the development identity"
+identities=("${identities[0]}" "     1 valid identities found")
+[[ -z "$(development_identity)" ]] || fail "A development build chose the Developer ID identity by itself"
+
+if grep -nE '^[^#]*(echo|printf)[^#]*\$\{?(IDENTITY|RECALL_SIGN_IDENTITY|identity)\b' "$scripts/build-app.sh" "$scripts/lib/build-signing.sh"; then
+    fail "A build script prints the signing identity"
+fi
 
 echo "Build signing checks passed"
