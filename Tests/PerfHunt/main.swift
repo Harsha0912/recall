@@ -14,7 +14,7 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
-if ["windownumbers", "evenstage", "answers", "outlive", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+if ["browse", "browsestage", "windownumbers", "evenstage", "answers", "outlive", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
     print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
     exit(3)
 }
@@ -104,6 +104,16 @@ case "answers":
     exit(0)
 case "countcheck":
     exit(FilterCountRuns.check() ? 0 : 4)
+case "browsecheck":
+    exit(BrowseRuns.check() ? 0 : 4)
+case "browsestage":
+    BrowseStage.run(seconds: Int(number(1, 300)), go: words[2])
+case "browse":
+    let worked = try await BrowseRuns.run(
+        label: words[1], seconds: Int(number(2, 300)), delay: number(3, 3.7),
+        early: words[4] == "early", go: words[5]
+    )
+    exit(worked ? 0 : 5)
 case "windownumbers":
     FilterCountRuns.numbers(Int(number(1, 70_000)), seconds: number(2, 900))
     exit(0)
