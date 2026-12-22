@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 setvbuf(stdout, nil, _IOLBF, 0)
 guard ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1", CommandLine.arguments.count > 1,
@@ -88,6 +90,38 @@ func onScreen() -> [[String: Any]] {
     }
 }
 
+nonisolated(unsafe) var display: SCDisplay?
+
+func shoot(_ path: String, cursor: Bool) -> Bool {
+    let ready = DispatchSemaphore(value: 0)
+    if display == nil {
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, _ in
+            display = content?.displays.first
+            ready.signal()
+        }
+        _ = ready.wait(timeout: .now() + 10)
+    }
+    guard let display else { return false }
+    let configuration = SCStreamConfiguration()
+    configuration.width = display.width
+    configuration.height = display.height
+    configuration.showsCursor = cursor
+    nonisolated(unsafe) var picture: CGImage?
+    SCScreenshotManager.captureImage(
+        contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration
+    ) { image, _ in
+        picture = image
+        ready.signal()
+    }
+    _ = ready.wait(timeout: .now() + 10)
+    guard let picture,
+        let file = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { return false }
+    CGImageDestinationAddImage(file, picture, nil)
+    return CGImageDestinationFinalize(file)
+}
+
 func answer(_ words: [String]) -> Any {
     func number(_ index: Int) -> Double { index < words.count ? Double(words[index]) ?? 0 : 0 }
     switch words[0] {
@@ -117,9 +151,9 @@ func answer(_ words: [String]) -> Any {
         return true
     case "fn":
         tapFn()
-        pause(0.12)
-        tapFn()
         return true
+    case "shot":
+        return shoot(words[1], cursor: words[2] == "yes")
     case "move":
         post(.mouseMoved, CGPoint(x: number(1), y: number(2)))
         return true

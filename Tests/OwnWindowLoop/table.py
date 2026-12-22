@@ -1,3 +1,4 @@
+import difflib
 import re
 
 NEAR = 7.0
@@ -11,20 +12,26 @@ def words(shot):
     return plain(" ".join(shot.get("text") or []))
 
 
+def holds(shot, query):
+    seen = plain(" ".join(shot.get("field") or [])).split()
+    wanted = plain(query).split()
+    known = [word for word in seen if len(word) > 3]
+    return len(known) == len(wanted) and all(difflib.SequenceMatcher(None, a, b).ratio() >= 0.75 for a, b in zip(wanted, known))
+
+
 def shows(step, shot, steps):
     away = shot.get("away") or {}
     mine = away.get(step["name"], -1)
     if mine < 0 or mine > NEAR or shot["bright"] < 40:
         return False
-    if step.get("query"):
-        seen = words(shot)
-        if plain(step["query"]) not in seen:
-            return False
-        longer = [s["query"] for s in steps if s.get("query") and s["query"] != step["query"] and s["query"].startswith(step["query"])]
-        if any(plain(q) in seen for q in longer):
-            return False
+    if step.get("query") and not holds(shot, step["query"]):
+        return False
     rivals = [away[s["name"]] for s in steps if s["name"] in away and s.get("kind") != step.get("kind")]
     return all(mine <= other for other in rivals)
+
+
+def during(step, shot):
+    return shot["at"] + 1 > step["began"] and shot["at"] <= step["ended"]
 
 
 def judge(scene, shots, moments):
@@ -33,23 +40,23 @@ def judge(scene, shots, moments):
     for step in steps:
         if step["kind"] == "behind":
             continue
-        inside = [s for s in shots if step["began"] <= s["at"] <= step["ended"] + 0.3]
+        inside = [s for s in shots if during(step, s)]
         right = [s for s in inside if shows(step, s, steps)]
         black = [s for s in inside if s["bright"] < 40]
         behind = [s for s in inside if s not in right and s not in black and nearest(s, steps) == "behind"]
-        late = [s for s in shots if s["at"] > step["ended"] + 0.6 and shows(step, s, steps)]
+        astray = [s for s in shots if shows(step, s, steps) and not any(during(o, s) and shows(o, s, steps) for o in steps)]
         cursor = [c for s in right for c in [(s.get("cursor") or {}).get(step["name"])] if c and c[2] > 2]
-        saved = [m for m in moments if m["began"] <= step["ended"] and m["ended"] >= step["began"]]
+        saved = [m for m in moments if m["began"] <= step["ended"] and m["ended"] + 1 > step["began"]]
         if step.get("query"):
             text = any("Search: " + step["query"] in m["text"].split("\n") for m in saved)
         else:
             text = any(step.get("title", "") in m["title"] for m in saved)
         rows.append({
             "step": step["name"], "open": round(step["ended"] - step["began"], 1), "picture": bool(right),
-            "after": round(min(s["at"] for s in right) - step["began"], 1) if right else None,
+            "after": round(max(0, min(s["at"] for s in right) - step["began"]), 1) if right else None,
             "pictures": len(inside), "right": len(right), "black": len(black), "behind": len(behind),
             "cursor": f"{sum(c[0] + 1 < c[1] for c in cursor)}/{len(cursor)}" if cursor else "-",
-            "text": text, "wrongTime": 0 if step.get("repeats") else len(late),
+            "text": text, "wrongTime": len(astray),
         })
     return rows
 

@@ -17,7 +17,7 @@ final class Stage: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         text.isEditable = false
-        text.font = .systemFont(ofSize: 22)
+        text.font = .systemFont(ofSize: Double(CommandLine.arguments.dropFirst().first ?? "") ?? 22)
         text.textColor = .black
         text.autoresizingMask = [.width, .height]
         text.textContainerInset = NSSize(width: 30, height: 30)
@@ -46,6 +46,10 @@ final class Stage: NSObject, NSApplicationDelegate {
                 alpha: 1
             )
             text.string = parts[3...].joined(separator: "\n")
+        }
+        if parts[0] == "place", parts.count == 5 {
+            let box = parts[1...].compactMap(Double.init)
+            window.setFrame(NSRect(x: box[0], y: box[1], width: box[2], height: box[3]), display: true)
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

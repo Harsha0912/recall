@@ -46,7 +46,8 @@ def when(text):
 
 def snap(name, cursor=True):
     path = shots / f"{name}.png"
-    subprocess.run(["/usr/sbin/screencapture", "-x", *(["-C"] if cursor else []), str(path)], capture_output=True, timeout=30)
+    if drive:
+        drive("shot", path, "yes" if cursor else "no")
     return str(path)
 
 
@@ -64,7 +65,7 @@ class Talk:
         return json.loads(reply)["answer"] if reply else None
 
 
-def stage(name, bundle):
+def stage(name, bundle, size="22"):
     contents = work / f"{name}.app/Contents"
     if not contents.exists():
         (contents / "MacOS").mkdir(parents=True)
@@ -73,7 +74,7 @@ def stage(name, bundle):
             "CFBundleExecutable": "stage", "CFBundleIdentifier": bundle, "CFBundleName": name,
             "CFBundlePackageType": "APPL", "CFBundleVersion": "1", "NSHighResolutionCapable": True,
         }))
-    talk = Talk(str(contents / "MacOS/stage"))
+    talk = Talk(str(contents / "MacOS/stage"), size)
     talk.process.stdout.readline()
     return talk
 
@@ -126,6 +127,7 @@ def status():
 
 
 recall = drive = None
+known = set()
 
 
 def launch(own):
@@ -140,6 +142,7 @@ def launch(own):
     threading.Thread(target=recall.wait, daemon=True).start()
     time.sleep(8)
     drive = Talk(str(work / "drive"), str(recall.pid))
+    known.add(recall.pid)
 
 
 def panel():
@@ -194,6 +197,10 @@ def enable_marker():
     if pressed:
         drive("click", pressed[0] + pressed[2] / 2, pressed[1] + pressed[3] / 2)
     time.sleep(1)
+    single = drive("find", "Single Tap")
+    if single:
+        drive("click", single[0] + single[2] / 2, single[1] + single[3] / 2)
+    time.sleep(0.6)
     note("marker says", [w for w in drive("words") or [] if "mark" in w.lower() or "Fn" in w][-6:])
     snap("marker-settings")
     if not pressed:
@@ -242,6 +249,10 @@ def scene(name, how, script):
     mark(True)
     this["marked"] = time.time()
     time.sleep(1)
+    area = [280, 97, 720, 490]
+    this["over"] = [w for w in drive("screen") or [] if w["pid"] not in known and w["frame"][0] < area[0] + area[2] and w["frame"][0] + w["frame"][2] > area[0] and w["frame"][1] < area[1] + area[3] and w["frame"][1] + w["frame"][3] > area[1] and 0 <= w["layer"] < 2000 and w["owner"] not in ("Window Server", "Dock")]
+    if this["over"]:
+        note("something else is on top", this["over"])
     script(step)
     mark(False)
     this["unmarked"] = time.time()
@@ -275,9 +286,16 @@ def fast(step):
     step("closed last", close, 0.5, kind="behind", both=False)
 
 
+def still(step):
+    step("open", open_search, 1.2, kind="empty", title="Quick Search")
+    step("type and wait", lambda: drive("type", 0.15, "silver compass"), 16, kind="silver", query="silver compass")
+    step("closed", close, 2, kind="behind")
+
+
 def refused(step):
     step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
-    step("type obsidian", lambda: drive("type", 0.15, "obsidian"), 6, kind="refused", query="obsidian")
+    step("type juniper", lambda: drive("type", 0.15, "juniper shelf"), 5, kind="juniper", query="juniper shelf")
+    step("refused memory", lambda: drive("key", 36), 7, kind="refused", title="Opened memory")
     step("closed", close, 2, kind="behind")
 
 
@@ -321,7 +339,7 @@ def collect(this, number):
         note("the checker failed", done.stderr[-300:])
     at = {str(f["id"]): when(f["capturedAt"]) for f in listed}
     this["shots"] = [dict(row, id=i, at=at[i]) for i, row in sorted((read.get("shots") or {}).items(), key=lambda p: at[p[0]])]
-    this["truths"] = read.get("truths")
+    this["truths"], this["fields"] = read.get("truths"), read.get("fields")
     this["moments"], this["sampleRows"] = moments(since, until)
     this["agent"] = {
         "timeline": tool("get_timeline", since=stamp(this["marked"]), until=stamp(this["unmarked"]))[:6000],
@@ -353,13 +371,19 @@ try:
         time.sleep(3)
     snap("after-setup")
     note("control", (data / "control.json").read_text()[:400])
-    notes, secret = stage("Garden Notes", "org.example.notes"), stage("Quiet Notes", SECRET)
+    subprocess.run(["/usr/bin/defaults", "write", "com.apple.HIToolbox", "AppleFnUsageType", "-int", "0"])
+    notes, secret = stage("Garden Notes", "org.example.notes"), stage("Quiet Notes", SECRET, "110")
+    known.update({recall.pid, notes.process.pid, secret.process.pid})
     for title, color, text in PAGES:
         notes.line(f"page|{title}|{color}|{text}")
         time.sleep(5)
-    secret.line("page|Obsidian kestrel ledger|E0E0E0|obsidian kestrel ledger|This page belongs to the app that gets left out.")
-    time.sleep(6)
+    secret.line("page|Quiet page|E0E0E0|KESTREL|KESTREL|KESTREL")
+    secret.line("place|20|90|620|640")
+    notes.line("page|Juniper shelf plan|DDEEDD|juniper shelf plan|Three boards and six brackets.|Measure the wall first.")
+    notes.line("place|660|90|600|640")
+    time.sleep(9)
     snap("secret-page")
+    notes.line("place|90|90|1100|690")
     secret.process.stdin.close()
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.")
     time.sleep(14)
@@ -377,7 +401,7 @@ try:
     note("library", (work / "filter-log.jsonl").read_text()[:200] if (work / "filter-log.jsonl").exists() else "missing")
     for how in modes:
         how = how.replace("-", " ")
-        for name, script in (("normal", normal), ("fast", fast), ("refused", refused)):
+        for name, script in (("still", still), ("normal", normal), ("fast", fast), ("refused", refused)):
             try:
                 scene(name, how, script)
             except Exception as error:
