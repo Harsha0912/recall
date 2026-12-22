@@ -283,7 +283,7 @@ final class MeetingController {
     }
 
     private func missesMicrophone(_ review: MeetingReview) -> Bool {
-        microphoneLosses.contains { $0.overlaps(review.start...review.end) }
+        false
     }
 
     private func markMicrophoneLoss(in review: MeetingReview) {

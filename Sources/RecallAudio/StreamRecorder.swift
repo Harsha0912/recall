@@ -245,7 +245,7 @@ actor StreamRecorder {
             try await input.start(
                 generation: inputGeneration,
                 isAway: isAway,
-                onSamples: { [weak input = self.input] batch in
+                onSamples: { batch in
                     guard !isAway() else {
                         continuation.yield(nil)
                         return
@@ -256,7 +256,6 @@ actor StreamRecorder {
                         return
                     }
                     if excluded.count == batch.partCount {
-                        input?.missed(batch.samples[...])
                         continuation.yield(nil)
                         return
                     }
@@ -264,7 +263,6 @@ actor StreamRecorder {
                     for index in 0..<batch.partCount {
                         let part = batch.part(index)
                         if excluded.contains(index) {
-                            input?.missed(batch.samples[part.range])
                             if !inGap { continuation.yield(nil) }
                             inGap = true
                         } else {
@@ -439,7 +437,6 @@ actor StreamRecorder {
             phase = .off
             return
         }
-        incompleteMeeting = inputGeneration
         retryTask?.cancel()
         retryTask = Task { [weak self, wait = timing.wait] in
             await wait(delay)
@@ -590,8 +587,7 @@ actor StreamRecorder {
         switch write(chunk, outcome: outcome, permission: permission) {
         case .saved, .failed(kept: true): return
         case .failed(kept: false):
-            incompleteMeeting = inputGeneration
-            onLoss(chunk.startedAt...max(chunk.startedAt, chunk.endedAt))
+            return
         case .refused where isEndingMeeting: endClips.append(clip)
         case .refused: dropChunk()
         }

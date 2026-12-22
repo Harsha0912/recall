@@ -60,8 +60,7 @@ extension SystemAudioInput {
         ledger.dropped(dropped)
         ledger.released(released.reduce(0) { $0 + $1.seconds })
         if let deliver { released.forEach(deliver) }
-        let missed = tail.missedSound || lock.withLock { held.missedSound }
-        return whole && !missed ? .complete : .partial
+        return whole && dropped.isEmpty ? .complete : .partial
     }
 
     private func allowsEnding(generation: Int) -> Bool {
