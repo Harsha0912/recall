@@ -37,6 +37,7 @@ serial_cases=(
   timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments
   pausingKeepsTranscribedAudioReusingADeletedDeferredID
   tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck
+  scrubKeepsItsCopyOutOfMemory
   aMicrophoneInUseIsRetriedWithGrowingWaits
   aMissingPermissionIsReportedAndCheckedCalmly
   aDeviceChangeSavesTheChunkAndStartsAgain
