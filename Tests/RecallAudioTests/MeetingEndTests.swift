@@ -996,6 +996,33 @@ struct CancelledMeetingEndTests {
     }
 }
 
+struct CallStatusTests {
+    @Test func theNextCallIsNotCalledRecordingUntilItsOwnSoundStarts() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        call.confirm(at: 16, continuing: false)
+        let starts = call.source.startCount
+        #expect(
+            await eventually(within: 10) {
+                await call.recorder.statusLine().hasPrefix("system stopping")
+            }
+        )
+        call.survey.finishOneAndHoldTheNext()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        #expect(call.source.startCount == starts)
+        #expect(!call.source.isRunning)
+        #expect(await call.recorder.statusLine().hasPrefix("system off"))
+        call.survey.stopHanging()
+        #expect(await call.report() == true)
+        #expect(await call.startsRecording())
+        #expect(call.source.startCount == starts + 1)
+        await call.close()
+    }
+}
+
 struct StuckCheckTests {
     enum Stop: CaseIterable, Sendable {
         case pause, savedPause, lock, lockThenUnlock, stopNotes, sleep, quit

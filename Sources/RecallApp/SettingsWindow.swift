@@ -75,8 +75,14 @@ final class SettingsModel {
         }
     }
 
+    var shown: MenuState {
+        var shown = state
+        if let meetings { shown.meeting = meetings.status }
+        return shown
+    }
+
     var entries: [MenuEntry] {
-        var snapshot = state
+        var snapshot = shown
         snapshot.claudeLine = receipt
         var entries = section.entries(for: snapshot)
         if section == .advanced {
@@ -166,6 +172,7 @@ struct SettingsView: View {
                         MeetingSettings(
                             controller: meetings,
                             manual: model.state.control.callMode,
+                            caption: model.shown.meetingCaption,
                             review: { model.handle(.reviewMeeting($0)) }
                         )
                     }
