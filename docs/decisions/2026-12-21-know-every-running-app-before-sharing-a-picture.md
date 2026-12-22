@@ -14,12 +14,12 @@ A window's title or an app's name is never used. If a check fails or can't finis
 
 - the lists of apps and windows could be read
 - no excluded app or helper was running
-- no excluded, private or unread browser window was open, on screen or not. This holds even when private windows are recorded.
+- no excluded, private or unread browser window was open, on screen or not, and none on a page Recall always leaves out, such as browser settings. This holds even when private windows are recorded.
 - no other window seen as private was still open
 - no Recall window was open
 
 A notice that one app started or quit can add to the answers, but never replaces a full reading.
 
-The app list also names running apps that have no window, so hiding or excluding one later applies to earlier pictures too. Recall itself is not added to the list.
+The app list also names running apps that have no window, so hiding or excluding one later applies to earlier pictures too. Recall itself is not added to the list. Nor is a windowless app without an identifier, since no hide or exclude rule can name one.
 
 The cost is that AI apps get no pictures while an excluded app is running, or for the first few seconds of a recording. What gets recorded, the hide and exclude rules, the tables and the stored formats don't change. Pictures saved without an app list stay that way.

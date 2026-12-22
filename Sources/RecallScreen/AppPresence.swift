@@ -123,7 +123,7 @@ final class AppPresence: @unchecked Sendable {
             reads: survey.browserReads,
             exclusions: protected
         )
-        return read != .cleared && read != .leftOut(nil)
+        return read != .cleared
     }
 
     func bundleIDs(from start: Instant, through end: Instant) -> Set<String>? {

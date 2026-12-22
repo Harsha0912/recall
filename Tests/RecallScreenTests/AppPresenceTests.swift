@@ -253,10 +253,18 @@ private func named(
     }
 }
 
-@Test func aPrivateBlockedOrUnreadBrowserWindowMeansNoAppList() {
+@Test func aPrivateBlockedInternalOrUnreadBrowserWindowMeansNoAppList() {
     var recorded = rules
     recorded.recordsPrivateWindows = true
+    var ownPage = page(nil, titles: ["Plain page - Web"])
+    ownPage.unreadable = []
+    ownPage.internalPages = [12]
+    var source = page(nil, titles: ["Plain page - Web"])
+    source.unreadable = []
+    source.sourceViews[12] = "https://allowed.example/"
     let unsafe = [
+        ownPage,
+        source,
         page("https://allowed.example/", titles: ["Plain page - Web (Private Browsing)"]),
         page("https://blocked.example/", titles: ["Plain page - Web"]),
         page("https://allowed.example/", titles: nil),
