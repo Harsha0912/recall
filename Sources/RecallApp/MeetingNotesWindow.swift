@@ -63,16 +63,22 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             canAccess: canAccess
         )
         let window = ClosableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.isRestorable = false
+        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        window.backgroundColor = .textBackgroundColor
+        let host = NSHostingView(rootView: MeetingNotesPage(model: model))
+        host.sceneBridgingOptions = [.toolbars]
+        host.sizingOptions = []
         window.title = "Recall meeting notes"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: MeetingNotesView(model: model))
+        window.contentView = host
         window.contentMinSize = NSSize(width: 580, height: 480)
         self.model = model
         self.window = window
@@ -143,6 +149,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         model?.clear()
         model = nil
         window?.delegate = nil
+        window?.undoManager?.removeAllActions()
         window?.contentView = nil
         let previous = window
         window = nil
@@ -159,6 +166,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
+        closing.undoManager?.removeAllActions()
         closing.contentView = nil
         window = nil
         close()
@@ -166,12 +174,33 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 }
 
 private final class ClosableWindow: NSWindow {
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        guard super.makeFirstResponder(responder) else { return false }
+        if let editor = firstResponder as? NSTextView, editor.isFieldEditor {
+            editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        }
+        return true
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == .command, key == "w" {
+            performClose(nil)
+            return true
+        }
+        guard attachedSheet == nil, let editor = firstResponder as? NSTextView else {
             return super.performKeyEquivalent(with: event)
         }
-        performClose(nil)
+        switch (flags, key) {
+        case (.command, "a"): editor.selectAll(nil)
+        case (.command, "c"): editor.copy(nil)
+        case (.command, "x"): editor.cut(nil)
+        case (.command, "v"): editor.paste(nil)
+        case (.command, "z"): editor.undoManager?.undo()
+        case ([.command, .shift], "z"): editor.undoManager?.redo()
+        default: return super.performKeyEquivalent(with: event)
+        }
         return true
     }
 }
@@ -184,8 +213,14 @@ final class MeetingNotesModel: ObservableObject {
     let microphoneOnly: Bool
     let soundLost: Bool
     let soundCameLate: Bool
-    @Published var draft = MeetingNotesDraft()
+    @Published var draft = MeetingNotesDraft() {
+        didSet { if feedback == Self.copiedNote, draft != oldValue { feedback = "" } }
+    }
+    private static let copiedNote = "Copied notes and edited fields."
+    private static let waitNote = "Still checking the transcript. Copy again in a moment."
     private var edited = false
+    private var filled = false
+    private var known = Set<Int64>()
     private var copied: (text: String, change: Int)?
     private let board: NSPasteboard
 
@@ -204,13 +239,52 @@ final class MeetingNotesModel: ObservableObject {
         draft.notes = text
     }
 
+    func set(_ text: String, for id: UUID, in section: MeetingNotesSection) {
+        guard let index = draft.sections[section]?.firstIndex(where: { $0.id == id }),
+            draft.sections[section]?[index].text != text
+        else { return }
+        edited = true
+        draft.sections[section]?[index].text = text
+    }
+
+    func toggle(_ id: UUID, in section: MeetingNotesSection) {
+        guard let index = draft.sections[section]?.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        edited = true
+        draft.sections[section]?[index].done.toggle()
+    }
+
+    func add(to section: MeetingNotesSection, after id: UUID? = nil) -> UUID {
+        let item = MeetingNotesItem()
+        var items = draft.sections[section] ?? []
+        let index = items.firstIndex { $0.id == id }.map { $0 + 1 } ?? items.count
+        items.insert(item, at: index)
+        edited = true
+        draft.sections[section] = items
+        return item.id
+    }
+
+    func removeBlank(_ id: UUID, in section: MeetingNotesSection) -> UUID? {
+        guard var items = draft.sections[section],
+            let index = items.firstIndex(where: { $0.id == id }), items[index].isBlank
+        else { return nil }
+        items.remove(at: index)
+        edited = true
+        draft.sections[section] = items
+        return items.isEmpty ? nil : items[max(0, index - 1)].id
+    }
+
     @Published private(set) var feedback = ""
     @Published private(set) var matching = false
     private let reader = MeetingInviteReader()
     private var lookup: Task<Void, Never>?
     @Published private(set) var lines: [MeetingNotesLine] = []
     @Published private(set) var status = ""
-    @Published private(set) var loading = false
+    @Published private(set) var loading = false {
+        didSet { if !loading, feedback == Self.waitNote { feedback = "" } }
+    }
+    @Published private(set) var concern: String?
     var accessLost: (() -> Void)?
     private var context: CaptureContext?
     private var canAccess: (@MainActor () -> Bool)?
@@ -269,13 +343,13 @@ final class MeetingNotesModel: ObservableObject {
     func refresh() {
         guard checkAccess(), let context else { return }
         incomplete = isIncomplete()
+        if !warnings.isEmpty { warnPartial() }
         task?.cancel()
         generation = UUID()
         let token = generation
-        let previous = Set(lines.compactMap(\.recordID))
         lines = []
         missesSound = false
-        if !edited { draft.notes = "" }
+        concern = nil
         loading = true
         status = "Loading permitted transcript…"
         task = Task { [weak self, range, app, microphoneOnly, noticed] in
@@ -293,16 +367,20 @@ final class MeetingNotesModel: ObservableObject {
                 lines = preview.lines
                 endsMidSpeech = preview.endsMidSpeech
                 missesSound = preview.missesSound
-                if edited && !previous.isSubset(of: Set(lines.compactMap(\.recordID))) {
-                    feedback =
-                        "Some quotes are no longer available. Review your edited draft before copying."
+                let present = Set(lines.compactMap(\.recordID))
+                if edited, filled {
+                    let quoted = draft.sections.values.joined().compactMap(\.source?.recordID)
+                    if !present.isSuperset(of: quoted) {
+                        feedback =
+                            "Some quotes are no longer available. Review your edited draft before copying."
+                    } else if !present.isSubset(of: known) {
+                        feedback = "Your edits were kept. New speech is in the transcript."
+                    }
                 }
-                if !edited {
-                    draft.notes = MeetingHighlights.draft(
-                        lines: preview.lines,
-                        partial: preview.partial || !warnings.isEmpty
-                    )
-                }
+                known = present
+                let partial = preview.partial || !warnings.isEmpty
+                if !edited || !filled { fill(preview.lines, partial: partial) }
+                if partial { warnPartial() }
                 loading = false
                 status =
                     (preview.partial
@@ -311,6 +389,7 @@ final class MeetingNotesModel: ObservableObject {
                     + (lines.isEmpty
                         ? "No permitted transcript found in this preview. Speech may be missing or processing."
                         : "Hidden and boundary-crossing speech is withheld. Refresh for late transcripts.")
+                concern = preview.partial || lines.isEmpty ? status : nil
             } catch {
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
                     return
@@ -318,8 +397,35 @@ final class MeetingNotesModel: ObservableObject {
                 lines = []
                 loading = false
                 status = "Transcript unavailable. Refresh to try again."
+                concern = status
+                if !edited { fill([], partial: false) }
+                if !warnings.isEmpty { warnPartial() }
             }
         }
+    }
+
+    private func fill(_ lines: [MeetingNotesLine], partial: Bool) {
+        let picks = MeetingHighlights.picks(lines: lines)
+        let shown = draft.sections
+        var sections = Dictionary(grouping: picks) { MeetingNotesSection($0.cue) }
+            .mapValues { $0.map(MeetingNotesItem.init) }
+        for (section, items) in sections {
+            sections[section] = items.map { $0.reusing(shown[section] ?? []) }
+        }
+        for (section, items) in shown {
+            sections[section, default: []] += items.filter { $0.source == nil }
+        }
+        draft.warning = picks.isEmpty ? "" : MeetingHighlights.warning(partial: partial)
+        draft.sections = sections
+        filled = !picks.isEmpty
+    }
+
+    private func warnPartial() {
+        if !draft.warning.isEmpty { draft.warning = MeetingHighlights.warning(partial: true) }
+    }
+
+    var notices: [String] {
+        warnings + (microphoneOnly ? [source] : []) + (concern.map { [$0] } ?? [])
     }
 
     func useSuggestions() {
@@ -388,6 +494,10 @@ final class MeetingNotesModel: ObservableObject {
     @discardableResult
     func copy(notes: Bool) -> Bool {
         guard checkAccess() else { return false }
+        if notes, loading, filled, !edited {
+            feedback = Self.waitNote
+            return false
+        }
         let text = notes ? draft.export : contextText
         guard !text.isEmpty else {
             feedback = "Enter a title, labels or notes before copying."
@@ -400,7 +510,7 @@ final class MeetingNotesModel: ObservableObject {
         }
         if notes { copied = (text, change) }
         feedback =
-            notes ? "Copied notes and edited fields." : "Copied interval, request and any labels."
+            notes ? Self.copiedNote : "Copied interval, request and any labels."
         return true
     }
 
@@ -424,87 +534,13 @@ final class MeetingNotesModel: ObservableObject {
         accessLost = nil
         draft = MeetingNotesDraft()
         edited = false
+        filled = false
+        known = []
         copied = nil
+        concern = nil
         lines = []
         missesSound = false
         status = ""
         loading = false
-    }
-}
-
-private struct MeetingNotesView: View {
-    @ObservedObject var model: MeetingNotesModel
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Meeting notes").font(.title2)
-                Text(model.app.displayName).font(.headline)
-                Text(
-                    "\(MeetingNotesRange.stamp(model.range.start)) to \(MeetingNotesRange.stamp(model.range.end))"
-                )
-                .font(.caption).textSelection(.enabled)
-                Text(
-                    "Recall asks before closing with edits. Locking, updating or changing hidden apps discards them."
-                )
-                HStack {
-                    Button("Use Calendar Suggestions…") { model.useSuggestions() }.disabled(
-                        model.matching
-                    )
-                    Text(
-                        "macOS may ask for full Calendar access. Recall reads matching events to fill empty fields. Invitees are not confirmed attendees or speakers."
-                    ).font(.caption)
-                }
-                TextField("Title", text: $model.draft.title)
-                TextField("Names or tags", text: $model.draft.participants)
-                if model.draft.usedInvite {
-                    Text("Unverified Calendar suggestions included. Review before copying.").font(
-                        .caption
-                    )
-                }
-                Text("Draft notes")
-                Text(
-                    "Recall selects quotes for review. Refresh updates an untouched draft. Your edits take priority."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: Binding(get: { model.draft.notes }, set: { model.editNotes($0) }))
-                    .frame(minHeight: 100, maxHeight: 180)
-                    .border(.secondary.opacity(0.3))
-                Text("Transcript preview").font(.headline)
-                Text(
-                    model.source
-                )
-                .font(.caption).foregroundStyle(.secondary)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.lines) { line in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(MeetingNotesRange.stamp(line.time)) · \(line.stream)")
-                                    .font(.caption.monospacedDigit())
-                                    .textSelection(.enabled)
-                                    .foregroundStyle(.secondary)
-                                Text(line.quote).textSelection(.enabled)
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: 188)
-                ForEach(model.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                }
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Refresh") { model.refresh() }.disabled(model.loading)
-                    Spacer()
-                    Button("Copy Notes") { model.copy(notes: true) }.disabled(model.loading)
-                    Button("Copy Meeting Context") { model.copy(notes: false) }
-                }
-                Text(model.feedback).font(.caption)
-                Text(
-                    "Copy Meeting Context copies only the interval, labels and instructions. Nothing is sent automatically."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
