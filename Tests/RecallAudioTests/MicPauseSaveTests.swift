@@ -13,6 +13,7 @@ private struct MicSaveRig {
     let handler = CollectingHandler()
     let recorder: AudioRecorder
     let paused: OSAllocatedUnfairLock<Bool>
+    let deleteRequest: OSAllocatedUnfairLock<Date?>
     let busySaves: OSAllocatedUnfairLock<Int>
     let onRetry: OSAllocatedUnfairLock<@Sendable (Int) -> Void>
     let onCheck: OSAllocatedUnfairLock<@Sendable () -> Void>
@@ -33,10 +34,12 @@ private struct MicSaveRig {
             mediaFiles: base.mediaFiles
         )
         let paused = OSAllocatedUnfairLock(initialState: false)
+        let deleteRequest = OSAllocatedUnfairLock<Date?>(initialState: nil)
         let busySaves = OSAllocatedUnfairLock(initialState: 0)
         let onRetry = OSAllocatedUnfairLock<@Sendable (Int) -> Void>(initialState: { _ in })
         let onCheck = OSAllocatedUnfairLock<@Sendable () -> Void>(initialState: {})
         self.paused = paused
+        self.deleteRequest = deleteRequest
         self.busySaves = busySaves
         self.onRetry = onRetry
         self.onCheck = onCheck
@@ -57,7 +60,10 @@ private struct MicSaveRig {
             },
             savedControl: {
                 onCheck.withLock { $0 }()
-                return RecordingState(paused: paused.withLock { $0 })
+                return RecordingState(
+                    paused: paused.withLock { $0 },
+                    discardBuffersRequestedAt: deleteRequest.withLock { $0 }
+                )
             }
         )
     }
@@ -166,9 +172,41 @@ struct MicPauseSaveTests {
         await rig.recorder.apply(RecordingState(paused: true))
         #expect(saves.discardRequests == 1)
         await rig.recorder.apply(RecordingState())
+        rig.deleteRequest.withLock { $0 = Date() + 3600 }
         await rig.recorder.discardBuffered()
         #expect(saves.discardRequests == 2)
         rig.mic.push(TestAudio.syllables(seconds: 31), startingAt: Date())
+        #expect(await eventually { rig.handler.chunks.count == 1 })
+        await rig.recorder.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func aDeleteCommandDropsMicClipsFromBeforeItUntilTheRecorderAnswers(
+        databaseFreesUp: Bool
+    ) async throws {
+        let rig = try MicSaveRig()
+        defer { rig.remove() }
+        let (writer, deleteRequest) = (rig.writer, rig.deleteRequest)
+        rig.onRetry.withLock {
+            $0 = { _ in
+                deleteRequest.withLock { $0 = Date() }
+                if databaseFreesUp { try? writer.database.execute("COMMIT") }
+            }
+        }
+        try await rig.recorder.start()
+        try rig.lock()
+        rig.speak(seconds: 61)
+        #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
+        await rig.recorder.stop()
+        if !databaseFreesUp { try rig.unlock() }
+
+        #expect(rig.files() == 0)
+        #expect(try rig.restart().recovered == 0)
+        #expect(try rig.rows().isEmpty)
+        #expect(rig.handler.chunks.isEmpty)
+
+        try await rig.recorder.start()
+        rig.speak(seconds: 31)
         #expect(await eventually { rig.handler.chunks.count == 1 })
         await rig.recorder.stop()
     }

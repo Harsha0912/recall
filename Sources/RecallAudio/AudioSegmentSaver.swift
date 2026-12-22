@@ -103,26 +103,31 @@ struct AudioSegmentSaver: Sendable {
             defer { unfinished = [] }
             return unfinished.union(segments)
         }
-        var failed: Set<AudioSegment.Identity> = []
-        func attempt(_ identity: AudioSegment.Identity, _ work: () throws -> Void) {
+        guard !targets.isEmpty else { return }
+        var failures: [any Error] = []
+        for identity in targets {
             do {
-                try work()
+                try mediaFiles.store().delete(identity.file)
             } catch {
-                failed.insert(identity)
-                AudioLog.logger.error(
-                    "could not delete dropped audio: \(String(describing: error), privacy: .public)"
-                )
+                failures.append(error)
             }
         }
-        for identity in targets {
-            attempt(identity) { try mediaFiles.store().delete(identity.file) }
-        }
-        for identity in targets {
-            attempt(identity) {
-                _ = try database.audioSegments.delete(id: identity.id, matchingFile: identity.file)
+        do {
+            try database.inTransaction {
+                for identity in targets {
+                    try database.audioSegments.delete(id: identity.id, matchingFile: identity.file)
+                }
             }
+        } catch {
+            failures.append(error)
         }
-        unfinishedDeletes.withLock { [failed] in $0.formUnion(failed) }
+        guard !failures.isEmpty else { return }
+        unfinishedDeletes.withLock { $0.formUnion(targets) }
+        for error in failures {
+            AudioLog.logger.error(
+                "could not delete dropped audio: \(String(describing: error), privacy: .public)"
+            )
+        }
     }
 
     func finishDeletes() {

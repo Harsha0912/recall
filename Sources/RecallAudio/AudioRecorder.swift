@@ -185,6 +185,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func start() async throws {
         saver.removeLeftovers()
+        micSaves.handleSavedDelete()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
         asleep = false
@@ -217,6 +218,7 @@ public actor AudioRecorder: CaptureSource {
     public func discardBuffered() async {
         meetingEnd = nil
         micSaves.discardSaves()
+        micSaves.handleSavedDelete()
         queue?.discardWaiting()
         for recorder in recorders {
             await recorder.discardOpenChunk(answering: micSaves.discardRequests)
