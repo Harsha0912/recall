@@ -2,6 +2,7 @@ import { debounce, el, formatTime, message } from "./dom.js";
 import { getImageURL, getJSON } from "./api.js";
 
 const WINDOW_MS = 5 * 60_000;
+const SECOND_MS = 1_000;
 
 export async function showFrames(area, time, isCurrent) {
   area.replaceChildren(message("Looking for the screen at this time…"));
@@ -13,11 +14,41 @@ export async function showFrames(area, time, isCurrent) {
   if (!isCurrent()) return;
   if (list.frames.length === 0) {
     area.replaceChildren(message(
-      "No picture of the screen was saved near this time. The visual record may be off, "
-      + "or Screen Recording may not be allowed."));
+      "No picture of the screen was saved near this time. The visual record may have been off, "
+      + "Screen Recording may not be allowed, or an old picture may have been deleted to save space."));
+    await showSavedText(area, time, isCurrent);
     return () => {};
   }
-  return new Scrubber(area, list.frames, nearestIndex(list.frames, time)).stop;
+  const index = nearestIndex(list.frames, time);
+  const stop = new Scrubber(area, list.frames, index).stop;
+  showSavedText(area, time, isCurrent, new Date(list.frames[index].capturedAt));
+  return stop;
+}
+
+async function savedMoment(at) {
+  return (await getJSON("/v1/context", { at: at.toISOString(), span: 1 })).moment;
+}
+
+async function showSavedText(area, time, isCurrent, capturedAt) {
+  let shown;
+  try {
+    const [opened, pictured] = await Promise.all([
+      savedMoment(new Date(time - SECOND_MS)),
+      capturedAt ? savedMoment(capturedAt).catch(() => null) : null,
+    ]);
+    if (capturedAt && isSameMoment(opened, pictured)) return;
+    shown = opened
+      ? [el("h4", { text: `Screen text saved at or just before ${formatTime(time)}` }),
+        el("div", { class: "frame-text" }, momentView(opened))]
+      : [message(`No screen text was saved at ${formatTime(time)}.`)];
+  } catch (error) {
+    shown = [message(error.message, "error")];
+  }
+  if (isCurrent()) area.append(...shown);
+}
+
+function isSameMoment(one, other) {
+  return ["startedAt", "app", "windowTitle", "url", "text"].every((name) => one?.[name] === other?.[name]);
 }
 
 export function nearestIndex(frames, time) {
