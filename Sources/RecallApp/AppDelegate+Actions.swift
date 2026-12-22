@@ -115,6 +115,8 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .copyGoogleDriveDetails:
+            if let text = controller.state.googleDrive?.copyText { ProblemAlert.copy(text) }
         case .connectGoogleDrive:
             connectGoogleDrive()
         case .openPrivacyPolicy:

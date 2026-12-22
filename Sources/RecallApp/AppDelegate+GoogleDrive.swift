@@ -7,17 +7,9 @@ extension AppDelegate {
     static let googleSignInTimeout: Duration = .seconds(300)
     nonisolated static let googleBackUpInterval: TimeInterval = 15 * 60
     static let googleBackUpSettle: TimeInterval = 5 * 60
-    static let signInAgainNote =
-        "Sign in to Google Drive again to play recordings that are only there, and to remove copies "
-        + "of recordings you delete."
-
     static let needsHistoryNote =
         "Recall needs your history open to delete the copies on Google Drive. Nothing changed. Try "
         + "again once it’s open."
-
-    static let cannotReachDriveNote =
-        "This version of Recall can’t reach Google Drive. It can’t play recordings that are only "
-        + "there, or remove copies of recordings you delete."
 
     var keepsOldMediaOnGoogleDrive: Bool {
         GoogleDriveSwitch.isOn(in: dataDirectory)
@@ -38,7 +30,11 @@ extension AppDelegate {
         Task { await showGoogleDrive(note: nil) }
     }
 
-    func showGoogleDrive(note: String?) async {
+    func showGoogleDrive(
+        note: String?,
+        details: String? = nil,
+        asksToSignIn: Bool = false
+    ) async {
         let isOn = keepsOldMediaOnGoogleDrive
         let session = googleDrive?.session
         let copies = DriveCopiesLeft.note(in: dataDirectory)
@@ -49,13 +45,14 @@ extension AppDelegate {
             return controller.update { $0.googleDrive = nil }
         }
         let signedIn = (try? await session?.isSignedIn()) == true
-        let needsSignIn = isOn && session != nil && !signedIn
-        let status = GoogleDriveStatus(
+        let asked = controller.state.googleDrive?.asksToSignIn == true
+        let status = GoogleDriveStatus.current(
             isOn: isOn,
-            needsSignIn: needsSignIn,
-            note: note
-                ?? (needsSignIn ? Self.signInAgainNote : nil)
-                ?? (session == nil ? Self.cannotReachDriveNote : nil)
+            canReachDrive: session != nil,
+            isSignedIn: signedIn,
+            asksToSignIn: asksToSignIn || asked,
+            note: note,
+            details: details
         )
         controller.update { $0.googleDrive = status }
         await refreshFullBackup()
@@ -132,6 +129,7 @@ extension AppDelegate {
         googleSignIn = Task {
             await refreshFullBackup()
             var note: String?
+            var details: String?
             do {
                 try await signIn(client, session)
                 logger.log("google drive: signed in")
@@ -140,11 +138,13 @@ extension AppDelegate {
                 note = "Google sign-in was not finished in time. Try again."
             } catch {
                 logger.error("google drive sign-in: \(String(describing: error), privacy: .public)")
-                note = "Google sign-in didn’t work. Check your connection and try again."
+                let problem = DriveProblem(signingIn: error)
+                note = problem.note
+                details = problem.details
             }
             googleSignIn = nil
             googleSignInNote = note
-            await showGoogleDrive(note: note)
+            await showGoogleDrive(note: note, details: details)
         }
     }
 
@@ -210,7 +210,8 @@ extension AppDelegate {
         let deleteCopies = answer == .alertThirdButtonReturn
         Task {
             defer { isTurningOffGoogleDrive = false }
-            var note: String?
+            var problem: DriveProblem?
+            var step = DriveProblem.TurnOffStep.starting
             do {
                 try useSavedLimits()
                 var deleted: Int?
@@ -218,6 +219,7 @@ extension AppDelegate {
                     guard let database = context?.database else {
                         return await showGoogleDrive(note: Self.needsHistoryNote)
                     }
+                    step = .deletingCopies
                     deleted = try await deleteEveryCopy(session, database)
                 } else if let session {
                     await forgetDeletedCopies(session)
@@ -240,6 +242,7 @@ extension AppDelegate {
                         try DriveForgetList.turnOffLeavingCopies(in: dataDirectory)
                     }
                 }
+                step = .signingOut
                 findEarlierRecordings()
                 logger.log("google drive: turned off, deleted copies \(deleteCopies)")
                 if let session {
@@ -250,13 +253,21 @@ extension AppDelegate {
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive turn off: \(reason, privacy: .private)")
-                note =
-                    keepsOldMediaOnGoogleDrive
-                    ? "Recall could not turn off Google Drive: \(error)"
-                        + (deleteCopies ? " Some copies may already be deleted." : "")
-                    : "Recall could not sign out of Google: \(error)"
+                problem = DriveProblem(
+                    turningOff: error,
+                    step: step,
+                    isOn: keepsOldMediaOnGoogleDrive,
+                    signsOutLater: GoogleSetupMark.isFor(
+                        try? await session?.signInID(),
+                        in: dataDirectory
+                    )
+                )
             }
-            await showGoogleDrive(note: note)
+            await showGoogleDrive(
+                note: problem?.note,
+                details: problem?.details,
+                asksToSignIn: problem?.asksToSignIn == true
+            )
         }
     }
 

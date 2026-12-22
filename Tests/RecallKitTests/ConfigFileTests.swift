@@ -72,7 +72,7 @@ private func folder(withConfig json: String?) throws -> URL {
     ("{not json", "not valid JSON"),
     ("[\"bank.com\"]", "JSON object"),
     ("{\"excludedHost\": [\"bank.com\"]}", "Unknown keys: excludedHost"),
-    ("{\"excludedHosts\": \"bank.com\"}", "lists of strings"),
+    ("{\"excludedHosts\": \"bank.com\"}", "excludedHosts must be a list"),
     ("{\"captureIntervalSeconds\": 0.1}", "at least 0.5"),
 ])
 func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {

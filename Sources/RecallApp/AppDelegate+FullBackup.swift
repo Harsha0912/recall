@@ -505,6 +505,7 @@ extension AppDelegate {
             if !isUsed { try GoogleSetupMark.set(id, in: dataDirectory) }
         }
         googleSignInNote = nil
+        controller.update { $0.googleDrive?.asksToSignIn = false }
         forgetRecordingsCount()
         await tryBackupAfterSignIn()
     }

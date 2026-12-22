@@ -25,7 +25,7 @@ import Testing
     (#"{"server": {"enable": true}}"#, "Unknown keys: server.enable"),
     (#"{"server": {"port": 80}}"#, "server.port is 80"),
     (#"{"server": {"port": 70000}}"#, "server.port is 70000"),
-    (#"{"server": {"enabled": "yes"}}"#, "server an object"),
+    (#"{"server": {"enabled": "yes"}}"#, "server.enabled must be true or false"),
 ])
 func badServerSettingsAreClearErrors(json: String, expectedText: String) {
     do {
