@@ -24,7 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return writer
     }()
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
-    lazy var remoteAccess = RemoteAccess(directory: dataDirectory)
+    lazy var remoteAccess: RemoteAccess = {
+        let access = RemoteAccess(directory: dataDirectory)
+        access.openPage = { [weak self] in self?.showSettings(.aiApps, page: .remoteMCP) }
+        return access
+    }()
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
