@@ -515,6 +515,7 @@ struct MeetingEndTests {
         await call.close()
     }
 
+<<<<<<< d9caf3c9239ae897d0223edc313cedfabcc7fc05
     private func busyCall(
         app: String = "com.example.meeting",
         onRetry: OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>
@@ -596,10 +597,110 @@ struct MeetingEndTests {
         if !databaseFreesUp { try writer.database.execute("COMMIT") }
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
+=======
+    enum SlowSave: CaseIterable, Sendable {
+        case slow, busyOnce, diskFull
+    }
+
+    private struct PausedSave: Sendable {
+        let call: EndingCall
+        let writer: RecallDatabase
+        let reached = OSAllocatedUnfairLock(initialState: false)
+        let resume = DispatchSemaphore(value: 0)
+
+        init(_ kind: SlowSave) throws {
+            let base = try makeTestContext()
+            let url = base.dataDirectory.appendingPathComponent("slow.db")
+            let keys = InMemoryKeyStore()
+            let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+            writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+            database.database.setBusyTimeout(milliseconds: 0)
+            let (writer, reached, resume) = (writer, reached, resume)
+            let checks = OSAllocatedUnfairLock<Int?>(initialState: nil)
+            let pause: @Sendable () -> Void = {
+                reached.withLock { $0 = true }
+                resume.wait()
+            }
+            call = try EndingCall(
+                context: CaptureContext(
+                    config: base.config,
+                    hardware: base.hardware,
+                    database: database,
+                    mediaFiles: LazyMediaFiles {
+                        switch kind {
+                        case .slow: pause()
+                        case .busyOnce:
+                            try writer.database.execute("BEGIN IMMEDIATE")
+                            checks.withLock { $0 = 0 }
+                        case .diskFull:
+                            pause()
+                            throw CocoaError(.fileWriteOutOfSpace)
+                        }
+                        return try base.mediaFiles.store()
+                    }
+                )
+            )
+            call.onControl.withLock {
+                $0 = {
+                    let count = checks.withLock { count -> Int? in
+                        count = count.map { $0 + 1 }
+                        return count
+                    }
+                    guard count == 3 else { return }
+                    pause()
+                    try? writer.database.execute("COMMIT")
+                }
+            }
+        }
+
+        func hangUp() async throws -> @Sendable () -> Void {
+            try await call.talk()
+            let reports = call.reports
+            let withdraw = call.recorder.finishMeetingAudio { complete in
+                reports.withLock { $0.append(complete) }
+            }
+            try #require(await eventually(within: 10) { reached.withLock { $0 } })
+            return withdraw
+        }
+    }
+
+    @Test(arguments: SlowSave.allCases)
+    func theEndIsReportedOnlyAfterTheSaveSettles(_ kind: SlowSave) async throws {
+        let save = try PausedSave(kind)
+        let call = save.call
+        _ = try await save.hangUp()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(call.reports.withLock { $0.isEmpty })
+        save.resume.signal()
+        #expect(await call.report() == (kind != .diskFull))
+        #expect(try call.saved().count == (kind == .diskFull ? 0 : 1))
+        await call.close()
+    }
+
+    @Test(arguments: SlowSave.allCases)
+    func quittingDuringTheSaveWaitsForItButDropsTheClip(_ kind: SlowSave) async throws {
+        let save = try PausedSave(kind)
+        let call = save.call
+        let withdraw = try await save.hangUp()
+        withdraw()
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        let quitting = Task {
+            await call.recorder.stop()
+            stopped.withLock { $0 = true }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!stopped.withLock { $0 })
+        save.resume.signal()
+        await quitting.value
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        if kind != .diskFull { #expect(try call.files() == 0) }
+>>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
         await call.close()
         #expect(call.handler.chunks.isEmpty)
     }
 
+<<<<<<< d9caf3c9239ae897d0223edc313cedfabcc7fc05
     @Test func aDeleteDropsAClipHeldBackBeforeTheEndingStarts() async throws {
         let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
             initialState: nil
@@ -751,6 +852,8 @@ struct MeetingEndTests {
         await call.close()
     }
 
+=======
+>>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
     @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
         let call = try EndingCall()
         try await call.talk()
