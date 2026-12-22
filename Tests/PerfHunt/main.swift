@@ -41,6 +41,8 @@ case "reload":
     try await WriteRuns.reload()
 case "release":
     try await ReleaseRuns.run(Array(words.dropFirst()))
+case "speech":
+    try await SpeechHelper.run(words[1], hold: words[2] == "hold", files: Array(words.dropFirst(3)))
 case "helper":
     try await HelperRuns.run()
 case "keep":
