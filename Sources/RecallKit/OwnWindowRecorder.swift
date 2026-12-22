@@ -106,7 +106,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public func hold() {
         let token: UUID? = lock.withLock {
             guard state.showing != nil else { return nil }
-            state.showing?.heldSince = state.showing?.heldSince ?? .now
+            if state.showing?.heldSince == nil { state.showing?.heldSince = .now }
             return state.showing?.token
         }
         if let token { windows.hold(token) }
@@ -179,7 +179,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
 
     private func allows(_ view: OwnWindowView, under config: RecallConfig) throws -> Bool {
         noteSources(of: view)
-        guard let opened, opened.view == view, try review.allows(view, under: config, now: now()) else {
+        guard let opened, opened.view == view, try review.allows(view, under: config, now: now())
+        else {
             return false
         }
         return try !opened.sources.isMissing(from: review.sources(of: view))
