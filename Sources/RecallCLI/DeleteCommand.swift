@@ -52,6 +52,7 @@ struct DeleteCommand: ParsableCommand {
             database: database,
             mediaFolder: MediaFolder(dataDirectory: data.directory)
         )
+        print("Deleting. This can take a while if you keep a long history.")
         let report = try deleter.deleteLast(minutes: minutes)
         print(report.summary)
         for failure in report.fileErrors {

@@ -35,6 +35,7 @@ struct MenuState: Equatable {
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
+    var deletionsRunning = 0
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
@@ -129,6 +130,8 @@ struct MenuState: Equatable {
         case .failed(let message): return .error(message)
         }
     }
+
+    static let deletingLine = "Deleting…"
 
     var stateLine: String {
         switch phase {

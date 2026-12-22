@@ -80,6 +80,10 @@ final class Database {
         Int(sqlite3_changes(handle))
     }
 
+    var totalChanges: Int64 {
+        sqlite3_total_changes64(handle)
+    }
+
     var lastInsertRowID: Int64 {
         sqlite3_last_insert_rowid(handle)
     }
