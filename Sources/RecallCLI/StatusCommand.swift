@@ -89,7 +89,8 @@ struct StatusCommand: ParsableCommand {
 
         let control = RecordingControl(dataDirectory: directory)
         do {
-            print("Switches:      \(ControlLine.text(for: try control.read()))")
+            let lines = ControlLine.lines(in: directory, state: try control.read())
+            print("Switches:      \(lines.joined(separator: "\n  "))")
         } catch {
             print("Switches:      \(error)")
         }
