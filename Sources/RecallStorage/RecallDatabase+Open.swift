@@ -9,6 +9,7 @@ extension RecallDatabase {
         keyStore: KeyStore,
         creates: Bool = true,
         needsHistory: Bool = false,
+        isAutomatic: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase {
         let fileManager = FileManager.default
@@ -34,6 +35,7 @@ extension RecallDatabase {
             keyStore: keyStore,
             creates: creates,
             needsHistory: needsHistory,
+            isAutomatic: isAutomatic,
             upgrade: upgrade
         )
         for suffix in ["", "-wal", "-shm"] {
@@ -72,6 +74,7 @@ extension RecallDatabase {
         in directory: URL,
         keyStore: KeyStore,
         needsHistory: Bool = false,
+        isAutomatic: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase? {
         let databaseURL = directory.appendingPathComponent(fileName)
@@ -83,6 +86,7 @@ extension RecallDatabase {
             keyStore: keyStore,
             creates: false,
             needsHistory: needsHistory,
+            isAutomatic: isAutomatic,
             upgrade: upgrade
         )
     }

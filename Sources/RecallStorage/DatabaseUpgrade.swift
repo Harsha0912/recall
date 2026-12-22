@@ -62,6 +62,7 @@ public struct DatabaseUpgrade: Sendable {
         } catch StorageError.sqlite(let code, _) where code & 0xFF == SQLITE_BUSY {
             throw StorageError.databaseInUseDuringUpgrade(path: databaseURL.path)
         }
+        try RecallDatabase.requireHistory(in: database, at: databaseURL)
         guard try BackupRetirement.pending(in: database) == nil else {
             throw BackupRetirement.Failure.incomplete
         }
@@ -156,6 +157,16 @@ public struct DatabaseUpgrade: Sendable {
             return (name, date)
         }
         .sorted { $0.date < $1.date }
+    }
+
+    package static func expiredBackups(
+        in directory: URL,
+        now: Date,
+        keeping isKept: (Date) -> Bool
+    ) -> [String] {
+        let expired = Set(expiredBackups(in: directory, now: now))
+        return backups(in: directory).filter { expired.contains($0.name) && !isKept($0.date) }
+            .map(\.name)
     }
 
     public static func expiredBackups(in directory: URL, now: Date) -> [String] {
