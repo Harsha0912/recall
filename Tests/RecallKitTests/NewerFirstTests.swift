@@ -842,3 +842,80 @@ private struct FixedRandom: RandomNumberGenerator {
     #expect(answer.items.first.map(title) == "Ottilie fence")
     #expect(answer.items.prefix(2).map(\.text).last == "Ottilie fence Ottilie")
 }
+
+private func placeOfTheOldPage(amongNew line: (Int) -> String) async throws -> Int? {
+    let history = try NameHistory()
+    for number in 0..<60 {
+        try history.page([line(number)], title: "Note \(number)", minutesAgo: 20 + Double(number))
+        if number % 2 == 0 {
+            try history.fixture.addTranscript(line(number), minutes: -15 - Double(number))
+        }
+    }
+    try history.fixture.addMoment(
+        "Ottilie\nOttilie designs gardens",
+        app: "Browser",
+        title: "About Ottilie",
+        minutes: -23 * NameHistory.day
+    )
+    try await history.fixture.indexEverything()
+    var request = SearchRequest(query: "ottilie", limit: 40)
+    request.matchLastWordPrefix = true
+    request.newerFirst = NewerFirst.forPeople
+    request.askedAt = history.now
+    return try await history.fixture.service().search(request).items
+        .firstIndex { title($0) == "About Ottilie" }
+}
+
+@Test(arguments: ["Ottilia", "Cottilier", "Cottilie"])
+func anOldPageStaysFirstAmongNewOnesThatAreOnlySimilar(similar: String) async throws {
+    let place = try await placeOfTheOldPage { "we met \(similar) about the shed, part \($0)" }
+
+    #expect(place == 0)
+}
+
+@Test func anOldPageStaysFirstAmongNewOnesWithALongerWord() async throws {
+    let place = try await placeOfTheOldPage { "the Ottilienhof hotel by the lake, room \($0)" }
+
+    #expect(place == 0)
+}
+
+@Test func newMomentsWithTheWordItselfMayPassAnOldPageButItStaysInTheList() async throws {
+    let place = try await placeOfTheOldPage { "please ask Ottilie about the shed, part \($0)" }
+
+    #expect(try #require(place) < 30)
+}
+
+@Test func whileNoResultHasTheWholeWordTheNewestStillCount() {
+    let items = [
+        match("Ottilienhof last month", daysAgo: 30, score: 2.0 / 11),
+        match("Ottilienhof today", daysAgo: 0.1, score: 2.0 / 12),
+        match("Ottilie last week", daysAgo: 7, score: 2.0 / 13),
+    ]
+    func titles(_ query: String, _ items: [SearchItem]) -> [String] {
+        NewerFirst(
+            query: query,
+            matches: 200,
+            strength: NewerFirst.forPeople,
+            now: MeaningFixture.start,
+            lastWordUnfinished: true
+        ).ordered(items).map(\.text)
+    }
+
+    #expect(titles("ottil", items).first == "Ottilienhof today")
+    #expect(
+        titles("ottilie", items)
+            == ["Ottilienhof last month", "Ottilienhof today", "Ottilie last week"]
+    )
+    #expect(titles("ottilie", Array(items.prefix(2))).first == "Ottilienhof today")
+}
+
+@Test(arguments: [
+    ("Ottilie", true), ("met ottilie, then", true), ("Ottilienhof", false), ("cottilie", false),
+    ("Ottilie\u{301}n", false), ("OTTILI\u{C9} here", true), ("\u{E9}ottilie", false),
+    ("Ottilie_2", true), ("ottilien ottilie", true), ("ottili", false), ("", false),
+    ("one\ntwo \u{E9}\nOttili\u{E9}\nthree", true), ("\u{2022}\u{D6}ttilie\u{2026}", true),
+    ("caf\u{E9} Ottilienh\u{F6}fe", false),
+])
+func theWholeWordIsFound(text: String, found: Bool) {
+    #expect(TextBytes.hasWord("ottilie", in: text) == found)
+}
