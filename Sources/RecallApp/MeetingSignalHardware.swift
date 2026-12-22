@@ -9,7 +9,13 @@ nonisolated enum MeetingSignalHardware {
         guard let (processes, meets) = processes(meet: meet), let held = heldAssertions(),
             let assertions = assertions(in: held)
         else { return nil }
-        var snapshot = MeetingSignalSnapshot(processes: processes, assertions: assertions)
+        var snapshot = MeetingSignalSnapshot(
+            processes: processes,
+            assertions: assertions,
+            zoomCalls: processes.filter {
+                $0.endpoint.app == .zoom && $0.input && ZoomCall.isRunning(pid: $0.endpoint.pid)
+            }.map(\.endpoint.pid)
+        )
         if meet {
             let source = MeetCall.only(meets)
             if MeetCall.shared.isLive(source, connected: connections(in: held)) {
