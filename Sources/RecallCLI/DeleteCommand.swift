@@ -27,8 +27,7 @@ struct DeleteCommand: ParsableCommand {
         let minutes = try minutes()
         guard yes else {
             let span = RecentDuration.phrase(minutes: minutes)
-            print("This deletes everything Recall saved in the last \(span), including pins.")
-            print("It cannot be undone. Run again with --yes to delete.")
+            print(Self.preview(span: span))
             throw ExitCode.failure
         }
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
@@ -60,6 +59,14 @@ struct DeleteCommand: ParsableCommand {
         if report.hasFailures {
             throw ExitCode.failure
         }
+    }
+
+    static func preview(span: String) -> String {
+        """
+        This deletes everything Recall saved in the last \(span), including pins.
+        \(RecentDeleter.olderCopiesNote)
+        It cannot be undone. Run again with --yes to delete.
+        """
     }
 
     private func minutes() throws -> Int {
