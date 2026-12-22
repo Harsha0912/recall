@@ -22,6 +22,7 @@ final class OnboardingModel {
     @ObservationIgnored private let loginItem: LoginItem
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private let menuBarItemShown: () -> Bool?
+    @ObservationIgnored private let checkPause: () -> Bool
 
     init(
         loginItem: LoginItem = .system,
@@ -33,8 +34,11 @@ final class OnboardingModel {
             Task { await PermissionGuide.shared.begin(permission) }
         },
         endGuide: @escaping @MainActor () -> Void = { PermissionGuide.shared.close() },
-        menuBarItemShown: @escaping () -> Bool? = { nil }
+        menuBarItemShown: @escaping () -> Bool? = { nil },
+        isPaused: @escaping () -> Bool = { false }
     ) {
+        self.checkPause = isPaused
+        self.isPaused = isPaused()
         self.menuBarItemShown = menuBarItemShown
         self.menuBarIconHidden = menuBarItemShown() == false
         self.permissions = permissions
@@ -51,6 +55,15 @@ final class OnboardingModel {
     }
 
     var isReturning = false
+    var wasSetUp = false
+    private(set) var isPaused: Bool
+
+    var keepsRecording: Bool { isReturning && wasSetUp }
+
+    var pauseNote: String? {
+        keepsRecording && isPaused
+            ? "Recall is paused. To record again, choose Resume Recording in the Recall menu." : nil
+    }
     var hasMoved = false
     var wasSkipped: [Permission] = []
 
@@ -87,6 +100,8 @@ final class OnboardingModel {
         if hidden != menuBarIconHidden {
             menuBarIconHidden = hidden
         }
+        let paused = checkPause()
+        if paused != isPaused { isPaused = paused }
     }
 
     static let startFailed =

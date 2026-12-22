@@ -144,7 +144,9 @@ final class PermissionGuideModel {
         ]
     }
 
-    private var folder: String {
+    private var folder: String { Self.folder(of: bundle) }
+
+    nonisolated static func folder(of bundle: URL) -> String {
         let parent = bundle.deletingLastPathComponent()
         return parent.path == "/Applications"
             ? "Applications" : (parent.path as NSString).abbreviatingWithTildeInPath
@@ -159,7 +161,7 @@ final class PermissionGuideModel {
         }
     }
 
-    static func isTemporary(
+    nonisolated static func isTemporary(
         _ bundle: URL,
         isReadOnly: (URL) -> Bool = {
             (try? $0.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
