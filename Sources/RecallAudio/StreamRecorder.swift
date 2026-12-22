@@ -368,7 +368,7 @@ actor StreamRecorder {
         let permission = input.endingPermission(generation: inputGeneration)
         var cuts: [[Float]] = []
         for clip in endClips {
-            guard clip.discards == discards else {
+            guard clip.discards <= discards else {
                 ended.complete = false
                 continue
             }
