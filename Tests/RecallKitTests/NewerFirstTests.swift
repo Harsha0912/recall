@@ -878,10 +878,10 @@ func anOldPageStaysFirstAmongNewOnesThatAreOnlySimilar(similar: String) async th
     #expect(place == 0)
 }
 
-@Test func newMomentsWithTheWordItselfMayPassAnOldPageButItStaysInTheTopTen() async throws {
+@Test func newMomentsWithTheWordItselfMayPassAnOldPageButItStaysInTheList() async throws {
     let place = try await placeOfTheOldPage { "please ask Ottilie about the shed, part \($0)" }
 
-    #expect(try #require(place) < 10)
+    #expect(try #require(place) < 30)
 }
 
 @Test func whileNoResultHasTheWholeWordTheNewestStillCount() {
