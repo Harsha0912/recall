@@ -141,6 +141,19 @@ case "move":
     guard front(), let x = Double(args[3]), let y = Double(args[4]) else { print(false); exit(0) }
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?.post(tap: .cghidEventTap)
     print(true)
+case "full":
+    guard let window = (attribute(app, "AXWindows") as? [AXUIElement])?.first else { print(-1); exit(0) }
+    print(AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, (args[3] == "on") as CFBoolean).rawValue)
+case "light":
+    for path in args[3...] {
+        guard let image = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+        let (width, height) = (320, 200)
+        var gray = [UInt8](repeating: 0, count: width * height)
+        guard let context = CGContext(data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { continue }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let sorted = gray.sorted()
+        print(path, sorted.reduce(0) { $0 + Int($1) } / sorted.count, sorted[sorted.count * 99 / 100], sorted.last ?? 0, gray.filter { $0 > 24 }.count)
+    }
 case "about":
     var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0
