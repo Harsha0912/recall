@@ -46,7 +46,7 @@ enum MeetingHighlights {
             let cue = Cue(quote)
             guard counts[cue, default: 0] < (cue == .context ? 3 : 2) else { continue }
             counts[cue, default: 0] += 1
-            let stamp = MeetingNotesRange.stamp(line.time)
+            let stamp = MeetingNotesRange.clock(line.time)
             let excerpt = "- \(cue.rawValue) [\(stamp) · \(line.stream)] “\(quote)”"
             if cue == .context {
                 context.append(excerpt)

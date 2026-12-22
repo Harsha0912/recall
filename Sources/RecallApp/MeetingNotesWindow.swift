@@ -62,8 +62,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         window.title = "Recall meeting notes"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: MeetingNotesView(model: model))
-        window.contentMinSize = NSSize(width: 580, height: 480)
+        let host = NSHostingView(rootView: MeetingNotesView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.contentMinSize = NSSize(width: 580, height: 620)
+        window.setContentSize(NSSize(width: 760, height: 720))
         self.model = model
         self.window = window
         model.accessLost = { [weak self] in self?.close() }
@@ -197,6 +200,7 @@ final class MeetingNotesModel: ObservableObject {
     @Published private(set) var lines: [MeetingNotesLine] = []
     @Published private(set) var status = ""
     @Published private(set) var loading = false
+    @Published private(set) var failed = false
     var accessLost: (() -> Void)?
     private var context: CaptureContext?
     private var canAccess: (@MainActor () -> Bool)?
@@ -215,6 +219,7 @@ final class MeetingNotesModel: ObservableObject {
         self.range = range
         self.app = app
         self.canAccess = canAccess
+        draft.occasion = "\(app.displayName), \(range.label)"
     }
 
     @discardableResult
@@ -237,7 +242,8 @@ final class MeetingNotesModel: ObservableObject {
         lines = []
         if !edited { draft.notes = "" }
         loading = true
-        status = "Loading permitted transcript…"
+        failed = false
+        status = "Loading transcript…"
         task = Task { [weak self, range, app] in
             do {
                 let preview = try await MeetingNotesPreview.load(
@@ -265,15 +271,16 @@ final class MeetingNotesModel: ObservableObject {
                         ? "Partial preview of the first \(MeetingNotesPreview.limit) segments. "
                         : "")
                     + (lines.isEmpty
-                        ? "No permitted transcript found in this preview. Speech may be missing or processing."
-                        : "Hidden and boundary-crossing speech is withheld. Refresh for late transcripts.")
+                        ? "Speech may be missing, hidden or still processing. Refresh to look again."
+                        : "Leaves out hidden speech and anything cut off at the start or end. Refresh for late speech.")
             } catch {
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
                     return
                 }
                 lines = []
                 loading = false
-                status = "Transcript unavailable. Refresh to try again."
+                failed = true
+                status = "Recall couldn’t read the transcript."
             }
         }
     }
@@ -354,77 +361,167 @@ final class MeetingNotesModel: ObservableObject {
     }
 }
 
-private struct MeetingNotesView: View {
+struct MeetingNotesView: View {
     @ObservedObject var model: MeetingNotesModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Meeting notes").font(.title2)
-                Text(model.app.displayName).font(.headline)
-                Text(
-                    "\(MeetingNotesRange.stamp(model.range.start)) to \(MeetingNotesRange.stamp(model.range.end))"
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: PanelMetrics.edge) {
+                details
+                notes
+                transcript
+            }
+            .padding(PanelMetrics.edge)
+            Divider()
+            actions
+                .padding(.horizontal, PanelMetrics.edge)
+                .padding(.vertical, PanelMetrics.gap)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Meeting title", text: $model.draft.title, prompt: Text("Add a title"))
+                .textFieldStyle(.plain)
+                .font(.title2.weight(.semibold))
+            Text("\(model.app.displayName) · \(model.range.label)")
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            HStack {
+                TextField(
+                    "Names or tags",
+                    text: $model.draft.participants,
+                    prompt: Text("Names or tags")
                 )
-                .font(.caption).textSelection(.enabled)
-                Text(
-                    "Recall asks before you close or quit with edits. Locking, changing hidden apps, deleting history or updating clears them without asking. Copy Notes to keep them."
-                )
-                HStack {
-                    Button("Use Calendar Suggestions…") { model.useSuggestions() }.disabled(
-                        model.matching
-                    )
-                    Text(
-                        "macOS may ask for full Calendar access. Recall reads matching events to fill empty fields. Invitees are not confirmed attendees or speakers."
-                    ).font(.caption)
-                }
-                TextField("Title", text: $model.draft.title)
-                TextField("Names or tags", text: $model.draft.participants)
-                if model.draft.usedInvite {
-                    Text("Unverified Calendar suggestions included. Review before copying.").font(
-                        .caption
-                    )
-                }
-                Text("Draft notes")
-                Text(
-                    "Recall selects quotes for review. Refresh updates an untouched draft. Your edits take priority."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: Binding(get: { model.draft.notes }, set: { model.editNotes($0) }))
-                    .frame(minHeight: 100, maxHeight: 180)
-                    .border(.secondary.opacity(0.3))
-                Text("Transcript preview").font(.headline)
-                Text(
+                .textFieldStyle(.roundedBorder)
+                Button("Use Calendar Suggestions…") { model.useSuggestions() }
+                    .disabled(model.matching)
+            }
+            .padding(.top, PanelMetrics.tight)
+            note(
+                model.draft.usedInvite
+                    ? "Filled from an unverified invitation. Check it before copying. Invitees may not have attended or spoken."
+                    : "Fills empty fields from a matching event. macOS may ask for full Calendar access. Invitees may not have attended or spoken."
+            )
+        }
+    }
+
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading("Notes", "Quotes to check. Refresh won’t replace your edits.")
+            TextEditor(text: Binding(get: { model.draft.notes }, set: { model.editNotes($0) }))
+                .font(.body)
+                .lineSpacing(3)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 1)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: .textBackgroundColor), in: field)
+                .overlay(field.strokeBorder(Color(nsColor: .separatorColor)))
+                .accessibilityLabel("Notes")
+        }
+        .frame(minHeight: 120, maxHeight: .infinity)
+    }
+
+    private var transcript: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                heading(
+                    "Transcript",
                     model.app == .zoom
                         ? "Microphone only. May include unrelated speech."
-                        : "Microphone and system audio may include unrelated speech."
+                        : "May include unrelated speech."
                 )
-                .font(.caption).foregroundStyle(.secondary)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.lines) { line in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(MeetingNotesRange.stamp(line.time)) · \(line.stream)")
-                                    .font(.caption.monospacedDigit())
-                                    .textSelection(.enabled)
-                                    .foregroundStyle(.secondary)
-                                Text(line.quote).textSelection(.enabled)
-                            }
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: 188)
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Refresh") { model.refresh() }.disabled(model.loading)
-                    Spacer()
-                    Button("Copy Notes") { model.copy(notes: true) }.disabled(model.loading)
-                    Button("Copy Meeting Context") { model.copy(notes: false) }
+                Button("Refresh") { model.refresh() }
+                    .keyboardShortcut("r")
+                    .disabled(model.loading)
+            }
+            Group {
+                if model.loading {
+                    ProgressView(model.status).controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.failed {
+                    unavailable("Transcript unavailable", "exclamationmark.triangle")
+                } else if model.lines.isEmpty {
+                    unavailable("No transcript", "waveform")
+                } else {
+                    lines
                 }
-                Text(model.feedback).font(.caption)
+            }
+            .frame(maxWidth: .infinity, minHeight: 100, maxHeight: .infinity)
+        }
+    }
+
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.lines) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: PanelMetrics.gap) {
+                            Text(MeetingNotesRange.clock(line.time))
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 72, alignment: .leading)
+                                .textSelection(.enabled)
+                            let track =
+                                line.stream == TimelineTrack.microphone.name
+                                ? TimelineTrack.microphone : .system
+                            Image(systemName: track.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(track.color)
+                                .frame(width: 16)
+                                .help(line.stream)
+                                .accessibilityLabel(line.stream)
+                            Text(line.quote).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            note(model.status)
+        }
+    }
+
+    private var actions: some View {
+        HStack(alignment: .center, spacing: PanelMetrics.gap) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(
-                    "Copy Meeting Context copies only the interval, labels and instructions. Nothing is sent automatically."
+                    "Not saved. Recall asks before you close this window or quit from its menu. Locking, changing hidden apps, deleting history or updating clears these notes without asking."
                 )
-                .font(.caption).foregroundStyle(.secondary)
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                if !model.feedback.isEmpty { Text(model.feedback) }
+                note(
+                    "Copy Meeting Context copies only the time range, names and instructions. Nothing is sent."
+                )
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Copy Meeting Context") { model.copy(notes: false) }.fixedSize()
+            Button("Copy Notes") { model.copy(notes: true) }
+                .fixedSize()
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.loading)
+        }
+    }
+
+    private var field: RoundedRectangle { RoundedRectangle(cornerRadius: 8, style: .continuous) }
+
+    private func heading(_ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            note(detail)
+        }
+    }
+
+    private func note(_ text: String) -> some View { SettingsNote(text) }
+
+    private func unavailable(_ title: String, _ symbol: String) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(model.status)
         }
     }
 }

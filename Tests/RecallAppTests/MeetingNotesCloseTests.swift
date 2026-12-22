@@ -94,6 +94,16 @@ struct MeetingNotesCloseTests {
         #expect(stage.notes.window == nil)
     }
 
+    @Test func notesOpenAtAReadableSizeAndKeepIt() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        try await stage.wait("the transcript to load") { !model.loading }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let size = try #require(window.contentView?.frame.size)
+        #expect(size.width == 760 && (620...720).contains(size.height))
+    }
+
     @Test(arguments: ["title", "names", "notes"])
     func closingAsksBeforeLosingTypedText(field: String) async throws {
         let stage = try NotesStage()
@@ -137,11 +147,15 @@ struct MeetingNotesCloseTests {
         let (window, model) = try stage.open()
         model.draft.title = "Lantern review"
         model.editNotes("Order the ninety")
+        let occasion = model.draft.occasion
+        #expect(!occasion.isEmpty)
         window.performClose(nil)
         _ = try await stage.sheet(on: window)
         try stage.press(0)
         try await stage.wait("the window to close") { stage.notes.window == nil }
-        #expect(stage.board.string(forType: .string) == "Lantern review\nOrder the ninety")
+        #expect(
+            stage.board.string(forType: .string) == "Lantern review\n\(occasion)\nOrder the ninety"
+        )
         #expect(!window.isVisible)
         #expect(model.draft.notes.isEmpty)
     }
