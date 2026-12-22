@@ -24,8 +24,12 @@ struct OnboardingStep: Identifiable, Equatable {
     var note: String? {
         switch permission {
         case .screenRecording:
-            "If macOS asks, choose Quit & Reopen."
-        case .accessibility, .microphone:
+            "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
+                + "Applications. If macOS asks, choose Quit & Reopen."
+        case .accessibility:
+            "Turn on Recall in the list. If it isn’t there, click + and choose Recall in "
+                + "Applications."
+        case .microphone:
             nil
         }
     }

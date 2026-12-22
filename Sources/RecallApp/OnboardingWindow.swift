@@ -27,13 +27,15 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func showIfNeeded(controller: AppController) -> Bool {
+    func showIfNeeded(controller: AppController, previous: AppStatus?) -> Bool {
         let record = OnboardingRecord.load(from: dataDirectory)
-        guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
+        let report = Permissions.current()
+        let returns = PermissionReturn.current(previous: previous, record: record, report: report)
+        guard returns || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
         NewInstall.prepare(controller, record: record)
-        show()
+        show(returning: returns)
         return true
     }
 
@@ -44,17 +46,21 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    func show() {
+    func show(returning: Bool = false) {
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
-        let window = makeWindow(model: OnboardingModel(menuBarItemShown: menuBarItemShown))
+        let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
+        model.isReturning = returning
+        let window = makeWindow(model: model)
+        if returning { window.title = "Recall" }
         window.center()
-        model?.startPolling()
+        model.startPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        if returning { window.orderFrontRegardless() }
     }
 
     func makeWindow(model: OnboardingModel) -> NSWindow {
