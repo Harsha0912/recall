@@ -378,7 +378,11 @@ struct MeetingEndTests {
         call.hangUp()
         #expect(await call.report() == true)
         #expect(try call.saved().count == 2)
+        let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        call.recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         await call.recorder.apply(RecordingState(paused: true))
+        #expect(lost.withLock { $0.count } == 1)
+        #expect(lost.withLock { $0.allSatisfy { $0.overlaps(call.at(10)...call.at(14)) } })
         #expect(await call.report(2) == false)
         #expect(try call.saved().map(\.id) == [earlier.id])
         await engine.openGate()

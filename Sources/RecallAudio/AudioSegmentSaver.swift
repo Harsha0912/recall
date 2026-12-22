@@ -100,12 +100,19 @@ struct AudioSegmentSaver: Sendable {
         (try? database.audioSegments.segment(id: identity.id))?.identity == identity
     }
 
-    func delete(segments: Set<AudioSegment.Identity>) {
+    @discardableResult
+    func delete(segments: Set<AudioSegment.Identity>) -> [ClosedRange<Date>] {
+        let ranges = segments.compactMap { identity -> ClosedRange<Date>? in
+            guard let row = try? database.audioSegments.segment(id: identity.id),
+                row.identity == identity
+            else { return nil }
+            return row.startedAt...max(row.startedAt, row.endedAt)
+        }
         let targets = unfinishedDeletes.withLock { unfinished in
             defer { unfinished = [] }
             return unfinished.union(segments)
         }
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty else { return [] }
         var failures: [any Error] = []
         for identity in targets {
             do {
@@ -123,13 +130,14 @@ struct AudioSegmentSaver: Sendable {
         } catch {
             failures.append(error)
         }
-        guard !failures.isEmpty else { return }
+        guard !failures.isEmpty else { return ranges }
         unfinishedDeletes.withLock { $0.formUnion(targets) }
         for error in failures {
             AudioLog.logger.error(
                 "could not delete dropped audio: \(String(describing: error), privacy: .public)"
             )
         }
+        return ranges
     }
 
     func finishDeletes() {

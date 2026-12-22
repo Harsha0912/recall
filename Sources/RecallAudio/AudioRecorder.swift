@@ -11,8 +11,7 @@ public actor AudioRecorder: CaptureSource {
     private let recorders: [StreamRecorder]
     private nonisolated let systemInput: SystemAudioInput?
     nonisolated let saveGate: AudioSaveGate
-    private nonisolated let microphoneLoss:
-        OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>
+    private nonisolated let lostSound: OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -85,10 +84,10 @@ public actor AudioRecorder: CaptureSource {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saveGate = AudioSaveGate(savedControl: savedControl)
         self.saveGate = saveGate
-        let microphoneLoss = OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>(
+        let lostSound = OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>(
             initialState: { _ in }
         )
-        self.microphoneLoss = microphoneLoss
+        self.lostSound = lostSound
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -109,7 +108,7 @@ public actor AudioRecorder: CaptureSource {
                 speechCheck: speechCheck,
                 saveGate: saveGate,
                 onLoss: { range in
-                    if stream == .mic { microphoneLoss.withLock { $0 }(range) }
+                    _ = range
                 },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
@@ -118,10 +117,10 @@ public actor AudioRecorder: CaptureSource {
         }
     }
 
-    package nonisolated func onMicrophoneLoss(
+    package nonisolated func onLostSound(
         _ report: @escaping @Sendable (ClosedRange<Date>) -> Void
     ) {
-        microphoneLoss.withLock { $0 = report }
+        lostSound.withLock { $0 = report }
     }
 
     @discardableResult
@@ -356,7 +355,8 @@ public actor AudioRecorder: CaptureSource {
         }
         if state.paused, let queue {
             let dropped = await queue.dropWaiting()
-            saver.delete(segments: dropped)
+            let report = lostSound.withLock { $0 }
+            _ = (saver.delete(segments: dropped), report)
             if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
                 meetingEnd.report(false)
             }

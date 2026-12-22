@@ -145,6 +145,7 @@ actor StreamRecorder {
     }
 
     private func dropChunk() {
+        if let range = chunker.heldSpeech { onLoss(range) }
         chunker.discard()
         incompleteMeeting = inputGeneration
     }
@@ -245,7 +246,7 @@ actor StreamRecorder {
             try await input.start(
                 generation: inputGeneration,
                 isAway: isAway,
-                onSamples: { batch in
+                onSamples: { [weak input = self.input] batch in
                     guard !isAway() else {
                         continuation.yield(nil)
                         return
@@ -256,6 +257,7 @@ actor StreamRecorder {
                         return
                     }
                     if excluded.count == batch.partCount {
+                        input?.missed(batch.samples[...])
                         continuation.yield(nil)
                         return
                     }
@@ -263,6 +265,7 @@ actor StreamRecorder {
                     for index in 0..<batch.partCount {
                         let part = batch.part(index)
                         if excluded.contains(index) {
+                            input?.missed(batch.samples[part.range])
                             if !inGap { continuation.yield(nil) }
                             inGap = true
                         } else {
@@ -339,6 +342,7 @@ actor StreamRecorder {
             } else if let chunk = chunker.finish() {
                 await save(chunk)
             }
+            reportShortSpeech()
         } else {
             session += 1
             drain?.cancel()
@@ -473,7 +477,9 @@ actor StreamRecorder {
                 }
                 if interrupted {
                     interrupted = false
-                    if let chunk = chunker.finish() {
+                    let chunk = chunker.finish()
+                    reportShortSpeech()
+                    if let chunk {
                         await save(chunk)
                         guard drained == session, !discardOnStop,
                             discardedUntil.map({ piece.heardAt >= $0 }) ?? true
@@ -484,16 +490,23 @@ actor StreamRecorder {
                 if reportsStreamCounts { processedSamples += piece.range.count }
                 runSamples += piece.range.count
                 remember(piece)
-                for chunk in chunker.appendSlice(
+                let finished = chunker.appendSlice(
                     batch.samples[piece.range],
                     startingAt: piece.startedAt
-                ) {
+                )
+                reportShortSpeech()
+                for chunk in finished {
                     guard drained == session, !discardOnStop else { break }
                     await save(chunk)
                 }
                 if drained == session, !discardOnStop { await saveReplayCut() }
             }
         }
+    }
+
+    private func reportShortSpeech() {
+        guard let range = chunker.takeSpeechTooShortToKeep() else { return }
+        _ = range
     }
 
     private enum Judged {
@@ -565,6 +578,7 @@ actor StreamRecorder {
                 skippedWithoutSpeech += 1
                 return
             case .invalidated:
+                onLoss(chunk.range)
                 return
             }
         }
@@ -589,7 +603,9 @@ actor StreamRecorder {
         case .failed(kept: false):
             return
         case .refused where isEndingMeeting: endClips.append(clip)
-        case .refused: dropChunk()
+        case .refused:
+            onLoss(chunk.range)
+            dropChunk()
         }
     }
 

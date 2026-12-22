@@ -172,10 +172,13 @@ struct PauseDuringSaveTests {
                 pause.begin { await recorder.apply(rig.state(paused: true)) }
             }
         }
+        let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         try await rig.begin()
         try rig.lock()
         await rig.speak(seconds: 31)
         #expect(await pause.finish())
+        #expect(lost.withLock { $0.isEmpty } == (stream == .system))
         if !databaseFreesUp { try rig.unlock() }
 
         #expect(rig.files() == 0)
