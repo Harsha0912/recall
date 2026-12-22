@@ -140,8 +140,8 @@ extension AppDelegate {
     private func checkBackupRemoval(in database: RecallDatabase) {
         backupCheckDue = .distantFuture
         Task {
-            let (pending, schema) = await Task.detached(priority: .utility) {
-                ((try? database.hasPendingBackupRemoval()) != false, try? database.schemaVersion())
+            let (schema, pending) = await Task.detached(priority: .utility) {
+                (try? database.schemaVersion(), (try? database.hasPendingBackupRemoval()) != false)
             }.value
             backupCheckDue = Date().addingTimeInterval(30)
             guard context?.database === database else { return }

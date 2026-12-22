@@ -5,16 +5,18 @@ import RecallScreen
 extension AppDelegate {
     func makeQuietWatch() -> QuietWatch {
         let gate = awayGate
-        let watch = QuietWatch(isAway: { gate.isAway }) { [weak self] stop in
+        let watch = QuietWatch(isAway: { gate.isAway }) { [weak self] _ in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.quietStopChanged(stop) }
+                MainActor.assumeIsolated { self?.showQuietStop() }
             }
         }
         watch.start()
         return watch
     }
 
-    private func quietStopChanged(_ stop: QuietStop?) {
+    private func showQuietStop() {
+        let stop = quietWatch.current
+        guard controller.state.quietStop != stop else { return }
         if let stop {
             logger.error("quiet stop: \(stop.message, privacy: .public)")
         } else {

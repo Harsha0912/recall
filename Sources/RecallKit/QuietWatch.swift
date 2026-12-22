@@ -135,8 +135,8 @@ public final class QuietWatch: Sendable {
 
     public func expect(_ expected: Expected) {
         let time = now()
-        state.withLock {
-            guard $0.expected != expected else { return }
+        let cleared = state.withLock {
+            guard $0.expected != expected else { return false }
             if expected.text, !$0.expected.text {
                 $0.looked = time
                 if $0.asked != nil { $0.asked = time }
@@ -147,7 +147,11 @@ public final class QuietWatch: Sendable {
                 $0.changed = false
             }
             $0.expected = expected
+            guard !expected.text, $0.stop != nil else { return false }
+            $0.stop = nil
+            return true
         }
+        if cleared { onChange(nil) }
     }
 
     public func reported(_ report: ScreenTextSource.Report) {
@@ -181,6 +185,8 @@ public final class QuietWatch: Sendable {
             await use(answer)
         }
     }
+
+    public var current: QuietStop? { state.withLock { $0.stop } }
 
     var isWaiting: Bool { state.withLock { $0.asked != nil } }
 

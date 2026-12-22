@@ -3,9 +3,9 @@ import Foundation
 
 extension AppStatus {
     public func isOpenButSilent(executable: (Int32) -> String? = Self.executable) -> Bool {
-        guard lifecycle?.asleep != true, let appPath, let running = executable(pid) else {
-            return false
-        }
+        guard lifecycle?.asleep != true, state != .paused, state != .error, let appPath,
+            let running = executable(pid)
+        else { return false }
         return running.hasPrefix(appPath + "/")
     }
 

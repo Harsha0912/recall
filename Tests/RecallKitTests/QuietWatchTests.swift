@@ -189,6 +189,19 @@ func anHourOfOrdinaryQuietIsNotAStop(report: ScreenTextSource.Report) {
     #expect(bench.parts == [.answering])
 }
 
+@Test func pausingClearsANoticeAtOnceSoResumingNeverBringsItBack() {
+    let bench = Bench()
+    bench.pass(60)
+    #expect(bench.parts == [.looking])
+    #expect(bench.watch.current != nil)
+    bench.watch.expect(.init())
+    #expect(bench.parts == [.looking, nil])
+    #expect(bench.watch.current == nil)
+    bench.watch.expect(.init(text: true, pictures: true))
+    bench.pass(50)
+    #expect(bench.parts == [.looking, nil])
+}
+
 @Test func aLongPauseAndTheMinuteAfterItAreNotAStop() {
     let bench = Bench()
     bench.pass(30, report: still)
@@ -210,7 +223,8 @@ func anHourOfOrdinaryQuietIsNotAStop(report: ScreenTextSource.Report) {
     )
 }
 
-@Test func aSaveStuckBehindTheDatabaseIsNoticedByTheRealTimer() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aSaveStuckBehindTheDatabaseIsNoticedByTheRealTimer() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-quiet-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -218,7 +232,7 @@ func anHourOfOrdinaryQuietIsNotAStop(report: ScreenTextSource.Report) {
     let stops = AsyncStream.makeStream(of: QuietStop.Part?.self)
     let watch = QuietWatch(isAway: { false }) { stops.continuation.yield($0?.part) }
     watch.use(
-        limits: .init(looking: .milliseconds(300), check: .milliseconds(100)),
+        limits: .init(looking: .milliseconds(300), check: .milliseconds(300)),
         pictures: nil
     )
     let source = ScreenTextSource(
