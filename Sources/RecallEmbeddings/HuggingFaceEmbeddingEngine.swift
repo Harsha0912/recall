@@ -37,6 +37,11 @@ public actor HuggingFaceEmbeddingEngine: EmbeddingEngine {
         try await loadedModel().tokenCount(of: text)
     }
 
+    public func knownWords(_ words: [String]) async throws -> Set<String>? {
+        let network = try await loadedModel()
+        return Set(try words.filter(network.knows))
+    }
+
     private func embedOneAtATime(_ texts: [String], as purpose: EmbeddingPurpose) async throws
         -> [[Float]]
     {
@@ -119,6 +124,16 @@ private enum LoadedModel: Sendable {
             return try await encode(tokenizer.tokenizeText(text, maxLength: maxTokens))
         }
         return await tensor.cast(to: Float.self).shapedArray(of: Float.self).scalars
+    }
+
+    func knows(_ word: String) throws -> Bool {
+        let tokenizer: any TextTokenizer =
+            switch self {
+            case .model2Vec(let bundle): bundle.tokenizer
+            case .bert(let bundle, _): bundle.tokenizer
+            case .compiledBGE(let tokenizer, _): tokenizer
+            }
+        return try tokenizer.tokenizeText(word, maxLength: nil, addSpecialTokens: false).count == 1
     }
 
     func tokenCount(of text: String) throws -> Int {

@@ -2,9 +2,11 @@ struct ResultLists {
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
     private var weakMatches: Set<String> = []
+    private var respelled: Set<String> = []
     private var snippets: [String: @Sendable () -> String] = [:]
 
-    var hasKeywordMatches: Bool { items.values.contains { $0.foundBy.contains(.keyword) } }
+    var hasKeywordMatches: Bool { keywordMatches > 0 }
+    var keywordMatches: Int { items.values.count { $0.foundBy.contains(.keyword) } }
 
     mutating func markWeak(_ source: SearchItem.Source) {
         weakMatches.insert(Self.key(for: source))
@@ -27,7 +29,8 @@ struct ResultLists {
     mutating func add(
         _ results: [(SearchItem.Source, String)],
         foundBy mode: SearchMode,
-        query: String = ""
+        query: String = "",
+        respelled isRespelled: Bool = false
     ) {
         let phrase = mode == .keyword && results.count > 1 ? AdjacentWords(query) : nil
         var adjacent: [String] = []
@@ -39,6 +42,7 @@ struct ResultLists {
             } else {
                 keys.append(key)
             }
+            if isRespelled, items[key] == nil { respelled.insert(key) }
             if var existing = items[key] {
                 existing.foundBy.insert(mode)
                 if mode == .keyword {
@@ -61,7 +65,11 @@ struct ResultLists {
             return item
         }
         let hasEveryWord = { (item: SearchItem) in item.foundBy.contains(.keyword) }
-        let ranked = fused.filter(hasEveryWord) + fused.filter { !hasEveryWord($0) }
+        let isRespelled = { (item: SearchItem) in respelled.contains(Self.key(for: item.source)) }
+        let matches = fused.filter(hasEveryWord)
+        let ranked =
+            matches.filter { !isRespelled($0) } + matches.filter(isRespelled)
+            + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
         let grouped = groupingSpeech ? Diversify.groupSpeech(distinct) : distinct
         return Diversify.repeatsLast(grouped, query: query, limit: limit).map { item in

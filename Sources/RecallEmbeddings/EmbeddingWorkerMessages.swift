@@ -3,23 +3,33 @@ import Foundation
 public struct EmbeddingWorkerRequest: Codable, Equatable, Sendable {
     public var text: String?
     public var purpose: EmbeddingPurpose?
+    public var words: [String]?
 
     public static let prepare = EmbeddingWorkerRequest(text: nil, purpose: nil)
 
     public static func embed(_ text: String, as purpose: EmbeddingPurpose) -> Self {
         EmbeddingWorkerRequest(text: text, purpose: purpose)
     }
+
+    public static func known(_ words: [String]) -> Self {
+        EmbeddingWorkerRequest(words: words)
+    }
 }
 
 public struct EmbeddingWorkerReply: Codable, Equatable, Sendable {
     public var ready: Bool?
     public var vector: [Float]?
+    public var known: [String]?
     public var error: String?
 
     public static let isReady = EmbeddingWorkerReply(ready: true)
 
     public static func vector(_ numbers: [Float]) -> Self {
         EmbeddingWorkerReply(vector: numbers)
+    }
+
+    public static func known(_ words: [String]) -> Self {
+        EmbeddingWorkerReply(known: words)
     }
 
     public static func failed(_ message: String) -> Self {

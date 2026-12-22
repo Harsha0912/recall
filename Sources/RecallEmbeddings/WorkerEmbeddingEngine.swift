@@ -45,6 +45,10 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
         return vectors
     }
 
+    public func knownWords(_ words: [String]) async throws -> Set<String>? {
+        try await turns.whileHeld { try await self.known(words) }
+    }
+
     public func stop() {
         worker?.stop()
         worker = nil
@@ -62,6 +66,16 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
             throw EmbeddingWorkerError.failed(reply.error ?? "no vector in the reply")
         }
         return vector
+    }
+
+    private func known(_ words: [String]) async throws -> Set<String>? {
+        try Task.checkCancellation()
+        let reply = try await exchange(
+            .known(words),
+            with: try await runningWorker(),
+            timeout: launch.requestTimeout
+        )
+        return reply.known.map(Set.init)
     }
 
     private func runningWorker() async throws -> WorkerProcess {

@@ -30,6 +30,9 @@ public struct EmbeddingWorker: Sendable {
     }
 
     private func answer(_ request: EmbeddingWorkerRequest) async throws -> EmbeddingWorkerReply {
+        if let words = request.words {
+            return .known(try await engine.knownWords(words)?.sorted() ?? words)
+        }
         guard let text = request.text else {
             try await engine.prepare()
             return .isReady

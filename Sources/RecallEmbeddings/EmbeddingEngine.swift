@@ -14,9 +14,13 @@ public protocol EmbeddingEngine: Sendable {
 
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]]
 
+    func knownWords(_ words: [String]) async throws -> Set<String>?
+
     func stop() async
 }
 
 extension EmbeddingEngine {
+    public func knownWords(_ words: [String]) async throws -> Set<String>? { nil }
+
     public func stop() async {}
 }

@@ -139,7 +139,9 @@ struct PanelSearch: Sendable {
                 return try recent(Self.recentCursor(request))
             }
             var answer = try await search.localSearch(request)
-            if let note = answer.note, note != SearchService.weakMatchNote {
+            if let note = answer.note, note != SearchService.weakMatchNote,
+                answer.respelledQuery == nil
+            {
                 if answer.mode == .keyword {
                     answer.note = "Showing keyword matches. Meaning search is unavailable."
                 } else {

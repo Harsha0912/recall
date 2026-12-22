@@ -55,7 +55,7 @@ public struct ServiceSearch: SearchProviding {
                 if request.answerLines, case .screen(let moment) = item.source,
                     let lines = AnswerLines.excerpt(
                         of: moment.text,
-                        for: request.query,
+                        for: answer.respelledQuery ?? request.query,
                         preserving: item.snippet
                     )
                 {

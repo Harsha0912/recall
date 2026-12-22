@@ -111,6 +111,7 @@ public struct SearchResponse: Equatable, Sendable {
     public var items: [SearchItem]
     public var mode: SearchMode
     public var note: String?
+    package var respelledQuery: String?
 
     public init(items: [SearchItem], mode: SearchMode, note: String? = nil) {
         self.items = items

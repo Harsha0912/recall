@@ -35,15 +35,27 @@ public struct SearchService: Sendable {
             note = "Keyword search only. \(unavailableReason)"
         }
         var lists = ResultLists()
+        var respelling: Respelling?
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)
         }
         if mode != .keyword, let engine {
             do {
                 var combined = lists
-                try await addMeaningResults(for: request, engine: engine, to: &combined)
+                var asked = request
+                var better: Respelling?
+                if mode == .hybrid, lists.keywordMatches < SpellingRepair.enoughMatches {
+                    better = try await SpellingRepair(database: database, engine: engine)
+                        .respelling(of: request.query, stillTyping: request.matchLastWordPrefix)
+                }
+                if let better {
+                    asked.query = better.query
+                    try addKeywordResults(for: asked, to: &combined, respelled: true)
+                }
+                try await addMeaningResults(for: asked, engine: engine, to: &combined)
                 let indexed = try database.embeddings.hasIndexedContent(model: engine.modelID)
                 lists = combined
+                respelling = better
                 if !indexed {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
                 }
@@ -56,15 +68,23 @@ public struct SearchService: Sendable {
         let items = lists.fused(
             limit: request.limit,
             groupingSpeech: request.groupsRepeatedSpeech,
-            query: request.query
+            query: respelling?.query ?? request.query
         )
+        var response = SearchResponse(items: items, mode: mode, note: note)
         if note == nil, lists.onlyWeakMatches(items) {
-            note = Self.weakMatchNote
+            response.note = Self.weakMatchNote
+        } else if note == nil, !items.isEmpty, let respelling {
+            response.note = respelling.note
+            response.respelledQuery = respelling.query
         }
-        return SearchResponse(items: items, mode: mode, note: note)
+        return response
     }
 
-    private func addKeywordResults(for request: SearchRequest, to lists: inout ResultLists) throws {
+    private func addKeywordResults(
+        for request: SearchRequest,
+        to lists: inout ResultLists,
+        respelled: Bool = false
+    ) throws {
         let candidates = Self.candidates(for: request)
         let keywords =
             request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
@@ -81,7 +101,8 @@ public struct SearchService: Sendable {
             lists.add(
                 hits.map { (.screen($0.moment), $0.snippet) },
                 foundBy: .keyword,
-                query: request.phrase ? "" : request.query
+                query: request.phrase ? "" : request.query,
+                respelled: respelled
             )
         }
         try Task.checkCancellation()
@@ -97,7 +118,8 @@ public struct SearchService: Sendable {
             lists.add(
                 hits.map { (.audio($0.record), $0.snippet) },
                 foundBy: .keyword,
-                query: request.phrase ? "" : request.query
+                query: request.phrase ? "" : request.query,
+                respelled: respelled
             )
         }
     }
