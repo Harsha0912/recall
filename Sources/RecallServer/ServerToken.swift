@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 import Security
 
 public struct ServerToken: Sendable {
@@ -67,12 +68,11 @@ public struct ServerToken: Sendable {
             throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: partial.path])
         }
         defer { unlink(partial.path) }
-        let moved =
-            replacing
-            ? rename(partial.path, fileURL.path) == 0
-            : link(partial.path, fileURL.path) == 0 || errno == EEXIST
-        guard moved else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        if replacing { return try NewFile.replace(fileURL, with: partial, in: dataDirectory) }
+        do {
+            try NewFile.place(partial, at: fileURL, in: dataDirectory)
+        } catch let error as POSIXError where error.code == .EEXIST {
+            return
         }
     }
 }
