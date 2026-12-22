@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return access
     }()
     let awayGate = AwayGate()
+    lazy var quietWatch = makeQuietWatch()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
@@ -286,8 +287,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard pendingFallbackRefresh !== sources else { return }
             pendingFallbackRefresh = sources
         }
+        quietWatch.asked()
         Task {
             let lines = await sources.statusLines()
+            quietWatch.answered()
             if fallback, pendingFallbackRefresh === sources { pendingFallbackRefresh = nil }
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
@@ -310,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func stateChanged(_ state: MenuState) {
         ownWindowScene.follow(state.control)
+        quietWatch.expect(state.expectedWork)
         updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }

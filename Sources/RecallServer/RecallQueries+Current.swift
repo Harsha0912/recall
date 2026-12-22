@@ -80,8 +80,10 @@ extension RecallQueries {
             return "Note: Recall.app is not running, so nothing after \(time) was recorded."
         }
         switch status.state {
-        case .starting, .recording:
+        case .starting:
             return nil
+        case .recording:
+            return status.message.map { "Note: \($0)." }
         case .paused:
             let until = status.pausedUntil.map { " until \(clock.string(from: $0))" } ?? ""
             return "Note: recording is paused\(until), so recent work may be missing."

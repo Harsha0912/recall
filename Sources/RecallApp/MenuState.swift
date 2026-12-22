@@ -41,6 +41,7 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var quietStop: QuietStop?
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
@@ -177,7 +178,7 @@ struct MenuState: Equatable {
         let setup = isSetupPending ? "Setup pending" : nil
         return switch phase {
         case .starting: (.starting, setup)
-        case .recording: (.recording, nil)
+        case .recording: (.recording, shownQuietStop?.message)
         case .paused: (.paused, setup)
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")

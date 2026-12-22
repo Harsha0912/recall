@@ -13,6 +13,12 @@ enum AppStatusLines {
             return ["Recall app:    no status yet (the app has not run with this data folder)"]
         }
         if status.isStale() {
+            if StuckApp.isOpen(status) {
+                return [
+                    "Recall app:    open but not answering (last seen \(ago(status.writtenAt))), "
+                        + "so recent work may be missing"
+                ]
+            }
             return ["Recall app:    not running (last seen \(ago(status.writtenAt)))"]
         }
         var parts = [status.state.rawValue, "pid \(status.pid)"]

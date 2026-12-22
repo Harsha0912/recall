@@ -607,6 +607,9 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
             == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 "
             + "was recorded."
     )
+    status.message = "Recall hasn’t looked at the screen since 9:41"
+    #expect(warning() == "Note: Recall hasn’t looked at the screen since 9:41.")
+    status.message = nil
     status.state = .paused
     status.pausedUntil = at(10, 15)
     #expect(

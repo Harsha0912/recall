@@ -26,11 +26,12 @@ extension AppDelegate {
             interval: context.config.captureInterval,
             isAway: isAway,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
-            onReport: { [weak self] report in
+            onReport: { [weak self, quietWatch] report in
+                quietWatch.reported(report)
                 Task { @MainActor in self?.handle(report) }
             }
         )
-        let recorders = LiveSources.standard(
+        let standard = LiveSources.standard(
             context: context,
             screenText: screenText,
             isAway: isAway,
@@ -41,7 +42,13 @@ extension AppDelegate {
             },
             frames: frames,
             liveCoverage: coverage
-        ).map { source -> any StatusSource in
+        )
+        let pictures = standard.compactMap { $0 as? FrameRecorder }.first
+        quietWatch.use(
+            limits: .standard(captureInterval: context.config.captureInterval),
+            pictures: pictures.map { recorder in { recorder.picturesReceived } }
+        )
+        let recorders = standard.map { source -> any StatusSource in
             if let audio = source as? AudioRecorder { statusItem.audio = audio }
             guard let recorder = source as? any CaptureSource else { return source }
             return AwayAwareSource(wrapping: recorder, gate: gate)
