@@ -85,6 +85,8 @@ struct SearchPanelView: View {
                     request: model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
+                    onCopy: { model.copyText() },
+                    copied: model.copied,
                     offloaded: model.search?.offloaded,
                     audio: { model.audioCapture },
                     onPlayer: { model.detailPlayer = $0 }
