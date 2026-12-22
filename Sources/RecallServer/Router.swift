@@ -9,18 +9,45 @@ struct Router: Sendable {
     var now: @Sendable () -> Date = { Date() }
 
     func respond(to request: HTTPRequest) async -> HTTPResponse {
-        var response = await route(request)
+        withCORSHeaders(await route(request), for: request)
+    }
+
+    func refusal(of request: HTTPRequest) -> HTTPResponse? {
+        do {
+            _ = try authorize(request)
+            return nil
+        } catch {
+            return withCORSHeaders(Self.failure(error), for: request)
+        }
+    }
+
+    private func withCORSHeaders(
+        _ response: HTTPResponse,
+        for request: HTTPRequest
+    ) -> HTTPResponse {
+        var response = response
         response.headers.merge(requestGuard.corsHeaders(for: request)) { _, cors in cors }
         return response
     }
 
-    private func route(_ request: HTTPRequest) async -> HTTPResponse {
+    private func authorize(_ request: HTTPRequest) throws -> String? {
         let isPublic = request.path == "/v1/health" || SearchPageRoutes.isPublic(request)
+        return try requestGuard.authorize(
+            request,
+            needsToken: !isPublic && request.method != "OPTIONS"
+        )
+    }
+
+    private static func failure(_ error: any Error) -> HTTPResponse {
+        .error(
+            error as? APIError
+                ?? APIError(status: 500, code: "internal", message: "\(error)")
+        )
+    }
+
+    private func route(_ request: HTTPRequest) async -> HTTPResponse {
         do {
-            let authorized = try requestGuard.authorize(
-                request,
-                needsToken: !isPublic && request.method != "OPTIONS"
-            )
+            let authorized = try authorize(request)
             if request.method == "OPTIONS" {
                 return HTTPResponse(status: 204)
             }
@@ -70,10 +97,8 @@ struct Router: Sendable {
             default:
                 return .error(Self.noRoute(request))
             }
-        } catch let error as APIError {
-            return .error(error)
         } catch {
-            return .error(APIError(status: 500, code: "internal", message: "\(error)"))
+            return Self.failure(error)
         }
     }
 

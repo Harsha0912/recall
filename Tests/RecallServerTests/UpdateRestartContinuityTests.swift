@@ -28,7 +28,8 @@ private struct GeneratedLaunch {
         let server = HTTPServer(
             queries: queries,
             dataDirectory: folder,
-            claudeHidden: ShareFilter()
+            claudeHidden: ShareFilter(),
+            lanes: RequestLanes(turns: 4)
         )
         var bound: UInt16?
         var failure: (any Error)?
