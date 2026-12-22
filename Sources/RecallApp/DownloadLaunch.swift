@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 enum DownloadLaunch: Equatable {
     case diskImage
@@ -37,27 +37,12 @@ enum DownloadLaunch: Equatable {
         return .diskImage
     }
 
-    var directions: String {
-        switch self {
-        case .diskImage:
-            "Close this copy first. If you already have Recall, open your existing copy. "
-                + "Don’t replace it with this download.\n\n"
-                + "To install it, drag Recall onto Applications in the download window. "
-                + "Wait for the copy to finish, eject the Recall disk, then open Recall from Applications."
-        case .translocated:
-            "macOS opened a temporary copy. Close it, then open your existing copy in Finder. "
-                + "If this is your first install, drag Recall into Applications and open it there."
+    static func isInstalled(
+        _ bundle: URL,
+        isReadOnly: (URL) -> Bool = {
+            (try? $0.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
         }
-    }
-
-    @MainActor
-    func showInstructions() {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "Open Recall from Applications"
-        alert.informativeText = directions
-        alert.addButton(withTitle: "Close This Copy")
-        NSApp.activate()
-        alert.runModal()
+    ) -> Bool {
+        !bundle.path.contains("/AppTranslocation/") && !isReadOnly(bundle)
     }
 }
