@@ -41,9 +41,11 @@ struct Doors {
         return try await panel.results(request).items.prefix(shown).map(spot)
     }
 
-    func apps(_ question: String, _ shown: Int = 10) async throws -> [[Double]] {
+    func apps(_ question: String, _ shown: Int = 10, kind: String? = nil) async throws -> [[Double]] {
+        var asked = ["q": question, "limit": "20"]
+        asked["kind"] = kind
         let found = try await queries.search(
-            QueryParameters(["q": question, "limit": "20"], now: now),
+            QueryParameters(asked, now: now),
             answerLines: true,
             phrase: false,
             groupsRepeatedSpeech: true

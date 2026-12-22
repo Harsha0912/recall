@@ -23,6 +23,7 @@ struct HistoryRow: Decodable {
 struct AskedQuestion: Decodable {
     let id, q: String
     let from, to: TimeInterval
+    let versions: [String]?
 }
 
 @available(macOS 15.0, *)
@@ -243,6 +244,8 @@ func ask(
             hits = try await traced(question, database: database, engine: engine)
         } else if way == "people" {
             hits = try await doors.people(question.q)
+        } else if mergeWays.contains(way) {
+            hits = try await doors.merged(way, question)
         } else if way == "allpeople" {
             hits = try await doors.people(question.q, 100)
         } else if way == "allapps" {
