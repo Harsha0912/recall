@@ -9,7 +9,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_search_week as week
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import crowd
+import hard
+
 END = 1_797_800_400
+MORNING = 1_797_757_200
 DAY = 86_400
 HOURS = 11 * 3600
 QUIET = 90
@@ -236,7 +241,10 @@ def like(rng, background, moment, at, days, windows):
     return rows
 
 
-def build(folder, days, seed, output, answers):
+def build(folder, days, seed, output, answers, busy_life=None):
+    global END
+    if busy_life is not None:
+        END = MORNING
     rng = random.Random(f"{seed} {days}")
     moments = load(folder)
     background = Background(rng, moments)
@@ -253,8 +261,15 @@ def build(folder, days, seed, output, answers):
             key.append(row | question)
     for moment, at in shown:
         fixed += like(rng, background, moment, at, days, windows)
+    life = crowd.Crowd(seed, days, busy_life, background, shown, fixed, windows) if busy_life is not None else None
+    if life:
+        fixed += life.returns()
+        for row in key:
+            row["also"] = life.also[row["m"]]
     fixed.sort(key=lambda row: row["at"])
     windows.sort()
+    screens = life.knobs["screens"] if life else SCREENS
+    talk = life.knobs["speech"] if life else SPEECH
     counts = {"s": 0, "a": 0}
     with open(output, "w", encoding="utf-8") as file:
         spot = 0
@@ -267,18 +282,21 @@ def build(folder, days, seed, output, answers):
             while spot < len(fixed) and fixed[spot]["at"] < stop:
                 rows.append(fixed[spot])
                 spot += 1
-            step = HOURS / SCREENS
+            step = HOURS / screens
             favourites = rng.sample(background.pages, 25)
-            for number in range(SCREENS):
+            for number in range(screens):
                 at = start + number * step
                 if any(left < at + step and at < right for left, right in busy):
                     continue
                 page = rng.choice(favourites if rng.random() < 0.6 else background.pages)
+                lines = background.view(page)
+                if life:
+                    lines = life.around(at, page["app"], lines)
                 rows.append(
-                    screen(at, at + step * 0.8, page["app"], page["title"], page["url"], background.view(page))
+                    screen(at, at + step * 0.8, page["app"], page["title"], page["url"], lines)
                 )
-            step = HOURS / SPEECH
-            for number in range(SPEECH):
+            step = HOURS / talk
+            for number in range(talk):
                 at = start + number * step + rng.uniform(0, step / 2)
                 if any(left < at + 15 and at < right for left, right in busy):
                     continue
@@ -288,10 +306,14 @@ def build(folder, days, seed, output, answers):
             for row in sorted(rows, key=lambda row: row["at"]):
                 counts[row["t"]] += 1
                 file.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    if life:
+        asked, plants = hard.ask(output, key, moments, seed, END - DAY + HOURS + 60)
+        hard.plant(output, plants)
+        key += asked
     key.sort(key=lambda row: row["id"])
     pathlib.Path(answers).write_text(json.dumps(key, ensure_ascii=False))
     print("HISTORY days", days, "screens", counts["s"], "speech", counts["a"], "questions", len(key))
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5])
+    build(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], crowd.LIVES[sys.argv[6]] if len(sys.argv) > 6 else None)

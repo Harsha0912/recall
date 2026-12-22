@@ -6,6 +6,7 @@ import statistics
 import sys
 
 SLACK = 1
+CLOSE = 120
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")
 
 
@@ -22,6 +23,18 @@ def inside(question, at):
     return question["from"] - SLACK <= at <= question["to"] + SLACK
 
 
+def near(question, hit, loose=False):
+    if "also" not in question:
+        return inside(question, hit[0])
+    if len(question["needs"]) == 1 and question["needs"][0] in ("screen", "speech"):
+        if hit[1] != (question["needs"][0] == "speech"):
+            return False
+    spans = question.get("right") or [(question["from"], question["to"])]
+    if loose and question["kind"] not in ("with a time", "hard time"):
+        spans = spans + [(at, at) for at in question["also"]]
+    return any(left - CLOSE <= hit[0] <= right + CLOSE for left, right in spans)
+
+
 def seconds(stamp):
     return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
@@ -31,10 +44,12 @@ def ranked(key, found):
     for question, row in zip(key, found):
         if question["id"] != row["id"]:
             raise SystemExit("inconclusive: questions out of order")
-        place = next((n for n, hit in enumerate(row["hits"], 1) if inside(question, hit[0])), 0)
-        kinds = {hit[1] for hit in row["hits"][:5] if inside(question, hit[0])}
+        place = next((n for n, hit in enumerate(row["hits"], 1) if near(question, hit)), 0)
+        loose = next((n for n, hit in enumerate(row["hits"], 1) if near(question, hit, True)), 0)
+        kinds = {hit[1] for hit in row["hits"][:5] if near(question, hit)}
         result[question["id"]] = {
             "rank": place,
+            "loose": loose,
             "both": kinds == {0, 1},
             "warned": row["warned"],
             "silent": bool(row["hits"]) and not row["warned"],
@@ -51,7 +66,7 @@ def handed(key, found):
         wanted = [question["answer"]] + question["accept"] if question["answer"] else []
         text = plain(row["reply"])
         result[question["id"]] = {
-            "time": any(inside(question, at) for at in stamps),
+            "time": any(near(question, (at, question["needs"] == ["speech"])) for at in stamps),
             "text": any(plain(answer) in text for answer in wanted if plain(answer).strip()),
             "bytes": len(row["reply"].encode()),
         }
@@ -124,6 +139,8 @@ def main(answers, *runs):
                     if only and len(only) < len(group):
                         counts(f"  {kind}, {need} only", only)
             print("RANKS", way, " ".join(str(scores[q["id"]]["rank"]) for q in key))
+            if any("also" in q for q in key):
+                print("LOOSE", way, " ".join(str(scores[q["id"]]["loose"]) for q in key))
             good = [scores[q["id"]] for q in real if not q.get("extra") and 0 < scores[q["id"]]["rank"] <= 5]
             print(f"good answers in the top five, marked weak {sum(row['warned'] for row in good)} of {len(good)}")
             silent = sum(scores[q["id"]]["silent"] for q in none)
