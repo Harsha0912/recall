@@ -31,8 +31,8 @@ RUN = {
     "run_started_at": "2026-01-01T10:00:00Z",
 }
 JOBS = [
-    {"name": "main-and-app", "conclusion": "success"},
-    {"name": "quick-and-serial", "conclusion": "success"},
+    {"name": "others", "conclusion": "success"},
+    {"name": "app-and-audio", "conclusion": "success"},
     {"name": "build-lint-test", "conclusion": "success"},
     {"name": "package", "conclusion": "skipped"},
 ]

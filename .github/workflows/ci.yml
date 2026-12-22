@@ -13,9 +13,11 @@ permissions:
   contents: read
 
 jobs:
-  main-and-app:
+  others:
     runs-on: macos-26
     timeout-minutes: 35
+    env:
+      RECALL_TEST_PART: others
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -55,19 +57,26 @@ jobs:
         timeout-minutes: 8
         run: scripts/ci.sh main
 
-      - name: App tests
+      - name: One-at-a-time tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 8
-        run: scripts/ci.sh app
+        timeout-minutes: 10
+        run: scripts/ci.sh serial
+
+      - name: Legacy frame tests
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 3
+        run: scripts/ci.sh legacy
 
       - name: Test MCP over stdio
         if: steps.tested.outputs.run == ''
         timeout-minutes: 2
         run: scripts/ci.sh mcp
 
-  quick-and-serial:
+  app-and-audio:
     runs-on: macos-26
     timeout-minutes: 35
+    env:
+      RECALL_TEST_PART: app-and-audio
     outputs:
       tree: ${{ steps.files.outputs.tree }}
       reused: ${{ steps.tested.outputs.run }}
@@ -118,15 +127,17 @@ jobs:
         timeout-minutes: 10
         run: scripts/ci.sh serial
 
-      - name: Legacy frame tests
+      - name: App tests
         if: steps.tested.outputs.run == ''
-        timeout-minutes: 3
-        run: scripts/ci.sh legacy
+        timeout-minutes: 8
+        run: scripts/ci.sh app
 
   package:
     if: github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      RECALL_TEST_PART: all
     steps:
       - uses: actions/checkout@v7
         with:
@@ -158,28 +169,28 @@ jobs:
 
   build-lint-test:
     if: always()
-    needs: [main-and-app, quick-and-serial, package]
+    needs: [others, app-and-audio, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every part to have passed
         env:
           EVENT: ${{ github.event_name }}
-          MAIN_AND_APP: ${{ needs.main-and-app.result }}
-          QUICK_AND_SERIAL: ${{ needs.quick-and-serial.result }}
+          OTHERS: ${{ needs.others.result }}
+          APP_AND_AUDIO: ${{ needs.app-and-audio.result }}
           PACKAGE: ${{ needs.package.result }}
-          FIRST_TREE: ${{ needs.main-and-app.outputs.tree }}
-          SECOND_TREE: ${{ needs.quick-and-serial.outputs.tree }}
-          FIRST_REUSED: ${{ needs.main-and-app.outputs.reused }}
-          SECOND_REUSED: ${{ needs.quick-and-serial.outputs.reused }}
+          FIRST_TREE: ${{ needs.others.outputs.tree }}
+          SECOND_TREE: ${{ needs.app-and-audio.outputs.tree }}
+          FIRST_REUSED: ${{ needs.others.outputs.reused }}
+          SECOND_REUSED: ${{ needs.app-and-audio.outputs.reused }}
           RUNS: ${{ github.server_url }}/${{ github.repository }}/actions/runs
         run: |
-          echo "main-and-app: $MAIN_AND_APP, quick-and-serial: $QUICK_AND_SERIAL, package: $PACKAGE"
+          echo "others: $OTHERS, app-and-audio: $APP_AND_AUDIO, package: $PACKAGE"
           wanted=success
           if [[ "$EVENT" == pull_request ]]; then
             wanted=skipped
           fi
-          if [[ "$MAIN_AND_APP" != success || "$QUICK_AND_SERIAL" != success || "$PACKAGE" != "$wanted" ]]; then
+          if [[ "$OTHERS" != success || "$APP_AND_AUDIO" != success || "$PACKAGE" != "$wanted" ]]; then
             echo "::error::A part of this check failed, was cancelled or didn't run."
             exit 1
           fi
@@ -196,15 +207,15 @@ jobs:
               echo "- $1: ran here and passed" >> "$GITHUB_STEP_SUMMARY"
             fi
           }
-          report main-and-app "$FIRST_REUSED"
-          report quick-and-serial "$SECOND_REUSED"
+          report others "$FIRST_REUSED"
+          report app-and-audio "$SECOND_REUSED"
 
       - name: Record the tested files
         if: github.event_name == 'pull_request'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: tested-${{ needs.main-and-app.outputs.tree }}
+          name: tested-${{ needs.others.outputs.tree }}
           path: tested.txt
           if-no-files-found: error
           overwrite: true

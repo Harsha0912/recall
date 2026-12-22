@@ -60,6 +60,36 @@ done
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
 app='^RecallAppTests\.'
 
+test_part="${RECALL_TEST_PART:-all}"
+case "$test_part" in
+  all | app-and-audio | others) ;;
+  *)
+    echo "ci.sh: unknown RECALL_TEST_PART: $test_part" >&2
+    exit 64
+    ;;
+esac
+
+require_part() {
+  if [[ "${GITHUB_ACTIONS:-}" == true && -z "${RECALL_TEST_PART:-}" ]]; then
+    echo "ci.sh: set RECALL_TEST_PART to app-and-audio, others or all" >&2
+    exit 64
+  fi
+}
+
+runs_here() {
+  local part=others
+  if [[ $'\n'"$app_and_audio_names"$'\n' == *$'\n'"$1"$'\n'* ]]; then
+    part=app-and-audio
+  fi
+  [[ "$test_part" == all || "$test_part" == "$part" ]]
+}
+
+expect_passed() {
+  if runs_here "$1"; then
+    grep -F "$2" "$3"
+  fi
+}
+
 print_groups() {
   printf "probes='%s'\nlegacy='%s'\napp='%s'\n" "$probes" "$legacy" "$app"
 }
@@ -69,6 +99,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_groups.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
@@ -104,16 +135,18 @@ main_group() {
 }
 
 serial_group() {
+  app_and_audio_names="$(grep -rhoE '(func|struct|class|actor|enum) +[[:alnum:]_]+' Tests/RecallAppTests Tests/RecallAudioTests | sed 's/.* //')"
   log="$RUNNER_TEMP/process-and-audio-tests.log"
   swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
-  grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
-  grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
-  grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
+  grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+  expect_passed updateProcessHealthPreservesHistoryAcrossRollback 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
+  expect_passed updateProcessHealthRejectsCallBeforeStop 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
+  expect_passed audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
   for test_name in "${serial_cases[@]}"; do
-    grep -F "Test $test_name() passed" "$log"
+    expect_passed "$test_name" "Test $test_name() passed" "$log"
   done
   for suite in "${image_suites[@]}"; do
-    grep -F "Suite $suite passed" "$log"
+    expect_passed "$suite" "Suite $suite passed" "$log"
   done
 }
 
@@ -130,7 +163,7 @@ legacy_group() {
 
 app_group() {
   log="$RUNNER_TEMP/app-tests.log"
-  swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
+  swift test --skip-build --no-parallel --filter "$app" --skip "$probes" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 }
 
@@ -139,6 +172,9 @@ mcp() {
 }
 
 run_part() {
+  case "$1" in
+    build | main | serial | legacy | app | tests) require_part ;;
+  esac
   case "$1" in
     groups) print_groups ;;
     quick) quick ;;
