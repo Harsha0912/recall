@@ -85,6 +85,10 @@ struct AudioSegmentSaver: Sendable {
         }
     }
 
+    func holds(_ identity: AudioSegment.Identity) -> Bool {
+        (try? database.audioSegments.segment(id: identity.id))?.identity == identity
+    }
+
     func delete(segments: Set<AudioSegment.Identity>) {
         for identity in segments {
             do {
