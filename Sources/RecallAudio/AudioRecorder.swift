@@ -12,6 +12,7 @@ public actor AudioRecorder: CaptureSource {
     private nonisolated let systemInput: SystemAudioInput?
     nonisolated let saveGate: AudioSaveGate
     private nonisolated let lostSound: OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>
+    private nonisolated let microphoneGaps: MicrophoneGaps
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -90,6 +91,8 @@ public actor AudioRecorder: CaptureSource {
             initialState: { _ in }
         )
         self.lostSound = lostSound
+        let microphoneGaps = MicrophoneGaps(now: now)
+        self.microphoneGaps = microphoneGaps
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -109,6 +112,7 @@ public actor AudioRecorder: CaptureSource {
                 timing: timing,
                 speechCheck: speechCheck,
                 saveGate: saveGate,
+                gaps: stream == .mic ? microphoneGaps : nil,
                 onLoss: { range in
                     if stream == .mic { lostSound.withLock { $0 }(range) }
                 },
@@ -124,6 +128,16 @@ public actor AudioRecorder: CaptureSource {
     ) {
         lostSound.withLock { $0 = report }
     }
+
+    package static let shortestMicrophoneGap: TimeInterval = AudioChunker.gapTolerance
+
+    package nonisolated func onMicrophoneGap(
+        _ report: @escaping @Sendable (ClosedRange<Date>) -> Void
+    ) {
+        microphoneGaps.onGap(report)
+    }
+
+    package nonisolated var openMicrophoneGap: ClosedRange<Date>? { microphoneGaps.open }
 
     @discardableResult
     package nonisolated func updateMeetingAudio(
