@@ -23,10 +23,7 @@ image_suites=(
 for suite in "${image_suites[@]}"; do
   probes="$probes|^RecallServerTests\.$suite/"
 done
-serial_cases=(
-  aSlowHandlerIsNotCutOffByTheReadDeadline
-  aHandlerThatRunsPastItsBudgetGetsServiceUnavailable
-  historyAddressAndAuthSurviveTheRestartThatInstallsAnUpdate
+app_and_audio_cases=(
   timelineZoomKeepsTheDefaultScrubAndExactEdges
   timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
   timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms
@@ -45,19 +42,40 @@ serial_cases=(
   anUnsureSpeechCheckKeepsTheAudio
   aChunkIsSavedEncryptedWithARowAndHandedOver
   audioAfterAPauseAndResumeDuringAStartIsKept
-  theWatchFiresWhenTheParentExits
-  theWatchFiresAtOnceForAParentThatIsAlreadyGone
   speechIsSavedSoonAfterItEndsWithNoScreenMomentToMatch
   aReplayCutMakesNoPlayableAudioBeforeTheWordsAreSaved
   speechOnBothStreamsCarriesOnInTheSameStretchAfterAReplayCut
   aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
   aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
 )
-for test_name in "${serial_cases[@]}"; do
+other_cases=(
+  aSlowHandlerIsNotCutOffByTheReadDeadline
+  aHandlerThatRunsPastItsBudgetGetsServiceUnavailable
+  historyAddressAndAuthSurviveTheRestartThatInstallsAnUpdate
+  theWatchFiresWhenTheParentExits
+  theWatchFiresAtOnceForAParentThatIsAlreadyGone
+)
+for test_name in "${app_and_audio_cases[@]}" "${other_cases[@]}"; do
   probes="$probes|$test_name"
 done
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
 app='^RecallAppTests\.'
+
+test_part="${RECALL_TEST_PART:-all}"
+case "$test_part" in
+  all | app-and-audio | others) ;;
+  *)
+    echo "ci.sh: unknown RECALL_TEST_PART: $test_part" >&2
+    exit 64
+    ;;
+esac
+
+require_part() {
+  if [[ "${GITHUB_ACTIONS:-}" == true && -z "${RECALL_TEST_PART:-}" ]]; then
+    echo "ci.sh: set RECALL_TEST_PART to app-and-audio, others or all" >&2
+    exit 64
+  fi
+}
 
 print_groups() {
   printf "probes='%s'\nlegacy='%s'\napp='%s'\n" "$probes" "$legacy" "$app"
@@ -68,6 +86,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_groups.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
@@ -103,15 +122,23 @@ main_group() {
 serial_group() {
   log="$RUNNER_TEMP/process-and-audio-tests.log"
   swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
-  grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
-  grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
-  grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
-  for test_name in "${serial_cases[@]}"; do
-    grep -F "Test $test_name() passed" "$log"
-  done
-  for suite in "${image_suites[@]}"; do
-    grep -F "Suite $suite passed" "$log"
-  done
+  grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+  if [[ "$test_part" != others ]]; then
+    grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
+    for test_name in "${app_and_audio_cases[@]}"; do
+      grep -F "Test $test_name() passed" "$log"
+    done
+  fi
+  if [[ "$test_part" != app-and-audio ]]; then
+    grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
+    grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
+    for test_name in "${other_cases[@]}"; do
+      grep -F "Test $test_name() passed" "$log"
+    done
+    for suite in "${image_suites[@]}"; do
+      grep -F "Suite $suite passed" "$log"
+    done
+  fi
 }
 
 legacy_group() {
@@ -127,7 +154,7 @@ legacy_group() {
 
 app_group() {
   log="$RUNNER_TEMP/app-tests.log"
-  swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
+  swift test --skip-build --no-parallel --filter "$app" --skip "$probes" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 }
 
@@ -136,6 +163,9 @@ mcp() {
 }
 
 run_part() {
+  case "$1" in
+    build | main | serial | legacy | app | tests) require_part ;;
+  esac
   case "$1" in
     groups) print_groups ;;
     quick) quick ;;
