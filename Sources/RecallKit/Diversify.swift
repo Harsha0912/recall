@@ -6,10 +6,12 @@ public enum Diversify {
     public static let nearDistance = 3
     static let speechStartDifference: TimeInterval = 1
     static let fewestSpeechWords = 4
+    static let sameLines = 0.7
 
     public static func apply(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
-        var screens: [Int: [Int]] = [:]
+        var screens: [UInt64: [Int]] = [:]
+        var cleaned: [Int: String] = [:]
         for item in items {
             guard case .screen(let moment) = item.source,
                 moment.text.contains(where: { $0.isLetter || $0.isNumber })
@@ -17,35 +19,49 @@ public enum Diversify {
                 kept.append(item)
                 continue
             }
-            let text = comparable(moment.text)
-            let key = text.hashValue
+            let key = TextBytes.letterHash(of: moment.text)
+            var text: String?
             if let match = screens[key]?.first(where: { index in
                 guard case .screen(let other) = kept[index].source, moment.url == other.url,
                     nearby(moment, other)
                 else { return false }
-                return moment.text == other.text || text == comparable(other.text)
+                if moment.text == other.text { return true }
+                let mine = text ?? comparable(moment.text)
+                let theirs = cleaned[index] ?? comparable(other.text)
+                text = mine
+                cleaned[index] = theirs
+                return mine == theirs
             }) {
                 kept[match].similar += 1
                 kept[match].groupedScreenIDs.append(moment.id)
                 continue
             }
             screens[key, default: []].append(kept.count)
+            cleaned[kept.count] = text
             kept.append(item)
         }
         return kept
     }
 
-    static func repeatsLast(_ items: [SearchItem], query: String, limit: Int) -> [SearchItem] {
+    static func repeatsLast(
+        _ items: [SearchItem],
+        query: String,
+        limit: Int,
+        nearCopies: Bool = false
+    ) -> [SearchItem] {
         let words = SearchQuery.tellingWords(
             query.lowercased().split { !$0.isLetter && !$0.isNumber }
                 .filter { $0.count > 1 }.map(String.init)
         )
         guard !words.isEmpty else { return Array(items.prefix(limit)) }
+        let folded = nearCopies ? words.map(fold) : []
         var windows: [[String]: Int] = [:]
         for case .screen(let moment) in items.map(\.source) {
             windows[[moment.appName, moment.windowTitle], default: 0] += 1
         }
         var seen: Set<[String]> = []
+        var pages: [[String]: Shown] = [:]
+        var copies: [SearchItem] = []
         var first: [SearchItem] = []
         var repeats: [SearchItem] = []
         for item in items {
@@ -57,14 +73,51 @@ public enum Diversify {
                 continue
             }
             let lines = TextBytes.lines(in: moment.text, containing: words)
-            let evidence = [moment.appName, moment.windowTitle] + lines.sorted()
-            if lines.isEmpty || seen.insert(evidence).inserted {
-                first.append(item)
-            } else {
+            let window = [moment.appName, moment.windowTitle]
+            if !lines.isEmpty, !seen.insert(window + lines.sorted()).inserted {
                 repeats.append(item)
+                continue
             }
+            let matching =
+                nearCopies && item.foundBy.contains(.keyword)
+                ? TextBytes.lines(in: fold(moment.text), containing: folded) : []
+            guard !matching.isEmpty else {
+                first.append(item)
+                continue
+            }
+            let page = TextBytes.lineHashes(in: moment.text)
+            let shown = pages[window] ?? Shown()
+            if matching.isSubset(of: shown.matching),
+                shown.pages.contains(where: { nearlySame($0, page) })
+            {
+                copies.append(item)
+                continue
+            }
+            pages[window, default: Shown()].pages.append(page)
+            pages[window, default: Shown()].matching.formUnion(matching)
+            first.append(item)
         }
+        let end = first.firstIndex { !$0.foundBy.contains(.keyword) } ?? first.endIndex
+        first.insert(contentsOf: copies, at: end)
         return Array((first + repeats).prefix(limit))
+    }
+
+    private static func fold(_ text: String) -> String {
+        TextBytes.ready(text) { $0.folding(options: .diacriticInsensitive, locale: nil) }
+    }
+
+    private struct Shown {
+        var pages: [Set<UInt64>] = []
+        var matching: Set<String> = []
+    }
+
+    private static func nearlySame(_ first: Set<UInt64>, _ second: Set<UInt64>) -> Bool {
+        let (small, large) = first.count < second.count ? (first, second) : (second, first)
+        guard !small.isEmpty, Double(small.count) >= sameLines * Double(large.count) else {
+            return false
+        }
+        let shared = small.count(where: large.contains)
+        return Double(shared) >= sameLines * Double(first.count + second.count - shared)
     }
 
     static func groupSpeech(_ items: [SearchItem]) -> [SearchItem] {

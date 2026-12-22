@@ -200,3 +200,32 @@ func simHashSetsEachBitByMajorityOfWords(count: Int) {
 
     #expect(kept == items)
 }
+
+@Test(arguments: [
+    ("Budget review, Thursday.", "budget  review Thursday"),
+    ("Budget\u{00A0}review", "budget review"),
+    ("Caf\u{00E9} budget", "Cafe\u{0301} budget"),
+    ("庭の設計図を見せてくれた", "庭の設計図を見せてくれた "),
+])
+func textsThatCountAsTheSameShareALetterHash(first: String, second: String) {
+    #expect(TextBytes.letterHash(of: first) == TextBytes.letterHash(of: second))
+    #expect(Diversify.apply([screen(first), screen(second)]).count == 1)
+}
+
+@Test(arguments: [
+    ("Budget 500", "Budget 501"), ("庭の設計図", "庭の写真"), ("бюджет готов", "бюджет отклонён"),
+])
+func textsWithOtherLettersHaveAnotherHash(first: String, second: String) {
+    #expect(TextBytes.letterHash(of: first) != TextBytes.letterHash(of: second))
+    #expect(Diversify.apply([screen(first), screen(second)]).count == 2)
+}
+
+@Test func pagesThatDifferOnlyInSymbolsStayApartAndRepeatsStillFold() {
+    let bars = ["building [#---]", "building [##--]", "building [###-]"]
+    let pages = bars + bars + ["Building  [##--]"]
+
+    let kept = Diversify.apply(pages.map { screen($0) })
+
+    #expect(kept.map(\.text) == bars)
+    #expect(kept.map(\.similar) == [1, 2, 1])
+}
