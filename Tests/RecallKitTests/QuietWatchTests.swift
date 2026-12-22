@@ -165,6 +165,17 @@ func anHourOfOrdinaryQuietIsNotAStop(report: ScreenTextSource.Report) {
     #expect(bench.parts == [.answering, nil])
 }
 
+@Test func aRequestLeftOverFromAPauseGetsItsWaitAgain() {
+    let bench = Bench(text: false, pictures: false)
+    bench.watch.asked()
+    bench.pass(600)
+    bench.watch.expect(.init(text: true))
+    bench.pass(50, report: still)
+    #expect(bench.parts.isEmpty)
+    bench.pass(10, report: still)
+    #expect(bench.parts == [.answering])
+}
+
 @Test func aLongCaptureIntervalWaitsLonger() {
     #expect(QuietWatch.Limits.standard(captureInterval: 2).looking == .seconds(60))
     #expect(QuietWatch.Limits.standard(captureInterval: 120).looking == .seconds(360))

@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import RecallCore
 import RecallKit
 import Testing
@@ -43,14 +44,63 @@ private func stopped(_ part: QuietStop.Part) -> MenuState {
     }
 }
 
-@Test func aMissingPermissionThatIsAlreadyShownExpectsNoPictures() {
+@Test(arguments: [
+    ("recording, 4 frames kept, 1 segments saved", true),
+    ("no frames from macOS for 40 s, 4 frames kept, 1 segments saved", true),
+    ("off (text only)", false),
+    ("paused while away", false),
+    ("stopped (needs Screen Recording permission)", false),
+    ("stopped (made up: not enough free space), 4 frames kept", false),
+    ("stopped (macOS stopped answering), trying again in 8 s", false),
+])
+func picturesAreExpectedOnlyWhileTheRecorderSaysItRecords(line: String, expected: Bool) {
     var state = stopped(.pictures)
     state.quietStop = nil
-    #expect(state.expectedWork == QuietWatch.Expected(text: true, pictures: true))
-    state.sourceLines.append("Visual record: stopped (needs Screen Recording permission)")
     #expect(state.expectedWork == QuietWatch.Expected(text: true, pictures: false))
+    state.sourceLines.append("Visual record: \(line)")
+    #expect(state.expectedWork == QuietWatch.Expected(text: true, pictures: expected))
     state.control.visualRecordEnabled = false
     #expect(state.expectedWork == QuietWatch.Expected(text: true, pictures: false))
     state.lastTick = .needsPermission
     #expect(state.expectedWork == QuietWatch.Expected())
+}
+
+@Test func aFirstLookThatNeverEndsIsShownInsteadOfStarting() {
+    var state = stopped(.looking)
+    state.lastTick = nil
+    #expect(state.phase == .starting)
+    #expect(state.expectedWork.text)
+    #expect(state.menuStatus == "Not Reading the Screen")
+    #expect(StatusIconModel(state: state).glyph == .error)
+    state.isDatabaseOpen = false
+    #expect(!state.expectedWork.text)
+}
+
+@MainActor
+@Test func aStatusWithANoticeStaysFreshWhileNothingElseWritesIt() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-quiet-status-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(subsystem: "invalid.recall.tests", category: "quiet"),
+        omitsMicrophone: false,
+        readPermissions: {
+            PermissionReport(
+                accessibility: .granted,
+                screenRecording: .granted,
+                microphone: .granted
+            )
+        },
+        readLoginItem: { .disabled }
+    )
+    let first = Date(timeIntervalSince1970: 1_800_000_000)
+    let state = stopped(.looking)
+    writer.write(state, now: first)
+    writer.refreshStartupIfDue(state, now: first.addingTimeInterval(10))
+    #expect(try AppStatusFile.read(in: folder)?.writtenAt == first)
+    writer.refreshStartupIfDue(state, now: first.addingTimeInterval(40))
+    let status = try #require(try AppStatusFile.read(in: folder))
+    #expect(status.writtenAt == first.addingTimeInterval(40))
+    #expect(status.message == state.quietStop?.message)
 }

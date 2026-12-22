@@ -22,7 +22,7 @@ public struct QuietStop: Equatable, Sendable {
         case .looking:
             "Recall hasn’t looked at the screen since \(time), so recent screens may be missing"
         case .answering:
-            "Part of Recall’s recording hasn’t answered since \(time), so some may be missing"
+            "Part of Recall hasn’t answered since \(time), so some recording may be missing"
         case .pictures:
             "Recall has had no pictures since \(time), though the screen has changed"
         }
@@ -137,7 +137,10 @@ public final class QuietWatch: Sendable {
         let time = now()
         state.withLock {
             guard $0.expected != expected else { return }
-            if expected.text, !$0.expected.text { $0.looked = time }
+            if expected.text, !$0.expected.text {
+                $0.looked = time
+                if $0.asked != nil { $0.asked = time }
+            }
             if expected.pictures != $0.expected.pictures {
                 $0.pictured = time
                 $0.changes = 0

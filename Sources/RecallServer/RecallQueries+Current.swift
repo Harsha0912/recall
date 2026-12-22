@@ -43,6 +43,7 @@ extension RecallQueries {
             return Self.captureWarning(
                 status,
                 isStale: isStale,
+                isOpen: isStale && status.isOpenButSilent(),
                 now: parameters.now,
                 timeZone: .current
             )
@@ -63,10 +64,14 @@ extension RecallQueries {
     static func captureWarning(
         _ status: AppStatus,
         isStale: Bool,
+        isOpen: Bool = false,
         now: Date,
         timeZone: TimeZone
     ) -> String? {
         let clock = DayRecap.clockFormatter(timeZone)
+        if isStale, isOpen {
+            return "Note: Recall.app is open but not answering, so recent work may be missing."
+        }
         if isStale {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
