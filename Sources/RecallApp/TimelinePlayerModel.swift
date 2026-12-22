@@ -16,6 +16,11 @@ final class TimelinePlayerModel {
         case on
     }
 
+    struct HeldFrame {
+        let image: NSImage
+        let time: Date
+    }
+
     enum Stage: Equatable {
         case shown
         case loading
@@ -38,6 +43,7 @@ final class TimelinePlayerModel {
     private(set) var frame: TimelineFrame?
     private(set) var image: NSImage?
     private(set) var frameLoading = false
+    private(set) var held: HeldFrame?
     private(set) var frameMessage: String?
     private(set) var localPicture: LocalPicture?
     private(set) var localStatus: LocalPlayStatus?
@@ -555,6 +561,7 @@ final class TimelinePlayerModel {
         items = []
         frame = nil
         image = nil
+        held = nil
         frameLoading = false
         frameMessage = nil
         evidence = nil
@@ -709,6 +716,13 @@ final class TimelinePlayerModel {
         let left = localPicture != nil || localStatus != nil || localPending != nil
         guard next != frame || stuck || local || left else { return }
         let kept = local && frame == nil && !retry && (recheck || playing)
+        if next == nil || context == nil {
+            held = nil
+        } else if let image, let frame {
+            held =
+                evidence?.frames.contains { $0.contains(frame) } == true
+                ? HeldFrame(image: image, time: frame.record.capturedAt) : nil
+        }
         frame = next
         frameMessage = nil
         frameTask?.cancel()
@@ -882,9 +896,11 @@ final class TimelinePlayerModel {
             )
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             image = NSImage(cgImage: decoded, size: .zero)
+            held = nil
             frameLoading = false
         } catch {
             guard !Task.isCancelled, token == imageID, allowed() else { return }
+            held = nil
             frameLoading = false
             frameMessage = "This frame is no longer available."
         }

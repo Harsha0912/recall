@@ -174,7 +174,13 @@ struct MomentTimeline: View {
                 case .shown:
                     EmptyView()
                 case .loading:
-                    if !player.playing { ProgressView() }
+                    if let held = player.held {
+                        Image(nsImage: held.image)
+                            .resizable()
+                            .scaledToFit()
+                            .accessibilityHidden(true)
+                    }
+                    if !player.playing { LateSpinner() }
                 case .failed:
                     ContentUnavailableView {
                         Label("Frame not shown", systemImage: "exclamationmark.triangle")
@@ -273,6 +279,14 @@ struct MomentTimeline: View {
                 .background(.black.opacity(0.55), in: Capsule())
                 .padding(8)
                 .accessibilityHidden(true)
+            } else if player.frameStage == .loading, let held = player.held {
+                Text(held.time, format: .dateTime.hour().minute().second())
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(8)
+                    .accessibilityHidden(true)
             } else if player.image != nil, let local = player.localPicture {
                 localTime(local.capturedAt, age: player.localAge)
                     .font(.caption.monospacedDigit())
@@ -382,11 +396,15 @@ struct MomentTimeline: View {
                     .font(.caption.monospacedDigit())
             }
             .foregroundStyle(.secondary)
-            Text(line.text.isEmpty ? "No text was captured for this moment." : line.text)
-                .font(.callout)
-                .lineLimit(line.source.track == .screen ? 4 : 8)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(
+                line.text.isEmpty
+                    ? "No text was captured for this moment."
+                    : line.gist.isEmpty ? line.text : line.gist
+            )
+            .font(.callout)
+            .lineLimit(line.source.track == .screen ? 4 : 8)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if player.silent.contains(line.source) {
                 Label(
                     "Audio is no longer available. Your transcript is still here.",
@@ -624,5 +642,18 @@ struct MomentTimeline: View {
 
     private var soundHint: [TimelineKeyHints.Hint] {
         player.hasSpeech ? [.init("M", "Sound")] : []
+    }
+}
+
+private struct LateSpinner: View {
+    @State private var late = false
+
+    var body: some View {
+        ProgressView()
+            .opacity(late ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { late = true }
+            }
     }
 }
