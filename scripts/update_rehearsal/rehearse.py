@@ -340,6 +340,31 @@ def ask(process, number, method, params=None):
         return False
 
 
+def caller():
+    app = Path("/private/tmp/Talker.app")
+    (app / "Contents/MacOS").mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(CFBundleIdentifier="us.zoom.xos", CFBundleExecutable="Talker", CFBundlePackageType="APPL", CFBundleName="Talker", LSUIElement=True)))
+    source = Path("/private/tmp/Talker.swift")
+    source.write_text("""import AVFoundation
+let engine = AVAudioEngine()
+let format = engine.outputNode.outputFormat(forBus: 0)
+print("rate", format.sampleRate)
+let source = AVAudioSourceNode { _, _, _, list in
+    for buffer in UnsafeMutableAudioBufferListPointer(list) { memset(buffer.mData, 0, Int(buffer.mDataByteSize)) }
+    return noErr
+}
+engine.attach(source)
+engine.connect(source, to: engine.mainMixerNode, format: nil)
+do { try engine.start() } catch { print(error); exit(1) }
+RunLoop.main.run()
+""")
+    run("swiftc", "-o", app / "Contents/MacOS/Talker", source, timeout=300)
+    run("codesign", "--force", "--sign", "-", app)
+    run("open", "-g", app)
+    time.sleep(2)
+    return run("pgrep", "-x", "Talker", check=False).stdout.split()
+
+
 def fill(leave):
     path = HOME / "filler"
     size, part = 0, 16 << 30
@@ -401,6 +426,15 @@ def case(rig, apps, name):
         before["control.json"] = json.dumps({"callMode": False, "paused": True, "pausedUntil": None}, sort_keys=True)
         until(lambda: installed() == NEW and ready(skip=pid), 60)
         return outcome(name, before, began, pid, said, duringCall=held)
+    if name == "talking":
+        talker = caller()
+        time.sleep(3)
+        said = click(35)
+        held, line = installed(), (status().get("appUpdate") or {}).get("line")
+        run("killall", "Talker", check=False)
+        ended = time.time()
+        until(lambda: installed() == NEW and ready(skip=pid), 60)
+        return outcome(name, before, began, pid, said, duringCall=held, line=line, talker=talker, afterCall=round(time.time() - ended))
     if name == "full":
         filler = fill(120 * 1024 * 1024)
         free = shutil.disk_usage("/").free
