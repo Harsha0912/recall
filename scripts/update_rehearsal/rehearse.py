@@ -457,7 +457,12 @@ def case(rig, apps, name):
             run("killall", "SecurityAgent", check=False)
             time.sleep(60)
         else:
-            run("killall", "SecurityAgent", check=False)
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("newsigner", HERE / "newsigner.py")
+            screen = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(screen)
+            run("swiftc", HERE / "Words.swift", "-o", rig.work / "words", timeout=200)
+            say("pressed", asked=screen.answer_all(rig.work, "Deny", 40))
             time.sleep(230)
         guards = [c for c in processes().values() if "update-guard" in c]
         return say("case", case=name, waiting=waiting, installed=installed(), running=sorted(processes().values()), state=status().get("state"),
