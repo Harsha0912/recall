@@ -23,10 +23,18 @@ marker() {
   /usr/bin/open -n -g --env PERF_CLOUD_MAC=1 --stdout "$p/$1.log" --stderr "$p/$1.log" "$p/$1.app" --args marker "$2" "$1"
   sleep 4; made=$(pgrep -f "$p/$1.app/Contents/MacOS/Stage" | head -1)
 }
-tone=880; [ "$kind" = listen-zeros ] && tone=0
+tone=880; { [ "$kind" = listen-zeros ] || [ "$kind" = listen-cost ]; } && tone=0
 marker kept $tone; one=$made; marker leftout 440; two=$made; sleep 5
 echo "TONES kept pid $one leftout pid $two"
 round=0; silent=0
+if [ "$kind" = listen-cost ]; then
+  for turn in on off on off; do
+    [ $(( $(date +%s) + 260 )) -lt $until ] || break
+    LISTEN_NO_SECOND=$([ $turn = off ] && echo 1 || echo 0) "$b" listen recall 240 < /dev/null > "$p/recall.log" 2>&1
+    echo "COST $turn tries $(grep -c 'SECOND [0-9]* opens' "$p/recall.log") $(grep 'total CPU' "$p/recall.log" | cut -c6-60)"
+  done
+  kill $one $two; finish 0
+fi
 if [ "$kind" = listen-calm ] || [ "$kind" = listen-zeros ]; then
   left=$(( until - $(date +%s) - 60 )); [ $left -gt 1500 ] && left=1500
   "$b" listen recall $left < /dev/null > "$p/recall.log" 2>&1

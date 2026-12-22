@@ -149,7 +149,25 @@ private func suspectWatch() -> StuckCaptureWatch {
 
     hear(0, from: 7, until: 12, in: &watch)
     #expect(watch.isSuspect)
-    #expect(!watch.shouldTry(at: at(12)))
+    #expect(!watch.shouldTry(at: at(16)))
+    #expect(watch.shouldTry(at: at(17)))
+}
+
+@Test func switchesThatDoNotLastAreTriedLessAndLessOften() {
+    var watch = StuckCaptureWatch()
+    watch.allowedAppPlays(true, at: at(0))
+    var tries: [Int] = []
+
+    for second in 0..<600 {
+        watch.heard(piece(0, at: Double(second)))
+        let now = at(Double(second + 1))
+        guard watch.shouldTry(at: now) else { continue }
+        tries.append(second + 1)
+        watch.beginTry()
+        watch.endTry(.heardSound, at: now)
+    }
+
+    #expect(tries == [5, 15, 75, 195, 495])
 }
 
 @Test func pausingForgetsTheZerosAndKeepsTheWait() {

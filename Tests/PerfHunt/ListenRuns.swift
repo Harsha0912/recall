@@ -366,6 +366,11 @@ enum ListenRuns {
             options: AudioRecorderOptions(streams: [.system], keepsSilence: true),
             watchesSleep: false, reportsStreamCounts: true
         )
+        if ProcessInfo.processInfo.environment["LISTEN_NO_SECOND"] == "1" {
+            input.lock.withLock {
+                input.spare = SpareCapture(id: 0, filter: .hearingNothing)
+            }
+        }
         for source in [frames, sound] as [any CaptureSource] {
             await source.apply(state)
             try await source.start()

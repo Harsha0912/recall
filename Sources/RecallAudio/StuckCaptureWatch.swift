@@ -10,6 +10,7 @@ struct StuckCaptureWatch: Sendable {
 
     static let suspectAfter: Duration = .seconds(5)
     static let soundThatClearsWaits: Duration = .seconds(5)
+    static let waitAfterSwitch: Duration = .seconds(10)
     static let waits: [Duration] = [
         .seconds(30), .seconds(60), .seconds(120), .seconds(300), .seconds(600),
     ]
@@ -75,7 +76,8 @@ struct StuckCaptureWatch: Sendable {
             return
         }
         lastTry = outcome
-        nextTry = time + Self.waits[waitStep]
+        let isFirstSwitch = outcome == .heardSound && waitStep == 0
+        nextTry = time + (isFirstSwitch ? Self.waitAfterSwitch : Self.waits[waitStep])
         waitStep = min(waitStep + 1, Self.waits.count - 1)
         if outcome == .heardSound {
             zerosFrom = nil
