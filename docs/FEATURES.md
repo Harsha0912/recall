@@ -102,7 +102,7 @@ All of these work with the local server off, except the search page.
 
 | Way | Start it | Good for |
 | --- | --- | --- |
-| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment |
+| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment, copying its text (Command-C) or showing it in its Timeline (Command-R) |
 | Replay | **Replay Last 30 Seconds** or Option-Command-R inside Search | The last 30 seconds, 5 minutes or hour |
 | Terminal | `recall search` | Filters, scripts and JSON |
 | Still image | `recall frame --at "<time>" --out frame.png` | The screen at a search hit's time |

@@ -172,6 +172,7 @@ struct CopyOpenedTextTests {
         let text = SelectedText(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         text.string = "typed"
         let editing = try window(model, focus: text)
+        text.setSelectedRange(NSRange(location: 0, length: 5))
         #expect(try editing.performKeyEquivalent(with: commandC()))
         #expect(text.copies == 1 && board.string(forType: .string) == "mine")
     }

@@ -202,4 +202,29 @@ struct CapturedTextTests {
         let clock = ContinuousClock()
         #expect(clock.measure { _ = CapturedText(text) } < .seconds(3))
     }
+
+    @Test func searchRowsSkipMenusAndKeepTheMarkedWords() {
+        let start = "Inbox Drafts Sent Archive New Message Spring schedule We moved…"
+        #expect(
+            CapturedText.snippet(start, in: page)
+                == "Spring schedule We moved the opening to Friday so the signs can dry first. Bring the blue folder and the spare keys."
+        )
+        #expect(
+            CapturedText.snippet("…New Message Spring schedule We **moved** the…", in: page)
+                .hasPrefix("We **moved** the opening to Friday")
+        )
+        #expect(
+            CapturedText.snippet("…spare keys. Reply **Forward** More…", in: page)
+                == "…spare keys. Reply **Forward** More…"
+        )
+        #expect(CapturedText.snippet("Something else", in: page) == "Something else")
+        #expect(CapturedText.snippet("**Done**", in: "Done") == "**Done**")
+        let long = String(repeating: "word ", count: 40) + "then the lantern floated away."
+        let row = CapturedText.snippet(
+            "…the **lantern** floated…",
+            in: "Menu\nFile\nEdit\nView\n" + long
+        )
+        #expect(row.hasPrefix("…") && row.contains("**lantern**"))
+        #expect(row.distance(from: row.startIndex, to: row.range(of: "lantern")!.lowerBound) < 40)
+    }
 }
