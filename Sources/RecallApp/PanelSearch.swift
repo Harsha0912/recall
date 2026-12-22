@@ -206,6 +206,12 @@ struct PanelSearch: Sendable {
         }
     }
 
+    func present(_ rows: [SearchItem]) async throws -> PresentRows {
+        try await detached(priority: .utility) {
+            try context.database.present(rows.map(\.source))
+        }
+    }
+
     private func settled(
         _ read: @escaping @Sendable () async throws -> PanelPage
     ) async throws -> PanelPage {

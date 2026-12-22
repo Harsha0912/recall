@@ -126,6 +126,10 @@ struct SearchPanelView: View {
             guard model.latestWatch != nil, let search = model.search else { return }
             await model.watchLatest(using: search) { canAccess(search.context) }
         }
+        .task(id: model.search != nil && !model.listCovered) {
+            guard !model.listCovered, let search = model.search else { return }
+            await model.watchRows(using: search) { canAccess(search.context) }
+        }
         .task(id: model.pageDemand) {
             guard model.pageDemand != nil, let search = model.search else { return }
             await model.loadMore(using: search) { canAccess(search.context) }
