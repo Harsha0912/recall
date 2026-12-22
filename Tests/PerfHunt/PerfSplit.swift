@@ -107,6 +107,8 @@ struct PerfSplit {
         let kinds: [(String, [String])] = [
             ("common word", (0..<10).map { words[5 + $0 * 3] }),
             ("less common word", (0..<10).map { words[400 + $0 * 37] }),
+            ("two letters", ["ka", "lo", "mi", "ra", "te", "vo", "sh", "br", "de", "po"]),
+            ("a word and two letters", (0..<10).map { "\(words[60 + $0 * 7]) ka" }),
             ("two words", (0..<10).map { "\(words[60 + $0 * 7]) \(words[140 + $0 * 11])" }),
         ]
         let panel = Perf.panel(database, folder)
