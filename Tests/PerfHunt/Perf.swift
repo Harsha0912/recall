@@ -43,6 +43,7 @@ struct Perf {
             guard #available(macOS 15.0, *) else { fatalError("needs macOS 15") }
             try await PerfModel.run(in: folder)
         case "scans": try await Opens(folder).scans()
+        case "dated": try await PerfDated.run(folder)
         case "opens": try await Opens(folder).run()
         case "serve", "serveanswers", "serveload", "servegone", "serveplans":
             try await Serve.run(arguments[1], folder)
