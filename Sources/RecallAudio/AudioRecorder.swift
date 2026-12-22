@@ -19,6 +19,8 @@ public actor AudioRecorder: CaptureSource {
     private var sleepObserver: SleepWakeObserver?
     private var startCount = 0
     private var streamsOn: Set<AudioStream> = []
+    private var meetingEnd:
+        (segments: Set<AudioSegment.Identity>, report: @Sendable (Bool) -> Void)?
     static let quitWait: TimeInterval = 5
 
     public init(
@@ -115,7 +117,7 @@ public actor AudioRecorder: CaptureSource {
                 continuing: continuing
             )
         else { return false }
-        if previous != input.meeting.generation { input.discardHeld() }
+        if previous != input.meeting.generation, !input.meeting.isEnding { input.discardHeld() }
         Task { await self.reconcileMeetingAudio() }
         return true
     }
@@ -124,6 +126,39 @@ public actor AudioRecorder: CaptureSource {
         systemInput?.meeting.end()
         if systemInput?.meeting.isManual == false { systemInput?.discardHeld() }
         Task { await self.reconcileMeetingAudio() }
+    }
+
+    @discardableResult
+    package nonisolated func finishMeetingAudio(
+        report: @escaping @Sendable (Bool) -> Void
+    ) -> @Sendable () -> Void {
+        guard let generation = systemInput?.finishMeeting() else {
+            endMeetingAudio()
+            report(false)
+            return {}
+        }
+        Task { await self.saveMeetingEnd(generation, report: report) }
+        return { [weak systemInput] in
+            systemInput?.meeting.closeEnding(generation: generation)
+        }
+    }
+
+    private func saveMeetingEnd(
+        _ generation: Int,
+        report: @escaping @Sendable (Bool) -> Void
+    ) async {
+        await reconcileMeetingAudio()
+        var ended: EndedMeeting?
+        for recorder in recorders where recorder.stream == .system {
+            ended = await recorder.endedMeeting(generation)
+        }
+        systemInput?.meeting.closeEnding(generation: generation)
+        guard let ended, ended.complete, ended.segments.allSatisfy(saver.holds) else {
+            report(false)
+            return
+        }
+        meetingEnd = (ended.segments, report)
+        report(true)
     }
 
     private func reconcileMeetingAudio() async {
@@ -172,6 +207,7 @@ public actor AudioRecorder: CaptureSource {
     }
 
     public func discardBuffered() async {
+        meetingEnd = nil
         queue?.discardWaiting()
         for recorder in recorders {
             await recorder.discardOpenChunk()
@@ -281,12 +317,18 @@ public actor AudioRecorder: CaptureSource {
                 await recorder.turnOn(sendingTo: queue)
             } else {
                 if streamsOn.remove(recorder.stream) != nil { ended = true }
-                let automatic = recorder.stream == .system && systemInput?.meeting.isManual == false
-                await recorder.turnOff(keepingOpenChunk: !state.paused && !automatic)
+                let discards =
+                    recorder.stream == .system && systemInput?.meeting.isManual == false
+                    && systemInput?.meeting.isEnding == false
+                await recorder.turnOff(keepingOpenChunk: !state.paused && !discards)
             }
         }
         if state.paused, let queue {
-            saver.delete(segments: await queue.dropWaiting())
+            let dropped = await queue.dropWaiting()
+            saver.delete(segments: dropped)
+            if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
+                meetingEnd.report(false)
+            }
             saver.forgetMicEnd()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }

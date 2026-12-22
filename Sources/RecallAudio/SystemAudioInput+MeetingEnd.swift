@@ -1,0 +1,74 @@
+import Foundation
+
+extension SystemAudioInput {
+    func finishMeeting() -> Int? {
+        lock.withLock {
+            guard let generation = meeting.finish() else { return nil }
+            let hearing =
+                filter != nil && filter != .hearingNothing && filterTask == nil
+                && appliedFilter == filter && !surveyCalls.anyOverdue
+            heldAtEnd = hearing ? held.heldSeconds : nil
+            filter = nil
+            markSilence()
+            return generation
+        }
+    }
+
+    func endingThrough(generation: Int) -> ContinuousClock.Instant? {
+        meeting.endingThrough(generation: generation)
+    }
+
+    func endingPermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: true) { [self] in allowsEnding(generation: generation) }
+    }
+
+    func closeMeetingEnd(generation: Int) {
+        lock.withLock {
+            guard endingSession != nil else { return }
+            endingSession = nil
+            sessionAway = { true }
+        }
+        meeting.closeEnding(generation: generation)
+    }
+
+    func stopAtMeetingEnd(generation: Int) async -> MeetingEndCheck {
+        let (waiting, events, deliver, away, whole) = lock.withLock {
+            defer { held = HeldSystemAudio() }
+            return (
+                held, windowEventTimes, onSamples, sessionAway, heldAtEnd == held.heldSeconds
+            )
+        }
+        var tail = waiting
+        defer { ledger.dropped(.stopped, tail.dropAll()) }
+        guard let current = await resetSession(),
+            endingThrough(generation: generation) != nil
+        else { return .unsafe }
+        lock.withLock {
+            guard session == current else { return }
+            endingSession = current
+            sessionAway = away
+        }
+        let surveyedAt = now()
+        guard
+            case .success((.only, _)) = await surveyedFilter(
+                surveyedAt: surveyedAt,
+                session: current
+            ), allowsEnding(generation: generation)
+        else { return .unsafe }
+        let changed = events.filter { $0 <= surveyedAt }.min()
+        let (released, dropped) = tail.release(surveyedAt: surveyedAt, suspectFrom: changed)
+        ledger.dropped(dropped)
+        ledger.released(released.reduce(0) { $0 + $1.seconds })
+        if let deliver { released.forEach(deliver) }
+        return whole && dropped.isEmpty ? .complete : .partial
+    }
+
+    private func allowsEnding(generation: Int) -> Bool {
+        let (epoch, away, current) = lock.withLock {
+            (streamEpoch, sessionAway, endingSession == session)
+        }
+        return current && !away() && audioEpoch() == epoch && !savedControl().paused
+            && source.permission() == .granted
+            && meeting.allows(generation, ending: true)
+    }
+}

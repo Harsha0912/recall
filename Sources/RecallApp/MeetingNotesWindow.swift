@@ -25,6 +25,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         start: Date,
         end: Date,
         app: MeetingApp,
+        isIncomplete: @escaping @MainActor () -> Bool,
         canAccess: @escaping @MainActor () -> Bool
     ) {
         guard canAccess(), let range = MeetingNotesRange(start: start, end: end) else { return }
@@ -35,6 +36,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: range,
             app: app,
+            isIncomplete: isIncomplete,
             canAccess: canAccess
         )
         let window = NSWindow(
@@ -53,7 +55,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         self.window = window
         model.accessLost = { [weak self] in self?.close() }
         accessTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.model?.checkAccess() }
+            Task { @MainActor [weak self] in self?.model?.checkCoverage() }
         }
         window.center()
         NSApp.activate()
@@ -104,6 +106,9 @@ final class MeetingNotesModel: ObservableObject {
     var accessLost: (() -> Void)?
     private var context: CaptureContext?
     private var canAccess: (@MainActor () -> Bool)?
+    private let isIncomplete: @MainActor () -> Bool
+    @Published private(set) var incomplete = false
+    static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
 
@@ -111,8 +116,11 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
+        self.isIncomplete = isIncomplete
+        incomplete = isIncomplete()
         self.context = context
         self.range = range
         self.app = app
@@ -130,8 +138,14 @@ final class MeetingNotesModel: ObservableObject {
         return true
     }
 
+    func checkCoverage() {
+        guard checkAccess(), incomplete != isIncomplete() else { return }
+        refresh()
+    }
+
     func refresh() {
         guard checkAccess(), let context else { return }
+        incomplete = isIncomplete()
         task?.cancel()
         generation = UUID()
         let token = generation
@@ -158,7 +172,7 @@ final class MeetingNotesModel: ObservableObject {
                 if !edited {
                     draft.notes = MeetingHighlights.draft(
                         lines: preview.lines,
-                        partial: preview.partial
+                        partial: preview.partial || incomplete
                     )
                 }
                 loading = false
@@ -210,9 +224,14 @@ final class MeetingNotesModel: ObservableObject {
         }
     }
 
+    var contextText: String {
+        let text = draft.context(range: range, app: app)
+        return incomplete ? text + "\n" + Self.incompleteNote : text
+    }
+
     func copy(notes: Bool) {
         guard checkAccess() else { return }
-        let text = notes ? draft.export : draft.context(range: range, app: app)
+        let text = notes ? draft.export : contextText
         guard !text.isEmpty else {
             feedback = "Enter a title, labels or notes before copying."
             return
@@ -311,6 +330,10 @@ private struct MeetingNotesView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 188)
+                if model.incomplete {
+                    Label(MeetingNotesModel.incompleteNote, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                }
                 Text(model.status).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Refresh") { model.refresh() }.disabled(model.loading)
