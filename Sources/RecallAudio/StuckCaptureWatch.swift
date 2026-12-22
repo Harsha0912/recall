@@ -57,6 +57,8 @@ struct StuckCaptureWatch: Sendable {
         return zerosUntil - max(zerosFrom, playingFrom) >= Self.suspectAfter
     }
 
+    var secondHeardZeros: Bool { lastTry == .onlyZeros }
+
     var isStuck: Bool { isSuspect && lastTry == .failed }
 
     func shouldTry(at time: ContinuousClock.Instant) -> Bool {
