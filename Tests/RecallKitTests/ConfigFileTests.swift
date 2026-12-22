@@ -25,8 +25,12 @@ private func folder(withConfig json: String?) throws -> URL {
         atPath: ConfigFile.url(in: directory).path,
         withDestinationPath: directory.appendingPathComponent("missing/config.json").path
     )
-    #expect(throws: ConfigFileError.self) {
+    do {
         _ = try ConfigFile.load(dataDirectory: directory)
+        Issue.record("expected an error for a link")
+    } catch let error as ConfigFileError {
+        #expect(error.description.contains("ordinary file, not a link"))
+        #expect(error.description.contains("Do not delete it"))
     }
 }
 
@@ -83,6 +87,9 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     } catch let error as ConfigFileError {
         #expect(error.description.contains(expectedText))
         #expect(error.description.contains("config.json"))
+        #expect(error.description.contains("Correct that in the file"))
+        #expect(error.description.contains("Do not delete it"))
+        #expect(!error.description.contains("or delete"))
     }
 }
 

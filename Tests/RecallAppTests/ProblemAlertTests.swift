@@ -31,6 +31,7 @@ import Testing
     #expect(ProblemAlert.advice(for: locked).contains("permissions"))
     let unsafe = ConfigFile.BrowserAudio.Failure.unsafeFile
     #expect(ProblemAlert.advice(for: unsafe).contains("config.json"))
+    #expect(ProblemAlert.advice(for: unsafe).contains("Don’t delete it"))
     let control = RecordingControlError(path: "/made/up/control.json", reason: "bad")
     #expect(ProblemAlert.advice(for: control).contains("starts recording"))
 }

@@ -40,7 +40,8 @@ enum ProblemAlert {
             return settingsAdvice(error.reason)
         case is ConfigFileError, ConfigFile.BrowserAudio.Failure.unsafeFile:
             return
-                "Recall couldn’t open config.json in its data folder. Check that it’s an ordinary file and that you can open it, then try again."
+                "Recall couldn’t open config.json in its data folder. Check that it’s an ordinary file and that you can open it, then try again. "
+                + keepSettings
         case is RecordingControlError:
             return
                 "Recall couldn’t read control.json in its data folder. If you delete that file, Recall goes back to its default settings and starts recording."
@@ -76,6 +77,10 @@ enum ProblemAlert {
         "macOS didn’t let Recall use a file it needs. Check the permissions on Recall’s data folder, then try again."
 
     nonisolated private static func settingsAdvice(_ reason: String) -> String {
-        "There is a problem in config.json. \(reason) Fix that file in Recall’s data folder, then try again. Don’t delete it, because it holds your hidden apps and other privacy settings."
+        "There is a problem in config.json. \(reason) Fix that file in Recall’s data folder, then try again. "
+            + keepSettings
     }
+
+    nonisolated private static let keepSettings =
+        "Don’t delete it, because it holds your hidden apps and other privacy settings."
 }

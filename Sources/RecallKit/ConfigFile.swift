@@ -203,6 +203,11 @@ public struct ConfigFileError: Error, Equatable, CustomStringConvertible {
     package var isSettingsProblem = false
 
     public var description: String {
-        "Cannot use \(path): \(reason) Fix or delete the file."
+        let fix =
+            isSettingsProblem
+            ? "Correct that in the file, then run recall config show to check it."
+            : "Check that it is an ordinary file, not a link, and that you can open it."
+        return "Cannot use \(path): \(reason) \(fix) "
+            + "Do not delete it, because it holds your hidden apps and other privacy settings."
     }
 }
