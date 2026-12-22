@@ -28,6 +28,9 @@ if 'name: "PerfHunt"' not in text:
             exclude: ["overlay.py"],
             swiftSettings: [
                 .swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals"),
+                .enableUpcomingFeature("IsolatedDefaultValues"),
+                .enableUpcomingFeature("DisableOutwardActorInference"),
+                .enableUpcomingFeature("InferSendableFromCaptures"),
             ]
         ),
 
