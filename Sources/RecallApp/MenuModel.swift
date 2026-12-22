@@ -102,7 +102,7 @@ enum MenuModel {
                 }
                 if state.meeting.episode == nil, let notice = state.meeting.notice {
                     entries.append(
-                        .button(MenuButton(title: notice.menuTitle, action: .settings(.recording)))
+                        .button(MenuButton(title: notice.menuTitle, action: .settings(.sound)))
                     )
                 }
                 if let episode = state.meeting.episode {
@@ -130,7 +130,12 @@ enum MenuModel {
             }
             options.append(.separator)
             options.append(
-                .button(MenuButton(title: "Manage Hidden Apps…", action: .settings(.hiddenApps)))
+                .button(
+                    MenuButton(
+                        title: "Manage What’s Hidden from AI…",
+                        action: .settings(.hiddenApps)
+                    )
+                )
             )
             entries.append(.submenu("Hide \(app.name) from AI", options))
         }
@@ -204,7 +209,7 @@ enum MenuModel {
             .button(
                 MenuButton(
                     title: "Settings…",
-                    action: .settings(.general),
+                    action: .settings(.first),
                     isEnabled: !state.isAway && !state.isAsleep
                 )
             ),
@@ -315,7 +320,7 @@ extension MenuState {
         }
         if canRetryStartup { return MenuButton(title: "Retry", action: .retry) }
         if case .error = phase {
-            return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
@@ -327,7 +332,7 @@ extension MenuState {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
         }
         if sourceFailure {
-            return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         return nil
     }

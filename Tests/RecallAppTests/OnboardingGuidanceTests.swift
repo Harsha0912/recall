@@ -224,7 +224,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("Recording requested"))
         #expect(done.contains("without AI"))
         #expect(done.contains("compare its answer with a local result"))
-        #expect(done.contains("Settings → Diagnostics"))
+        #expect(done.contains("Settings → Status"))
         try press(FirstSearchCheck.title, in: window)
         for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(actions == [.settings(.aiApps)])
