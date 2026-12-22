@@ -209,6 +209,7 @@ enum Split {
         parts["pipe"] = total - inside
         parts["total"] = total
         parts["bytes"] = Double(reply.count)
+        parts["digest"] = Double(TextBlocks.hash(String(decoding: reply.dropFirst(30), as: UTF8.self)) & 0xFFFF_FFFF)
         return parts
     }
 
@@ -245,6 +246,8 @@ enum Split {
                             calls.append(try call(client, tool, question))
                         }
                     }
+                    let digests = calls.map { String(format: "%.0f/%.0f", $0["digest"] ?? 0, $0["bytes"] ?? 0) }
+                    print("ANSWERS\t\(tool)\t\(digests.joined(separator: " "))")
                     var parts: [String: Double] = [:]
                     for name in shown { parts[name] = middle(calls.map { $0[name] ?? 0 }) }
                     let totals = calls.map { $0["total"] ?? 0 }
