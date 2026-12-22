@@ -17,7 +17,7 @@ struct FirstSearchCheck {
         2. For local search only, use Search Recall… in the Recall menu. Skip AI setup. To use \
         an existing Recall tool, keep the connection and go to the test below. For a different \
         device, use only an existing approved remote connection. If missing, point me to Recall \
-        → Settings → AI Apps on This Mac → Remote MCP… on the Mac and stop. Keep connection details in the \
+        → Settings → Cloud AI Apps on the Mac and stop. Keep connection details in the \
         client’s secure setup screen.
 
         3. For missing tools on this Mac, open Recall → Settings → AI Apps on This Mac. For Codex or Claude \

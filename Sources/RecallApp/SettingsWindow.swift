@@ -87,6 +87,7 @@ final class SettingsModel {
 
     private func shows(_ item: SettingsItem) -> Bool {
         switch item {
+        case .remoteMCP: remote != nil
         case .ownWindows, .firstAnswer, .agentInstructions, .hiddenApps, .storageSizes, .login,
             .accessibility, .screenRecording, .microphone, .recheckPermissions, .status:
             true
@@ -128,7 +129,7 @@ final class SettingsModel {
         guard let remote else { return }
         remote.setupFocused()
         guard page != .remoteMCP else { return }
-        section = .aiApps
+        section = .cloudApps
         firstSearchExpanded = false
         page = .remoteMCP
         pageChanged()
@@ -273,7 +274,7 @@ struct SettingsView: View {
             HStack {
                 if model.page != nil {
                     SettingsBackButton(
-                        place: SettingsSection.aiApps.rawValue,
+                        place: SettingsSection.cloudApps.rawValue,
                         action: model.closePage
                     )
                 } else if let back {
@@ -366,6 +367,9 @@ struct SettingsView: View {
                     firstSearch.marked(.firstAnswer, model.mark)
                     AgentInstructionsView().marked(.agentInstructions, model.mark)
                 }
+            }
+            if model.section == .cloudApps, let remote = model.remote {
+                CloudAppsSection(remote: remote, mark: model.mark, open: model.openRemote)
             }
             if model.section == .hiddenApps { HiddenAppsSection(model: model) }
         }
