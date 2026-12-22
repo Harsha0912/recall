@@ -130,7 +130,7 @@ struct PanelSearch: Sendable {
     }
 
     func page(_ request: RecallKit.SearchRequest) async throws -> PanelPage {
-        try await detached {
+        try await settled {
             var request = request
             request.matchLastWordPrefix = request.completesLastWord
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -158,7 +158,9 @@ struct PanelSearch: Sendable {
             if answer.items.count < request.limit {
                 ranked.shortCandidates = Self.candidates(answer.items)
                 if let probe = try? await rank(request, limit: ranked.depth) {
-                    guard probe.candidates != ranked.shortCandidates else { return page }
+                    guard probe.candidates != ranked.shortCandidates else {
+                        return page
+                    }
                     ranked.depth *= 2
                     ranked.shortCandidates = probe.candidates
                 }
@@ -169,8 +171,10 @@ struct PanelSearch: Sendable {
     }
 
     func page(after cursor: PanelCursor) async throws -> PanelPage {
-        try await detached {
-            guard case .ranked(var ranked) = cursor.order else { return try recent(cursor) }
+        try await settled {
+            guard case .ranked(var ranked) = cursor.order else {
+                return try recent(cursor)
+            }
             var cursor = cursor
             let size = cursor.request.limit
             var page = PanelPage(mode: cursor.request.mode)
@@ -198,6 +202,23 @@ struct PanelSearch: Sendable {
             }
             cursor.order = .ranked(ranked)
             page.next = cursor
+            return page
+        }
+    }
+
+    private func settled(
+        _ read: @escaping @Sendable () async throws -> PanelPage
+    ) async throws -> PanelPage {
+        try await detached {
+            for _ in 1..<SearchService.maximumReads {
+                let page = try await read()
+                let present = try context.database.present(page.items.map(\.source))
+                if page.items.allSatisfy({ present.has($0.source) }) { return page }
+                try Task.checkCancellation()
+            }
+            var page = try await read()
+            let present = try context.database.present(page.items.map(\.source))
+            page.items.removeAll { !present.has($0.source) }
             return page
         }
     }

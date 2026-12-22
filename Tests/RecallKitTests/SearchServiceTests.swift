@@ -1,9 +1,9 @@
 import Foundation
 import RecallCore
 import RecallEmbeddings
-import RecallKit
 import Testing
 
+@testable import RecallKit
 @testable import RecallStorage
 
 @Test func fusionRewardsItemsNearTheTopOfBothLists() {
@@ -323,6 +323,7 @@ private struct CancelledQueryEngine: EmbeddingEngine {
     func prepare() async throws {}
 
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        #expect(!Task.isCancelled)
         if cancelBeforeFailure {
             withUnsafeCurrentTask { $0?.cancel() }
             throw URLError(.cancelled)
@@ -340,4 +341,137 @@ func hybridFallbackPropagatesCancellation(cancelBeforeFailure: Bool) async throw
     let service = fixture.service(engine: engine)
     let task = Task { try await service.search(SearchRequest(query: "orchard")) }
     await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+@Test func hybridSkipsQueryEmbeddingWhenAlreadyCancelled() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let service = fixture.service(engine: CancelledQueryEngine(cancelBeforeFailure: false))
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await service.search(SearchRequest(query: "orchard"))
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+private struct DeletingQueryEngine: EmbeddingEngine {
+    let fixture: MeaningFixture
+    let fails: Bool
+    var modelID: String { fixture.engine.modelID }
+    var dimensions: Int { fixture.engine.dimensions }
+    var maxCharacters: Int { fixture.engine.maxCharacters }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        let start = MeaningFixture.start
+        _ = try fixture.database.deleteRecords(from: start, to: start.addingTimeInterval(10))
+        if fails { throw URLError(.timedOut) }
+        return try await fixture.engine.embed(texts, as: purpose)
+    }
+}
+
+@Test(arguments: [false, true])
+func hybridOmitsRowsDeletedDuringQueryEmbedding(fails: Bool) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addMoment("orchard schedule")
+    try fixture.addTranscript("orchard meeting")
+    try fixture.addMoment("orchard harvest", minutes: 1)
+    try await fixture.indexEverything()
+
+    let engine = DeletingQueryEngine(fixture: fixture, fails: fails)
+    let response = try await fixture.service(engine: engine).search(SearchRequest(query: "orchard"))
+
+    #expect(response.mode == (fails ? .keyword : .hybrid))
+    #expect(response.items.map(\.text) == ["orchard harvest"])
+    #expect(response.items.first?.foundBy == (fails ? [.keyword] : [.keyword, .meaning]))
+}
+
+private final class Rounds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
+}
+
+@Test(arguments: [SearchMode.keyword, .hybrid, .meaning])
+func searchReadsAgainWhenRowsVanishBeforeTheAnswer(mode: SearchMode) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    for index in 0..<3 { try fixture.addMoment("orchard draft \(index)", minutes: Double(index)) }
+    try fixture.addTranscript("orchard meeting", minutes: 1)
+    try fixture.addMoment("orchard harvest and a much longer page of notes", minutes: 60)
+    try await fixture.indexEverything()
+    let rounds = Rounds()
+    let database = fixture.database
+    var service = fixture.service()
+    service.beforeCheck = {
+        guard rounds.next() == 1 else { return }
+        let start = MeaningFixture.start
+        _ = try database.deleteRecords(from: start, to: start.addingTimeInterval(600))
+    }
+
+    let answer = try await service.search(SearchRequest(query: "orchard", mode: mode, limit: 1))
+
+    #expect(answer.items.map(\.text) == ["orchard harvest and a much longer page of notes"])
+    #expect(answer.items.first?.similar == 0)
+    #expect(rounds.next() == 3)
+}
+
+@Test func searchStopsReadingAndLeavesOutRowsThatKeepVanishing() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    for index in 0..<6 { try fixture.addMoment("orchard \(index)", minutes: Double(index)) }
+    let rounds = Rounds()
+    let database = fixture.database
+    var service = fixture.service(useFake: false)
+    service.beforeCheck = {
+        let start = MeaningFixture.start.addingTimeInterval(Double(rounds.next() - 1) * 60)
+        _ = try database.deleteRecords(from: start, to: start.addingTimeInterval(10))
+    }
+
+    let answer = try await service.search(SearchRequest(query: "orchard"))
+
+    #expect(Set(answer.items.map(\.text)) == ["orchard 3", "orchard 4", "orchard 5"])
+}
+
+@Test func searchLeavesOutSpeechWhoseIDWasReused() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let first = try fixture.addTranscript("orchard meeting")
+    let rounds = Rounds()
+    let store = fixture.database.transcripts
+    var service = fixture.service(useFake: false)
+    service.beforeCheck = {
+        guard rounds.next() == 1 else { return }
+        try store.delete(from: first.startedAt, to: first.endedAt)
+        var other = first
+        other.text = "telescope repair"
+        #expect(try store.insert(other).id == first.id)
+    }
+
+    let answer = try await service.search(SearchRequest(query: "orchard"))
+
+    #expect(answer.items.isEmpty)
+}
+
+@Test func searchFailsWhenTheLastCheckCannotRead() async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addMoment("orchard schedule")
+    let database = fixture.database
+    var service = fixture.service(useFake: false)
+    service.beforeCheck = {
+        try database.database.execute("CREATE TEMP TABLE transcript_segments (missing INTEGER)")
+    }
+
+    await #expect(throws: StorageError.self) {
+        try await service.search(SearchRequest(query: "orchard"))
+    }
 }

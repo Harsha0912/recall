@@ -60,12 +60,12 @@ struct SearchCommand: AsyncParsableCommand {
             return
         }
         let setup = try MeaningSetup.load(dataDirectory: data.directory)
-        let service = SearchService(
-            database: database,
+        let response = try await database.searchForClaude(
+            request,
+            in: data.directory,
             engine: setup.installedEngine(),
             unavailableReason: setup.unavailableReason
         )
-        let response = try await service.search(request)
         if json {
             if let note = response.note {
                 FileHandle.standardError.write(Data((note + "\n").utf8))
