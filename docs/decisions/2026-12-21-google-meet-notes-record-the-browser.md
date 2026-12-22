@@ -1,6 +1,6 @@
 # Record the whole browser during an accepted Google Meet call
 
-This replaces "What is recorded" in [Offer notes for a live Google Meet call, microphone only](2026-12-21-google-meet-notes-use-the-microphone.md). How a live call is recognized stays the same, with the extra checks below.
+This replaces "What is recorded" in [Offer notes for a live Google Meet call, microphone only](2026-12-21-google-meet-notes-use-the-microphone.md). It also replaces the sentence in its limits that says accepting would only mark microphone notes. What it says about the end of a call now applies only when the notes used just the microphone. Otherwise the review waits for the browser's last clip, as it does for Teams. How a live call is recognized stays the same, with the extra checks below.
 
 ## The choice
 
@@ -10,7 +10,7 @@ The offer says so before anyone accepts: sound from every tab in that browser is
 
 ## Consent
 
-Meet has only Off and Ask. No setting and no earlier yes starts browser sound. An offer nobody answers expires after 25 seconds, and nothing is recorded. Accepting covers the browser that call is in, until that call ends.
+Meet has only Off and Ask. No setting and no earlier yes starts browser sound. An offer nobody answers expires after 25 seconds. Then no browser sound is recorded and no notes are made, while Recall's normal microphone recording goes on. Accepting covers the browser that call is in, until that call ends.
 
 Browser sound uses the same approval, renewal and privacy checks as Teams. A pause, a lock or **Stop Meeting Notes** throws away the unsaved sound. Deleting history, in the app or with `recall delete`, does too, along with a clip that is still being saved. It also ends the notes and forgets their review. A call that ends keeps sound only up to the last time it was confirmed.
 
@@ -47,4 +47,8 @@ Recall says this only in the review. During the call, silence can simply mean no
 
 ## Limits
 
-No real Meet call has been tried. The checks use generated pages and scripted signals. Recall can see the address of the front tab in each window only, so a blocked site in a background tab can be heard. Finding a private window depends on reading window titles, which can miss one. If a second call is running in another tab of the same browser, Recall may not notice that Meet ended while its page stays open in the background, or in front if Chrome doesn't expose the page's buttons. Chrome gives one signal for all its calls, so Recall can't tell which one is still going unless the other is a Meet room in front. The sound then goes on until the second call ends. A plain page title such as "Google Meet" is ignored, so with only that title the notes end when another tab comes to the front. If only an installed Chrome web app is excluded, its sound may still count as Chrome's. If Meet changes its page title while it is in the background, the notes can end early.
+No real Meet call has been tried. The checks use generated pages and scripted signals.
+
+In Chrome, an offer can come before or without a live Meet call: if Meet opens its connection while someone waits in the lobby, or if another tab is on a call while Meet's lobby or a finished Meet page is showing. Accepting that offer starts recording at once: the microphone notes and the sound of every tab in Chrome, including the other tab's call. It goes on until one of the checks above ends it, or until **Stop Meeting Notes**. If the offer isn't accepted, no browser sound is recorded and no notes are made. Recall's normal microphone recording goes on either way.
+
+Recall can see the address of the front tab in each window only, so a blocked site in a background tab can be heard. Finding a private window depends on reading window titles, which can miss one. If a second call is running in another tab of the same browser, Recall may not notice that Meet ended while its page stays open in the background, or in front if Chrome doesn't expose the page's buttons. Chrome gives one signal for all its calls, so Recall can't tell which one is still going unless the other is a Meet room in front. The sound then goes on until the second call ends. A plain page title such as "Google Meet" is ignored, so with only that title the notes end when another tab comes to the front. If only an installed Chrome web app is excluded, its sound may still count as Chrome's. If Meet changes its page title while it is in the background, the notes can end early.
