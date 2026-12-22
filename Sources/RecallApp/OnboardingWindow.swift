@@ -34,7 +34,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard returns || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
-        controller.pauseIfFirstLaunch(record: record)
+        NewInstall.prepare(controller, record: record)
         show(returning: returns)
         return true
     }

@@ -123,5 +123,5 @@ On source installs, run `recall search "purple harbor" --app TextEdit` to check 
 
 ### Source installs only
 
-- Start at login: `recall login-item enable`.
+- Start at login: on for new installs. Turn it off in the welcome window or with `recall login-item disable`.
 - Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.
