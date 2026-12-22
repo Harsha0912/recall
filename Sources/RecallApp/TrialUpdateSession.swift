@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 struct TrialUpdateSession: Sendable {
     let bridge: UpdateActivation
