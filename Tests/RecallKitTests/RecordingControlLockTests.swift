@@ -269,6 +269,22 @@ func aLaterOwnWindowsOffBeatsAnEarlierOn(
     #expect(try control.read() == RecordingState())
 }
 
+@Test func aBusyLockStillLetsRecordingMoreTurnOff() throws {
+    var state = RecordingState()
+    state.ownWindowsMore = true
+    let control = try savedControl(state)
+    defer { remove(control) }
+
+    try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 1) { () throws in
+        #expect(try !control.update { $0.ownWindowsMore = false }.ownWindowsMore)
+        #expect(throws: RecordingControlError.self) {
+            try control.update { $0.ownWindowsMore = true }
+        }
+    }
+
+    #expect(try control.read() == RecordingState())
+}
+
 @Test(arguments: [RecordingControl.SaveStep.waiting, .changed, .saved], [false, true])
 func aPauseAndAnUnrelatedChangeAreBothSaved(
     step: RecordingControl.SaveStep,

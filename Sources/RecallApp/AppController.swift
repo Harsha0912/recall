@@ -45,6 +45,8 @@ final class AppController {
             try save { $0.visualTrial.keepUnreadAddressLocally = wanted }
         case .recordOwnWindows(let choice):
             try save { $0.ownWindows = choice }
+        case .recordMoreOwnWindows(let more):
+            try save { $0.ownWindowsMore = more }
         }
     }
 

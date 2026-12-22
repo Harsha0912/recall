@@ -839,6 +839,43 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     #expect(try JSONEncoder().encode(state).count == before)
 }
 
+@Test func recordingMoreIsOffByDefaultAndForOlderOrDamagedFiles() throws {
+    #expect(!RecordingState().ownWindowsMore)
+    for json in ["{}", #"{"ownWindowsMore": "yes"}"#, #"{"ownWindowsMore": 2, "paused": false}"#] {
+        let state = try JSONDecoder().decode(RecordingState.self, from: Data(json.utf8))
+        #expect(!state.ownWindowsMore && !state.paused)
+    }
+    var state = RecordingState()
+    let before = try JSONEncoder().encode(state).count
+    state.ownWindowsMore = true
+    #expect(state.recordsMore(than: RecordingState()))
+    #expect(!RecordingState().recordsMore(than: state))
+    #expect(state.ownWindows == .off)
+    let saved = try JSONEncoder().encode(state)
+    #expect(try JSONDecoder().decode(RecordingState.self, from: saved) == state)
+    state.ownWindowsMore = false
+    #expect(try JSONEncoder().encode(state).count == before)
+}
+
+@Test(arguments: [true, false])
+func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    var state = RecordingState()
+    state.ownWindows = .always
+    for more in [true, false] {
+        let before = rig.windows.approvedToken(9)
+        state.ownWindowsMore = more
+        if follows { rig.recorder.follow(state) } else { await rig.recorder.apply(state) }
+        #expect(rig.windows.approvedToken(9) == nil || rig.windows.approvedToken(9) != before)
+        #expect(try await rig.becomes(true))
+        #expect(rig.windows.approvedToken(9) != before)
+    }
+}
+
 @Test func aCopiedPictureNeverOutlivesTheVideoItShows() throws {
     for days in [1, 7, 14] {
         let now = Date()

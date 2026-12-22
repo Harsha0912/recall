@@ -365,6 +365,12 @@ struct SettingsView: View {
                     OwnWindowSettings(choice: model.state.control.ownWindows, mark: model.mark) {
                         model.handle(.control(.recordOwnWindows($0)))
                     }
+                    OwnWindowMoreSettings(
+                        isOn: model.state.control.ownWindowsMore,
+                        isAvailable: model.state.control.ownWindows != .off
+                    ) {
+                        model.handle(.control(.recordMoreOwnWindows($0)))
+                    }
                 }
             }
             if model.section == .shortcuts, let marker = model.contextRange {

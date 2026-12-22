@@ -11,6 +11,7 @@ enum ControlAction: Equatable {
     case toggleSteadySampling
     case toggleKeepUnreadAddressLocally
     case recordOwnWindows(OwnWindowRecording)
+    case recordMoreOwnWindows(Bool)
 }
 
 enum MenuAction: Equatable {

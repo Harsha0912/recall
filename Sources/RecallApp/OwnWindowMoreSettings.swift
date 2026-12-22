@@ -1,0 +1,42 @@
+import RecallCore
+import SwiftUI
+
+enum OwnWindowMore {
+    static let title = "Record More of Recall’s Windows"
+    static let note =
+        "Adds what Recall leaves out of its own windows by default. Approvals, Cloud AI Apps, Remote MCP and deleted items still stay out, and so does anything Recall can tell comes from an app or site you exclude or hide now."
+
+    private static let savedPictures: String? = nil
+
+    private static let earlierRecordings: String? = nil
+
+    private static let statusPage: String? = nil
+
+    private static let hiddenPage: String? = nil
+
+    static var additions: [String] {
+        [savedPictures, earlierRecordings, statusPage, hiddenPage].compactMap { $0 }
+    }
+}
+
+struct OwnWindowMoreSettings: View {
+    let isOn: Bool
+    let isAvailable: Bool
+    let choose: (Bool) -> Void
+
+    var body: some View {
+        Section {
+            Toggle(
+                OwnWindowMore.title,
+                isOn: Binding(get: { isOn }, set: { if $0 != isOn { choose($0) } })
+            )
+            .disabled(!isAvailable && !isOn)
+            .accessibilityIdentifier("recall.settings.ownWindows.recordMore")
+        } footer: {
+            VStack(alignment: .leading, spacing: PanelMetrics.tight) {
+                SettingsNote(OwnWindowMore.note)
+                ForEach(OwnWindowMore.additions, id: \.self) { SettingsNote("• \($0)") }
+            }
+        }
+    }
+}

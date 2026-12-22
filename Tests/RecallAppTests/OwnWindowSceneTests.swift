@@ -46,6 +46,31 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+private final class ClosedRemote: RemoteSetupModel {
+    var connection: RemoteSetupConnection?
+    var proposed: String?
+    var status = "Off"
+    var checking = false
+    var suspended = false
+    var imagesEnabled = false
+    var stopping = false
+    var invalid = false
+    var quitBlocked = false
+    var lastHandshake: Date?
+    var urlStatus = ""
+    var copyStatus = ""
+
+    func setupClosed() {}
+    func setupFocused() {}
+    func checkRoute() -> Task<Void, Never>? { nil }
+    func pair(images: Bool, full: Bool) {}
+    func copyURL(_ expected: FunnelServer) {}
+    func copyAuthorization(for pairingID: UUID) {}
+    func stop() {}
+    func retry() {}
+}
+
+@MainActor
 @Test func searchResultsNameEveryMomentTheyShow() throws {
     let model = SearchPanelModel()
     model.request.query = "ledger"
@@ -224,6 +249,43 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         "Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded",
     ] {
         #expect(OwnWindowRecording.settingsDetails.contains(part), "\(part)")
+    }
+}
+
+@MainActor
+@Test func recordingMoreStartsOffAndSavesOnlyItself() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-own-window-more-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let controller = AppController(control: RecordingControl(dataDirectory: folder))
+    #expect(!controller.state.control.ownWindowsMore)
+    try controller.perform(.recordMoreOwnWindows(true))
+    var expected = RecordingState()
+    expected.ownWindowsMore = true
+    #expect(try controller.control.read() == expected)
+    #expect(controller.state.control.ownWindows == .off)
+    try controller.perform(.recordMoreOwnWindows(false))
+    #expect(try controller.control.read() == RecordingState())
+    #expect(OwnWindowMore.note.contains("Approvals, Cloud AI Apps, Remote MCP and deleted items"))
+}
+
+@MainActor
+@Test func recordingMoreNeverAddsApprovalsOrRemoteMCP() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.cloudApps)
+    shown.remote = ClosedRemote()
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+    shown.openRemote()
+    #expect(shown.page == .remoteMCP)
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+    for section in SettingsSection.allCases {
+        model.showSettings(settings(section), starting: false)
+        model.settings?.query = "grok"
+        #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+        model.settings?.query = ""
+        let off = OwnWindowScene.view(of: model, windowID: 9)
+        #expect((off != nil) == OwnWindowScene.records(section, more: false))
     }
 }
 

@@ -85,6 +85,7 @@ public struct OwnWindowReview: Sendable {
     private struct Rules {
         var exclusions: ExclusionList
         var hidden: ShareFilter
+        var more: Bool
 
         func allows(_ moment: Moment) -> Bool {
             guard !moment.bundleID.isEmpty, !OwnApp.isRecall(moment.bundleID),
@@ -116,14 +117,24 @@ public struct OwnWindowReview: Sendable {
         }
     }
 
-    public func allows(_ view: OwnWindowView, now: Date = Date()) throws -> Bool {
-        try allows(view, under: ConfigFile.load(dataDirectory: dataDirectory), now: now)
-    }
-
-    func allows(_ view: OwnWindowView, under config: RecallConfig, now: Date = Date()) throws
+    public func allows(_ view: OwnWindowView, more: Bool = false, now: Date = Date()) throws
         -> Bool
     {
-        let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden)
+        try allows(
+            view,
+            under: ConfigFile.load(dataDirectory: dataDirectory),
+            more: more,
+            now: now
+        )
+    }
+
+    func allows(
+        _ view: OwnWindowView,
+        under config: RecallConfig,
+        more: Bool = false,
+        now: Date = Date()
+    ) throws -> Bool {
+        let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden, more: more)
         let policy = RetentionPolicy.resolve(config: config, hardware: hardware)
         let oldest = Self.oldestShown(textDays: policy.textDays, now: now)
         guard view.moments.allSatisfy({ (oldest...now).contains($0.timestamp) }),
