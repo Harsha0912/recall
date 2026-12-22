@@ -170,7 +170,7 @@ private func title(_ item: SearchItem) -> String? {
     let history = try NameHistory()
     for minute in 0..<3 {
         try history.page(
-            (0..<9).map { "Ottilie garden \($0)" } + ["Ottilie visit \(minute)"],
+            (0..<[9, 5, 2][minute]).map { "Ottilie garden \($0)" },
             title: "Garden studio",
             minutesAgo: 20 + Double(minute) * 90
         )
@@ -284,7 +284,7 @@ private func title(_ item: SearchItem) -> String? {
     let history = try NameHistory()
     for minute in 0..<3 {
         try history.page(
-            (0..<9).map { "Ottilie garden \($0)" } + ["Ottilie visit \(minute)"],
+            (0..<[9, 5, 2][minute]).map { "Ottilie garden \($0)" },
             title: "Garden studio",
             minutesAgo: 20 + Double(minute) * 90
         )
@@ -294,6 +294,30 @@ private func title(_ item: SearchItem) -> String? {
     let answer = try await history.search("ottilie", limit: 10)
 
     #expect(answer.items.prefix(3).allSatisfy { title($0) == "Garden studio" })
+}
+
+@Test(arguments: ["ottilie", "the ottilie"])
+func aNewLineAboutTheNameKeepsItsPlaceAmongManyOldOnes(query: String) async throws {
+    let history = try NameHistory()
+    let old = (0..<8).map { "Ottilie: message \($0) about the garden" }
+    try history.page(old, title: "Team", app: "Chat", minutesAgo: 40)
+    try history.page(
+        old + ["Ottilie: the budget is rejected"],
+        title: "Team",
+        app: "Chat",
+        minutesAgo: 30
+    )
+    for number in 0..<30 {
+        try history.page(
+            ["Ottilie: the note \(number)"],
+            title: "Other \(number)",
+            minutesAgo: 60 * 24 * Double(3 + number)
+        )
+    }
+
+    let answer = try await history.search(query, limit: 10)
+
+    #expect(answer.items.contains { $0.text.contains("budget is rejected") })
 }
 
 @Test(arguments: [SearchMode.hybrid, .keyword])
@@ -333,6 +357,7 @@ func theBestOldMatchSurvivesManyRecentMentions(mode: SearchMode) async throws {
     ("ottilie", "Ottilie solution.", 0.6, true),
     ("ottilie", "Ottilie moved the fence before the rain", 0.6, false),
     ("ottilie solution", "Ottilie solution.", 0.6, false),
+    ("how was the doctor", "How was the doctor?", 0.6, false),
     ("ottilie", "Ottilie solution.", 0, false),
     ("オティリー", "オティリーは昨日の午後に庭の新しい設計図を見せてくれました", 0.6, false),
 ])
@@ -377,4 +402,16 @@ func onlyAnEmptyLineAboutOneWordCountsHalf(
 
     #expect(answer.items.first?.text == "Ottilie.")
     #expect(answer.items.last.map(title) != "Garden studio")
+}
+
+@Test func aNewLineSpelledWithAnAccentKeepsItsPlace() async throws {
+    let history = try NameHistory()
+    try history.page(["Zoë joined"], title: "Team", app: "Chat", minutesAgo: 40)
+    try history.page(["Zoë left"], title: "Team", app: "Chat", minutesAgo: 30)
+    try history.page(["a word from Zoe"], title: "Letters", minutesAgo: 60 * 30)
+
+    let answer = try await history.search("zoe", limit: 40)
+    let before = try await history.search("zoe", strength: 0, limit: 40)
+
+    #expect(answer.items.map(title) == before.items.map(title))
 }

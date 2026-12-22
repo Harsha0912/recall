@@ -50,7 +50,7 @@ public enum Diversify {
             windows[[moment.appName, moment.windowTitle], default: 0] += 1
         }
         var seen: Set<[String]> = []
-        var pages: [[String]: [Page]] = [:]
+        var pages: [[String]: Shown] = [:]
         var copies: [SearchItem] = []
         var first: [SearchItem] = []
         var repeats: [SearchItem] = []
@@ -68,16 +68,22 @@ public enum Diversify {
                 repeats.append(item)
                 continue
             }
-            guard nearCopies, item.foundBy.contains(.keyword) else {
+            guard nearCopies, item.foundBy.contains(.keyword),
+                !lines.isEmpty || names(window, one: words)
+            else {
                 first.append(item)
                 continue
             }
-            let page = Page(lines: TextBytes.lineHashes(in: moment.text), matching: lines)
-            if pages[window, default: []].contains(where: page.isCopy) {
+            let page = TextBytes.lineHashes(in: moment.text)
+            let shown = pages[window] ?? Shown()
+            if lines.isSubset(of: shown.matching),
+                shown.pages.contains(where: { nearlySame($0, page) })
+            {
                 copies.append(item)
                 continue
             }
-            pages[window, default: []].append(page)
+            pages[window, default: Shown()].pages.append(page)
+            pages[window, default: Shown()].matching.formUnion(lines)
             first.append(item)
         }
         let end = first.firstIndex { !$0.foundBy.contains(.keyword) } ?? first.endIndex
@@ -85,16 +91,20 @@ public enum Diversify {
         return Array((first + repeats).prefix(limit))
     }
 
-    private struct Page {
-        let lines: Set<UInt64>
-        let matching: Set<String>
-
-        func isCopy(of other: Page) -> Bool {
-            nearlySame(matching, other.matching) && nearlySame(lines, other.lines)
+    private static func names(_ window: [String], one words: [String]) -> Bool {
+        words.contains { word in
+            window.contains {
+                $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
         }
     }
 
-    private static func nearlySame<Line>(_ first: Set<Line>, _ second: Set<Line>) -> Bool {
+    private struct Shown {
+        var pages: [Set<UInt64>] = []
+        var matching: Set<String> = []
+    }
+
+    private static func nearlySame(_ first: Set<UInt64>, _ second: Set<UInt64>) -> Bool {
         let (small, large) = first.count < second.count ? (first, second) : (second, first)
         guard !small.isEmpty, Double(small.count) >= sameLines * Double(large.count) else {
             return false

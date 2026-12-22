@@ -5,7 +5,6 @@ struct ResultLists {
     private var items: [String: SearchItem] = [:]
     private var weakMatches: Set<String> = []
     private var unranked: [String] = []
-    private var modes: Set<SearchMode> = []
     private var snippets: [String: @Sendable () -> String] = [:]
 
     var hasKeywordMatches: Bool { items.values.contains { $0.foundBy.contains(.keyword) } }
@@ -48,7 +47,6 @@ struct ResultLists {
         foundBy mode: SearchMode,
         query: String = ""
     ) {
-        if !results.isEmpty { modes.insert(mode) }
         let phrase = mode == .keyword && results.count > 1 ? AdjacentWords(query) : nil
         var adjacent: [String] = []
         var keys: [String] = []
@@ -96,7 +94,7 @@ struct ResultLists {
             matches: matches.count,
             strength: strength,
             now: now,
-            modes: modes.count
+            lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1
         )
         let ranked =
             matches.map { ($0, newer.score($0, matching: $0.score)) }

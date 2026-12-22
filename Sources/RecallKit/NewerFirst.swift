@@ -19,15 +19,15 @@ package struct NewerFirst {
     private let best: Double
     private let namesOneThing: Bool
 
-    init(query: String, matches: Int, strength: Double, now: Date, modes: Int = 2) {
-        best = Double(max(modes, 1)) / (RankFusion.k + 1)
+    init(query: String, matches: Int, strength: Double, now: Date, lists: Int = 2) {
+        best = Double(lists) / (RankFusion.k + 1)
         words = Set(Self.words(in: query))
         self.now = now
         let content = max(1, words.count { !WordShare.fillers.contains($0) })
         let crowd =
             log(max(Double(matches), 1) / Self.fewMatches)
             / log(Self.manyMatches / Self.fewMatches)
-        namesOneThing = strength > 0 && content == 1
+        namesOneThing = strength > 0 && words.count == 1
         pull = strength * min(1, max(0, crowd)) / Double(content * content)
     }
 

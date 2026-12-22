@@ -4,10 +4,10 @@ Searching for one name showed tiny spoken lines from days ago before the pages a
 
 - **Newer counts more when words can't decide.** The pull grows with the number of matches, from none at five to full at a hundred. It is half after 12 hours, a third after a day and a fifteenth after a week. It falls with the square of the number of words, so a two-word search gets a quarter.
 - **The newest matches are always looked at,** besides the best ones, when there are too many to rank them all.
-- **When someone looks for one word, a spoken line that says fewer than three other words counts half.** Lines in languages without spaces are left alone, because their words can't be counted this way.
-- **Near copies of a page** come after the other moments with every word, but before results without them. A copy is the same window with at least 70% of the same lines, and the same for the lines with the searched words. A changed line with the word keeps its place.
+- **When the whole search is one word, a spoken line that says fewer than three other words counts half.** Lines in languages without spaces are left alone, because their words can't be counted this way.
+- **Near copies of a page** come after the other moments with every word, but before results without them. A copy is the same window with at least 70% of the same lines, where every line with a searched word was already shown for that window. A page with a new line about the word keeps its place.
 - All of this only reorders moments with every word. Half-remembered searches stay as they were.
-- AI apps get a quarter of the pull. `ask` and the `recall` command don't change.
+- AI apps get a quarter of the pull. The rules for tiny lines and near copies apply to them in full, so a near copy can fall outside the number of results they asked for. `ask` and the `recall` command don't change.
 - "Newest" means last saved. A page that has been open since this morning can still be missed when a word has very many matches.
 
 A stronger or slower pull put recent pages first just as often, but names that only appear in older history lost their first place more.

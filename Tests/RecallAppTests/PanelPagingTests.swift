@@ -340,6 +340,28 @@ func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) asy
     #expect(shown.isSubset(of: Set(matching.map(\.key))))
 }
 
+@Test func pagesFromMinutesToWeeksAgoNeverRepeatOrDropAMatch() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let weeks = 21.0 * 86_400
+    for number in 0..<170 {
+        let left = Double(170 - number) / 170
+        try fixture.screen(
+            weeks * (1 - left * left * left) - 60,
+            app: "App \(number)",
+            text: String(repeating: "ledger ", count: 1 + number % 7) + "row \(number)"
+        )
+    }
+    var request = RecallKit.SearchRequest(query: "ledger", limit: 40)
+    request.askedAt = fixture.start.addingTimeInterval(weeks)
+
+    let scrolled = try await scroll(fixture.search, request)
+
+    let keys = scrolled.items.map(\.rowKey)
+    #expect(Set(keys).count == keys.count)
+    #expect(keys.count + scrolled.items.map(\.similar).reduce(0, +) == 170)
+}
+
 @Test(.timeLimit(.minutes(2))) func panelHybridPagesNeverRepeatOrDropAMatch() async throws {
     let history = try PagingHistory(screens: 150, speech: 60)
     defer { history.clean() }
