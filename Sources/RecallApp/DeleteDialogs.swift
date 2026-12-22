@@ -5,17 +5,25 @@ import RecallKit
 enum DeleteDialogs {
     static func confirm(
         minutes: Int,
+        calls: Int? = 0,
         isCurrent: () -> Bool,
-        ask: @MainActor (Int) -> NSApplication.ModalResponse = prompt
+        ask: (@MainActor (Int) -> NSApplication.ModalResponse)? = nil
     ) -> Bool {
-        isCurrent() && ask(minutes) == .alertSecondButtonReturn && isCurrent()
+        guard isCurrent() else { return false }
+        let answer = ask?(minutes) ?? show(confirmationAlert(minutes: minutes, calls: calls))
+        return answer == .alertSecondButtonReturn && isCurrent()
     }
 
-    private static func prompt(minutes: Int) -> NSApplication.ModalResponse {
-        show(confirmationAlert(minutes: minutes))
+    static func notesWarning(calls: Int?) -> String {
+        switch calls {
+        case 0: ""
+        case 1: "This also deletes your notes from 1 call. "
+        case let calls?: "This also deletes your notes from \(calls) calls. "
+        case nil: "This also deletes your notes from any call in that time. "
+        }
     }
 
-    static func confirmationAlert(minutes: Int) -> NSAlert {
+    static func confirmationAlert(minutes: Int, calls: Int? = 0) -> NSAlert {
         let span =
             switch minutes {
             case 60: "hour"
@@ -28,11 +36,20 @@ enum DeleteDialogs {
         alert.informativeText =
             "Recall deletes the screen text, pins, transcripts, audio and video it saved "
             + "in the last \(span). A recording that only partly falls in "
-            + "that time is deleted whole. \(RecentDeleter.olderCopiesNote) This cannot be undone."
+            + "that time is deleted whole. \(notesWarning(calls: calls))"
+            + "\(RecentDeleter.olderCopiesNote) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         return alert
+    }
+
+    static func showUnreadableNotes() {
+        let alert = NSAlert()
+        alert.messageText = "Recall couldn’t open your meeting notes"
+        alert.informativeText = "Nothing was deleted. Try again in a moment."
+        alert.addButton(withTitle: "OK")
+        show(alert)
     }
 
     static func showResult(_ report: DeletionReport) {

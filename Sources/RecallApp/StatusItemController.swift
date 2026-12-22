@@ -114,7 +114,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.cancelTracking()
     }
 
+    var onOpen: () -> Void = {}
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        onOpen()
         var shown = state
         shown.contextRange = marker
         shown.meeting = meeting

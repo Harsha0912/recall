@@ -226,11 +226,15 @@ Detection uses local audio activity and call signals. It can miss meetings or mi
 
 Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review Last Meeting…** for one page of notes. Recall puts quotes it picked from the call under **To-dos**, **Decisions** and **Questions**. Click any line to edit it, tick a to-do, press Return for a new line, or type under **Notes**. Click a time to see that quote in the transcript, which is folded at the bottom. Times on the page are local. Copied times are in UTC. Choose **Refresh Transcript** in the **…** menu for late speech. Check the quotes before relying on them. The draft can contain unrelated conversation from that time. Choosing **Fill From Calendar…** in the same menu may ask macOS for full Calendar access. Recall checks for one matching invitation. Invited names are labels, never proof of attendance or who spoke.
 
-**Copy Notes** copies your edited draft. **Copy Meeting Context** copies a time range, any supplied names or tags and a request for a summary. Paste it into a connected chat only if you want the agent to retrieve that context. Its model provider may receive the results. Recall sends nothing automatically. Recall asks before you close the window or quit from its menu with edits you have not copied. Anything else that would quit Recall, such as `recall quit`, an update, logging out or shutting down, is refused until you copy or discard them. The one exception is `scripts/uninstall.sh`: it stops Recall after 15 seconds, and edits you have not copied are lost. Locking clears the draft at once. The latest range lasts for the current launch and is replaced by the next completed range. Existing recording retention still applies.
+**Copy Notes** copies your edited draft. **Copy Meeting Context** copies a time range, any supplied names or tags and a request for a summary. Paste it into a connected chat only if you want the agent to retrieve that context. Its model provider may receive the results. Recall sends nothing automatically. **Review Last Meeting…** lasts for the current launch and is replaced by the next completed range.
+
+**Your notes save themselves** in Recall's encrypted database on this Mac, about a second after you change something. A page you only look at saves nothing. Open saved notes from **Meeting Notes** in the menu. What you type stays until you delete it. Quotes you did not change are deleted with the transcript, after 90 days by default. AI apps cannot read these notes. Quotes said while a hidden app was open are left out of the page until you show that app again. A quote you reworded counts as your own words and stays. Locking closes the page at once and keeps the notes. **Delete Notes…** in the **…** menu deletes one note and leaves the recording. Like **Delete Recent**, it also removes copies of your history from before an upgrade.
+
+If saving fails, for example on a full disk, the page says so and Recall keeps trying. Until it works, Recall asks before you close the window or quit from its menu. Anything else that would quit Recall, such as `recall quit`, an update, logging out or shutting down, is refused until you copy or discard the edits. The one exception is `scripts/uninstall.sh`: it stops Recall after 15 seconds, and edits that could not be saved are lost.
 
 ## Delete recent history
 
-The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
+The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. It also deletes your meeting notes from any call in that time, and any notes you edited in that time. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
@@ -253,7 +257,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
+Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text, transcripts and the quotes you left unchanged in meeting notes are deleted after 90 days (`storage.textRetentionDays`). To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete

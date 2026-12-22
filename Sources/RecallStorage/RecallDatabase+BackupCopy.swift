@@ -102,7 +102,10 @@ extension RecallDatabase {
     }
 
     static func holdsNothing(_ database: Database) throws -> Bool {
-        for table in ["moments", "transcript_segments", "audio_segments", "video_segments", "pins"]
+        for table in [
+            "moments", "transcript_segments", "audio_segments", "video_segments", "pins",
+            "meeting_notes",
+        ]
         where try Schema.hasTable(table, in: database) {
             if try database.prepare("SELECT 1 FROM \(table) LIMIT 1").step() { return false }
         }

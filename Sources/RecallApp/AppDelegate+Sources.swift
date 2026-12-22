@@ -99,12 +99,13 @@ extension AppDelegate {
         ]
         let own: [any StatusSource] = [AwayAwareSource(wrapping: ownWindows, gate: gate)]
         return LiveSources(sources: own + recorders + unwrapped) { [weak self] request in
-            Task { @MainActor in self?.buffersDiscarded(at: request) }
+            Task { @MainActor in await self?.buffersDiscarded(at: request) }
         }
     }
 
-    private func buffersDiscarded(at request: Date?) {
-        interruptMeetings(forget: true)
+    private func buffersDiscarded(at request: Date?) async {
+        interruptMeetings(forget: true, savesNotes: false)
+        await meetingNotes.keeper.settled()
         contextRange.cancel()
         if let request {
             logger.log("delete request: dropped buffered audio, video and screen text state")

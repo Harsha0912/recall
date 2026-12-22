@@ -1,4 +1,5 @@
 import AppKit
+import RecallKit
 import RecallStorage
 import SwiftUI
 
@@ -7,25 +8,47 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private(set) var question: NSAlert?
     private var afterQuestion: (@MainActor () -> Void)?
+    private var asked = Moment.closing
     private var bounds: MeetingNotesRange?
     private let board: NSPasteboard
     private let present: @MainActor (NSWindow) -> Void
+    let keeper: MeetingNoteKeeper
+    var listChanged: @MainActor () -> Void = {}
+    var reopen: @MainActor (MeetingNote) -> Void = { _ in }
+    private var deletion: NSAlert?
 
     init(
         board: NSPasteboard = .general,
+        keeper: MeetingNoteKeeper = MeetingNoteKeeper(),
         present: @escaping @MainActor (NSWindow) -> Void = { window in
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
         }
     ) {
         self.board = board
+        self.keeper = keeper
         self.present = present
+        super.init()
+        keeper.changed = { [weak self] id, outcome in
+            guard let self else { return }
+            if model?.noteID == id {
+                if outcome == .deleted { close() } else { model?.saved(outcome) }
+            }
+            switch outcome {
+            case .saved, .deleted: listChanged()
+            case .failed: break
+            }
+        }
     }
 
-    private func revealIfOpen(_ range: MeetingNotesRange, app: MeetingApp) -> Bool {
+    private func revealIfOpen(
+        _ range: MeetingNotesRange,
+        app: MeetingApp,
+        note: MeetingNote?
+    ) -> Bool {
         guard let window, let model, model.checkAccess() else { return false }
-        if bounds != range || model.app != app {
-            guard model.keepOpenForEdits() else { return false }
+        if model.noteID != note?.id, bounds != range || model.app != app {
+            guard holdsUncopiedEdits, model.keepOpenForEdits() else { return false }
         }
         present(window)
         return true
@@ -43,13 +66,20 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         microphoneOnly: Bool,
         soundLost: Bool,
         soundCameLate: Bool,
+        note: MeetingNote? = nil,
         isIncomplete: @escaping @MainActor () -> Bool,
         canAccess: @escaping @MainActor () -> Bool
     ) {
-        guard canAccess(), let range = MeetingNotesRange(start: start, end: end) else { return }
-        if revealIfOpen(range, app: app) { return }
+        if let note, keeper.isDeleted(note.id) { return }
+        guard canAccess(),
+            let range = note.flatMap(MeetingNotesRange.init(note:))
+                ?? MeetingNotesRange(start: start, end: end)
+        else { return }
+        if revealIfOpen(range, app: app, note: note) { return }
         close()
         bounds = range
+        let note = note.map { given in keeper.waitingNote { $0.id == given.id } ?? given }
+        if let note, !keeper.isWaiting(note.id) { keeper.opened(note.id) }
         let model = MeetingNotesModel(
             context: context,
             range: range,
@@ -59,9 +89,13 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             microphoneOnly: microphoneOnly,
             soundLost: soundLost,
             soundCameLate: soundCameLate,
+            note: note,
             isIncomplete: isIncomplete,
             canAccess: canAccess
         )
+        model.keep = { [keeper] in keeper.keep($0, in: context.database) }
+        model.askToDelete = { [weak self] in self?.askToDelete(from: context.database) }
+        if let note, keeper.isWaiting(note.id) { model.saved(.failed(full: false)) }
         let window = ClosableWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 760),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -95,16 +129,33 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         case closing, quitting, refusedQuit
     }
 
-    var holdsUncopiedEdits: Bool {
-        guard let model, model.checkAccess() else { return false }
+    private var hasUnsavedEdits: Bool {
+        guard let model, model.checkAccess(), keeper.isWaiting(model.noteID) else { return false }
         return model.hasUncopiedEdits
     }
 
-    var blocksUpdates: Bool { model?.hasUncopiedEdits == true }
+    var holdsUncopiedEdits: Bool {
+        guard hasUnsavedEdits, !keeper.saveNow() else { return false }
+        return hasUnsavedEdits
+    }
+
+    private var otherWaitingNote: MeetingNote? {
+        keeper.uncopiedNotes.first { $0.id != model?.noteID }
+    }
+
+    var blocksUpdates: Bool {
+        guard keeper.isWaiting else { return false }
+        return otherWaitingNote != nil || model?.hasUncopiedEdits == true
+    }
 
     func refusesToQuit() -> Bool {
-        guard holdsUncopiedEdits else { return false }
-        askBeforeDiscarding(.refusedQuit) {}
+        guard !keeper.saveNow() else { return false }
+        for other in keeper.uncopiedNotes where !hasUnsavedEdits && other.id != model?.noteID {
+            close()
+            reopen(other)
+        }
+        guard hasUnsavedEdits else { return false }
+        askBeforeDiscarding(.refusedQuit, isUnsaved: true) {}
         window?.level = .floating
         window?.orderFrontRegardless()
         return true
@@ -112,9 +163,10 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 
     func askBeforeDiscarding(
         _ moment: Moment = .closing,
+        isUnsaved: Bool = false,
         then proceed: @escaping @MainActor () -> Void
     ) {
-        guard let window, holdsUncopiedEdits else {
+        guard let window, isUnsaved || holdsUncopiedEdits else {
             proceed()
             return
         }
@@ -144,6 +196,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
     }
 
     private func word(_ alert: NSAlert, for moment: Moment) {
+        asked = moment
         alert.messageText =
             switch moment {
             case .closing: "Copy your meeting notes before closing?"
@@ -152,8 +205,8 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             }
         alert.informativeText =
             moment == .refusedQuit
-            ? "Recall doesn’t save meeting notes. Copy or discard your edits, then quit, log out or update again."
-            : "Recall doesn’t save meeting notes. If you don’t copy them, your edits will be lost."
+            ? "Recall couldn’t save your latest edits. Copy or discard them, then quit, log out or update again."
+            : "Recall couldn’t save your latest edits. If you don’t copy them, they will be lost."
     }
 
     private func answer(_ response: NSApplication.ModalResponse) {
@@ -168,12 +221,83 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         case .alertThirdButtonReturn: break
         default: return
         }
+        if response == .alertThirdButtonReturn {
+            keeper.forget(model.noteID)
+        } else if asked != .closing {
+            keeper.noteCopied(model.noteID)
+        }
         close()
         guard let proceed else { return }
         RunLoopCall.soon { MainActor.assumeIsolated { proceed() } }
     }
 
+    func askToDelete(from database: RecallDatabase) {
+        guard let window, let model, model.isStored, model.checkAccess(), question == nil,
+            deletion == nil
+        else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete these meeting notes?"
+        alert.informativeText =
+            "This deletes everything on this page from Recall. The call’s recording and transcript stay. "
+            + "\(RecentDeleter.olderCopiesNote) This can’t be undone."
+        alert.addButton(withTitle: "Cancel")
+        let delete = alert.addButton(withTitle: "Delete Notes")
+        delete.hasDestructiveAction = true
+        alert.window.preventsApplicationTerminationWhenModal = false
+        deletion = alert
+        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+            guard let self, let alert, deletion === alert else { return }
+            deletion = nil
+            guard response == .alertSecondButtonReturn, let model = self.model,
+                model.checkAccess()
+            else { return }
+            alert.window.orderOut(nil)
+            let id = model.noteID
+            close()
+            let listChanged = listChanged
+            keeper.delete(id, from: database, removed: listChanged) { result in
+                let message: String
+                let details: String
+                switch result {
+                case .success(let deleted):
+                    guard !deleted.backupErrors.isEmpty else { return }
+                    message =
+                        "Your notes are deleted, but an older copy of the database may still hold them."
+                    details = deleted.backupErrors.joined(separator: "\n")
+                case .failure(let error):
+                    listChanged()
+                    message =
+                        "Your meeting notes are still saved. Try again from the Meeting Notes menu."
+                    details = "\(error)"
+                }
+                RunLoopCall.soon {
+                    MainActor.assumeIsolated {
+                        ProblemAlert.show(
+                            DeleteDialogs.problemTitle,
+                            message: message,
+                            details: details
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    func closeForDeletion(from start: Date? = nil, saves: Bool = true) {
+        if start == nil { keeper.forgetForDeletion(from: nil) }
+        if saves { keeper.saveNow() }
+        keeper.forgetForDeletion(from: start)
+        close()
+    }
+
     func close() {
+        keeper.saveSoon()
+        if let sheet = deletion?.window {
+            deletion = nil
+            window?.endSheet(sheet, returnCode: .abort)
+            sheet.orderOut(nil)
+        }
         let sheet = question?.window
         question = nil
         afterQuestion = nil
@@ -196,7 +320,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === window, holdsUncopiedEdits else { return true }
-        if question == nil { askBeforeDiscarding {} }
+        if question == nil { askBeforeDiscarding(isUnsaved: true) {} }
         return false
     }
 
@@ -250,8 +374,34 @@ final class MeetingNotesModel: ObservableObject {
     let soundLost: Bool
     let soundCameLate: Bool
     @Published var draft = MeetingNotesDraft() {
-        didSet { if feedback == Self.copiedNote, draft != oldValue { feedback = "" } }
+        didSet {
+            guard draft != oldValue else { return }
+            if feedback == Self.copiedNote { feedback = "" }
+            save()
+        }
     }
+    enum Saving: Equatable {
+        case untouched, saving, saved
+        case failed(full: Bool)
+    }
+    private struct Withheld {
+        let section: MeetingNotesSection
+        let item: MeetingNotesItem
+    }
+    let noteID: String
+    @Published private(set) var saving = Saving.untouched
+    @Published private(set) var withheldQuotes = 0
+    private(set) var isStored = false
+    var keep: (@MainActor (MeetingNote) -> Void)?
+    var askToDelete: (@MainActor () -> Void)?
+    private var withheld: [Withheld] = [] {
+        didSet { if withheldQuotes != withheld.count { withheldQuotes = withheld.count } }
+    }
+    private var savedOrder: [UUID] = []
+    private var last: MeetingNote?
+    private var isFilling = false
+    private var hasLoaded = false
+    private var trustsInvite = false
     private static let copiedNote = "Copied notes and edited fields."
     private static let waitNote = "Still checking the transcript. Copy again in a moment."
     private var edited = false
@@ -331,6 +481,8 @@ final class MeetingNotesModel: ObservableObject {
     var coverageIncomplete: Bool { incomplete || endsMidSpeech }
     static let silentNote =
         "No sound from the browser was recorded, so other people may be missing."
+    static let withheldNote =
+        "Some quotes are left out because they are hidden or no longer available."
     static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
@@ -344,6 +496,7 @@ final class MeetingNotesModel: ObservableObject {
         microphoneOnly: Bool = false,
         soundLost: Bool = false,
         soundCameLate: Bool = false,
+        note: MeetingNote? = nil,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -358,11 +511,121 @@ final class MeetingNotesModel: ObservableObject {
         self.soundLost = soundLost
         self.soundCameLate = soundCameLate
         self.canAccess = canAccess
+        noteID = note?.id ?? UUID().uuidString
+        if let note { open(note) }
+    }
+
+    private func open(_ note: MeetingNote) {
+        var opened = MeetingNotesDraft(title: note.title, saved: note.content)
+        var hidden: [Withheld] = []
+        var order: [UUID] = []
+        for section in MeetingNotesSection.allCases {
+            let lines = note.content.lines.filter {
+                MeetingNotesSection(key: $0.section) == section
+            }.map(MeetingNotesItem.init)
+            order += lines.map(\.id)
+            opened.sections[section] = lines.filter { !$0.isUnchangedQuote }
+            hidden += lines.filter(\.isUnchangedQuote).map { Withheld(section: section, item: $0) }
+        }
+        if opened.sections.values.joined().contains(where: { $0.source != nil }) {
+            opened.warning = MeetingHighlights.warning(partial: note.content.incomplete)
+        }
+        isFilling = true
+        draft = opened
+        isFilling = false
+        withheld = hidden
+        savedOrder = order
+        edited = note.content.edited || note.content.filled
+        filled = note.content.filled
+        trustsInvite = note.content.usedInvite
+        last = note
+        isStored = true
+        saving = .saved
+    }
+
+    private func save(now: Date = Date()) {
+        guard !isFilling, hasEdits || last != nil, let keep else { return }
+        var content = MeetingNote.Content()
+        content.participants = draft.participants
+        content.notes = draft.notes
+        content.usedInvite = draft.usedInvite
+        content.invitedNames = draft.invitedNames
+        content.edited = edited
+        content.filled = filled
+        content.microphoneOnly = microphoneOnly
+        content.soundLost = soundLost
+        content.incomplete = incomplete
+        content.noticed = noticed
+        for section in MeetingNotesSection.allCases {
+            content.lines += merged(
+                draft.sections[section] ?? [],
+                with: withheld.filter { $0.section == section }
+            ).map { $0.saved(in: section) }
+        }
+        if let last, last.title == draft.title, last.content == content { return }
+        let note = MeetingNote(
+            id: noteID,
+            app: app.rawValue,
+            start: range.start,
+            end: range.end,
+            createdAt: last?.createdAt ?? now,
+            editedAt: max(last?.editedAt ?? now, now),
+            title: draft.title,
+            content: content
+        )
+        last = note
+        if case .failed = saving {} else { saving = .saving }
+        keep(note)
+    }
+
+    func saved(_ outcome: MeetingNoteOutcome) {
+        switch outcome {
+        case .saved:
+            isStored = true
+            saving = .saved
+        case .failed(let full): saving = .failed(full: full)
+        case .deleted: break
+        }
+    }
+
+    private func merged(
+        _ shown: [MeetingNotesItem],
+        with withheld: [Withheld]
+    ) -> [MeetingNotesItem] {
+        withheld.reduce(into: shown) { items, held in
+            let before = Set(savedOrder.prefix { $0 != held.item.id })
+            let previous = items.lastIndex { before.contains($0.id) }
+            items.insert(held.item, at: previous.map { $0 + 1 } ?? 0)
+        }
+    }
+
+    private func reveal(_ lines: [MeetingNotesLine], partial: Bool) {
+        let allowed = withheld.filter { held in
+            lines.contains { line in
+                held.item.source?.time == line.time && held.item.source?.stream == line.stream
+                    && held.item.text
+                        == line.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        guard !allowed.isEmpty else { return }
+        let ids = Set(allowed.map(\.item.id))
+        withheld.removeAll { ids.contains($0.item.id) }
+        var sections = draft.sections
+        for section in MeetingNotesSection.allCases {
+            sections[section] = merged(
+                sections[section] ?? [],
+                with: allowed.filter { $0.section == section }
+            )
+        }
+        isFilling = true
+        if draft.warning.isEmpty { draft.warning = MeetingHighlights.warning(partial: partial) }
+        draft.sections = sections
+        isFilling = false
     }
 
     @discardableResult
     func checkAccess() -> Bool {
-        guard canAccess?() == true, !draft.usedInvite || reader.authorized else {
+        guard canAccess?() == true, !draft.usedInvite || trustsInvite || reader.authorized else {
             let lost = accessLost
             clear()
             lost?()
@@ -404,7 +667,9 @@ final class MeetingNotesModel: ObservableObject {
                 endsMidSpeech = preview.endsMidSpeech
                 missesSound = preview.missesSound
                 let present = Set(lines.compactMap(\.recordID))
-                if edited, filled {
+                let partial = preview.partial || !warnings.isEmpty
+                if edited, filled { reveal(preview.lines, partial: partial) }
+                if edited, filled, hasLoaded {
                     let quoted = draft.sections.values.joined().compactMap(\.source?.recordID)
                     if !present.isSuperset(of: quoted) {
                         feedback =
@@ -414,7 +679,7 @@ final class MeetingNotesModel: ObservableObject {
                     }
                 }
                 known = present
-                let partial = preview.partial || !warnings.isEmpty
+                hasLoaded = true
                 if !edited || !filled { fill(preview.lines, partial: partial) }
                 if partial { warnPartial() }
                 loading = false
@@ -451,17 +716,24 @@ final class MeetingNotesModel: ObservableObject {
         for (section, items) in shown {
             sections[section, default: []] += items.filter { $0.source == nil }
         }
+        isFilling = true
         draft.warning = picks.isEmpty ? "" : MeetingHighlights.warning(partial: partial)
         draft.sections = sections
+        isFilling = false
+        withheld = []
         filled = !picks.isEmpty
     }
 
     private func warnPartial() {
-        if !draft.warning.isEmpty { draft.warning = MeetingHighlights.warning(partial: true) }
+        guard !draft.warning.isEmpty else { return }
+        isFilling = true
+        draft.warning = MeetingHighlights.warning(partial: true)
+        isFilling = false
     }
 
     var notices: [String] {
         warnings + (microphoneOnly ? [source] : []) + (concern.map { [$0] } ?? [])
+            + (withheldQuotes > 0 && !loading ? [Self.withheldNote] : [])
     }
 
     func useSuggestions() {
@@ -558,6 +830,8 @@ final class MeetingNotesModel: ObservableObject {
     }
 
     func clear() {
+        keep = nil
+        askToDelete = nil
         task?.cancel()
         task = nil
         lookup?.cancel()
@@ -572,6 +846,11 @@ final class MeetingNotesModel: ObservableObject {
         edited = false
         filled = false
         known = []
+        withheld = []
+        savedOrder = []
+        last = nil
+        isStored = false
+        hasLoaded = false
         copied = nil
         concern = nil
         lines = []

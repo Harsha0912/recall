@@ -191,7 +191,8 @@ extension AppDelegate {
 
     private func stopIfDatabaseIsGone() {
         guard let watch = databaseWatch, !watch.isStillThere() else { return }
-        interruptMeetings(forget: true)
+        interruptMeetings(forget: true, savesNotes: false)
+        meetingNotes.keeper.forgetAll()
         databaseWatch = nil
         logger.error("recall.db was deleted or replaced: stopping every source")
         queueLifecycle {

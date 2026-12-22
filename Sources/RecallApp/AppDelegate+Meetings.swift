@@ -106,29 +106,142 @@ extension AppDelegate {
         return monitor
     }
 
-    func interruptMeetings(forget: Bool = false) {
+    func interruptMeetings(forget: Bool = false, notesFrom: Date? = nil, savesNotes: Bool = true) {
         meetings.suspend(forget: forget)
         meetingPrompt.dismiss()
-        meetingNotes.close()
+        guard forget else {
+            meetingNotes.close()
+            return
+        }
+        meetingNotes.closeForDeletion(from: notesFrom, saves: savesNotes)
+        controller.update { $0.savedMeetings = [] }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            self?.readSavedMeetings()
+        }
+    }
+
+    func wireMeetingNotes() {
+        meetingNotes.listChanged = { [weak self] in self?.readSavedMeetings() }
+        meetingNotes.reopen = { [weak self] in self?.showMeeting($0) }
+        statusItem.onOpen = { [weak self] in self?.readSavedMeetings() }
+    }
+
+    func readSavedMeetings() {
+        guard let database = context?.database else { return }
+        savedMeetingsRead?.cancel()
+        savedMeetingsRead = Task {
+            let read = Task.detached(priority: .userInitiated) {
+                try database.meetingNotes.newest(limit: 1_000)
+            }
+            guard let saved = try? await read.value, !Task.isCancelled,
+                context?.database === database, saved != controller.state.savedMeetings
+            else { return }
+            controller.update { $0.savedMeetings = saved }
+        }
+    }
+
+    func openSavedMeeting(_ id: String) {
+        guard let database = context?.database else { return }
+        if let waiting = meetingNotes.keeper.waitingNote(where: { $0.id == id }) {
+            showMeeting(waiting)
+            return
+        }
+        Task {
+            let read = Task.detached { try database.meetingNotes.note(id: id) }
+            let found = await read.result
+            guard context?.database === database else { return }
+            switch found {
+            case .success(let note?): showMeeting(note)
+            case .success(nil): readSavedMeetings()
+            case .failure: sayNotesAreUnreadable()
+            }
+        }
+    }
+
+    private func showMeeting(_ note: MeetingNote) {
+        guard let app = MeetingApp(rawValue: note.app) else { return }
+        showMeeting(
+            app: app,
+            start: note.start,
+            end: note.end,
+            noticed: note.content.noticed,
+            microphoneOnly: note.content.microphoneOnly,
+            soundLost: note.content.soundLost,
+            soundCameLate: false,
+            note: note,
+            isIncomplete: { note.content.incomplete }
+        )
+    }
+
+    private func sayNotesAreUnreadable() {
+        RunLoopCall.soon { MainActor.assumeIsolated { DeleteDialogs.showUnreadableNotes() } }
     }
 
     func reviewMeeting(_ review: MeetingReview) {
-        guard let context, meetings.status.previous == review,
-            meetingSessionOpen, canAccess(context),
+        guard let database = context?.database, meetings.status.previous == review else { return }
+        let waiting = meetingNotes.keeper.waitingNote {
+            $0.app == review.app.rawValue && $0.start == review.start && $0.end == review.end
+        }
+        Task {
+            var saved = waiting
+            if saved == nil {
+                let read = Task.detached {
+                    try database.meetingNotes.note(
+                        app: review.app.rawValue,
+                        start: review.start,
+                        end: review.end
+                    )
+                }
+                do {
+                    saved = try await read.value
+                } catch {
+                    sayNotesAreUnreadable()
+                    return
+                }
+            }
+            guard context?.database === database, meetings.status.previous == review else { return }
+            showMeeting(
+                app: review.app,
+                start: review.start,
+                end: review.end,
+                noticed: review.noticed,
+                microphoneOnly: review.microphoneOnly,
+                soundLost: review.soundLost,
+                soundCameLate: review.soundCameLate,
+                note: saved,
+                isIncomplete: { [weak self] in
+                    self?.meetings.incompleteReviews.contains(review.id) ?? true
+                }
+            )
+        }
+    }
+
+    private func showMeeting(
+        app: MeetingApp,
+        start: Date,
+        end: Date,
+        noticed: Date?,
+        microphoneOnly: Bool,
+        soundLost: Bool,
+        soundCameLate: Bool,
+        note: MeetingNote?,
+        isIncomplete: @escaping @MainActor () -> Bool
+    ) {
+        guard let context, meetingSessionOpen, canAccess(context),
             let original = try? TimelineLocalScreen.hidden(in: context)
         else { return }
         meetingNotes.show(
             context: context,
-            start: review.start,
-            end: review.end,
-            noticed: review.noticed,
-            app: review.app,
-            microphoneOnly: review.microphoneOnly,
-            soundLost: review.soundLost,
-            soundCameLate: review.soundCameLate,
-            isIncomplete: { [weak self] in
-                self?.meetings.incompleteReviews.contains(review.id) ?? true
-            },
+            start: start,
+            end: end,
+            noticed: noticed,
+            app: app,
+            microphoneOnly: microphoneOnly,
+            soundLost: soundLost,
+            soundCameLate: soundCameLate,
+            note: note,
+            isIncomplete: isIncomplete,
             canAccess: { [weak self] in
                 guard let self, meetingSessionOpen, canAccess(context) else { return false }
                 return (try? TimelineLocalScreen.hidden(in: context)) == original

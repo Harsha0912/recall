@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallApp
 
@@ -12,14 +13,26 @@ private final class NotesStage {
     let notes: MeetingNotesWindow
     var allowed = true
     var finished = 0
+    let failing: OSAllocatedUnfairLock<Bool>
 
-    init() throws {
+    init(failing: Bool = true) throws {
+        let failing = OSAllocatedUnfairLock(initialState: failing)
+        self.failing = failing
         _ = NSApplication.shared
         fixture = try PanelSearchFixture()
-        notes = MeetingNotesWindow(board: board, present: { $0.orderBack(nil) })
+        notes = MeetingNotesWindow(
+            board: board,
+            keeper: MeetingNoteKeeper(pause: .milliseconds(50), retry: .milliseconds(50)) {
+                if failing.withLock({ $0 }) {
+                    throw StorageError.sqlite(code: 13, message: "full")
+                }
+                return try $2.meetingNotes.save($0, isStored: $1, isWanted: $3)
+            },
+            present: { $0.orderBack(nil) }
+        )
     }
 
-    func open() throws -> (NSWindow, MeetingNotesModel) {
+    func open(_ note: MeetingNote? = nil) throws -> (NSWindow, MeetingNotesModel) {
         notes.show(
             context: fixture.context,
             start: fixture.start,
@@ -29,6 +42,7 @@ private final class NotesStage {
             microphoneOnly: false,
             soundLost: false,
             soundCameLate: false,
+            note: note,
             isIncomplete: { false },
             canAccess: { [unowned self] in self.allowed }
         )
@@ -306,7 +320,9 @@ struct MeetingNotesCloseTests {
         stage.board.clearContents()
         #expect(stage.notes.blocksUpdates)
         stage.notes.close()
-        #expect(!stage.notes.blocksUpdates)
+        #expect(stage.notes.blocksUpdates)
+        stage.failing.withLock { $0 = false }
+        try await stage.wait("the note to be saved") { !stage.notes.blocksUpdates }
     }
 
     @Test func aQuitFromOutsideIsRefusedAndNeverHappensLater() async throws {
@@ -357,5 +373,227 @@ struct MeetingNotesCloseTests {
         try stage.press(2)
         try await stage.wait("the quit to go on") { stage.finished == 3 }
         #expect(stage.notes.window == nil)
+    }
+
+    @Test func savedNotesCloseAndQuitWithoutAQuestion() async throws {
+        let stage = try NotesStage(failing: false)
+        defer { stage.clean() }
+        let store = stage.fixture.context.database.meetingNotes
+        for quitting in [false, true] {
+            let (window, model) = try stage.open()
+            model.editNotes("Order the ninety \(quitting)")
+            if quitting {
+                #expect(!stage.notes.refusesToQuit())
+                stage.notes.close()
+            } else {
+                window.performClose(nil)
+            }
+            #expect(window.attachedSheet == nil)
+            #expect(!window.isVisible)
+            #expect(
+                try store.note(id: model.noteID)?.content.notes == "Order the ninety \(quitting)"
+            )
+        }
+    }
+
+    @Test func lockingSavesTheLastWordsAndStillClearsThePage() async throws {
+        let stage = try NotesStage(failing: false)
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        stage.notes.close()
+        #expect(model.draft == MeetingNotesDraft())
+        #expect(window.contentView == nil)
+        try await stage.wait("the save") { !stage.notes.keeper.isWaiting }
+        let store = stage.fixture.context.database.meetingNotes
+        #expect(try store.note(id: model.noteID)?.content.notes == "Order the ninety")
+    }
+
+    @Test func deleteNotesAsksFirstAndThenRemovesOnlyThisNote() async throws {
+        let stage = try NotesStage(failing: false)
+        defer { stage.clean() }
+        let database = stage.fixture.context.database
+        try stage.fixture.audio(2)
+        let (window, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        #expect(stage.notes.keeper.saveNow())
+        for button in ["Cancel", "Delete Notes"] {
+            stage.notes.askToDelete(from: database)
+            let sheet = try await stage.sheet(on: window)
+            func find(_ view: NSView) -> NSButton? {
+                if let found = view as? NSButton, found.title == button { return found }
+                return view.subviews.lazy.compactMap { find($0) }.first
+            }
+            let content = try #require(sheet.contentView)
+            try #require(find(content)).performClick(nil)
+            try await stage.wait("the question to go") { window.attachedSheet == nil }
+            if button == "Cancel" {
+                #expect(try database.meetingNotes.note(id: model.noteID) != nil)
+                #expect(window.isVisible)
+            }
+        }
+        try await stage.wait("the delete") {
+            (try? database.meetingNotes.newest(limit: 5).isEmpty) == true
+        }
+        #expect(stage.notes.window == nil)
+        #expect(
+            try database.transcripts.segments(from: .distantPast, to: .distantFuture).count == 1
+        )
+    }
+
+    @Test func deleteRecentSavesThenClosesSoNothingComesBack() async throws {
+        let stage = try NotesStage(failing: false)
+        defer { stage.clean() }
+        let database = stage.fixture.context.database
+        let (_, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        stage.notes.closeForDeletion(from: Date() - 60)
+        #expect(stage.notes.window == nil)
+        #expect(try database.deleteRecords(from: Date() - 60, to: .distantFuture).meetingNotes == 1)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try database.meetingNotes.newest(limit: 5).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func quittingNeverDropsAnUnsavedNoteThatIsNotOnScreen(another: Bool) async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (_, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        let id = model.noteID
+        stage.notes.close()
+        if another {
+            stage.notes.show(
+                context: stage.fixture.context,
+                start: stage.fixture.start + 100,
+                end: stage.fixture.start + 120,
+                noticed: nil,
+                app: .webex,
+                microphoneOnly: false,
+                soundLost: false,
+                soundCameLate: false,
+                isIncomplete: { false },
+                canAccess: { true }
+            )
+            #expect(stage.notes.model?.noteID != id)
+        }
+        #expect(stage.notes.blocksUpdates)
+        stage.notes.reopen = { _ = try? stage.open($0) }
+        #expect(stage.notes.refusesToQuit())
+        #expect(stage.notes.model?.noteID == id)
+        #expect(stage.notes.model?.draft.notes == "Order the ninety")
+        #expect(stage.notes.question != nil)
+        stage.failing.withLock { $0 = false }
+        #expect(!stage.notes.refusesToQuit())
+    }
+
+    @Test func aBlankUnsavedNoteNeverHidesOneWithWordsWhenQuitting() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        func show(_ note: MeetingNote?, after seconds: Double) throws -> MeetingNotesModel {
+            stage.notes.show(
+                context: stage.fixture.context,
+                start: note?.start ?? stage.fixture.start + seconds,
+                end: note?.end ?? stage.fixture.start + seconds + 20,
+                noticed: nil,
+                app: .webex,
+                microphoneOnly: false,
+                soundLost: false,
+                soundCameLate: false,
+                note: note,
+                isIncomplete: { false },
+                canAccess: { true }
+            )
+            return try #require(stage.notes.model)
+        }
+        for (seconds, words) in [(0.0, ""), (100, "Order the ninety"), (200, "")] {
+            let model = try show(nil, after: seconds)
+            model.editNotes("Something")
+            model.editNotes(words)
+            stage.notes.close()
+        }
+        #expect(stage.notes.keeper.waitingNotes.count == 3)
+        stage.notes.reopen = { _ = try? show($0, after: 0) }
+        #expect(stage.notes.refusesToQuit())
+        #expect(stage.notes.model?.draft.notes == "Order the ninety")
+    }
+
+    @Test func copyingWhileClosingStillSavesOnceTheDiskHasRoom() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        let id = model.noteID
+        model.editNotes("Order the ninety")
+        window.performClose(nil)
+        _ = try await stage.sheet(on: window)
+        try stage.press(0)
+        try await stage.wait("the window to close") { stage.notes.window == nil }
+        stage.failing.withLock { $0 = false }
+        try await stage.wait("the save") { !stage.notes.keeper.isWaiting }
+        let store = stage.fixture.context.database.meetingNotes
+        #expect(try store.note(id: id)?.content.notes == "Order the ninety")
+    }
+
+    @Test func copyingAfterARefusedQuitStillSavesOnceTheDiskHasRoom() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        let id = model.noteID
+        model.editNotes("Order the ninety")
+        #expect(stage.notes.refusesToQuit())
+        _ = try await stage.sheet(on: window)
+        try stage.press(0)
+        try await stage.wait("the window to close") { stage.notes.window == nil }
+        #expect(stage.notes.keeper.isWaiting(id))
+        #expect(!stage.notes.blocksUpdates)
+        #expect(!stage.notes.refusesToQuit())
+        stage.failing.withLock { $0 = false }
+        try await stage.wait("the save") { !stage.notes.keeper.isWaiting }
+        let store = stage.fixture.context.database.meetingNotes
+        #expect(try store.note(id: id)?.content.notes == "Order the ninety")
+    }
+
+    @Test func deleteRecentKeepsAnUnsavedNoteFromBeforeThatTime() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (_, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        #expect(stage.notes.keeper.waitingIDs(from: Date() - 60) == [model.noteID])
+        #expect(stage.notes.keeper.waitingIDs(from: Date() + 60).isEmpty)
+        stage.notes.closeForDeletion(from: Date() + 60)
+        #expect(stage.notes.keeper.waitingNotes.first?.content.notes == "Order the ninety")
+        stage.notes.closeForDeletion(from: Date() - 60)
+        #expect(!stage.notes.keeper.isWaiting)
+    }
+
+    @Test func anUnknownDeleteTimeNeverStoresANoteForTheFirstTime() async throws {
+        let stage = try NotesStage(failing: false)
+        defer { stage.clean() }
+        let (_, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        stage.notes.closeForDeletion()
+        await stage.notes.keeper.settled()
+        #expect(!stage.notes.keeper.isWaiting)
+        #expect(try stage.fixture.context.database.meetingNotes.newest(limit: 5).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func openingANoteAgainNeverBringsBackAnOlderCopy(closed: Bool) async throws {
+        let stage = try NotesStage(failing: closed)
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        model.editNotes("Order the ninety")
+        stage.notes.keeper.saveNow()
+        var old = try #require(
+            closed
+                ? stage.notes.keeper.waitingNotes.first
+                : try stage.fixture.context.database.meetingNotes.note(id: model.noteID)
+        )
+        old.start += 0.000_1
+        model.editNotes("Order the ninety today")
+        if closed { stage.notes.close() }
+        let (again, reopened) = try stage.open(old)
+        #expect((again === window) == !closed)
+        #expect(reopened.draft.notes == "Order the ninety today")
     }
 }

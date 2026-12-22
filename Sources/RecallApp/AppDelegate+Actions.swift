@@ -63,6 +63,8 @@ extension AppDelegate {
             meetings.stop(episode)
         case .reviewMeeting(let review):
             reviewMeeting(review)
+        case .openMeetingNotes(let id):
+            openSavedMeeting(id)
         case .beginContextRange:
             if !contextRange.active { contextRange.toggle() }
         case .copyContextRange:
@@ -227,12 +229,33 @@ extension AppDelegate {
     }
 
     func deleteLast(minutes: Int) {
+        guard let context, databaseWatch != nil, canAccess(context) else { return }
+        meetingNotes.keeper.saveNow()
+        let database = context.database
+        let start = Date().addingTimeInterval(-Double(minutes) * 60)
+        let waiting = meetingNotes.keeper.waitingIDs(from: start)
+        Task { [weak self] in
+            let saved = try? await Task.detached {
+                try database.meetingNotes.ids(from: start, to: .distantFuture)
+            }.value
+            let calls = saved?.union(waiting).count
+            RunLoopCall.soon {
+                MainActor.assumeIsolated { self?.confirmDelete(minutes: minutes, calls: calls) }
+            }
+        }
+    }
+
+    private func confirmDelete(minutes: Int, calls: Int?) {
         guard let context, let watch = databaseWatch else { return }
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
-        guard DeleteDialogs.confirm(minutes: minutes, isCurrent: isCurrent) else { return }
-        interruptMeetings(forget: true)
+        guard DeleteDialogs.confirm(minutes: minutes, calls: calls, isCurrent: isCurrent)
+        else { return }
+        interruptMeetings(
+            forget: true,
+            notesFrom: Date().addingTimeInterval(-Double(minutes) * 60)
+        )
         contextRange.cancel()
         let deleter = RecentDeleter(
             database: context.database,
@@ -244,6 +267,7 @@ extension AppDelegate {
             guard isCurrent() else { return }
             searchPanel.dismiss()
             await sources?.discardBuffered()
+            await meetingNotes.keeper.settled()
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
             controller.update { $0.deletionsRunning += 1 }
@@ -253,7 +277,10 @@ extension AppDelegate {
                     return try deleter.deleteLast(minutes: minutes)
                 }.value
                 controller.update { $0.deletionsRunning -= 1 }
-                guard let report = result else { return }
+                guard var report = result else { return }
+                report.countsMeetingNotes = true
+                meetingNotes.close()
+                readSavedMeetings()
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
                 await localServer?.clearFrameCache()
                 guard isCurrent() else { return }
@@ -292,6 +319,7 @@ extension AppDelegate {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 statusWriter.retention = report.summary
+                readSavedMeetings()
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
                 statusWriter.retention = "failed: \(error)"

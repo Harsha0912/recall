@@ -43,6 +43,9 @@ struct MeetingNotesPage: View {
                     .disabled(model.loading)
                 Divider()
                 Button("Copy Meeting Context") { model.copy(notes: false) }
+                Divider()
+                Button("Delete Notes…") { model.askToDelete?() }
+                    .disabled(model.saving == .untouched || !model.isStored)
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
@@ -338,7 +341,7 @@ struct MeetingNotesPage: View {
         VStack(alignment: .leading, spacing: 2) {
             if !model.feedback.isEmpty { Text(model.feedback).font(.callout) }
             Text(
-                "\(Text("Not saved.").fontWeight(.semibold).foregroundStyle(.primary)) Copy your notes to keep them. Recall asks before you close or quit with edits. Locking or changing which apps are hidden discards them."
+                "\(Text(saving.title).fontWeight(.semibold).foregroundStyle(saving.isFailure ? Color.orange : .primary)) \(saving.detail)"
             )
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -349,9 +352,37 @@ struct MeetingNotesPage: View {
         .padding(.vertical, 9)
     }
 
+    private var saving: MeetingNotesModel.Saving { model.saving }
+
     private func quiet(_ text: String) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension MeetingNotesModel.Saving {
+    var isFailure: Bool {
+        if case .failed = self { true } else { false }
+    }
+
+    var title: String {
+        switch self {
+        case .untouched: "Nothing saved yet."
+        case .saving: "Saving…"
+        case .saved: "Saved on this Mac."
+        case .failed: "Not saved."
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .untouched: "Recall saves these notes on this Mac once you change something."
+        case .saving, .saved:
+            "AI apps can’t read these notes. Quotes you don’t change are deleted with the transcript."
+        case .failed(let full):
+            (full ? "This Mac’s disk is full. " : "Something went wrong. ")
+                + "Recall keeps trying. Copy your notes to be safe."
+        }
     }
 }
 

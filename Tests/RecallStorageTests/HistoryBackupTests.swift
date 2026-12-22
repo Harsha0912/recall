@@ -360,6 +360,44 @@ private let day = backupDay
         #expect(try fresh.keys.readKey(named: .database) == nil)
     }
 
+    @Test(arguments: [false, true])
+    func aHistoryThatHoldsOnlyMeetingNotesIsNeverReplaced(hasKeys: Bool) async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let new = old.newMac()
+        for name in [KeyName.database, .media] {
+            let key = try #require(try old.keys.readKey(named: name))
+            #expect(try new.keys.addKey(key, named: name))
+        }
+        do {
+            let database = try RecallDatabase.open(in: new.folder, keyStore: new.keys)
+            try database.meetingNotes.save(
+                MeetingNote(
+                    id: "a",
+                    app: "webex",
+                    start: day,
+                    end: day + 60,
+                    createdAt: day + 60,
+                    editedAt: day + 60,
+                    title: "Lanterns"
+                ),
+                isStored: false
+            )
+        }
+        let target = hasKeys ? new : NewMac(folder: new.folder, keys: SharedKeys())
+        let restore = target.restore(from: old.store)
+        if hasKeys {
+            await #expect(throws: HistoryBackupError.historyAlreadyHere) {
+                _ = try await restore.run(code: old.code)
+            }
+        } else {
+            #expect(try await restore.run(code: old.code).madeAt == nil)
+        }
+        let kept = try target.open()
+        #expect(try kept.meetingNotes.note(id: "a")?.title == "Lanterns")
+        #expect(try kept.moments.count() == 0)
+    }
+
     @Test func aDatabaseSomeoneIsUsingIsNotReplaced() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)

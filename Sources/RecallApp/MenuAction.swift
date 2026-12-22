@@ -30,6 +30,7 @@ enum MenuAction: Equatable {
     case replyToMeeting(MeetingOffer, Bool)
     case stopMeeting(UUID)
     case reviewMeeting(MeetingReview)
+    case openMeetingNotes(String)
     case beginContextRange
     case copyContextRange
     case cancelContextRange

@@ -48,6 +48,28 @@ do {
             startedAt: Date(),
             fileExtension: "txt"
         )
+    case "save-notes-until-killed":
+        let database = try RecallDatabase.open(in: dataDirectory, keyStore: keyStore)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var note = MeetingNote(
+            id: "killed",
+            app: "webex",
+            start: start,
+            end: start + 60,
+            createdAt: start + 60,
+            editedAt: start + 60
+        )
+        let lifetime = Double(environment["RECALL_TEST_KILL_AFTER"] ?? "") ?? 0.05
+        for round in 1...1_000_000 {
+            note.title = "\(round)"
+            note.content.notes = String(repeating: "\(round) ", count: 2_000)
+            _ = try database.meetingNotes.save(note, isStored: round > 1)
+            if round == 1 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + lifetime) {
+                    kill(getpid(), SIGKILL)
+                }
+            }
+        }
     case "open-many-databases":
         openManyDatabasesAtOnce(in: dataDirectory, count: 16)
     case "pause-often":

@@ -4,6 +4,7 @@ import RecallCore
 public struct DeletedRecords: Equatable, Sendable {
     public var moments: Int
     public var pins = 0
+    public var meetingNotes = 0
     public var transcriptSegments: Int
     public var frames: Int
     public var audioSegments: [AudioSegment]
@@ -31,6 +32,11 @@ public struct DeletedRecords: Equatable, Sendable {
     }
 }
 
+public enum MeetingNotesDeletion: Sendable {
+    case wholeNotes
+    case unchangedQuotes
+}
+
 extension RecallDatabase {
     var directory: URL { purgeMarker.deletingLastPathComponent() }
 
@@ -38,12 +44,14 @@ extension RecallDatabase {
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder? = nil,
+        notes: MeetingNotesDeletion = .wholeNotes,
         beforeScrub: (DeletedRecords) -> Void = { _ in }
     ) throws -> DeletedRecords {
         try deleteRecords(
             from: start,
             to: end,
             discardPendingIn: folder,
+            notes: notes,
             removePending: PendingMediaRows.unlinkPending,
             beforeScrub: beforeScrub
         )
@@ -53,6 +61,7 @@ extension RecallDatabase {
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder?,
+        notes: MeetingNotesDeletion = .wholeNotes,
         removePending: (URL) throws -> Bool,
         beforeScrub: (DeletedRecords) -> Void = { _ in }
     ) throws -> DeletedRecords {
@@ -72,6 +81,12 @@ extension RecallDatabase {
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             deleted.pins = try pins.delete(from: start, to: end)
+            switch notes {
+            case .wholeNotes:
+                deleted.meetingNotes = try meetingNotes.delete(from: start, to: end)
+            case .unchangedQuotes:
+                try meetingNotes.removeUnchangedQuotes(before: end)
+            }
             deleted.copyFiles = copies.videoSegments.map(\.file)
             deleted.frames = framesBefore - (try video.frameCount())
             try BackupRetirement.enqueue(in: database, directory: directory)
@@ -89,6 +104,11 @@ extension RecallDatabase {
             return deleted
         }
         beforeScrub(deleted)
+        finish(&deleted)
+        return deleted
+    }
+
+    func finish(_ deleted: inout DeletedRecords) {
         deleted.purged = (try? purgeDeletedContent()) ?? false
         do {
             let result = try BackupRetirement.finish(in: database, directory: directory)
@@ -98,6 +118,5 @@ extension RecallDatabase {
             let failure = error as? BackupRetirement.Failure ?? .incomplete
             deleted.backupErrors = [failure.description]
         }
-        return deleted
     }
 }

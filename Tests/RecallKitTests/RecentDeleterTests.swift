@@ -370,3 +370,16 @@ func aPlaybackCopyThatCannotBeRemovedIsReported() throws {
     #expect(try !deleter.deleteLast(minutes: 5).hasFailures)
     #expect(!manager.fileExists(atPath: ended.path))
 }
+
+@Test func onlyTheAppCountsDeletedMeetingNotes() {
+    var records = DeletedRecords(moments: 3, purged: true)
+    #expect(!DeletionReport(records: records).summary.contains("meeting note"))
+    records.meetingNotes = 1
+    #expect(!DeletionReport(records: records).summary.contains("meeting note"))
+    for (count, wording) in [(1, "3 screen moments, 1 meeting note, "), (2, "2 meeting notes, ")] {
+        records.meetingNotes = count
+        var report = DeletionReport(records: records)
+        report.countsMeetingNotes = true
+        #expect(report.summary.contains(wording))
+    }
+}

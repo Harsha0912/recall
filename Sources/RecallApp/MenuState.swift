@@ -55,6 +55,7 @@ struct MenuState: Equatable {
     var contextRange: ContextRangeMenu = .off
     var meeting = MeetingStatus()
     var meetingNeedsLock = false
+    var savedMeetings: [MeetingNoteHeading] = []
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false

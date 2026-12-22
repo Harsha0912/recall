@@ -2,7 +2,10 @@ import Foundation
 
 extension RecallDatabase {
     static let tableQueries = [
-        "SELECT 'bytes ' || name, sum(pgsize), NULL FROM dbstat GROUP BY name ORDER BY 2 DESC",
+        """
+        SELECT 'bytes ' || name, sum(pgsize), NULL FROM dbstat
+        WHERE name NOT LIKE '%meeting_notes%' GROUP BY name ORDER BY 2 DESC
+        """,
         "SELECT 'moments, updated', count(*), sum(updated_at IS NOT NULL) FROM moments",
         "SELECT 'text blocks, characters', count(*), sum(length(text)) FROM text_blocks",
         "SELECT 'moment blocks', count(*), NULL FROM moment_blocks",

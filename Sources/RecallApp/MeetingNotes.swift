@@ -14,6 +14,10 @@ struct MeetingNotesRange: Equatable, Sendable {
         self.end = end
     }
 
+    init?(note: MeetingNote) {
+        self.init(start: note.start, end: note.end, now: max(Date(), note.end))
+    }
+
     static func stamp(_ date: Date) -> String {
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -82,6 +86,19 @@ enum MeetingNotesSection: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    var key: String {
+        switch self {
+        case .todos: "todos"
+        case .decisions: "decisions"
+        case .questions: "questions"
+        case .quotes: "quotes"
+        }
+    }
+
+    init(key: String) {
+        self = Self.allCases.first { $0.key == key } ?? .quotes
+    }
+
     var line: String {
         switch self {
         case .todos: "To-do"
@@ -127,6 +144,36 @@ struct MeetingNotesItem: Identifiable, Equatable {
         )
     }
 
+    init(_ line: MeetingNote.Line) {
+        text = line.text
+        done = line.done
+        source = line.source.map {
+            Source(
+                recordID: $0.recordID,
+                time: $0.time,
+                stream: $0.stream,
+                quote: line.changed ? "" : line.text
+            )
+        }
+    }
+
+    var isUnchangedQuote: Bool {
+        guard let source, !source.quote.isEmpty else { return false }
+        return source.quote == text
+    }
+
+    func saved(in section: MeetingNotesSection) -> MeetingNote.Line {
+        MeetingNote.Line(
+            section: section.key,
+            text: text,
+            done: done,
+            source: source.map {
+                MeetingNote.Source(recordID: $0.recordID, time: $0.time, stream: $0.stream)
+            },
+            changed: source != nil && !isUnchangedQuote
+        )
+    }
+
     func reusing(_ shown: [Self]) -> Self {
         guard let same = shown.first(where: { $0.source == source }) else { return self }
         var item = self
@@ -162,6 +209,16 @@ struct MeetingNotesDraft: Equatable {
     var warning = ""
     private(set) var usedInvite = false
     private(set) var invitedNames = false
+
+    init() {}
+
+    init(title: String, saved: MeetingNote.Content) {
+        self.title = title
+        participants = saved.participants
+        notes = saved.notes
+        usedInvite = saved.usedInvite
+        invitedNames = saved.invitedNames
+    }
 
     mutating func accept(_ invite: MeetingInvite, requestedAt: Edits? = nil) {
         let before = requestedAt ?? edits

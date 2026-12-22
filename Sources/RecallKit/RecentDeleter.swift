@@ -62,6 +62,7 @@ public struct DeletionReport: Equatable, Sendable {
     public var records: DeletedRecords
     public var filesDeleted = 0
     public var fileErrors: [String] = []
+    public var countsMeetingNotes = false
     fileprivate var driveRemovalQueued = false
     package var driveCopiesMayRemain = false
 
@@ -86,6 +87,8 @@ public struct DeletionReport: Equatable, Sendable {
         let counts =
             count(records.moments, "screen moment") + ", "
             + (records.pins == 0 ? "" : count(records.pins, "pin") + ", ")
+            + (records.meetingNotes == 0 || !countsMeetingNotes
+                ? "" : count(records.meetingNotes, "meeting note") + ", ")
             + count(records.transcriptSegments, "transcript segment") + ", "
             + count(records.audioSegments.count, "audio record") + ", "
             + count(records.videoSegments.count, "video record") + " and "

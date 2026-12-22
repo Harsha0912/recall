@@ -1,11 +1,26 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "15 Minutes"), (60, "1 Hour")]
     static let hotKeyPauseMinutes = 60
+
+    static let recentMeetings = 10
+
+    static func savedMeetings(_ headings: [MeetingNoteHeading]) -> [MenuEntry] {
+        let entries = headings.map { heading in
+            MenuEntry.button(
+                MenuButton(title: heading.menuTitle(), action: .openMeetingNotes(heading.id))
+            )
+        }
+        guard entries.count > recentMeetings else { return entries }
+        return entries.prefix(recentMeetings) + [
+            .separator, .submenu("Older", Array(entries.dropFirst(recentMeetings))),
+        ]
+    }
 
     static func entries(for state: MenuState, now: Date = Date()) -> [MenuEntry] {
         if state.quitCleanupPending {
@@ -131,6 +146,9 @@ enum MenuModel {
                         MenuButton(title: "Review Last Meeting…", action: .reviewMeeting(review))
                     )
                 )
+            }
+            if !state.savedMeetings.isEmpty {
+                entries.append(.submenu("Meeting Notes", savedMeetings(state.savedMeetings)))
             }
         }
         if let app = state.frontApp, !state.isAway, !state.isAsleep {
@@ -354,5 +372,16 @@ extension MenuState {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         return nil
+    }
+}
+
+extension MeetingNoteHeading {
+    func menuTitle(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let name = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let app = MeetingApp(rawValue: app)?.displayName ?? "Meeting"
+        let shown = name.isEmpty ? app : name.count > 40 ? name.prefix(39) + "…" : name
+        let when = Date.FormatStyle(locale: locale, timeZone: timeZone)
+            .month(.abbreviated).day().hour().minute().format(start)
+        return shown + " · " + when
     }
 }

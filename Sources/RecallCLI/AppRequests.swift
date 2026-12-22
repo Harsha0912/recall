@@ -104,9 +104,8 @@ struct QuitCommand: ParsableCommand {
             }
             if AppRequests.refusedToQuit(since: asked, in: data.directory) {
                 print(
-                    "Recall.app (pid \(app.pid)) didn't quit, because your meeting notes have edits "
-                        + "you haven't copied. Copy or discard them in the Recall window, then run "
-                        + "this again."
+                    "Recall.app (pid \(app.pid)) didn't quit, because something in it isn't saved "
+                        + "yet. Answer the question in the Recall window, then run this again."
                 )
                 throw ExitCode.failure
             }

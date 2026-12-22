@@ -71,6 +71,7 @@ struct DeleteCommand: ParsableCommand {
     static func preview(span: String) -> String {
         """
         This deletes everything Recall saved in the last \(span), including pins.
+        It also deletes your saved meeting notes from any call in that time.
         \(RecentDeleter.olderCopiesNote)
         It cannot be undone. Run again with --yes to delete.
         """

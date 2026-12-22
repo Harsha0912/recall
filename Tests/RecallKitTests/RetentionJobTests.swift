@@ -266,3 +266,44 @@ private struct RetentionFixture {
     report.unreadRecordings = 2
     #expect(report.summary.contains("Kept 2 recordings that could not be read yet"))
 }
+
+private func savedNote(at start: Date) -> MeetingNote {
+    var note = MeetingNote(
+        app: "webex",
+        start: start,
+        end: start + 60,
+        createdAt: start + 60,
+        editedAt: start + 60,
+        title: "Lanterns"
+    )
+    note.content.notes = "Order the ninety"
+    note.content.lines = [
+        MeetingNote.Line(
+            section: "todos",
+            text: "A quote",
+            source: MeetingNote.Source(recordID: nil, time: start + 5, stream: "Microphone")
+        ),
+        MeetingNote.Line(section: "todos", text: "My line"),
+    ]
+    return note
+}
+
+@Test func theTextLimitRemovesQuotesWithTheTranscriptAndKeepsTypedNotes() throws {
+    let fixture = try RetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let notes = fixture.database.meetingNotes
+    let old = savedNote(at: fixture.daysAgo(91))
+    let new = savedNote(at: fixture.daysAgo(89))
+    for note in [old, new] { try notes.save(note, isStored: false) }
+    _ = try fixture.job(textDays: 90).run(now: fixture.now, dryRun: true)
+    _ = try fixture.job().run(now: fixture.now)
+    #expect(try notes.note(id: old.id)?.content == old.content)
+    let report = try fixture.job(textDays: 90).run(now: fixture.now)
+    #expect(report.textRecords == 0)
+    let left = try #require(try notes.note(id: old.id))
+    #expect(left.title == "Lanterns")
+    #expect(left.content.notes == "Order the ninety")
+    #expect(left.content.lines.map(\.text) == ["My line"])
+    #expect(try notes.note(id: new.id)?.content == new.content)
+    #expect(!fixture.database.hasPendingPurge)
+}

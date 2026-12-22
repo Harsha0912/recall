@@ -43,6 +43,7 @@ public struct RetentionJob: Sendable {
         )
         var oldText = RetentionReport(policy: policy, dryRun: false)
         if !dryRun, let textCutoff {
+            try database.expireMeetingQuotes(before: textCutoff, now: now)
             try deleteOldText(before: textCutoff, copiesBefore: copyTextCutoff, into: &oldText)
         }
         var report = try database.inTransaction {

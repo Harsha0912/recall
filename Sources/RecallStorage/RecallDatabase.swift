@@ -8,6 +8,7 @@ public final class RecallDatabase: @unchecked Sendable {
     public let video: VideoStore
     public let embeddings: EmbeddingStore
     public let pins: PinStore
+    public let meetingNotes: MeetingNoteStore
 
     let database: Database
     let fileURL: URL
@@ -44,6 +45,7 @@ public final class RecallDatabase: @unchecked Sendable {
         )
         embeddings = EmbeddingStore(database: database)
         pins = PinStore(database: database)
+        meetingNotes = MeetingNoteStore(database: database)
     }
 
     init(
@@ -62,6 +64,7 @@ public final class RecallDatabase: @unchecked Sendable {
         self.video = video
         embeddings = EmbeddingStore(database: other.database, hidden: moments.hidden)
         self.pins = pins
+        meetingNotes = other.meetingNotes
     }
 
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {

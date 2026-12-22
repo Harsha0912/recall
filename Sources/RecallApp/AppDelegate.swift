@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
+    var savedMeetingsRead: Task<Void, Never>?
+    private var handledDeleteRequest: Date?
     var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
@@ -104,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireRecentReplay()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
         controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
+        wireMeetingNotes()
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
         statusItem.meetingNeedsLock = { [weak self] in self?.meetingNeedsLock == true }
@@ -187,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
                 }
+                readSavedMeetings()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
@@ -334,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.controller.controlChanged(state)
                 self?.lifecycleCoordinator.controlChanged()
                 self?.followSimulation(state)
+                self?.followDeleteRequest(state)
                 self?.followRequest(state)
                 self?.followUpdateStop(state)
                 self?.refreshSourceLines()
@@ -342,7 +347,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlObservation = observation
         requests = AppRequestInbox(alreadyThere: observation.initial.request)
         handledUpdateStop = observation.initial.updateStop?.requestedAt
+        handledDeleteRequest = observation.initial.discardBuffersRequestedAt
         controller.controlChanged(observation.initial)
+    }
+
+    private func followDeleteRequest(_ state: RecordingState) {
+        guard let requested = state.discardBuffersRequestedAt, requested != handledDeleteRequest
+        else { return }
+        handledDeleteRequest = requested
+        interruptMeetings(forget: true)
     }
 
     private func followRequest(_ state: RecordingState) {
