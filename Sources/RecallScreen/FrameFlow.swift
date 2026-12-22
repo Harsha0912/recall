@@ -54,6 +54,7 @@ actor FrameFlow {
         session += 1
         self.plan = plan
         sync.started(on: displays, plan: plan)
+        FilterChangeCount.shared.started(plan, displays: displays, at: now())
         witness.streamShows(plan, on: displays, since: nil)
         gate.filterApplied(plan, exclusions: exclusions)
     }
@@ -172,6 +173,7 @@ actor FrameFlow {
         var state = sync
         let witness = witness
         witness.learn(target)
+        let shownBefore = state.onDisplay
         let clock = now
         let outcome = await state.sync(
             to: target,
@@ -187,6 +189,9 @@ actor FrameFlow {
         }
         guard current == session else { return Surveyed() }
         sync = state
+        FilterChangeCount.shared.note(
+            target, shown: shownBefore, displays: displays, outcome: outcome, at: now()
+        )
         var result = Surveyed()
         var appliedAt: ContinuousClock.Instant?
         var tightened = false

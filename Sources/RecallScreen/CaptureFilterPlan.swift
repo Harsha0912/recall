@@ -18,6 +18,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var bundleIDs: [Int32: String] = [:]
     public var ownWindows: [UInt32: UUID] = [:]
     private(set) var ownProcessID = ScreenWindow.noOwner
+    var listing = WindowListing()
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -46,6 +47,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             ownProcessID: ownProcessID,
             ownBundleID: ownBundleID
         )
+        for window in windows { plan.listing.owners[window.windowID] = window.processID }
         var unnamed = Set<Int32>()
         plan.recordingEvidence = recordingEvidence
         if recordingEvidence {

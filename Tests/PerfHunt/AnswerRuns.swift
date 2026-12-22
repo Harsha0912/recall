@@ -202,8 +202,12 @@ enum OutliveRuns {
             if Int((ContinuousClock.now - began) / .seconds(30)) != lastDetail {
                 lastDetail = Int((ContinuousClock.now - began) / .seconds(30))
                 say("outlive sound \(heard.prefix(300))")
+                if lastDetail % 10 == 0 {
+                    for line in FilterChangeCount.shared.lines { say("so far " + line) }
+                }
             }
         }
+        for line in FilterChangeCount.shared.lines { say("filters " + line) }
         await saved(context, "before stopping", since: opened)
         let stopping = Tally()
         let task = Task {
