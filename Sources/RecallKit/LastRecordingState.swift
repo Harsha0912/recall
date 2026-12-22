@@ -58,7 +58,7 @@ final class LastRecordingState: Sendable {
                 }
                 return state.held(until: hold.until)
             } catch {
-                memory.state = .notSaved
+                memory.state = memory.state?.afterFailedRead
                 throw error
             }
         }

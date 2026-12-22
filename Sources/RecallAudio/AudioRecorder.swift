@@ -41,7 +41,8 @@ public actor AudioRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
-        isPaused: @escaping @Sendable () -> Bool = { false }
+        isPaused: @escaping @Sendable () -> Bool = { false },
+        isMicrophoneOff: @escaping @Sendable () -> Bool = { false }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -49,7 +50,10 @@ public actor AudioRecorder: CaptureSource {
             context: context,
             chunkHandler: chunkHandler,
             inputs: [
-                .mic: MicrophoneInput(isAway: isAway, isPaused: isPaused),
+                .mic: MicrophoneInput(
+                    isAway: { isAway() || isMicrophoneOff() },
+                    isPaused: isPaused
+                ),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
@@ -65,6 +69,7 @@ public actor AudioRecorder: CaptureSource {
             speechCheck: speechCheck,
             reportsStreamCounts: reportsStreamCounts,
             isAway: isAway,
+            isMicrophoneOff: isMicrophoneOff,
             savedControl: savedControl
         )
     }
@@ -82,6 +87,7 @@ public actor AudioRecorder: CaptureSource {
         replayCut: ReplayCutRules = .standard,
         busyRetry: BusyRetry = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
+        isMicrophoneOff: @escaping @Sendable () -> Bool = { false },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
@@ -106,6 +112,7 @@ public actor AudioRecorder: CaptureSource {
         self.watchesSleep = watchesSleep
         recorders = [AudioStream.mic, .system].compactMap { stream in
             guard options.streams.contains(stream), let input = inputs[stream] else { return nil }
+            let isMicrophone = stream == .mic
             return StreamRecorder(
                 input: input,
                 saver: saver,
@@ -118,7 +125,7 @@ public actor AudioRecorder: CaptureSource {
                     if stream == .mic { lostSound.withLock { $0 }(range) }
                 },
                 reportsStreamCounts: reportsStreamCounts,
-                isAway: isAway,
+                isAway: { isAway() || (isMicrophone && isMicrophoneOff()) },
                 now: now
             )
         }
@@ -340,9 +347,11 @@ public actor AudioRecorder: CaptureSource {
 
     private func activeQueue(for stream: AudioStream) -> ChunkQueue? {
         guard started, !asleep, !state.isStopped else { return nil }
-        guard stream == .mic || state.callMode || systemInput?.meeting.approvedApp != nil else {
-            return nil
-        }
+        let wanted =
+            stream == .mic
+            ? state.microphoneEnabled
+            : state.callMode || systemInput?.meeting.approvedApp != nil
+        guard wanted else { return nil }
         return queue
     }
 
@@ -427,7 +436,7 @@ public actor AudioRecorder: CaptureSource {
 
     private func updateModelRetries() {
         chunkHandler.retryModel(
-            whileRecording: recorders.contains { activeQueue(for: $0.stream) != nil }
+            whileRecording: started && !asleep && !state.isStopped && !recorders.isEmpty
         )
     }
 }

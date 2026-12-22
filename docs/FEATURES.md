@@ -51,7 +51,7 @@ Limits you should know before you rely on it:
 | Source | What is saved | Needs |
 | --- | --- | --- |
 | Screen text | App, window title, text and page address of the front window, about every 2 seconds, only when something changed | Accessibility |
-| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved | Microphone |
+| Microphone | Stretches with speech, in encrypted chunks of about 30 seconds. Silence is not saved. Turn it off in **Settings… > Calls & Sound > Record Microphone** | Microphone |
 | System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 

@@ -17,7 +17,7 @@ RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image s
 Recall records four things while it is not paused:
 
 - **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
-- **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
+- **Microphone audio**, whenever Recall is not paused. Turn it off with **Settings… > Calls & Sound > Record Microphone**. Only stretches with speech are saved, each with the second before it.
 - **System audio** is off by default. Manual Call Mode can capture sound from several apps. Optional [meeting notes](#meeting-notes) can add sound from one supported app during a detected call. The microphone and system streams are saved separately.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
 
@@ -161,7 +161,7 @@ The menu bar icon is an arch, open at the bottom, like the one in Recall’s log
 | A dot | Recording |
 | Two bars | Paused by you |
 | A padlock | Paused because the screen is locked |
-| `!` | Needs the Accessibility permission, or is recording without screen video because your saved choice was lost |
+| `!` | Needs the Accessibility permission, or is recording without screen video or the microphone because your saved choice was lost |
 | An X | Stopped with an error |
 | Three small dots | Starting |
 
@@ -194,7 +194,7 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | Settings section | What you can do |
 | --- | --- |
 | Recording | Toggle **Save Screen Video**, the video trials and recording of Recall’s own windows. Turning off video stops video and its OCR fallback. Audio settings stay the same. |
-| Calls & Sound | Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
+| Calls & Sound | Turn the microphone on or off. Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
 | AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
@@ -566,7 +566,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
-- `control.json` holds the pause, call mode and visual record switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
+- `control.json` holds the pause, call mode, visual record and microphone switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.

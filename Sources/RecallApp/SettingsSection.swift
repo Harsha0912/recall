@@ -29,6 +29,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
+    static let microphoneNote =
+        "Saves speech your microphone hears, and its transcript. When off, nothing new is saved from the microphone, and meeting notes can’t use it. Earlier recordings stay."
+
     static let callModeNote =
         "Records sound from other apps, including people on calls. Get their consent first."
 
@@ -58,7 +61,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var purpose: String {
         switch self {
         case .recording: "What Recall saves from your screen."
-        case .sound: "Sound from other apps, and notes from your calls."
+        case .sound: "Your microphone, sound from other apps, and notes from your calls."
         case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
@@ -95,6 +98,15 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries += Self.appUpdateEntries(update, state: state, now: now)
             }
         case .sound:
+            button(
+                "Record Microphone",
+                .control(.toggleMicrophone),
+                checked: state.control.microphoneEnabled
+            )
+            entries.append(.info(Self.microphoneNote))
+            if state.control.microphoneIsUnknown {
+                button("Keep Microphone Off", .control(.keepMicrophoneOff))
+            }
             button(
                 "System Audio (Call Mode)",
                 .control(.toggleCallMode),

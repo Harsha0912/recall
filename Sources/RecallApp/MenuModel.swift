@@ -336,24 +336,33 @@ extension MenuState {
 
     var lostChoiceNotice: MenuEntry? {
         if control.pauseIsUnsaved { return .info(UnsavedPause.notice) }
-        return switch (control.pauseIsUnknown, control.videoIsUnknown) {
-        case (false, false): nil
-        case (true, false): .info("Paused because your saved choice was lost")
+        let paused = control.pauseIsUnknown
+        let title: String
+        switch (control.videoIsUnknown, control.microphoneIsUnknown) {
+        case (false, false):
+            return paused ? .info("Paused because your saved choice was lost") : nil
         case (true, true):
-            .button(
-                MenuButton(
-                    title: "Paused, Screen Video Off: Saved Choices Lost…",
-                    action: .settings(.recording)
-                )
-            )
+            title =
+                paused
+                ? "Paused, Video and Microphone Off: Saved Choices Lost…"
+                : "Video and Microphone Are Off: Saved Choices Lost…"
+        case (true, false):
+            title =
+                paused
+                ? "Paused, Screen Video Off: Saved Choices Lost…"
+                : "Screen Video Is Off: Saved Choice Lost…"
         case (false, true):
-            .button(
-                MenuButton(
-                    title: "Screen Video Is Off: Saved Choice Lost…",
-                    action: .settings(.recording)
-                )
-            )
+            title =
+                paused
+                ? "Paused, Microphone Off: Saved Choices Lost…"
+                : "Microphone Is Off: Saved Choice Lost…"
         }
+        return .button(
+            MenuButton(
+                title: title,
+                action: .settings(control.videoIsUnknown ? .recording : .sound)
+            )
+        )
     }
 
     var menuWarning: MenuButton? {

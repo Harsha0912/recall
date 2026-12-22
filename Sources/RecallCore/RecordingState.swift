@@ -21,10 +21,20 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var screenAway = false
     public private(set) var pauseIsUnknown = false
     public private(set) var videoIsUnknown = false
+    public private(set) var microphoneIsUnknown = false
     public private(set) var pauseIsUnsaved = false
+    private var microphoneChoice: Bool?
     private var trial: VisualTrial?
     private var ownWindowChoice: OwnWindowRecording?
     private var ownWindowMore: Bool?
+
+    public var microphoneEnabled: Bool {
+        get { microphoneChoice ?? !microphoneIsUnknown }
+        set {
+            microphoneChoice = newValue
+            microphoneIsUnknown = false
+        }
+    }
 
     public var ownWindows: OwnWindowRecording {
         get { ownWindowChoice ?? .off }
@@ -65,6 +75,10 @@ public struct RecordingState: Equatable, Codable, Sendable {
         let savedVideo = try container.decodeIfPresent(Bool.self, forKey: .visualRecordEnabled)
         visualRecordEnabled = savedVideo ?? false
         videoIsUnknown = savedVideo == nil
+        microphoneChoice = try container.decodeIfPresent(Bool.self, forKey: .microphoneChoice)
+        microphoneIsUnknown =
+            microphoneChoice == nil
+            && (savedVideo == nil || container.contains(.microphoneChoice))
         discardBuffersRequestedAt = try container.decodeIfPresent(
             Date.self,
             forKey: .discardBuffersRequestedAt
@@ -92,6 +106,11 @@ public struct RecordingState: Equatable, Codable, Sendable {
         if !videoIsUnknown {
             try container.encode(visualRecordEnabled, forKey: .visualRecordEnabled)
         }
+        if let microphoneChoice {
+            try container.encode(microphoneChoice, forKey: .microphoneChoice)
+        } else if microphoneIsUnknown, !videoIsUnknown {
+            try container.encodeNil(forKey: .microphoneChoice)
+        }
         try container.encodeIfPresent(discardBuffersRequestedAt, forKey: .discardBuffersRequestedAt)
         try container.encodeIfPresent(simulation, forKey: .simulation)
         try container.encodeIfPresent(request, forKey: .request)
@@ -101,19 +120,32 @@ public struct RecordingState: Equatable, Codable, Sendable {
         try container.encodeIfPresent(ownWindowMore, forKey: .ownWindowMore)
     }
 
-    public static let unreadable = RecordingState(paused: true)
+    public static let unreadable: RecordingState = {
+        var state = RecordingState(paused: true)
+        state.microphoneEnabled = false
+        return state
+    }()
 
     package static let notSaved: RecordingState = {
         var state = RecordingState(paused: true, visualRecordEnabled: false)
         state.pauseIsUnknown = true
         state.videoIsUnknown = true
+        state.microphoneIsUnknown = true
         return state
     }()
 
-    package var isIncomplete: Bool { pauseIsUnknown || videoIsUnknown }
+    package var afterFailedRead: RecordingState {
+        var state = RecordingState.notSaved
+        state.microphoneChoice = microphoneChoice
+        state.microphoneIsUnknown = microphoneIsUnknown
+        return state
+    }
+
+    package var isIncomplete: Bool { pauseIsUnknown || videoIsUnknown || microphoneIsUnknown }
 
     package var reported: RecordingState {
         var state = self
+        if microphoneIsUnknown { state.microphoneEnabled = false }
         state.pauseIsUnknown = false
         state.videoIsUnknown = false
         return state
@@ -131,6 +163,20 @@ public struct RecordingState: Equatable, Codable, Sendable {
             state.visualRecordEnabled = last.visualRecordEnabled
             state.videoIsUnknown = last.videoIsUnknown
         }
+        let isRestored = isComplete && last.videoIsUnknown && last.microphoneChoice == nil
+        if microphoneChoice == nil, !isRestored {
+            state.microphoneChoice = last.microphoneChoice
+            state.microphoneIsUnknown = last.microphoneIsUnknown
+        }
+        return state.storable
+    }
+
+    private var isComplete: Bool { !videoIsUnknown && !microphoneIsUnknown }
+
+    package var storable: RecordingState {
+        guard videoIsUnknown, microphoneChoice == nil else { return self }
+        var state = self
+        state.microphoneIsUnknown = true
         return state
     }
 
@@ -156,11 +202,18 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     package func knowsMore(than other: RecordingState) -> Bool {
         (other.pauseIsUnknown && !pauseIsUnknown) || (other.videoIsUnknown && !videoIsUnknown)
+            || other.microphoneChoice == nil
+                && (microphoneChoice != nil || microphoneIsUnknown != other.microphoneIsUnknown)
     }
 
     public func timedPauseIsOver(at now: Date) -> Bool {
         guard paused, let pausedUntil else { return false }
         return now >= pausedUntil
+    }
+
+    package mutating func useNewInstallDefaults() {
+        if videoIsUnknown { visualRecordEnabled = true }
+        microphoneIsUnknown = false
     }
 
     package mutating func pause(until end: Date) {
@@ -174,6 +227,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         if old.paused, !paused || end < oldEnd { return true }
         if callMode, !old.callMode { return true }
         if visualRecordEnabled, !old.visualRecordEnabled { return true }
+        if microphoneEnabled, !old.microphoneEnabled { return true }
         for marking in [false, true]
         where ownWindows.records(marking: marking) && !old.ownWindows.records(marking: marking) {
             return true
@@ -187,6 +241,8 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     public var isStopped: Bool { paused || isAway }
 
+    public var recordsMicrophone: Bool { !isStopped && microphoneEnabled }
+
     public var recordsSystemAudio: Bool { !isStopped && callMode }
 
     public var recordsScreen: Bool { !isStopped && !screenAway }
@@ -196,6 +252,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
+        case microphoneChoice = "microphone"
         case trial = "visualTrial"
         case ownWindowChoice = "ownWindows"
         case ownWindowMore = "ownWindowsMore"

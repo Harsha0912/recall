@@ -7,6 +7,8 @@ enum ControlAction: Equatable {
     case togglePause
     case pauseFor(minutes: Int)
     case toggleCallMode
+    case toggleMicrophone
+    case keepMicrophoneOff
     case toggleVisualRecord
     case keepVisualRecordOff
     case toggleSteadySampling

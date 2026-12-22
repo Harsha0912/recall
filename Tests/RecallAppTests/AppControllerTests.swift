@@ -99,6 +99,35 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 @MainActor
+@Test func theMicrophoneSwitchIsSavedAndShown() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    #expect(controller.state.control.microphoneEnabled)
+    try controller.perform(.toggleMicrophone)
+    #expect(try !controller.control.read().microphoneEnabled)
+    var rows = SettingsSection.sound.groups(SettingsSection.sound.entries(for: controller.state))
+        .flatMap(\.rows)
+    #expect(rows.first?.action == .control(.toggleMicrophone))
+    guard case .toggle(let off, _)? = rows.first else { return #expect(Bool(false)) }
+    #expect(!off.isChecked)
+    try controller.perform(.toggleMicrophone)
+    rows = SettingsSection.sound.groups(SettingsSection.sound.entries(for: controller.state))
+        .flatMap(\.rows)
+    guard case .toggle(let on, _)? = rows.first else { return #expect(Bool(false)) }
+    #expect(on.isChecked)
+}
+
+@MainActor
+@Test func aNewInstallKeepsTheMicrophoneOn() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    try FileManager.default.removeItem(at: controller.control.fileURL)
+    controller.pauseIfFirstLaunch(record: nil)
+    let saved = try controller.control.read()
+    #expect(saved.paused && saved.microphoneEnabled && saved.visualRecordEnabled)
+}
+
+@MainActor
 @Test func turningCallModeOffNeverTurnsItBackOn() throws {
     let controller = makeController()
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
@@ -264,7 +293,14 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(buttons().filter { $0.title.contains("Lost") }.count == 1)
 
     try controller.perform(.toggleVisualRecord)
-    #expect(try controller.control.read() == RecordingState())
+    #expect(try !controller.control.read().microphoneEnabled)
+    let left = buttons().filter { $0.title.contains("Lost") }
+    #expect(left.map(\.title) == ["Microphone Is Off: Saved Choice Lost…"])
+    #expect(left.first?.action == .settings(.sound))
+
+    try controller.perform(.toggleMicrophone)
+    let chosen = try controller.control.read()
+    #expect(chosen.recordsMicrophone && chosen.visualRecordEnabled && !chosen.paused)
     #expect(controller.state.lostChoiceNotice == nil)
 }
 
