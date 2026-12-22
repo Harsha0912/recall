@@ -15,6 +15,8 @@ struct Perf {
 
     static func main() async throws {
         setvbuf(stdout, nil, _IOLBF, 0)
+        var files = rlimit(rlim_cur: 8_192, rlim_max: 8_192)
+        if arguments[1].hasPrefix("flood") { setrlimit(RLIMIT_NOFILE, &files) }
         if try await Split.run(arguments) { return }
         precondition(folder.path.contains("recallperf"))
         switch arguments[1] {
@@ -45,6 +47,9 @@ struct Perf {
         case "serve", "serveanswers", "serveload", "servegone", "serveplans":
             try await Serve.run(arguments[1], folder)
         case "loss": try await Loss.run(folder)
+        case "flood":
+            for remote in [true, false] { try await Loss.run(folder, crowded: remote) }
+        case "floodclient": try Flood.client(arguments)
         case "restart": try await Restart.run(folder)
         case "stop": try await Stop.run(folder)
         case "holds": try await Stop.holds(folder)

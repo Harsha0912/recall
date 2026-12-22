@@ -160,7 +160,8 @@ enum Loss {
         calls: [ServeCall],
         clients: Int,
         atLeast: Double,
-        keepAsking: Bool = false
+        keepAsking: Bool = false,
+        flood: Flood? = nil
     ) async throws {
         let before = ServeGauge.footprint()
         let screen = LossScreen(name)
@@ -200,9 +201,25 @@ enum Loss {
         beat.start()
         try await Task.sleep(for: .seconds(4))
         let peak = ServePeak()
+        let threads = FloodThreads()
+        var asked = ""
         let loaded = ContinuousClock.now
         let waits = LossWaits()
-        if !calls.isEmpty {
+        if let flood {
+            asked = try await withCheckedThrowingContinuation {
+                (done: CheckedContinuation<String, any Error>) in
+                Thread.detachNewThread {
+                    done.resume(
+                        with: Result {
+                            try flood.run(
+                                port: socket.port, clients: clients, seconds: atLeast,
+                                in: serve.folder
+                            )
+                        }
+                    )
+                }
+            }
+        } else if !calls.isEmpty {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let group = DispatchGroup()
                 for client in 0..<clients {
@@ -226,6 +243,7 @@ enum Loss {
         let shown = screen.shown
         let gap = screen.longestGap
         let worst = beat.stop()
+        let most = threads.finish()
         await source.stop()
         await recorder.turnOff(keepingOpenChunk: true)
         await pictures.stop()
@@ -247,17 +265,18 @@ enum Loss {
         print(
             String(
                 format:
-                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f",
-                name as NSString, busy, waits.line as NSString, shown, titles.count, gap, sound.seconds, kept,
+                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f\tthreads %d to %d",
+                name as NSString, busy, (flood == nil ? waits.line : asked) as NSString, shown, titles.count, gap, sound.seconds, kept,
                 frames.sent, images, worst,
-                before, highest
+                before, highest, threads.before, most
             )
         )
     }
 
-    static func run(_ folder: URL) async throws {
+    static func run(_ folder: URL, crowded: Bool? = nil) async throws {
         let serve = try await Serve(folder)
-        let environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment
+        if let crowded { environment["PERF_REMOTE"] = crowded ? "1" : "0" }
         var socket = serve.socket
         var link = "local"
         var remote: RemoteMCP?
@@ -287,6 +306,28 @@ enum Loss {
             call("MCP search, common word, 100"), call("MCP context"),
         ]
         try await scene("quiet", serve, socket, calls: [], clients: 0, atLeast: 12)
+        if crowded != nil {
+            let mixed = ordinary + [
+                call("MCP timeline, everything, 1000"), call("MCP transcript, everything, 2000"),
+            ]
+            try await scene(
+                "\(link) 50 questions", serve, socket, calls: [], clients: 50, atLeast: 15,
+                flood: Flood(calls: mixed, token: socket.token, status: "200")
+            )
+            let isRemote = link == "remote"
+            try await scene(
+                "\(link) 500 \(isRemote ? "wrong keys" : "health checks")", serve, socket,
+                calls: [], clients: 500, atLeast: 10,
+                flood: Flood(
+                    calls: [isRemote ? call("MCP context") : call("GET health")],
+                    token: isRemote ? "wrong" : socket.token, status: isRemote ? "401" : "200"
+                )
+            )
+            try await scene("after", serve, socket, calls: [], clients: 0, atLeast: 6)
+            remote?.stop()
+            serve.server.stop()
+            return
+        }
         if environment["PERF_SCENES"] == "small" {
             let small = [
                 call("MCP context"), call("MCP timeline, everything, 1000"),
