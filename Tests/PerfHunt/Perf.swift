@@ -28,6 +28,7 @@ struct Perf {
             try await Ops(folder).all()
             PerfMemory.report("ops")
         case "plans": try await Ops(folder).plans()
+        case "memory": try await Ops(folder).memory()
         case "blocked": try await Ops(folder).blocked()
         case "delete": try Clean(folder).deleteRecent()
         case "retain": try Clean(folder).retain()
@@ -319,6 +320,30 @@ struct Ops {
                     )
                 )
             } catch { print("OP\t\(name)\tFAILED \(error)") }
+        }
+    }
+
+    func memory() async throws {
+        for (name, body) in try list()
+        where only.isEmpty || only.contains(where: { name.contains($0) }) {
+            let before = PerfMemory.now()
+            sqlite3_memory_highwater(1)
+            let base = Double(sqlite3_memory_used()) / 1_048_576
+            let peak = PerfPeak()
+            _ = try await body()
+            let highest = peak.stop()
+            let sqlite = Double(sqlite3_memory_highwater(0)) / 1_048_576
+            print(
+                String(
+                    format: "MEMORY\t%@\tprocess %.0f to %.0f MB, after %.0f\tSQLite %.0f to %.0f MB",
+                    name as NSString,
+                    before,
+                    highest,
+                    PerfMemory.now(),
+                    base,
+                    sqlite
+                )
+            )
         }
     }
 

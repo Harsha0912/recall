@@ -5,7 +5,9 @@ import RecallKit
 import RecallStorage
 
 enum PerfMemory {
-    static func report(_ name: String) {
+    static func now() -> Double { Double(read()?.phys_footprint ?? 0) / 1_048_576 }
+
+    static func read() -> task_vm_info_data_t? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
@@ -15,9 +17,36 @@ enum PerfMemory {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return }
+        return result == KERN_SUCCESS ? info : nil
+    }
+
+    static func report(_ name: String) {
+        guard let info = read() else { return }
         let peak = Double(info.ledger_phys_footprint_peak) / 1_048_576
         print(String(format: "OP\tMB peak memory, %@\t%.1f\t%.1f\t0\t0\t", name as NSString, peak, peak))
+    }
+}
+
+final class PerfPeak: @unchecked Sendable {
+    private let lock = NSLock()
+    private var highest = 0.0
+    private var running = true
+
+    init() {
+        Thread.detachNewThread { [self] in
+            while lock.withLock({ running }) {
+                let now = PerfMemory.now()
+                lock.withLock { highest = max(highest, now) }
+                usleep(1_000)
+            }
+        }
+    }
+
+    func stop() -> Double {
+        lock.withLock {
+            running = false
+            return highest
+        }
     }
 }
 
