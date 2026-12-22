@@ -162,7 +162,12 @@ try:
     pid = 0
     opened = time.time()
     pid = launch(web + "/plain")
-    if tool("access") != "true":
+    answers = []
+    while "true" not in answers and len(answers) < 5:
+        answers.append(tool("access"))
+        time.sleep(3)
+    result["notes"]["access"] = answers
+    if "true" not in answers:
         raise RuntimeError("no access")
     if safari and len(sys.argv) > 4:
         time.sleep(3)
