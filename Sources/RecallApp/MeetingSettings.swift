@@ -23,13 +23,13 @@ struct MeetingSettings: View {
                     ) {
                         Text("Off").tag(MeetingPreference.off)
                         Text("Ask me").tag(MeetingPreference.ask)
-                        if app != .zoom {
+                        if !app.usesMicrophoneOnly {
                             Text("Always during detected calls").tag(MeetingPreference.always)
                         }
                     }
                 }
                 Text(
-                    "Teams and Webex can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom can mark microphone notes only."
+                    "Teams and Webex can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom and Google Meet use only your microphone, so the other people aren’t included yet. Meet works in Chrome and Safari."
                 )
                 .foregroundStyle(.secondary)
                 Text(
@@ -85,13 +85,7 @@ private struct MeetingOfferActions: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Take notes for \(offer.endpoint.app.displayName)?", systemImage: "waveform")
                 .font(.headline)
-            if offer.endpoint.app == .zoom {
-                Text("Use the microphone transcript already being recorded. Zoom sound stays off.")
-            } else {
-                Text(
-                    "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."
-                )
-            }
+            Text(offer.explanation)
             HStack {
                 Button("Skip") { answer(false) }
                     .help("Dismiss for this meeting. Normal recording continues.")
