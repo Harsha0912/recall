@@ -85,6 +85,12 @@ class CollectLicenses(unittest.TestCase):
         ship = load("distribute", ROOT / "scripts" / "distribute.py")
         self.assertEqual(ship.LICENSES_HEADING, licenses.HEADING + "\n")
 
+    def test_the_left_out_parts_match_what_the_package_file_turns_on(self):
+        package = " ".join((ROOT / "Package.swift").read_text().split())
+        self.assertIn('FluidAudio.git", exact: "0.18.3", traits: ["Diarizer"] )', package)
+        pins = {pin["identity"]: pin["state"]["version"] for pin in json.loads((ROOT / "Package.resolved").read_text())["pins"]}
+        self.assertEqual((pins["fluidaudio"], pins["swift-sentencepiece"]), ("0.18.3", "0.0.6"))
+
     def test_the_parts_inside_the_word_splitter_are_all_here(self):
         names = {path.stem for path in (ROOT / "scripts" / "licenses" / "sentencepiece").glob("*.txt")}
         self.assertEqual(names, {"abseil", "darts-clone", "esaxx", "protobuf-lite", "sentencepiece"})

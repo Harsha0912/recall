@@ -8,4 +8,6 @@ Some texts can't be collected that way. The `swift-sentencepiece` package contai
 
 FluidAudio also lists licenses for its speech output and number reading parts. Recall's build leaves those parts out, so their notices are left out too. If `Package.swift` ever turns them on, remove them from `NOT_BUILT` and read them first: one covers word lists under the GPL.
 
+A test fails when either package, or the parts Recall turns on, change, so someone looks at both lists again.
+
 The models Recall downloads later aren't in the app, so they aren't in this file.
