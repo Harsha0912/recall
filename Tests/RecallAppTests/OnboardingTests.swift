@@ -21,17 +21,18 @@ private func report(
     )
 }
 
+@MainActor
 @Test func thereIsOneStepPerPermissionInOrder() {
     let steps = OnboardingStep.steps(for: report(.granted, .denied, .notAsked))
     #expect(steps.map(\.permission) == [.accessibility, .screenRecording, .microphone])
     #expect(steps.map(\.isDone) == [true, false, false])
-    #expect(steps.map(\.buttonTitle) == ["Allowed", "Open System Settings…", "Allow…"])
+    #expect(steps.map(\.buttonTitle) == ["Allowed", "Allow…", "Allow…"])
 }
 
-@Test func onlyScreenRecordingWarnsAboutQuitAndReopen() {
+@Test func theListsAreExplainedWithoutDraggingAndOnlyScreenRecordingMayReopen() {
     let steps = OnboardingStep.steps(for: report(.denied, .denied, .denied))
-    #expect(steps.compactMap(\.note).count == 1)
-    #expect(steps[1].note?.contains("Quit & Reopen") == true)
+    #expect(steps.map { $0.note?.contains("click +") == true } == [true, true, false])
+    #expect(steps.map { $0.note?.contains("Quit & Reopen") == true } == [false, true, false])
     #expect(steps.allSatisfy { !$0.why.isEmpty })
 }
 
@@ -56,6 +57,19 @@ private func report(
     )
 }
 
+@Test(arguments: [PermissionState.denied, .granted], [PermissionState.denied, .granted])
+func missingAccessibilityOpensTheWindowUnlessItWasSkipped(
+    screenRecording: PermissionState,
+    microphone: PermissionState
+) {
+    let current = report(.denied, screenRecording, microphone)
+    let others: [Permission] = [.screenRecording, .microphone]
+    #expect(OnboardingRecord.shouldShow(record: nil, report: current))
+    #expect(OnboardingRecord.shouldShow(record: OnboardingRecord(skipped: others), report: current))
+    let skipped = OnboardingRecord(skipped: others + [.accessibility])
+    #expect(!OnboardingRecord.shouldShow(record: skipped, report: current))
+}
+
 @Test func theRecordRoundTripsAndIsPrivate() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-onboarding-\(UUID().uuidString)")
@@ -71,22 +85,31 @@ private func report(
 }
 
 @MainActor
-@Test func allowingADeniedPermissionOpensItsSettingsPage() async {
+@Test func allowingAccessShowsTheDragHelperAndOnlyTheMicrophoneIsAsked() async {
     var opened: [URL] = []
     var asked: [Permission] = []
+    var guided: [Permission] = []
+    var ended = 0
     let model = OnboardingModel(
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.denied, .denied, .notAsked) },
         ask: { asked.append($0) },
-        openSettings: { opened.append($0) }
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) },
+        endGuide: { ended += 1 }
     )
 
     await model.allow(.accessibility)
-    #expect(asked == [.accessibility])
-    #expect(opened == [Permission.accessibility.settingsURL].compactMap { $0 })
+    await model.allow(.screenRecording)
+    #expect(guided == [.accessibility, .screenRecording])
+    #expect(asked.isEmpty)
+    #expect(opened.isEmpty)
 
+    #expect(ended == 0)
     await model.allow(.microphone)
-    #expect(opened.count == 1)
+    #expect(ended == 1)
+    #expect(asked == [.microphone])
+    #expect(guided.count == 2)
     #expect(model.missing == [.accessibility, .screenRecording, .microphone])
 }
 
@@ -146,18 +169,19 @@ private func report(
     await model.allow(.microphone)
     #expect(asked.isEmpty)
     #expect(opened.isEmpty)
+    var guided: [Permission] = []
     let missing = await PermissionRequester.requestMissing(
         permissions: permissions,
         check: { current },
-        ask: { permission in
-            asked.append(permission)
-            current.screenRecording = .granted
-        },
-        openSettings: { opened.append($0) }
+        ask: { asked.append($0) },
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) }
     )
-    #expect(asked == [.screenRecording])
+    #expect(asked.isEmpty)
     #expect(opened.isEmpty)
-    #expect(missing.isEmpty)
+    #expect(guided == [.screenRecording])
+    #expect(missing == [.screenRecording])
+    current.screenRecording = .granted
     #expect(current.missing == [.microphone])
     model.refresh()
     #expect(model.steps.map(\.permission) == permissions)

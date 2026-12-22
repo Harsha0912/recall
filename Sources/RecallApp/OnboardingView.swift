@@ -10,12 +10,56 @@ struct OnboardingView: View {
 
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var contentHeight: CGFloat = 0
     @State private var scrollHeight: CGFloat = 0
 
     var body: some View {
+        if model.hasMoved { moved } else { welcome }
+    }
+
+    private var moved: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            Text("Allow access once more").font(.title2).bold()
+            Text(
+                "This Recall is signed in a new way, so macOS needs you to allow it again. "
+                    + "You do this once. Your history and settings are still here."
+            )
+            .foregroundStyle(.secondary)
+            if let limit = model.movedLimit {
+                Text(limit).font(.callout).bold().foregroundStyle(warning)
+            }
+            ForEach(model.steps) { step in
+                OnboardingStepRow(
+                    step: step,
+                    note: step.movedNote,
+                    isNext: step.permission == model.stillWanted.first
+                ) {
+                    Task { await model.allow(step.permission) }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(model.stillWanted.isEmpty ? "Done" : "Later", action: onSkip)
+                    .keyboardShortcut(model.stillWanted.isEmpty ? .defaultAction : .cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var warning: Color {
+        colorScheme == .dark ? .orange : Color(red: 0.7, green: 0.32, blue: 0)
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
+                .font(.title2).bold()
+            if let summary = model.returnSummary {
+                Text(summary).fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(
@@ -25,7 +69,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
 
                     ForEach(model.steps) { step in
-                        OnboardingStepRow(step: step) {
+                        OnboardingStepRow(step: step, note: step.note) {
                             Task { await model.allow(step.permission) }
                         }
                     }
@@ -181,26 +225,57 @@ struct OnboardingView: View {
 struct OnboardingDoneView: View {
     let shortcut: String?
     let latestSeen: @MainActor () async -> String?
+    let access: @MainActor () -> OnboardingAccess
     let onAction: (MenuAction) -> Void
     let onDone: () -> Void
     @State private var seen: String?
+    @State private var current: OnboardingAccess?
+
+    private var allowed: OnboardingAccess { current ?? access() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Recording requested", systemImage: "record.circle")
-                .font(.title2).bold()
+            Label(
+                allowed.none ? "Recall can’t record yet" : "Recording requested",
+                systemImage: allowed.none ? "exclamationmark.triangle" : "record.circle"
+            )
+            .font(.title2).bold()
+            .accessibilityAddTraits(.isHeader)
             Text(
-                "Check the Recall menu to see which sources are recording. "
-                    + "Permissions and exclusions can limit what gets saved."
+                allowed.none
+                    ? "Recall needs at least one of these to start."
+                    : "Check the Recall menu to see which sources are recording. "
+                        + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
-            Label(
-                seen.map { "Recently saved from \($0)" }
-                    ?? "For screen text, check Settings → Diagnostics.",
-                systemImage: "eye"
-            )
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+            if !allowed.missing.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Access needed").font(.headline)
+                        ForEach(allowed.missing, id: \.self) { permission in
+                            Text(OnboardingAccess.line(for: permission))
+                        }
+                        if allowed.missing.contains(.screenRecording) {
+                            Text(OnboardingAccess.reopenNote)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Review Permissions…") { onAction(.settings(.permissions)) }
+                        .keyboardShortcut(allowed.none ? .defaultAction : nil)
+                }
+            }
+            if !allowed.missing.contains(.accessibility) {
+                Label(
+                    seen.map { "Recently saved from \($0)" }
+                        ?? "For screen text, check Settings → Diagnostics.",
+                    systemImage: "eye"
+                )
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
             Text(
                 "Search saved history on this Mac without AI. "
                     + "If you connect an AI app, compare its answer with a local result."
@@ -218,13 +293,14 @@ struct OnboardingDoneView: View {
                 Button("Done", action: onDone)
                     .keyboardShortcut(.cancelAction)
                 Button("Open search") { onAction(.openSearchPage) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(allowed.none ? nil : .defaultAction)
             }
         }
         .padding(24)
         .frame(width: 560)
         .task {
             while !Task.isCancelled {
+                current = access()
                 seen = await latestSeen()
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -232,8 +308,31 @@ struct OnboardingDoneView: View {
     }
 }
 
+struct OnboardingAccess: Equatable {
+    var missing: [Permission]
+    var none: Bool
+
+    init(report: PermissionReport, permissions: [Permission] = Permission.requestable) {
+        missing = permissions.filter { report.state(of: $0) != .granted }
+        none = !permissions.isEmpty && missing.count == permissions.count
+    }
+
+    static let reopenNote =
+        "Already allowed screen recording? Quit Recall and open it again."
+
+    static func line(for permission: Permission) -> String {
+        switch permission {
+        case .accessibility: "Accessibility, for searchable screen text"
+        case .screenRecording: "Screen & System Audio Recording, for video and calls"
+        case .microphone: "Microphone, for your voice"
+        }
+    }
+}
+
 struct OnboardingStepRow: View {
     let step: OnboardingStep
+    let note: String?
+    var isNext = false
     let onAllow: () -> Void
 
     var body: some View {
@@ -245,15 +344,23 @@ struct OnboardingStepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
-                if let note = step.note {
+                if let note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(step.buttonTitle, action: onAllow)
-                .disabled(step.isDone)
-                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            if isNext {
+                allow.buttonStyle(.borderedProminent)
+            } else {
+                allow
+            }
         }
+    }
+
+    private var allow: some View {
+        Button(step.buttonTitle, action: onAllow)
+            .disabled(step.isDone)
+            .accessibilityLabel("\(step.title): \(step.buttonTitle)")
     }
 }

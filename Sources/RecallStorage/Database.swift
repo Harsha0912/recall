@@ -12,6 +12,9 @@ final class Database {
 
     private var afterCommit: [() -> Void] = []
 
+    var momentSpan = MomentSpan()
+    var knownApps: KnownApps?
+
     init(
         url: URL,
         key: Data,
@@ -89,6 +92,21 @@ final class Database {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    func whileWanted<Result>(_ body: () throws -> Result) throws -> Result {
+        try locked {
+            try Task.checkCancellation()
+            sqlite3_progress_handler(handle, 1_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+            defer { sqlite3_progress_handler(handle, 0, nil, nil) }
+            do {
+                return try body()
+            } catch StorageError.sqlite(let code, _)
+                where code & 0xff == SQLITE_INTERRUPT && Task.isCancelled
+            {
+                throw CancellationError()
+            }
+        }
     }
 
     func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {

@@ -24,17 +24,26 @@ struct OnboardingStep: Identifiable, Equatable {
     var note: String? {
         switch permission {
         case .screenRecording:
-            "If macOS asks, choose Quit & Reopen."
-        case .accessibility, .microphone:
+            "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
+                + "Applications. If macOS asks, choose Quit & Reopen."
+        case .accessibility:
+            "Turn on Recall in the list. If it isn’t there, click + and choose Recall in "
+                + "Applications."
+        case .microphone:
             nil
         }
     }
 
-    var buttonTitle: String {
+    var movedNote: String? {
+        permission == .screenRecording && !isDone ? "If macOS asks, choose Quit & Reopen." : nil
+    }
+
+    @MainActor var buttonTitle: String {
         switch state {
         case .granted: "Allowed"
         case .notAsked: "Allow…"
-        case .denied: "Open System Settings…"
+        case .denied:
+            PermissionGuide.guided.contains(permission) ? "Allow…" : "Open System Settings…"
         }
     }
 

@@ -120,9 +120,11 @@ final class SettingsModel {
 
     var groups: [SettingsGroup] { section.groups(entries) }
 
+    @ObservationIgnored var endGuide: @MainActor () -> Void = { PermissionGuide.shared.close() }
+
     func setLogin(_ enabled: Bool) {
         do {
-            try login.setEnabled(enabled)
+            if try login.setEnabled(enabled) == .requiresApproval { endGuide() }
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "Recall could not change Open at Login."
@@ -333,12 +335,17 @@ struct SettingsView: View {
                             .foregroundStyle(step.isDone ? .green : .orange)
                             .accessibilityHidden(true)
                         }
-                        Button("Review…") {
-                            if let url = step.permission.settingsURL {
-                                NSWorkspace.shared.open(url)
+                        if step.isDone || !PermissionGuide.guided.contains(step.permission) {
+                            Button("Review…") {
+                                PermissionGuide.shared.open(step.permission)
                             }
+                            .accessibilityLabel("Review \(step.title) in System Settings")
+                        } else {
+                            Button("Allow…") {
+                                Task { await PermissionGuide.shared.begin(step.permission) }
+                            }
+                            .accessibilityLabel("Allow \(step.title)")
                         }
-                        .accessibilityLabel("Review \(step.title) in System Settings")
                     } label: {
                         Text(step.title)
                         Text(step.why)

@@ -19,7 +19,7 @@ extension ProcessRaceTests {
         let keys = try makeKeysFolder(in: root)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-        let outputs = try await onGCDThread { try race.run("open-many-databases", copies: 8) }
+        let outputs = try await race.run("open-many-databases", copies: 8)
 
         #expect(outputs == Array(repeating: "ok", count: 8))
     }

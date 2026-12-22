@@ -569,6 +569,7 @@ private func backingUpReportsABadCopyAndChangesNothing(_ bad: BadCopy) async thr
     let empty = try deleter.delete(from: fixture.now, to: .distantFuture)
     #expect(!empty.summary.contains("Google Drive"))
     #expect(empty.fileErrors.isEmpty)
+    #expect(!empty.driveCopiesMayRemain)
 
     try FileManager.default.createDirectory(
         at: fixture.folder.appendingPathComponent(DriveForgetList.fileName),
@@ -578,6 +579,7 @@ private func backingUpReportsABadCopyAndChangesNothing(_ bad: BadCopy) async thr
     #expect(!failed.summary.contains("is pending"))
     #expect(failed.hasFailures)
     #expect(failed.fileErrors.contains { $0.contains("Google Drive") })
+    #expect(failed.driveCopiesMayRemain)
 }
 
 @Test func backingUpKeepsANameToForgetUntilItsCopyIsGone() async throws {

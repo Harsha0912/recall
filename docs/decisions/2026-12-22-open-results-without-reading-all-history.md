@@ -1,0 +1,9 @@
+# Open results and lists without reading all of history
+
+Opening a result asks for the moments around it. A moment can last a while, so the query couldn't use the time index to skip earlier ones: any old moment might still have been going. It read every moment. The app and speaker lists beside Search read every row as well, before the first results could show.
+
+- **Moments around a result.** Recall now remembers how long the longest moment lasted, and starts reading that far before the time it wants. It learns this while it reads the app list, and every save in the app raises it. If another process has written to the database, or the list hasn't been read yet, it reads everything as before, until the list is next read. It checks again after the read. If another process saved in between, it reads once more from the oldest moment. The hidden-app check before a picture is shared uses this same read, so it can't miss a moment that way.
+- **App and speaker lists.** They're read in pages, with a short pause between them so saves and searches get their turn. They load after the first results are on screen. The first load takes longer than before because of the pauses.
+- **The app list is remembered** between openings, and only new rows are read after that. It's ignored, and read in full again, after a delete, after indexed text or a title changes, or after another process writes. With recording on that can happen often, and a full read is slower than it used to be. A list with hidden apps or sites is always read in full and never remembered.
+- **Same results.** Rows and order don't change. Names used at exactly the same moment are now always in the same order.
+- **What stays in memory.** App names, when each was last used and the length of the longest moment, until Recall quits. A deleted app's name isn't shown at the next opening, but it stays in memory until the full list is next read. No text, titles or addresses.

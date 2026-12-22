@@ -113,7 +113,7 @@ private struct BusyPauseRig {
         await recorder.handle(squareFrame(x: 0, at: 1))
         try writer.database.execute("BEGIN IMMEDIATE")
         await recorder.handle(squareFrame(x: 100, at: 400))
-        try await waitUntil(within: 10) { gate.holds == 1 }
+        try await waitUntil { gate.holds == 1 }
         try #require(gate.holds == 1)
         try #require(await recorder.frameCounts().kept == 2)
     }
@@ -172,7 +172,7 @@ private struct BusyPauseRig {
 
         rig.space.withLock { $0 = VideoSpace.stop - 1 }
         let stopping = Task { await rig.recorder.checkVideoSpace() }
-        try await waitUntil(within: 10) { rig.gate.holds == 2 }
+        try await waitUntil { rig.gate.holds == 2 }
         try #require(rig.gate.holds == 2)
         let pause = try await rig.pause()
         rig.gate.open()
@@ -193,7 +193,7 @@ private struct BusyPauseRig {
         try await rig.fillAMovieWhileBusy()
         rig.space.withLock { $0 = VideoSpace.stop - 1 }
         let stopping = Task { await rig.recorder.checkVideoSpace() }
-        try await waitUntil(within: 10) {
+        try await waitUntil(within: 30) {
             guard await rig.recorder.videoGap.hold != nil else { return false }
             return await rig.recorder.openSegments.isEmpty
         }

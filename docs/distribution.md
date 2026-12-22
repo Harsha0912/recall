@@ -13,7 +13,7 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 5. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
 6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
 
-If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone.
+If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone. In newer copies the prompt also says whether to replace the Recall you already have, and in which folder.
 
 ## Upgrade an existing copy
 
@@ -41,7 +41,7 @@ Recall runs on Apple Silicon Macs with macOS 14 or newer. The release step refus
 
 ## Make a notarized release
 
-You need a Developer ID Application certificate in your Keychain, a notarytool keychain profile made once with Apple's `xcrun notarytool store-credentials`, and the base64 EdDSA public key of the update feed's signing key (`SUPublicEDKey`). The scripts never read the certificate, the profile or the private signing key.
+You need a Developer ID Application certificate in your Keychain, a notarytool keychain profile made once with Apple's `xcrun notarytool store-credentials`, and the base64 EdDSA public key of the update feed's signing key (`SUPublicEDKey`). The scripts read only the certificate already inside the signed app, to find its SHA-1. They never read the profile or the private signing key.
 
 Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
@@ -49,9 +49,11 @@ Every release on this channel ships schema 10. Sparkle installs a release on its
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
 
    ```sh
-   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="Developer ID Application: …" \
+   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" \
        RECALL_FEED_PUBLIC_KEY="<SUPublicEDKey>" scripts/build-app.sh
    ```
+
+   `security find-identity -v -p codesigning` lists the SHA-1 next to each identity. Use it instead of the identity's name. With an individual membership the name holds the member's legal name, and it would end up in shell history and logs, so a shipping build refuses it. Don't share the output of that command or of `codesign -d`. The name belongs only in the signature. `release.json` holds the team ID, not the name.
 
    Only shipping mode, opted into with `RECALL_SHIPPING=1`, adds the feed. A build without it, an ad hoc build or an Apple Development build is refused in the next step.
 
@@ -75,7 +77,7 @@ Every release on this channel ships schema 10. Sparkle installs a release on its
 
    A Developer ID build without secure timestamps is refused. `--resign` re-signs a copy with the same certificate and a timestamp instead, and checks that every designated requirement stays the same. The shipped cdhash then differs from the build's.
 
-The release never changes `build/Recall.app`. It copies it, notarizes and staples the copy, builds and signs the disk image, notarizes and staples that, zips the app for updates, and writes the checksums and `release.json`. Then it checks everything again and only then moves the folder into place. Apple's notary results stay in a private temporary folder whose path it prints. They are not part of the release.
+The release never changes `build/Recall.app`. It copies it, notarizes and staples the copy, draws the download window and builds the disk image, signs, notarizes and staples that, zips the app for updates, and writes the checksums and `release.json`. Then it checks everything again and only then moves the folder into place. Apple's notary results stay in a private temporary folder whose path it prints. They are not part of the release.
 
 5. Make the signed update feed in a folder outside the release folder:
 
@@ -99,7 +101,7 @@ To check a release folder again, for example after copying it to the download ho
 /usr/bin/python3 -IB scripts/distribute.py verify <folder>
 ```
 
-This needs no credentials. It mounts the disk image read-only and hidden, and asks Apple whether the app's notarization ticket is valid, so it needs the network.
+Run it from the revision the release was made from. This needs no credentials. It mounts the disk image read-only and hidden, and asks Apple whether the app's notarization ticket is valid, so it needs the network.
 
 ## What leaves the Mac
 
@@ -123,6 +125,5 @@ Use `~/Applications/Recall.app` in that line if you put Recall in your home fold
 
 ## Limits
 
-- The disk image has no custom background or icon layout.
 - `verify` needs the network for Apple's notarization check.
 - Intel Macs are not supported, even when a bundled framework carries an Intel slice.

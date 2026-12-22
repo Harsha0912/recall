@@ -5,21 +5,25 @@ import RecallStorage
 
 public struct SearchService: Sendable {
     static let candidateFactor = 3
+    static let speechLead: Float = 0.03
     public static let weakMatchNote =
         "No close match. These are only the nearest by meaning and may be unrelated."
 
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
     private let unavailableReason: String
+    private let repeatedLines: RepeatedLines
 
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
-        unavailableReason: String = "Meaning search is off."
+        unavailableReason: String = "Meaning search is off.",
+        repeatedLines: RepeatedLines = RepeatedLines()
     ) {
         self.database = database
         self.engine = engine
         self.unavailableReason = unavailableReason
+        self.repeatedLines = repeatedLines
     }
 
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
@@ -51,7 +55,8 @@ public struct SearchService: Sendable {
         }
         let items = lists.fused(
             limit: request.limit,
-            groupingSpeech: request.groupsRepeatedSpeech
+            groupingSpeech: request.groupsRepeatedSpeech,
+            query: request.query
         )
         if note == nil, lists.onlyWeakMatches(items) {
             note = Self.weakMatchNote
@@ -60,7 +65,7 @@ public struct SearchService: Sendable {
     }
 
     private func addKeywordResults(for request: SearchRequest, to lists: inout ResultLists) throws {
-        let candidates = request.limit * Self.candidateFactor
+        let candidates = Self.candidates(for: request)
         let keywords =
             request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
         if request.searchesScreen {
@@ -97,6 +102,12 @@ public struct SearchService: Sendable {
         }
     }
 
+    static func candidates(for request: SearchRequest) -> Int {
+        max(request.limit * candidateFactor, request.limit * 2 + 40)
+    }
+
+    typealias Found = (similarity: Float, source: SearchItem.Source)
+
     private func addMeaningResults(
         for request: SearchRequest,
         engine: any EmbeddingEngine,
@@ -107,28 +118,32 @@ public struct SearchService: Sendable {
         else { return }
         let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
-        let candidates = request.limit * Self.candidateFactor
+        let candidates = Self.candidates(for: request)
         let filter = request.vectorFilter
+        var screens: [Found] = []
+        var speech: [Found] = []
         if request.searchesScreen {
             let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
-            let chrome = try EmbeddingIndexer.chromeByApp(
+            let chrome = try repeatedLines.byApp(
                 for: moments.values.filter { request.keeps($0) },
-                moments: database.moments
+                in: database
             )
-            let results = matches.compactMap { match -> (SearchItem.Source, String)? in
+            screens = matches.compactMap { match in
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
                     return nil
                 }
                 if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }
-                let chunks = EmbeddingText.chunks(
-                    of: moment,
-                    maxCharacters: engine.maxCharacters,
-                    chrome: chrome[EmbeddingIndexer.appKey(moment)] ?? []
-                )
-                return (.screen(moment), Self.snippet(chunks, match.chunk))
+                lists.describe(.screen(moment)) {
+                    let chunks = EmbeddingText.chunks(
+                        of: moment,
+                        maxCharacters: engine.maxCharacters,
+                        chrome: chrome[EmbeddingIndexer.appKey(moment)] ?? []
+                    )
+                    return Self.snippet(chunks, match.chunk)
+                }
+                return (match.similarity, .screen(moment))
             }
-            lists.add(results, foundBy: .meaning)
         }
         if request.searchesAudio {
             let matches = try search.nearestTranscripts(
@@ -137,13 +152,48 @@ public struct SearchService: Sendable {
                 limit: candidates
             )
             let records = try database.transcripts.segments(ids: matches.map(\.ownerID))
-            let results = matches.compactMap { match -> (SearchItem.Source, String)? in
+            speech = matches.compactMap { match in
                 guard let record = records[match.ownerID] else { return nil }
                 if let floor, match.similarity < floor { lists.markWeak(.audio(record)) }
-                let chunks = EmbeddingText.chunks(of: record, maxCharacters: engine.maxCharacters)
-                return (.audio(record), Self.snippet(chunks, match.chunk))
+                lists.describe(.audio(record)) {
+                    let chunks = EmbeddingText.chunks(
+                        of: record,
+                        maxCharacters: engine.maxCharacters
+                    )
+                    return Self.snippet(chunks, match.chunk)
+                }
+                return (match.similarity, .audio(record))
             }
-            lists.add(results, foundBy: .meaning)
+        }
+        guard !lists.hasKeywordMatches else {
+            lists.add(screens.map { ($0.source, "") }, foundBy: .meaning)
+            lists.add(speech.map { ($0.source, "") }, foundBy: .meaning)
+            return
+        }
+        if request.mode == .hybrid {
+            let share = WordShare(request.query)
+            screens = Self.rewarding(share, in: screens)
+            speech = Self.rewarding(share, in: speech)
+        }
+        lists.add(Self.alternating(screens, speech).map { ($0.source, "") }, foundBy: .meaning)
+    }
+
+    private static func rewarding(_ share: WordShare, in matches: [Found]) -> [Found] {
+        matches
+            .map { match -> Found in
+                (match.similarity + share.bonus(for: match.source), match.source)
+            }
+            .enumerated()
+            .sorted { ($1.element.similarity, $0.offset) < ($0.element.similarity, $1.offset) }
+            .map(\.element)
+    }
+
+    static func alternating(_ screens: [Found], _ speech: [Found]) -> [Found] {
+        guard let screen = screens.first, let remark = speech.first else { return screens + speech }
+        let speechLeads = remark.similarity > screen.similarity + speechLead
+        let (closer, other) = speechLeads ? (speech, screens) : (screens, speech)
+        return (0..<max(closer.count, other.count)).flatMap { index in
+            [closer, other].compactMap { $0.indices.contains(index) ? $0[index] : nil }
         }
     }
 

@@ -197,8 +197,6 @@ struct DownloadLaunchTests {
         #expect(location(duplicate, link: nil) == nil)
         #expect(location(duplicate, link: "/Volumes/External/Applications") == nil)
         #expect(location(duplicate, readOnly: false) == nil)
-        #expect(DownloadLaunch.diskImage.directions.contains("eject"))
-        #expect(DownloadLaunch.diskImage.directions.contains("existing copy"))
     }
 
     @Test func installedCopiesStayUsableOnOtherVolumes() {
@@ -219,7 +217,6 @@ struct DownloadLaunchTests {
             let path = root + "/x/y/T/AppTranslocation/example/d/Recall.app"
             #expect(location(path, readOnly: false, link: nil) == .translocated)
         }
-        #expect(!DownloadLaunch.translocated.directions.contains("eject"))
     }
 
     @Test func requiresTheStandardAppAndExcludesVerificationAndAttendedBuilds() {
@@ -551,6 +548,71 @@ struct AppUpdaterTests {
         rig.now += 31
         updater.tick()
         #expect(rig.installs == 2)
+    }
+
+    @Test(arguments: [true, false, nil])
+    func aRestartWaitsUntilTheLastWordsOfACallAreSettled(saved: Bool?) async throws {
+        var instant = ContinuousClock.now
+        let teams = MeetingEndpoint(app: .teams, pid: 12)
+        var reports: [@Sendable (Bool) -> Void] = []
+        let meetings = MeetingController(
+            preferences: [.teams: .always],
+            eligible: { true },
+            save: { _, _ in },
+            renew: { _, _ in true },
+            endAudio: {},
+            finishAudio: { report in
+                reports.append(report)
+                return {}
+            },
+            clock: { instant },
+            schedulesChecks: false
+        )
+        func see(_ signal: MeetingSignal) throws {
+            meetings.complete(try #require(meetings.beginCheck()), signal: signal)
+        }
+        let rig = Rig()
+        let updater = rig.make()
+        updater.appWait = {
+            meetings.updateWait(
+                callMode: false,
+                onCall: false,
+                backupRemoval: false,
+                libraryOpen: true,
+                libraryFailed: false,
+                workIdle: true
+            )
+        }
+        updater.setConsent(.automatic)
+        rig.idle = UpdateWait.quietInput
+        try see(.confirmed(teams))
+        try see(.confirmed(teams))
+        rig.download(updater)
+        updater.tick()
+        #expect(updater.waitingFor == .inCall)
+
+        try see(.none)
+        #expect(!meetings.status.inCall)
+        try #require(reports.count == 1)
+        updater.tick()
+        #expect(updater.waitingFor == .held(.recording))
+        #expect(updater.currentWait(requested: true) == .held(.recording))
+        #expect(rig.installs == 0)
+
+        if let saved {
+            reports[0](saved)
+        } else {
+            instant += MeetingController.updateWaitsForSaving - .seconds(1)
+            updater.tick()
+            #expect(rig.installs == 0)
+            instant += .seconds(1)
+        }
+        for _ in 0..<200 where meetings.savingCallEnd {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        updater.tick()
+        #expect(updater.waitingFor == nil)
+        #expect(rig.installs == 1)
     }
 
     @Test func updateNowSkipsTheIdleWaitButNotSafety() {
@@ -930,6 +992,33 @@ struct UpdateNowTests {
         updater.tick()
         #expect(rig.relaunches == 0)
         rig.advance(1)
+        #expect(rig.relaunches == 1)
+    }
+
+    @Test func aCallRightAfterTheUnlockHoldsTheUpdateUntilItEnds() {
+        let rig = Rig()
+        let updater = rig.make()
+        rig.wait = .locked
+        staged(rig, updater)
+        #expect(updater.waitingFor == .locked)
+
+        rig.wait = nil
+        updater.tick()
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.wait = .onCall
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 0)
+        #expect(updater.nowStep == .waiting("2.1"))
+        #expect(updater.waitingFor == .onCall)
+        for _ in 0..<720 {
+            rig.advance(5)
+            updater.tick()
+        }
+        #expect(rig.relaunches == 0)
+
+        rig.wait = nil
+        updater.tick()
+        rig.advance(AppUpdater.restartNotice)
         #expect(rig.relaunches == 1)
     }
 

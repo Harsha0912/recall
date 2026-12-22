@@ -561,6 +561,97 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.isEmpty)
     }
 
+    enum SlowSave: CaseIterable, Sendable {
+        case slow, busyOnce, diskFull
+    }
+
+    private func slowCall(
+        _ kind: SlowSave,
+        duringSave: OSAllocatedUnfairLock<(@Sendable () -> Void)?>
+    ) throws -> (call: EndingCall, writer: RecallDatabase) {
+        let base = try makeTestContext()
+        let url = base.dataDirectory.appendingPathComponent("slow.db")
+        let keys = InMemoryKeyStore()
+        let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+        database.database.setBusyTimeout(milliseconds: 0)
+        let call = try EndingCall(
+            context: CaptureContext(
+                config: base.config,
+                hardware: base.hardware,
+                database: database,
+                mediaFiles: LazyMediaFiles {
+                    if kind != .busyOnce { duringSave.withLock { $0 }?() }
+                    if kind == .diskFull { throw CocoaError(.fileWriteOutOfSpace) }
+                    return try base.mediaFiles.store()
+                }
+            ),
+            busyRetry: BusyRetry(attempts: 2) {
+                if kind == .busyOnce { duringSave.withLock { $0 }?() }
+                try? writer.database.execute("COMMIT")
+            }
+        )
+        return (call, writer)
+    }
+
+    @Test(arguments: SlowSave.allCases)
+    func theEndIsReportedOnlyAfterTheSaveSettles(_ kind: SlowSave) async throws {
+        let duringSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let (call, writer) = try slowCall(kind, duringSave: duringSave)
+        let reported = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        duringSave.withLock {
+            $0 = { [reports = call.reports] in
+                let before = reports.withLock { $0.count }
+                Thread.sleep(forTimeInterval: 0.1)
+                let after = reports.withLock { $0.count }
+                reported.withLock { $0 += [before, after] }
+            }
+        }
+        try await call.talk()
+        if kind == .busyOnce { try writer.database.execute("BEGIN IMMEDIATE") }
+        call.hangUp()
+        #expect(await call.report() == (kind != .diskFull))
+        #expect(reported.withLock { $0 } == [0, 0])
+        #expect(try call.saved().count == (kind == .diskFull ? 0 : 1))
+        await call.close()
+    }
+
+    @Test(arguments: SlowSave.allCases)
+    func quittingDuringTheSaveWaitsForItButDropsTheClip(_ kind: SlowSave) async throws {
+        let duringSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let (call, writer) = try slowCall(kind, duringSave: duringSave)
+        let withdraw = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let quitting = OSAllocatedUnfairLock<Task<Bool, Never>?>(initialState: nil)
+        let saveWentOn = OSAllocatedUnfairLock(initialState: false)
+        duringSave.withLock {
+            $0 = { [recorder = call.recorder] in
+                withdraw.withLock { $0 }?()
+                quitting.withLock {
+                    $0 = Task {
+                        await recorder.stop()
+                        return saveWentOn.withLock { $0 }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+                saveWentOn.withLock { $0 = true }
+            }
+        }
+        try await call.talk()
+        if kind == .busyOnce { try writer.database.execute("BEGIN IMMEDIATE") }
+        withdraw.withLock { stored in
+            stored = call.recorder.finishMeetingAudio { [reports = call.reports] complete in
+                reports.withLock { $0.append(complete) }
+            }
+        }
+        #expect(await call.report() == false)
+        let quit = try #require(quitting.withLock { $0 })
+        #expect(await quit.value)
+        #expect(try call.saved().isEmpty)
+        if kind != .diskFull { #expect(try call.files() == 0) }
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
     @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
         let call = try EndingCall()
         try await call.talk()
@@ -785,7 +876,7 @@ private struct CancelledEnding {
         try #require(await eventually(within: 10) { ending.call.survey.isWaiting })
         let stopping = Task { await apply(stop, to: ending) }
         if stop == .turnedOff {
-            #expect(await eventually(within: 10) { await !ending.stream.isHoldingAudio })
+            #expect(await eventually(within: 30) { await !ending.stream.isHoldingAudio })
         } else {
             await stopping.value
         }

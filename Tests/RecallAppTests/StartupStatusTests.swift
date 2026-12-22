@@ -248,3 +248,29 @@ func aTimedHideSurvivesAClockChangeJustBeforeQuittingOrOpening(closed: Bool) thr
     #expect(filter.hides(bundleID: "example.vault", url: nil, at: wall))
     #expect(try AppStatusFile.read(in: folder)?.writtenAt == wall)
 }
+
+@MainActor
+@Test func theStatusOfThePreviousRunIsKeptBeforeItIsReplaced() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func run(_ grant: PermissionState) -> AppStatusWriter {
+        AppStatusWriter(
+            dataDirectory: folder,
+            logger: Logger(),
+            readPermissions: {
+                PermissionReport(accessibility: grant, screenRecording: grant, microphone: grant)
+            },
+            readLoginItem: { .disabled }
+        )
+    }
+    let first = run(.denied)
+    first.write(MenuState(), now: start)
+    #expect(first.previousRun == nil)
+    let second = run(.granted)
+    second.write(MenuState(), now: start.addingTimeInterval(20))
+    second.write(MenuState(), now: start.addingTimeInterval(90))
+    #expect(second.previousRun?.screenRecording == .denied)
+    #expect(second.previousRun?.writtenAt == start)
+    #expect(try AppStatusFile.read(in: folder)?.screenRecording == .granted)
+}

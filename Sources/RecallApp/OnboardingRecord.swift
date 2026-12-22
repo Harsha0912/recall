@@ -5,6 +5,7 @@ struct OnboardingRecord: Codable, Equatable {
     static let fileName = "onboarding.json"
 
     var skipped: [Permission]
+    var isRelease: Bool?
 
     static func shouldShow(
         record: OnboardingRecord?,
@@ -13,6 +14,21 @@ struct OnboardingRecord: Codable, Equatable {
     ) -> Bool {
         guard let record else { return true }
         return report.missing.contains { permissions.contains($0) && !record.skipped.contains($0) }
+    }
+
+    static func afterLaunch(_ record: Self?, moved: Bool, isRelease: Bool) -> Self? {
+        guard let record, record.isRelease != true, !moved, isRelease else { return nil }
+        return Self(skipped: record.skipped, isRelease: true)
+    }
+
+    static func afterClosing(
+        missing: [Permission],
+        moved: Bool,
+        wasSkipped: [Permission],
+        isRelease: Bool
+    ) -> Self? {
+        if moved, missing.contains(where: { !wasSkipped.contains($0) }) { return nil }
+        return Self(skipped: missing, isRelease: isRelease ? true : nil)
     }
 
     static func checkCaptureStart(in dataDirectory: URL) throws {

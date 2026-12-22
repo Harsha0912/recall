@@ -13,8 +13,17 @@ clean_source_revision() (
     printf '%s\n' "$revision"
 )
 
+source_commit_date() (
+    local date
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+    export LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0
+    date="$(git log -1 --no-show-signature --format=%ct "$1" 2>/dev/null)" || return 1
+    [[ "$date" =~ ^[1-9][0-9]{8,10}$ ]] || return 1
+    printf '%s\n' "$date"
+)
+
 stamp_build_identity() {
-    local revision="$1" cli="$2" plist="$3" schema
+    local revision="$1" cli="$2" plist="$3" schema date
     if [[ -z "$revision" || "$revision" != "$(clean_source_revision)" ]]; then
         echo "==> Omitting update identity because the source revision is dirty, changed or unavailable"
         return 0
@@ -24,7 +33,9 @@ stamp_build_identity() {
     /usr/libexec/PlistBuddy \
         -c "Add :RecallRevision string $revision" \
         -c "Add :RecallSchemaVersion integer $schema" \
-        "$plist"
+        "$plist" || return 1
+    date="$(source_commit_date "$revision")" || return 0
+    /usr/libexec/PlistBuddy -c "Add :RecallCommitDate integer $date" "$plist"
 }
 
 stamp_verification_identity() {

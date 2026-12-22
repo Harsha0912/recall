@@ -9,6 +9,7 @@ final class AppStatusWriter {
     private let omitsMicrophone: Bool
     private let logger: Logger
     private var lastStatus: AppStatus?
+    private(set) var previousRun: AppStatus?
     private var lastCaptureAt: Date?
     var retention: String?
     var hotKeys: [String]?
@@ -100,6 +101,7 @@ final class AppStatusWriter {
         {
             return
         }
+        if lastStatus == nil { previousRun = try? AppStatusFile.read(in: dataDirectory) }
         willReplaceStatus?()
         do {
             try AppStatusFile.write(status, in: dataDirectory)

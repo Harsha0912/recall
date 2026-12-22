@@ -32,7 +32,7 @@ If the installer warns about an ad hoc signature, read [Why the signing step mat
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. Each row turns green when its switch is on. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
 
 The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 
@@ -40,7 +40,7 @@ The TextEdit exercise below requires Accessibility and an active recording. If y
 
 Check that recording is paused in the menu bar. In the welcome window, choose **Start recording** only when you are ready. Close private windows first. Recording can include other apps and nearby speech. Check that you have permission to record anyone present, then switch to another app and back.
 
-When you see **Recording requested**, check the Recall menu for active sources. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
+When you see **Recording requested**, check the Recall menu for active sources. If the window shows **Access needed**, choose **Review Permissions…**. After allowing screen recording, quit Recall and open it again. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
 
 If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Diagnostics** for recording status.
 
@@ -123,5 +123,5 @@ On source installs, run `recall search "purple harbor" --app TextEdit` to check 
 
 ### Source installs only
 
-- Start at login: `recall login-item enable`.
+- Start at login: on for new installs. Turn it off in the welcome window or with `recall login-item disable`.
 - Remove Recall: `scripts/uninstall.sh --dry-run`, to preview its effects first.
