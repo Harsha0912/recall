@@ -23,12 +23,17 @@ struct ShownFilter: Equatable, Sendable {
                 && !exceptedWindowIDs.contains(window.windowID)
     }
 
-    func hasNothingToSee(among windows: [OnScreenWindow], on display: CGRect) -> Bool {
+    func hasNothingToSee(
+        among windows: [OnScreenWindow],
+        on display: CGRect,
+        excluding known: Set<Int32> = []
+    ) -> Bool {
         let here = windows.filter { !$0.isClear && $0.isSeen(on: display) }
         guard !here.contains(where: { shows($0) && $0.mayHoldContent }) else { return false }
         let leftOut = here.filter { !shows($0) && $0.isNormal }
         let isAnyUnlisted = leftOut.contains {
             !processIDs.contains($0.processID) && !leftOutProcessIDs.contains($0.processID)
+                && !known.contains($0.processID)
         }
         return isAnyUnlisted || Self.covers(leftOut.map(\.frame), display)
     }
@@ -53,51 +58,80 @@ final class ShownFilters: @unchecked Sendable {
     typealias Instant = ContinuousClock.Instant
 
     static let lag: Duration = .milliseconds(100)
-    private static let mostPossible = 4
+    private static let mostFailed = 4
 
     private struct Shown {
-        var confirmed: ShownFilter
-        var possible: [ShownFilter] = []
+        var inUse: [ShownFilter]
+        var coming: ShownFilter?
         var before: [ShownFilter] = []
         var changedAt: Instant?
+
+        func possible(at time: Instant) -> [[ShownFilter]] {
+            var groups = [inUse]
+            if let coming { groups.append([coming]) }
+            if let changedAt, time < changedAt + ShownFilters.lag { groups.append(before) }
+            return groups.filter { !$0.isEmpty }
+        }
     }
 
     private let lock = NSLock()
     private var shown: [UInt32: Shown] = [:]
+    private var leftOut: Set<Int32> = []
 
     func started(_ plan: CaptureFilterPlan, on displayIDs: [UInt32]) {
         let filter = ShownFilter(plan)
         lock.withLock {
+            leftOut = plan.leftOutProcessIDs
             shown = Dictionary(
-                displayIDs.map { ($0, Shown(confirmed: filter)) },
+                displayIDs.map { ($0, Shown(inUse: [filter])) },
                 uniquingKeysWith: { first, _ in first }
             )
         }
     }
 
+    func learn(_ plan: CaptureFilterPlan) {
+        lock.withLock { leftOut = plan.leftOutProcessIDs }
+    }
+
     func changing(to plan: CaptureFilterPlan, on displayID: UInt32) {
-        let filter = ShownFilter(plan)
-        lock.withLock {
-            guard var known = shown[displayID], !known.possible.contains(filter) else { return }
-            known.possible = Array((known.possible + [filter]).suffix(Self.mostPossible))
-            shown[displayID] = known
-        }
+        lock.withLock { shown[displayID]?.coming = ShownFilter(plan) }
     }
 
     func changed(to plan: CaptureFilterPlan, on displayID: UInt32, at time: Instant) {
-        let filter = ShownFilter(plan)
         lock.withLock {
-            let known = shown[displayID]
             shown[displayID] = Shown(
-                confirmed: filter,
-                before: known.map { [$0.confirmed] + $0.possible } ?? [],
+                inUse: [ShownFilter(plan)],
+                before: shown[displayID]?.inUse ?? [],
                 changedAt: time
             )
         }
     }
 
+    func failedToChange(on displayID: UInt32) {
+        lock.withLock {
+            guard var known = shown[displayID], let failed = known.coming else { return }
+            known.coming = nil
+            if !known.inUse.contains(failed), known.inUse.count <= Self.mostFailed {
+                known.inUse.append(failed)
+            }
+            shown[displayID] = known
+        }
+    }
+
+    func settled(on displayIDs: [UInt32]) {
+        lock.withLock {
+            for displayID in displayIDs {
+                guard let first = shown[displayID]?.inUse.first else { continue }
+                shown[displayID]?.inUse = [first]
+            }
+        }
+    }
+
     func reset() {
-        lock.withLock { shown = [:] }
+        lock.withLock {
+            shown = [:]
+            leftOut = []
+        }
     }
 
     func haveNothingToSee(
@@ -106,9 +140,13 @@ final class ShownFilters: @unchecked Sendable {
         at frame: CGRect,
         time: Instant
     ) -> Bool {
-        guard let known = lock.withLock({ shown[displayID] }) else { return false }
-        var filters = [known.confirmed] + known.possible
-        if let changedAt = known.changedAt, time < changedAt + Self.lag { filters += known.before }
-        return filters.contains { $0.hasNothingToSee(among: windows, on: frame) }
+        let (groups, leftOut) = lock.withLock {
+            (shown[displayID]?.possible(at: time) ?? [], self.leftOut)
+        }
+        return groups.contains { group in
+            group.allSatisfy {
+                $0.hasNothingToSee(among: windows, on: frame, excluding: leftOut)
+            }
+        }
     }
 }

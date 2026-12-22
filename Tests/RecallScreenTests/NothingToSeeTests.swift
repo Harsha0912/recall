@@ -287,7 +287,7 @@ private func flow(on stage: Stage) -> FrameFlow {
         #expect(emptiness(flow) == true)
         return false
     }
-    #expect(emptiness(flow) == true)
+    #expect(emptiness(flow) == false)
 
     stage.set(at(4))
     _ = await flow.surveyed(startedAt: at(3), plan: wider, displays: [1]) { _ in true }
@@ -312,4 +312,76 @@ func aLeftOutPageInFullScreenIsNeverSaved(fillsTheScreen: Bool) async throws {
 
     #expect(try rig.savedFrames().count == (fillsTheScreen ? 0 : 3))
     #expect(rig.ledger.snapshot.drops[.nothingToSee] == (fillsTheScreen ? 3 : nil))
+}
+
+@Test func aFilterThatFailedAndWasGivenUpIsForgotten() async {
+    let page = window(7, at: display)
+    let stage = Stage([page])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(), displays: [1])
+
+    stage.set(at(2))
+    _ = await flow.surveyed(startedAt: at(1), plan: plan(without: [7]), displays: [1]) { _ in
+        false
+    }
+    stage.set(at(4))
+    _ = await flow.surveyed(startedAt: at(3), plan: plan(), displays: [1]) { _ in
+        Issue.record("the filter was changed")
+        return true
+    }
+
+    #expect(emptiness(flow) == false)
+}
+
+@Test func failingUpdatesKeepWhatTheFilterInUseShows() async {
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(listing: [10, 99]), displays: [1])
+
+    for (second, listed) in [Set<Int32>([10, 50]), [10, 50, 99], [10, 50, 99]].enumerated() {
+        let time = Double(second) * 20 + 2
+        stage.set(at(time))
+        _ = await flow.surveyed(
+            startedAt: at(time - 1),
+            plan: plan(listing: listed),
+            displays: [1]
+        ) { _ in false }
+        #expect(emptiness(flow) == false)
+    }
+}
+
+@Test func aBlockedAppOpenedLaterIsNotUnknown() async {
+    let stage = Stage([window(8, of: 30)])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(), displays: [1])
+    #expect(emptiness(flow) == true)
+
+    stage.set(at(2))
+    _ = await flow.surveyed(startedAt: at(1), plan: plan(excluding: [30]), displays: [1]) { _ in
+        true
+    }
+
+    #expect(emptiness(flow) == false)
+}
+
+@Test func eachDisplayKeepsItsOwnFilter() async {
+    let stage = Stage([
+        window(8, of: 99, at: display), window(9, of: 99, at: secondDisplay),
+    ])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(), displays: [1, 2])
+
+    stage.set(at(2))
+    _ = await flow.surveyed(startedAt: at(1), plan: plan(listing: [10, 99]), displays: [1, 2]) {
+        $0 == 1
+    }
+    stage.set(at(3))
+
+    let filters = flow.gate.filters
+    let windows = stage.listed
+    #expect(!filters.haveNothingToSee(among: windows, on: 1, at: display, time: at(3)))
+    let narrow = plan(listing: [10, 50])
+    filters.changing(to: narrow, on: 2)
+    #expect(filters.haveNothingToSee(among: windows, on: 2, at: secondDisplay, time: at(3)))
+    #expect(!filters.haveNothingToSee(among: windows, on: 1, at: display, time: at(3)))
 }

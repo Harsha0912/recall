@@ -190,6 +190,7 @@ actor FrameFlow {
         var state = sync
         let witness = witness
         let filters = gate.filters
+        filters.learn(target)
         witness.learn(target)
         let clock = now
         let outcome = await state.sync(
@@ -205,6 +206,8 @@ actor FrameFlow {
             if applied {
                 witness.streamShows(target, on: [display], since: clock())
                 filters.changed(to: target, on: display, at: clock())
+            } else {
+                filters.failedToChange(on: display)
             }
             return applied
         }
@@ -215,10 +218,12 @@ actor FrameFlow {
         var tightened = false
         switch outcome {
         case .unchanged:
-            break
+            filters.settled(on: displays)
         case .adopted:
+            filters.settled(on: displays)
             plan = target
         case .applied(let tighter):
+            filters.settled(on: displays)
             tightened = tighter
             appliedAt = now()
             plan = target

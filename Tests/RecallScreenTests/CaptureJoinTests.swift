@@ -12,12 +12,6 @@ let browserPlace = WindowPlace(
     frame: CGRect(x: 20, y: 20, width: 200, height: 120),
     title: "Generated page"
 )
-let otherWindow = OnScreenWindow(
-    windowID: 77,
-    processID: 78,
-    title: "Generated notes",
-    frame: CGRect(x: 300, y: 150, width: 300, height: 200)
-)
 private let clockStart = ContinuousClock.now
 
 private func held(_ seconds: Double) -> ContinuousClock.Instant {

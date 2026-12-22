@@ -4,7 +4,7 @@ When the filter shows no visible window, macOS still sends a picture and marks i
 
 - **While recording:** a picture is dropped when nothing on that display can be seen through the filter, and either left-out windows cover at least 90% of the display or a window there belongs to an app the filter doesn't know. `recall status` counts it as "nothing to see".
 - An app is unknown just after it opens, or when macOS briefly gives a short list of apps.
-- What counts is the filter macOS is using for that display, not the newest list. While a change is on its way, or has failed, both filters count, and the old one for another 0.1 seconds. If either shows nothing, the picture is dropped.
+- What counts is the filter macOS is using for that display, not the newest list. While a change is on its way, and for 0.1 seconds after it lands, the old and new filters both count: if either shows nothing, the picture is dropped. After a failed change nobody knows which one macOS uses, so the picture is dropped only if none of them shows anything. A failed change that is no longer wanted is forgotten.
 - This is decided from the windows on screen when the picture arrives, not when it is saved a few seconds later.
 - Once something can be seen again, Recall asks macOS for one picture, as it does for [a page that stayed still](2026-12-22-ask-for-the-picture-a-still-page-missed.md). It asks for nothing while there is nothing to see.
 - A picture stays when any other allowed window, dialog or menu is on that display. The desktop, Dock, menu bar, windows under 100 points wide or high, and windows with no opacity don't count. A window that reaches less than 100 points onto a display doesn't count there.
@@ -13,7 +13,9 @@ When the filter shows no visible window, macOS still sends a picture and marks i
 
 What it doesn't do:
 
-- A see-through window from an allowed app that covers the screen looks like any other window, so a black picture under it is still kept.
+- A see-through window with some opacity that covers the screen looks like any other window. From an allowed app it keeps a black picture. From a left-out app it costs the picture of the bare desktop.
+- A left-out window that covers 90% of the display without being full screen costs the picture of the desktop around it.
+- While filter changes keep failing, a black picture can still be kept.
 - Panels at the Dock's level and desktop widgets don't count as something to see.
 - A left-out window above the usual window levels doesn't count as covering the display.
 - A picture of the bare desktop is lost while an app the filter doesn't know has a window on it.
