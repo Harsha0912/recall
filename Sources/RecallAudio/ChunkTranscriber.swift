@@ -43,6 +43,30 @@ public struct ChunkTranscriber: Sendable {
         }
     }
 
+    func words(in samples: [Float], stream: AudioStream, startedAt: Date) async throws
+        -> [SpokenLine]
+    {
+        try await engine.prepare()
+        let segments = try await engine.transcribe(samples: samples)
+        let heard = Heard(segments: segments, speakerIDs: segments.map { _ in nil })
+        return lines(from: heard, stream: stream, startedAt: startedAt)
+    }
+
+    func lines(from heard: Heard, stream: AudioStream, startedAt: Date) -> [SpokenLine] {
+        heard.segments.compactMap { segment in
+            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return SpokenLine(
+                stream: stream,
+                startedAt: startedAt.addingTimeInterval(segment.start),
+                words: TranscriptRedactor.Spoken(
+                    redactedText: redactor.redact(text),
+                    endedAt: startedAt.addingTimeInterval(segment.end)
+                )
+            )
+        }
+    }
+
     public func records(
         from heard: Heard,
         stream: AudioStream,
@@ -52,13 +76,56 @@ public struct ChunkTranscriber: Sendable {
         labels: inout SpeakerLabels,
         previous: inout TranscriptRedactor.Spoken?
     ) -> [TranscriptRecord] {
+        records(
+            from: heard,
+            stream: stream,
+            startedAt: startedAt,
+            audioEnd: audioEnd,
+            audioSegmentID: audioSegmentID,
+            labels: &labels,
+            previous: &previous,
+            around: [],
+            wordsMayBeMissing: false
+        )
+    }
+
+    func records(
+        from heard: Heard,
+        stream: AudioStream,
+        startedAt: Date,
+        audioEnd: Date,
+        audioSegmentID: Int64?,
+        labels: inout SpeakerLabels,
+        previous: inout TranscriptRedactor.Spoken?,
+        around: [SpokenLine],
+        wordsMayBeMissing: Bool
+    ) -> [TranscriptRecord] {
+        let sameSide = around.filter { $0.stream == stream }
+        let otherSide = around.filter { $0.stream != stream }
         var records: [TranscriptRecord] = []
+        var previousStart = Date.distantPast
         for (segment, speakerID) in zip(heard.segments, heard.speakerIDs) {
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { continue }
             let segmentStart = startedAt.addingTimeInterval(segment.start)
             let segmentEnd = startedAt.addingTimeInterval(segment.end)
-            let masked = redactor.redact(text, startingAt: segmentStart, after: previous)
+            var before = previous
+            if let line = Self.latest(of: sameSide, before: segmentStart),
+                previous == nil || line.startedAt > previousStart
+            {
+                before = line.words
+            }
+            var masked = redactor.redact(text, startingAt: segmentStart, after: before)
+            masked = redactor.redact(
+                masked,
+                startingAt: segmentStart,
+                after: Self.latest(of: otherSide, before: segmentStart)?.words
+            )
+            if wordsMayBeMissing, records.isEmpty,
+                !redactor.followsClosely(segmentStart, after: before)
+            {
+                masked = redactor.maskOpening(of: masked)
+            }
             let storedStart =
                 segmentStart < audioEnd
                 ? segmentStart
@@ -77,7 +144,14 @@ public struct ChunkTranscriber: Sendable {
                 )
             )
             previous = TranscriptRedactor.Spoken(redactedText: masked, endedAt: segmentEnd)
+            previousStart = segmentStart
         }
         return records
+    }
+
+    private static func latest(of lines: [SpokenLine], before start: Date) -> SpokenLine? {
+        lines.filter { $0.startedAt < start }.max {
+            ($0.startedAt, $0.words.endedAt) < ($1.startedAt, $1.words.endedAt)
+        }
     }
 }

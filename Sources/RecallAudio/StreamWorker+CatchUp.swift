@@ -8,19 +8,30 @@ extension StreamWorker {
     }
 
     func catchUpOneSegment() async -> Bool {
-        guard let storedAudio else { return false }
-        var attempted: AudioSegment.Identity?
+        guard storedAudio != nil else { return false }
         do {
             let pending = try saver.database.transcripts.pendingAudioSegments(
                 stream: stream,
                 excluding: skippedSegments,
                 limit: 1
             )
-            guard let segment = pending.first, let identity = segment.identity else { return false }
+            guard let segment = pending.first else { return false }
+            return await catchUp(segment)
+        } catch {
+            record(failure: error.localizedDescription)
+            return false
+        }
+    }
+
+    func catchUp(_ segment: AudioSegment) async -> Bool {
+        guard let storedAudio, let identity = segment.identity else { return false }
+        modelFailure = nil
+        do {
             let wasDeferred = deferredSegments.remove(identity) != nil
-            attempted = identity
+            defer { droppedLate.remove(identity) }
+            let current = segmentInProgress
             segmentInProgress = identity
-            defer { segmentInProgress = nil }
+            defer { segmentInProgress = current }
             let samples: [Float]
             do {
                 samples = try storedAudio.samples(of: segment)
@@ -36,7 +47,8 @@ extension StreamWorker {
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
-                    audioSegment: segment
+                    audioSegment: segment,
+                    dropsOnPause: wasDeferred
                 )
                 if relabeler != nil, !saved.isEmpty, generation == stretchGeneration {
                     if stretch?.sources.contains(where: { $0.identity == identity }) == true {
@@ -68,7 +80,8 @@ extension StreamWorker {
         } catch is TranscriptSaver.SourceChanged {
             return true
         } catch {
-            record(failure: error.localizedDescription, segment: attempted)
+            modelFailure = Self.modelFailure(error)
+            record(failure: error.localizedDescription, segment: identity)
             return false
         }
     }

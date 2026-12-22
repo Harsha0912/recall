@@ -33,6 +33,33 @@ extension TranscriptStore {
         }
     }
 
+    package func pendingAudioSegments(
+        stream: AudioStream,
+        startedFrom start: Date,
+        to end: Date
+    ) throws -> [AudioSegment] {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT a.id, a.stream, a.file, a.started_at, a.ended_at, a.bytes
+                FROM audio_segments AS a
+                WHERE a.started_at >= ?1 AND a.started_at < ?2 AND a.stream = ?3
+                  AND NOT EXISTS (
+                      SELECT 1 FROM transcript_segments AS t WHERE t.audio_segment_id = a.id
+                  )
+                ORDER BY a.started_at, a.id
+                """
+            )
+            try TimeRange.bind(start, end, to: statement)
+            try statement.bind(stream.rawValue, at: 3)
+            var segments: [AudioSegment] = []
+            while try statement.step() {
+                segments.append(try Self.audioSegment(from: statement))
+            }
+            return segments
+        }
+    }
+
     public func hasTranscript(audioSegmentID: Int64, from start: Date, to end: Date) throws
         -> Bool
     {
