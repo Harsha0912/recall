@@ -190,6 +190,37 @@ private final class Typing {
     await typing.end()
 }
 
+@MainActor @Test(.timeLimit(.minutes(1)))
+func clearingAPhraseNeverWaitsForThePause() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    model.request.phrase = true
+    typing.type("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(!model.items.isEmpty)
+    typing.type("", pause: .seconds(120))
+    try await typing.waitFor { !model.loading }
+    #expect(model.items.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test func arrowKeysPressedBeforeAnEarlyListPickItsRow() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet", pause: .seconds(60))
+    model.move(1)
+    model.move(1)
+    try await typing.waitFor { model.completed?.query == "violet" }
+    #expect(model.loading && model.selection == 2)
+    let picked = model.items[2].rowKey
+
+    typing.type("violet")
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.items[model.selection].rowKey == picked)
+    await typing.end()
+}
+
 @MainActor @Test func aSearchForClearedWordsNeverShows() async throws {
     let typing = try await Typing()
     let model = typing.model

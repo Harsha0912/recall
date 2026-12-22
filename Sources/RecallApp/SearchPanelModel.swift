@@ -91,6 +91,7 @@ final class SearchPanelModel: ObservableObject {
         guard error != nil, !loading else { return }
         error = nil
         completed = nil
+        choice = .top
         attempt += 1
     }
     @Published var request = SearchRequest(query: "", limit: 40) {
@@ -271,7 +272,11 @@ final class SearchPanelModel: ObservableObject {
     }
 
     static func isLatest(_ request: SearchRequest) -> Bool {
-        !request.phrase && request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !request.phrase && isBlank(request)
+    }
+
+    private static func isBlank(_ request: SearchRequest) -> Bool {
+        request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var latestWatch: LatestWatch? {
@@ -433,7 +438,7 @@ final class SearchPanelModel: ObservableObject {
                 reachedRow(furthest)
             } else if !Self.follows(completed, request) {
                 hasLeft = true
-                if Self.isLatest(request), !Self.isLatest(completed) { cleared = true }
+                if Self.isBlank(request), !Self.isBlank(completed) { cleared = true }
             }
         }
         if let running, !Self.follows(running.input, request) { stopSearching() }
@@ -474,7 +479,7 @@ final class SearchPanelModel: ObservableObject {
             let hint = (count ?? 0) > 0 ? hold : nil
             if held != hint { held = hint }
             let isTooSoon =
-                isEmpty && input == request && !Self.isLatest(input)
+                isEmpty && input == request && !Self.isBlank(input)
                 && ContinuousClock.now - typedAt < typingPause
             guard marks.phase != .idle || hold != nil || isTooSoon else { break }
             let pause: Duration =

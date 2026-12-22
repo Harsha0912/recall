@@ -133,6 +133,27 @@ struct OwnWindowPicturesTests {
         #expect(changes == 3)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aPictureOnAListForEarlierLettersIsStillChecked(_ hidden: Bool) async throws {
+        let rig = try await PictureRig(
+            apps: [notes, vault],
+            config: hidden ? ["claudeHiddenBundleIDs": [vault]] : [:]
+        )
+        defer { rig.fixture.clean() }
+        let model = SearchPanelModel()
+        model.request.query = "ledg"
+        let pictures = rig.results(in: model)
+        model.request.query = "ledger"
+        #expect(model.loading && !model.searching)
+        #expect(try rig.allows(model))
+
+        pictures.want([rig.line])
+        await pictures.settled()
+        pictures.show([rig.line])
+        #expect(OwnWindowScene.view(of: model, windowID: 9)?.frames.count == 1)
+        #expect(try rig.allows(model) == !hidden)
+    }
+
     @Test func olderResultsStayOutWhileTheNextSearchRuns() throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
