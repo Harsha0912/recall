@@ -345,7 +345,7 @@ struct SettingsView: View {
         switch item.action {
         case .control(.toggleCallMode), .control(.toggleVisualRecord),
             .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
-            .toggleGoogleDrive, .toggleLocalServer, .toggleScreenImages:
+            .toggleGoogleDrive, .toggleFullBackup, .toggleLocalServer, .toggleScreenImages:
             Toggle(
                 item.title,
                 isOn: Binding(

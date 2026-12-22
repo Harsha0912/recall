@@ -63,11 +63,16 @@ extension AppDelegate {
             note: note ?? (needsSignIn ? Self.signInAgainNote : nil)
         )
         controller.update { $0.googleDrive = status }
+        await refreshFullBackup()
     }
 
     func toggleGoogleDrive() {
         guard let drive = googleDrive else { return }
         if keepsOldMediaOnGoogleDrive {
+            guard !isFullBackupOn else {
+                tell("Recordings stay on Google Drive", Self.removeRecordingsFirst)
+                return
+            }
             turnOffGoogleDrive(drive.session)
         } else {
             signInToGoogleDrive(drive.client, drive.session)
@@ -83,6 +88,7 @@ extension AppDelegate {
         guard keepsOldMediaOnGoogleDrive, let session = googleDrive?.session, let context,
             googleDriveWork.canStartRetentionOrBackUp, googleBackUp.isDue(now: now)
         else { return }
+        googleBackUp = RetentionSchedule(interval: Self.googleBackUpInterval)
         googleBackUp.markRun(at: now)
         isGoogleBackUpRunning = true
         let database = context.database
@@ -91,15 +97,23 @@ extension AppDelegate {
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory)
         )
         let cutoff = now.addingTimeInterval(-Self.googleBackUpSettle)
+        let round = recordingsRound
         Task {
             defer { isGoogleBackUpRunning = false }
-            guard (try? await session.isSignedIn()) == true else { return }
+            guard (try? await session.isSignedIn()) == true else {
+                recordingsOnDrive = nil
+                return await refreshFullBackup()
+            }
+            var sent = 0
+            var failed = false
             do {
                 let report = try await Task.detached {
                     try await archiver.backUp(database, finishedBefore: cutoff)
                 }.value
                 let failures = report.errors.count
                 let summary = report.summary
+                sent = report.uploaded.count
+                failed = failures > 0
                 logger.log(
                     "google drive backup: \(failures) errors; \(summary, privacy: .private)"
                 )
@@ -109,7 +123,16 @@ extension AppDelegate {
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive backup: \(reason, privacy: .private)")
+                failed = true
             }
+            await countRecordings(
+                archiver,
+                database,
+                cutoff,
+                round: round,
+                sent: sent,
+                failed: failed
+            )
         }
     }
 
@@ -150,16 +173,7 @@ extension AppDelegate {
         googleSignIn = Task {
             var note: String?
             do {
-                let receiver = try await SignInReceiver()
-                defer { receiver.stop() }
-                let timer = Task {
-                    try await Task.sleep(for: Self.googleSignInTimeout)
-                    receiver.stop()
-                }
-                defer { timer.cancel() }
-                let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
-                _ = NSWorkspace.shared.open(try signIn.authorizationURL())
-                try await session.finishSignIn(signIn, callback: try await receiver.callback())
+                try await signIn(client, session)
                 try GoogleDriveSwitch.set(true, in: dataDirectory)
                 logger.log("google drive: signed in")
             } catch is CancellationError {
@@ -171,6 +185,25 @@ extension AppDelegate {
             googleSignIn = nil
             await showGoogleDrive(note: note)
         }
+    }
+
+    func signIn(_ client: GoogleClient, _ session: DriveSession) async throws {
+        let receiver = try await SignInReceiver()
+        defer { receiver.stop() }
+        let timer = Task {
+            try await Task.sleep(for: Self.googleSignInTimeout)
+            receiver.stop()
+        }
+        defer { timer.cancel() }
+        let signIn = GoogleSignIn(client: client, redirect: receiver.redirect)
+        _ = NSWorkspace.shared.open(try signIn.authorizationURL())
+        let callback = try await withTaskCancellationHandler {
+            try await receiver.callback()
+        } onCancel: {
+            receiver.stop()
+        }
+        try await session.finishSignIn(signIn, callback: callback)
+        forgetRecordingsCount()
     }
 
     private func turnOffGoogleDrive(_ session: DriveSession) {
@@ -201,6 +234,7 @@ extension AppDelegate {
             return
         }
         let deleteCopies = answer == .alertSecondButtonReturn
+        forgetRecordingsCount()
         Task {
             defer { isTurningOffGoogleDrive = false }
             var note: String?
@@ -208,9 +242,7 @@ extension AppDelegate {
                 let drive = DriveClient(accessToken: { try await session.accessToken() })
                 if deleteCopies {
                     let pending = try DriveForgetList.loadPending(in: dataDirectory)
-                    for file in try await drive.list() {
-                        try await drive.delete(id: file.id)
-                    }
+                    try await MediaArchiver.deleteRecordings(from: drive)
                     try DriveForgetList.remove(pending, in: dataDirectory)
                 } else {
                     let media = MediaFolder(dataDirectory: dataDirectory)

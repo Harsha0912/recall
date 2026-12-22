@@ -70,6 +70,13 @@ public struct FullBackup: Sendable {
         }
     }
 
+    public static func askForBackup(in dataDirectory: URL) throws {
+        try FullBackupState.change(in: dataDirectory) { state in
+            state?.isAskedFor = true
+            state?.failedAt = nil
+        }
+    }
+
     public func isDue(now: Date = Date()) throws -> Bool {
         guard let state = try FullBackupState.load(in: dataDirectory) else { return false }
         return state.isDue(
@@ -88,6 +95,7 @@ public struct FullBackup: Sendable {
                 state.lastFinishedAt = now
                 state.failedAt = nil
                 state.problem = nil
+                state.isAskedFor = nil
             }
             await noteRoom(in: store, for: state)
             return receipt
@@ -128,13 +136,14 @@ public struct FullBackup: Sendable {
         }
     }
 
-    static func plainText(_ error: any Error) -> String {
+    public static func plainText(_ error: any Error) -> String {
         switch error {
         case let error as FullBackupError: error.description
         case let error as DriveError: error.description
         case let error as HistoryBackupError: error.description
+        case let error as RecoveryKeysError: error.description
         case is URLError: "Recall could not reach Google Drive."
-        default: "The last backup did not finish."
+        default: "Recall could not finish. Something went wrong on this Mac."
         }
     }
 
@@ -166,6 +175,25 @@ public struct FullBackup: Sendable {
             }
         }
         try finishTurningOff(state)
+    }
+
+    public func turnOffUnreadable() async throws {
+        let store = DriveBackupStore(drive: await connect(), account: "")
+        let backup = HistoryBackup(
+            database: database,
+            dataDirectory: dataDirectory,
+            keys: keys,
+            lockedKeys: Data(),
+            store: store
+        )
+        try await onceTheRunningBackupStops {
+            try backup.turnOffWithoutRemoving {
+                guard FullBackupState.isUnreadable(in: dataDirectory) else {
+                    throw FullBackupError.alreadyOn
+                }
+            }
+        }
+        try FullBackupState.removeUnreadable(in: dataDirectory)
     }
 
     private func startTurningOff() throws -> FullBackupState? {
@@ -310,6 +338,7 @@ public struct FullRestore: Sendable {
         restore.placing = { [dataDirectory] database, backup, place in
             try RestoredBackup(account: account, backup: backup).save(in: dataDirectory)
             try GoogleDriveSwitch.turnOn(whenPlaced: database, in: dataDirectory)
+            try FullBackupState.forget(in: dataDirectory)
             try place()
         }
         return restore

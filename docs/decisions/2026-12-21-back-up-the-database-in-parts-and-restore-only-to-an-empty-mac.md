@@ -1,6 +1,6 @@
 # Back up the database in parts and restore only to an empty Mac
 
-`HistoryBackup` copies the encrypted database, the settings and the locked keys to a `BackupStore`. `HistoryRestore` brings them back with only the store and the recovery code. There are two stores: Google Drive, and a folder that the tests use. Nothing in the app or the command line calls any of this yet.
+`HistoryBackup` copies the encrypted database, the settings and the locked keys to a `BackupStore`. `HistoryRestore` brings them back with only the store and the recovery code. The app uses Google Drive as the store. The tests also use a folder.
 
 ## Making a backup
 

@@ -75,6 +75,8 @@ extension AppDelegate {
         }
         runRetentionIfDue()
         backUpToGoogleDriveIfDue()
+        runFullBackupIfDue()
+        sendDeletionsIfDue()
         scrubFreePagesIfDue()
         finishPendingPurge()
         readTodayIfDue()

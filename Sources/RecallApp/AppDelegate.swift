@@ -68,6 +68,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var googleBackUp = RetentionSchedule(interval: AppDelegate.googleBackUpInterval)
     var isGoogleBackUpRunning = false
     var isTurningOffGoogleDrive = false
+    var fullBackupTries = AppDelegate.fullBackupSchedule
+    var isFullBackupRunning = false
+    var deletionTries = AppDelegate.deletionSchedule
+    var isSendingDeletions = false
+    var sentDeletion: String?
+    var recordingsOnDrive: RecordingsOnDrive?
+    var recordingsRound = 0
+    var restoreChoice = RestoreChoice()
+    private(set) var isStarting = false
+    let fullBackupWindow = FullBackupWindow()
+    let secretClipboard = SecretClipboard()
     var todayReadAt: Date?
     var backupCheckDue = Date.distantPast
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
@@ -109,11 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
         statusWriter.write(controller.state)
+        setUpGoogleDrive()
+        restoreChoice = RestoreChoice(isWaiting: holdForRestoreChoice())
         showOnboardingIfNeeded()
         attachLifecycle()
         startHousekeeping()
-        setUpGoogleDrive()
-        start()
+        if !restoreChoice.isWaiting { start() }
         wireAppUpdater()
         followAppUpdater()
     }
@@ -124,7 +136,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
+        window.restore =
+            restoreChoice.isWaiting ? { [weak self] in self?.showRestore() } : nil
+        window.onClosed = { [weak self] in
+            if self?.restoreChoice.welcomeClosed() == true { self?.start() }
+        }
         let opened = window.showIfNeeded(controller: controller)
+        if !opened { _ = restoreChoice.welcomeClosed() }
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }
@@ -135,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetings.shutdown()
         meetingPrompt.dismiss()
         meetingNotes.close()
+        secretClipboard.clear()
         contextRange.shutdown()
         housekeeping?.invalidate()
         updateRequestPoll?.invalidate()
@@ -161,8 +180,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func start() {
+        guard context == nil, !isStarting, !restoreChoice.isRestoring else { return }
+        isStarting = true
         let directory = dataDirectory
         Task {
+            defer { isStarting = false }
+            await Task.detached {
+                HistoryBackup.clearLeftovers(in: directory)
+                GoogleDriveSwitch.settle(in: directory)
+            }.value
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 registerHotKeys(config.hotKeys)

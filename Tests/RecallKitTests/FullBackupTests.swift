@@ -22,6 +22,11 @@ private final class TestKeys: KeyStore, @unchecked Sendable {
     }
 }
 
+private struct LockedKeys: KeyStore {
+    func readKey(named name: KeyName) throws -> Data? { throw CocoaError(.userCancelled) }
+    func addKey(_ key: Data, named name: KeyName) throws -> Bool { false }
+}
+
 private final class BackedUpMac: @unchecked Sendable {
     let folder: URL
     let keys = TestKeys()
@@ -639,6 +644,11 @@ private final class BackedUpMac: @unchecked Sendable {
         try FileManager.default.removeItem(at: database)
         try FileManager.default.moveItem(at: staged, to: database)
         #expect(GoogleDriveSwitch.isOn(in: folder))
+        GoogleDriveSwitch.settle(in: folder)
+        try FileManager.default.copyItem(at: database, to: staged)
+        try FileManager.default.removeItem(at: database)
+        try FileManager.default.moveItem(at: staged, to: database)
+        #expect(GoogleDriveSwitch.isOn(in: folder))
     }
 
     @Test func recordingsTurnOnExactlyWhenTheRestoredHistoryIsInPlace() async throws {
@@ -700,6 +710,76 @@ private final class BackedUpMac: @unchecked Sendable {
         }
     }
 
+    @Test(arguments: ["on", "turning off", "damaged"])
+    func backupSettingsFromAnEarlierHistoryDoNotSurviveARestore(_ leftover: String) async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        let file = new.appendingPathComponent(FullBackupState.fileName)
+        if leftover == "damaged" {
+            try Data("{".utf8).write(to: file)
+        } else {
+            let keys = try RecoveryKeys(from: mac.keys)
+            let locked = try keys.locked(with: RecoveryCode())
+            try FullBackupState.change(in: new) {
+                $0 = FullBackupState(
+                    account: "account-second",
+                    lockedKeys: locked,
+                    turnedOnAt: day,
+                    isTurningOff: leftover == "turning off"
+                )
+            }
+        }
+        let keys = TestKeys()
+        await #expect(throws: (any Error).self) {
+            _ = try await mac.restore(into: new, keys: keys).run(code: RecoveryCode())
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        _ = try await mac.restore(into: new, keys: keys).run(code: mac.code)
+
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let database = try #require(try RecallDatabase.openExisting(in: new, keyStore: keys))
+        let drive = mac.drive
+        var backup = FullBackup(
+            database: database,
+            dataDirectory: new,
+            keys: try RecoveryKeys(from: keys),
+            connect: { drive.client }
+        )
+        backup.sleep = { _ in }
+        _ = try database.deleteRecords(from: day, to: day.addingTimeInterval(5))
+        #expect(try database.hasDeletionsWaitingForBackup())
+        let later = day.addingTimeInterval(600)
+        try await backup.turnOn(code: mac.code, now: later)
+        _ = try await backup.run(now: later)
+        #expect(try !database.hasDeletionsWaitingForBackup())
+        #expect(drive.names(in: "second").isEmpty)
+        let titles = try await mac.restoredTitles()
+        #expect(titles == Set((5..<30).map { "Window \($0)" }))
+    }
+
+    @Test func aMacThatOnlyLostItsKeysKeepsItsBackupOn() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        _ = try mac.database.copyForBackup(
+            to: new.appendingPathComponent(RecallDatabase.fileName),
+            key: RecoveryKeys(from: mac.keys).database
+        )
+        let state = try #require(try mac.state())
+        try FullBackupState.change(in: new) { $0 = state }
+
+        let restored = try await mac.restore(into: new, keys: TestKeys()).run(code: mac.code)
+
+        #expect(restored.madeAt == nil)
+        #expect(try FullBackupState.load(in: new) == state)
+    }
+
     @Test func aBackupThatStoppedIsNoticed() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)
@@ -710,6 +790,231 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.state()?.isStale(now: day.addingTimeInterval(74 * hour)) == false)
         #expect(try !mac.backup().isDue(now: day.addingTimeInterval(96 * hour)))
         #expect(try mac.backup().isDue(now: day.addingTimeInterval(97 * hour)))
+    }
+
+    @Test func askingForABackupDoesNotWaitForTheDayOrTheHour() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let soon = day.addingTimeInterval(60)
+        #expect(try !mac.backup().isDue(now: soon))
+        try FullBackup.askForBackup(in: mac.folder)
+        #expect(try mac.backup().isDue(now: soon))
+        mac.drive.onRequest { _, _ in .offline }
+        await #expect(throws: URLError.self) { _ = try await mac.backup().run(now: soon) }
+        mac.drive.onRequest { _, _ in nil }
+        #expect(try !mac.backup().isDue(now: soon))
+        try FullBackup.askForBackup(in: mac.folder)
+        #expect(try mac.backup().isDue(now: soon))
+        _ = try await mac.backup().run(now: soon)
+        #expect(try !mac.backup().isDue(now: soon))
+    }
+
+    @Test func unreadableBackupSettingsCanBeTurnedOff() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let names = mac.drive.names()
+        let requests = mac.drive.requests.count
+        await #expect(throws: FullBackupError.alreadyOn) {
+            try await mac.backup().turnOffUnreadable()
+        }
+        #expect(try mac.tableCount() == 3)
+        #expect(try mac.state() != nil)
+
+        try Data("{".utf8).write(
+            to: mac.folder.appendingPathComponent(FullBackupState.fileName)
+        )
+        await #expect(throws: DecodingError.self) { _ = try await mac.backup().run(now: day) }
+        await #expect(throws: DecodingError.self) { _ = try await mac.backup().turnOff() }
+        try await mac.backup().turnOffUnreadable()
+        #expect(try mac.state() == nil)
+        #expect(try mac.tableCount() == 0)
+        #expect(mac.drive.names() == names)
+        #expect(mac.drive.requests.count == requests)
+        #expect(try mac.titles().count == 30)
+        #expect(try await mac.restoredTitles() == mac.titles())
+    }
+
+    @Test func onlyAMacWithNoHistoryAndNoKeysIsFresh() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-fresh-\(UUID().uuidString)", isDirectory: true)
+        #expect(FullRestore.isFreshMac(dataDirectory: folder, keyStore: TestKeys()))
+        let mac = try BackedUpMac(moments: 1)
+        #expect(!FullRestore.isFreshMac(dataDirectory: mac.folder, keyStore: TestKeys()))
+        #expect(!FullRestore.isFreshMac(dataDirectory: folder, keyStore: mac.keys))
+        #expect(!FullRestore.isFreshMac(dataDirectory: folder, keyStore: LockedKeys()))
+    }
+
+    @Test func deletingRecordingsFromDriveLeavesTheFullBackup() async throws {
+        let mac = try BackedUpMac()
+        mac.drive.add("video/2027/01/15/a.mp4.enc", Data("recording".utf8))
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let backup = mac.drive.names().filter { $0.hasPrefix("backup/") }
+        #expect(!backup.isEmpty)
+        try await MediaArchiver.deleteRecordings(from: mac.drive.client)
+        #expect(mac.drive.names() == backup)
+        #expect(try await mac.restoredTitles() == mac.titles())
+    }
+
+    @Test func aDeleteIsSentRightAfterAFailedBackup() async throws {
+        let mac = try BackedUpMac()
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        #expect(try mac.database.newestDeletionWaiting() == nil)
+        _ = try mac.database.deleteRecords(from: day, to: day.addingTimeInterval(5))
+        let first = try #require(try mac.database.newestDeletionWaiting())
+        mac.drive.onRequest { _, _ in .offline }
+        await #expect(throws: URLError.self) { _ = try await mac.backup().run(now: day) }
+        mac.drive.onRequest { _, _ in nil }
+        let soon = day.addingTimeInterval(5 * 60)
+        #expect(try !mac.backup().isDue(now: soon))
+        #expect(try mac.database.newestDeletionWaiting() == first)
+
+        try await mac.backup().sendDeletions()
+        let left = try mac.titles()
+        #expect(left.count == 25)
+        #expect(try await mac.restoredTitles() == left)
+        _ = try mac.database.deleteRecords(
+            from: day.addingTimeInterval(10),
+            to: day.addingTimeInterval(12)
+        )
+        #expect(try mac.database.newestDeletionWaiting() != first)
+    }
+
+    @Test func recordingsNotSafelyOnDriveAreCounted() async throws {
+        let mac = try BackedUpMac()
+        let media = try EncryptedFileStore.open(in: mac.folder, keyStore: mac.keys)
+        var files: [String] = []
+        for index in 0..<4 {
+            let start = day.addingTimeInterval(Double(index) * 60)
+            let sound = Data("sound \(index)".utf8)
+            let file = try media.write(
+                sound,
+                kind: .audio,
+                startedAt: start,
+                fileExtension: "m4a"
+            )
+            files.append(file)
+            _ = try mac.database.audioSegments.insert(
+                AudioSegment(
+                    stream: .mic,
+                    file: file,
+                    startedAt: start,
+                    endedAt: start.addingTimeInterval(30),
+                    bytes: sound.count
+                )
+            )
+        }
+        let archiver = MediaArchiver(
+            drive: mac.drive.client,
+            mediaFolder: MediaFolder(dataDirectory: mac.folder)
+        )
+        let later = day.addingTimeInterval(600)
+        func waiting() async throws -> Int {
+            let count = try await archiver.count(in: mac.database, finishedBefore: later)
+            #expect(count.missing == 0)
+            return count.waiting
+        }
+        #expect(try await waiting() == 4)
+        mac.drive.add(files[0], Data("cut".utf8))
+        #expect(try await waiting() == 4)
+        for file in files[1...] {
+            mac.drive.add(file, try Data(contentsOf: mac.folder.appendingPathComponent(file)))
+        }
+        #expect(try await waiting() == 1)
+        #expect(
+            try await archiver.count(in: mac.database, finishedBefore: day) == RecordingsCount()
+        )
+
+        for file in files {
+            try FileManager.default.removeItem(at: mac.folder.appendingPathComponent(file))
+        }
+        #expect(
+            try await archiver.count(in: mac.database, finishedBefore: later) == RecordingsCount()
+        )
+        mac.drive.signIn(as: "second")
+        let other = MediaArchiver(
+            drive: mac.drive.client,
+            mediaFolder: MediaFolder(dataDirectory: mac.folder)
+        )
+        #expect(
+            try await other.count(in: mac.database, finishedBefore: later)
+                == RecordingsCount(missing: 4)
+        )
+        mac.drive.onRequest { _, _ in .offline }
+        await #expect(throws: URLError.self) {
+            _ = try await other.count(in: mac.database, finishedBefore: later)
+        }
+    }
+
+    @Test func videoThatNeverLeavesThisMacIsNotCountedAsMissing() async throws {
+        let mac = try BackedUpMac()
+        let media = try EncryptedFileStore.open(in: mac.folder, keyStore: mac.keys)
+        let end = day.addingTimeInterval(300)
+        let file = try media.write(
+            Data("movie".utf8),
+            kind: .video,
+            startedAt: day,
+            fileExtension: "mp4"
+        )
+        _ = try mac.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: file,
+                startedAt: day,
+                endedAt: end,
+                bytes: 5,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: day, offsetMilliseconds: 0)]
+        )
+        mac.drive.add(file, try Data(contentsOf: mac.folder.appendingPathComponent(file)))
+        let writer = CoverageWriter(database: mac.database, files: LazyMediaFiles { media })
+        _ = try writer.saveLocalOnly(
+            movie: Data("local".utf8),
+            displayID: 1,
+            startedAt: day,
+            endedAt: end,
+            width: 64,
+            height: 36,
+            evidence: SegmentEvidence(
+                session: CaptureSessionID(),
+                slots: [
+                    CoverageSlot(
+                        start: day,
+                        end: day.addingTimeInterval(0.5),
+                        state: .fresh(offsetMilliseconds: 0, source: .stream),
+                        restriction: .localOnly(.addressUnknown),
+                        affectedWindows: [7],
+                        apps: nil
+                    )
+                ]
+            )
+        )
+        #expect(try mac.database.video.segments(from: day, to: end).count == 2)
+        let later = day.addingTimeInterval(600)
+        func count(_ database: RecallDatabase, in folder: URL) async throws -> RecordingsCount {
+            try await MediaArchiver(
+                drive: mac.drive.client,
+                mediaFolder: MediaFolder(dataDirectory: folder)
+            ).count(in: database, finishedBefore: later)
+        }
+        #expect(try await count(mac.database, in: mac.folder) == RecordingsCount())
+
+        try await mac.backup().turnOn(code: mac.code, now: later)
+        _ = try await mac.backup().run(now: later)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        let keys = TestKeys()
+        _ = try await mac.restore(into: new, keys: keys).run(code: mac.code)
+        let database = try #require(try RecallDatabase.openExisting(in: new, keyStore: keys))
+        #expect(try database.video.segments(from: day, to: end).count == 2)
+        #expect(try await count(database, in: new) == RecordingsCount())
+
+        mac.drive.signIn(as: "second")
+        #expect(try await count(database, in: new) == RecordingsCount(missing: 1))
     }
 
     @Test func onlyPassingFaultsAreRetried() {

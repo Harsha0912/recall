@@ -30,6 +30,12 @@ public enum GoogleDriveSwitch {
         }
     }
 
+    public static func settle(in dataDirectory: URL) {
+        guard cameWithTheDatabase(in: dataDirectory) else { return }
+        guard (try? set(true, in: dataDirectory)) != nil else { return }
+        try? FileManager.default.removeItem(at: arriving(in: dataDirectory))
+    }
+
     static func turnOn(whenPlaced database: URL, in dataDirectory: URL) throws {
         let mark = arriving(in: dataDirectory)
         try Data(identity(of: database).utf8).write(to: mark, options: .atomic)

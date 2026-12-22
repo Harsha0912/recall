@@ -11,6 +11,11 @@ extension AppController {
         update { $0.openFailure = nil }
         start()
     }
+
+    func openRestoredHistory(_ start: () -> Void) {
+        update { $0.historyRestored() }
+        start()
+    }
 }
 
 extension AppDelegate {
@@ -81,6 +86,12 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .toggleFullBackup:
+            toggleFullBackup()
+        case .backUpNow:
+            backUpNow()
+        case .restoreFromDrive:
+            showRestore()
         case .connectClaude:
             showClaudeSetup()
         case .checkLocalUpdate:
@@ -96,6 +107,7 @@ extension AppDelegate {
         case .cancelAppUpdate:
             appUpdater.cancelUpdateNow()
         case .retry:
+            guard !restoreChoice.isRestoring else { return fullBackupWindow.bringForward() }
             controller.retryStartup { start() }
         case .quit:
             NSApp.terminate(nil)
@@ -251,6 +263,10 @@ extension AppDelegate {
                 }.value
                 guard let report = result else { return }
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
+                if report.records.backupRemovalPending {
+                    deletionTries = Self.deletionSchedule
+                    backUpSoon()
+                }
                 await localServer?.clearFrameCache()
                 guard isCurrent() else { return }
                 searchPanel.dismiss()

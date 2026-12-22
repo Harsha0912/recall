@@ -41,6 +41,10 @@ public struct HistoryBackup: Sendable {
         self.partBytes = partBytes
     }
 
+    public static func clearLeftovers(in dataDirectory: URL) {
+        BackupStaging.clearLeftovers(in: dataDirectory)
+    }
+
     public func run(now: Date = Date()) async throws -> BackupReceipt {
         guard try RecoveryKeys.fingerprint(ofLocked: lockedKeys) == keys.fingerprint else {
             throw HistoryBackupError.keysDoNotMatch

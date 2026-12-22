@@ -21,6 +21,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
+    var restore: (() -> Void)?
+    var onClosed: () -> Void = {}
 
     init(dataDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -55,6 +57,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let view = OnboardingView(
             model: model,
             claudeCommand: setup?.command,
+            onRestore: restore,
             runConnect: { reviewed in
                 await Task.detached {
                     setup?.connectFromApp(replacing: reviewed) ?? .failed(127)
@@ -90,6 +93,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         model.stopPolling()
         try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
         self.model = nil
+        onClosed()
         guard startRecording else {
             self.window = nil
             window.close()

@@ -27,7 +27,7 @@ The result is the number of backups still in the store, whole or not and whoever
 
 The safety copy stays for its usual 7 days. Turning the backup on again makes a new one.
 
-Nothing in the app calls this yet.
+The app calls this from Settings, under Storage.
 
 ## A safety copy is whole before it gets its name
 

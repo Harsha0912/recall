@@ -16,6 +16,7 @@ public struct FullBackupState: Codable, Equatable, Sendable {
     public var problem: String?
     public var driveIsNearlyFull = false
     public var isTurningOff = false
+    var isAskedFor: Bool?
 
     public func isStale(now: Date) -> Bool {
         now.timeIntervalSince(lastFinishedAt ?? turnedOnAt) > Self.staleAfter
@@ -24,7 +25,7 @@ public struct FullBackupState: Codable, Equatable, Sendable {
     func isDue(now: Date, hasNewDeletions: Bool) -> Bool {
         guard !isTurningOff else { return false }
         if let failedAt, abs(now.timeIntervalSince(failedAt)) < Self.afterFailure { return false }
-        guard let lastFinishedAt, !hasNewDeletions else { return true }
+        guard let lastFinishedAt, !hasNewDeletions, isAskedFor != true else { return true }
         return abs(now.timeIntervalSince(lastFinishedAt)) >= Self.every
     }
 
@@ -57,6 +58,31 @@ public struct FullBackupState: Codable, Equatable, Sendable {
                 try FileManager.default.removeItem(at: file)
             }
             return result
+        }
+    }
+
+    static func forget(in dataDirectory: URL) throws {
+        try ProcessLock.fullBackup.held(in: dataDirectory) {
+            let file = url(in: dataDirectory)
+            guard FileManager.default.fileExists(atPath: file.path) else { return }
+            try FileManager.default.removeItem(at: file)
+            try DurableFile.sync(dataDirectory)
+        }
+    }
+
+    static func isUnreadable(in dataDirectory: URL) -> Bool {
+        do {
+            _ = try load(in: dataDirectory)
+            return false
+        } catch {
+            return error is DecodingError
+        }
+    }
+
+    static func removeUnreadable(in dataDirectory: URL) throws {
+        try ProcessLock.fullBackup.held(in: dataDirectory) {
+            guard isUnreadable(in: dataDirectory) else { return }
+            try FileManager.default.removeItem(at: url(in: dataDirectory))
         }
     }
 

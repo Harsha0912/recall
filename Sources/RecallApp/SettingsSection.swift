@@ -132,6 +132,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 if let note = drive.note { entries.append(.info(note)) }
             }
+            if let backup = state.fullBackup {
+                entries += Self.fullBackupEntries(backup, isDatabaseOpen: state.isDatabaseOpen)
+            }
         case .permissions:
             button("Request Missing Permissions…", .requestPermissions)
         case .advanced:
@@ -169,6 +172,43 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info("Resolve the old copy before updating Recall."))
             }
             entries += state.sourceLines.map(MenuEntry.info)
+        }
+        return entries
+    }
+
+    static func fullBackupEntries(
+        _ backup: FullBackupStatus,
+        isDatabaseOpen: Bool,
+        now: Date = .now
+    ) -> [MenuEntry] {
+        var entries: [MenuEntry] = [
+            .button(
+                MenuButton(
+                    title: "Back Up Everything to Google Drive",
+                    action: .toggleFullBackup,
+                    isChecked: backup.isOn || backup.isUnreadable,
+                    isEnabled: isDatabaseOpen
+                )
+            )
+        ]
+        entries += backup.lines(now: now).map { .info($0) }
+        if backup.isOn {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Back Up Now",
+                        action: .backUpNow,
+                        isEnabled: isDatabaseOpen && !backup.isRunning && !backup.needsSignIn
+                    )
+                )
+            )
+        }
+        if !isDatabaseOpen {
+            entries.append(
+                .button(
+                    MenuButton(title: "Restore from Google Drive…", action: .restoreFromDrive)
+                )
+            )
         }
         return entries
     }

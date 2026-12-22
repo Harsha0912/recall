@@ -38,6 +38,9 @@ enum MenuAction: Equatable {
     case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
+    case toggleFullBackup
+    case backUpNow
+    case restoreFromDrive
     case updateNow(UUID)
     case checkLocalUpdate
     case checkForUpdates

@@ -1,6 +1,6 @@
 # Send the full backup to Google Drive
 
-`FullBackup` sends the encrypted database, the settings and the locked keys to the hidden Recall folder in Google Drive. `FullRestore` brings them back with only that Google account and the recovery code. Nothing in the app or the command line calls either one yet, so nothing is sent.
+`FullBackup` sends the encrypted database, the settings and the locked keys to the hidden Recall folder in Google Drive. `FullRestore` brings them back with only that Google account and the recovery code. The app calls them only after someone turns the backup on or starts a restore.
 
 ## When something is sent
 
@@ -45,13 +45,14 @@ A restored history needs "keep recordings on Google Drive" to be on. Without tha
 
 Restoring does not turn the backup on for the new Mac. The person has to choose that.
 
-## What the app still has to do
+## What the app does
 
-- Try to turn off again while "turning off" is saved.
-- Give this a sign-in that is pinned with `pinnedToken`.
-- "Turn Off, Delete Copies" for recordings removes every file in the hidden folder, including this backup. It has to say so or leave the backup.
-- Removing Recall's access in the Google account can delete the hidden folder.
-- A restored Mac that never turns the backup on keeps its deletions waiting. It has to choose between continuing and removing the backup.
+- It tries again to turn off while "turning off" is saved.
+- It uses a sign-in that is pinned with `pinnedToken`.
+- "Turn Off, Delete Copies" for recordings leaves this backup alone.
+- After a restore it asks whether this Mac should back up too. Until it does, deletions wait, and the older backup still holds what was deleted.
+
+Removing Recall's access in the Google account can delete the hidden folder. Recall can't prevent that.
 
 ## Tests
 

@@ -4,6 +4,7 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String?
+    var onRestore: (() -> Void)?
     let runConnect: @Sendable (ClaudeEntry?) async -> ClaudeConnection
     let onSkip: () -> Void
     let onFinish: () -> Void
@@ -19,6 +20,21 @@ struct OnboardingView: View {
                     + "You can use local search without an AI app."
             )
             .foregroundStyle(.secondary)
+
+            if let onRestore {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Moving from another Mac?").font(.headline)
+                        Text(
+                            "Restore your history before you start. After Recall records something "
+                                + "here, you’d have to clear it first."
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Restore from Google Drive…", action: onRestore)
+                }
+            }
 
             ForEach(model.steps) { step in
                 OnboardingStepRow(step: step) {

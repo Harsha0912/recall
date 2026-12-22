@@ -64,6 +64,10 @@ extension RecallDatabase {
         try !deletionsWaitingForBackup().isEmpty
     }
 
+    package func newestDeletionWaiting() throws -> String? {
+        try deletionsWaitingForBackup().last.map { "\($0.line) \($0.number)" }
+    }
+
     func recordedLine() throws -> BackupLine? {
         try database.locked { try BackupLine.read(from: database) }
     }

@@ -329,6 +329,9 @@ extension MenuState {
         if sourceFailure {
             return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
         }
+        if let warning = fullBackup?.menuWarning {
+            return MenuButton(title: warning + "…", action: .settings(.storage))
+        }
         return nil
     }
 }
