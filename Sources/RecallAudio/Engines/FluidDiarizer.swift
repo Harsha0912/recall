@@ -18,11 +18,12 @@ public actor FluidDiarizer: Diarizer {
 
     public func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
         let manager = try await loadedManager()
-        let result = try manager.performCompleteDiarization(
-            samples,
-            sampleRate: AudioChunk.transcriptionSampleRate
-        )
-        return result.segments
+        return try autoreleasepool {
+            try manager.performCompleteDiarization(
+                samples,
+                sampleRate: AudioChunk.transcriptionSampleRate
+            )
+            .segments
             .filter { !$0.speakerId.isEmpty }
             .map {
                 SpeakerTurn(
@@ -32,6 +33,7 @@ public actor FluidDiarizer: Diarizer {
                 )
             }
             .sorted { $0.start < $1.start }
+        }
     }
 
     private func loadedManager() async throws -> DiarizerManager {
