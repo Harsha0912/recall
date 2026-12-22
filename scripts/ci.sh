@@ -86,6 +86,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_groups.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
@@ -153,7 +154,7 @@ legacy_group() {
 
 app_group() {
   log="$RUNNER_TEMP/app-tests.log"
-  swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
+  swift test --skip-build --no-parallel --filter "$app" --skip "$probes" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
 }
 
