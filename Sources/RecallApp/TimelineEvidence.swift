@@ -121,6 +121,12 @@ struct TimelineEvidence: Sendable {
         }
     }
 
+    static func isSaved(_ source: SearchItem.Source, database: RecallDatabase) -> Bool {
+        guard let saved = try? stored(source, database: database) else { return false }
+        guard case (.audio(let old), .audio(let new)) = (source, saved) else { return true }
+        return old.startedAt == new.startedAt && old.stream == new.stream
+    }
+
     static func continues(_ current: SearchItem.Source, from original: SearchItem.Source) -> Bool {
         switch (original, current) {
         case (.screen(let old), .screen(let new)):
@@ -234,6 +240,31 @@ struct TimelineEvidence: Sendable {
             unavailable: unavailable,
             spoken: spoken
         )
+    }
+
+    static let reach: TimeInterval = 120
+    static let neighbors = 300
+
+    @concurrent
+    static func surroundings(of item: SearchItem, context: CaptureContext) async throws
+        -> [SearchItem]
+    {
+        let span = RecentReplayWindow(
+            start: item.source.span.lowerBound.addingTimeInterval(-reach),
+            end: item.source.span.upperBound.addingTimeInterval(reach)
+        )
+        let found = try await RecentReplayWindow.items(
+            in: span,
+            context: context,
+            withoutAudio: true
+        )
+        let chosen = found.first { $0.rowKey == item.rowKey } ?? item
+        let near = found.filter { $0.rowKey != item.rowKey }
+            .sorted {
+                abs($0.time.timeIntervalSince(item.time))
+                    < abs($1.time.timeIntervalSince(item.time))
+            }
+        return ([chosen] + near.prefix(neighbors)).sorted { $0.time < $1.time }
     }
 
     @concurrent

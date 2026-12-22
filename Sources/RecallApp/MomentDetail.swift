@@ -10,8 +10,11 @@ struct MomentDetail: View {
     var request: SearchRequest?
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
+    var onTimeline: (() -> Void)?
     var onCopy: () -> Void = {}
     var copied: SearchPanelModel.CopyNotice?
+    var onStep: (Int) -> Void = { _ in }
+    var canStep: (Int) -> Bool = { _ in false }
     var offloaded: OffloadedMedia?
     var audio: @MainActor () -> AudioCapture = { .unknown }
     var onPlayer: (MomentDetailModel) -> Void = { _ in }
@@ -104,9 +107,9 @@ struct MomentDetail: View {
             .buttonStyle(PanelIconButton())
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
-            if model.canShowDetails {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.headline).lineLimit(1)
+            if model.message == nil, canAccess() {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).lineLimit(1).help(title)
                     HStack(spacing: 6) {
                         if case .screen(let moment) = item.source {
                             Text(moment.appName)
@@ -123,6 +126,37 @@ struct MomentDetail: View {
                 }
                 Spacer(minLength: 0)
                 if model.canShowMatch { matchButton }
+                if let onTimeline {
+                    Button(action: onTimeline) {
+                        Label("Timeline", systemImage: "timeline.selection")
+                    }
+                    .fixedSize()
+                    .tint(.secondary)
+                    .help("Show what happened around this moment (⌘R)")
+                    .accessibilityLabel("Show in Timeline")
+                    .accessibilityIdentifier("recall.search.detail.timeline")
+                }
+                HStack(spacing: 0) {
+                    Button {
+                        onStep(-1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .disabled(!canStep(-1))
+                    .help("Previous result (↑)")
+                    .accessibilityLabel("Previous result")
+                    .accessibilityIdentifier("recall.search.detail.previous")
+                    Button {
+                        onStep(1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .disabled(!canStep(1))
+                    .help("Next result (↓)")
+                    .accessibilityLabel("Next result")
+                    .accessibilityIdentifier("recall.search.detail.next")
+                }
+                .buttonStyle(PanelIconButton())
                 Image(systemName: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -153,7 +187,6 @@ struct MomentDetail: View {
             } label: {
                 Text(model.match != nil && count > 1 ? "Next match ↩" : "Go to match ↩")
             }
-            .controlSize(.small)
             .help("Go to the words you searched for (Return)")
             .accessibilityLabel(
                 model.match != nil && count > 1 ? "Next match" : "Go to match"
