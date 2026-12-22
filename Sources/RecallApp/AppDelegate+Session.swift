@@ -70,6 +70,7 @@ extension AppDelegate {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
         if context == nil {
+            controller.retryStartupIfDue(startupRecovery) { start(automatic: true) }
             statusWriter.refreshStartupIfDue(controller.state)
         }
         runRetentionIfDue()
