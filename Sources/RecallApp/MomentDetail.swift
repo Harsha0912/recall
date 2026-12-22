@@ -104,13 +104,12 @@ struct MomentDetail: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(PanelIconButton(target: PanelMetrics.back))
+            .buttonStyle(PanelIconButton())
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
-            .padding(.trailing, PanelMetrics.tight - PanelMetrics.gap)
             if model.message == nil, canAccess() {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline).lineLimit(1)
+                    Text(title).font(.headline).lineLimit(1).help(title)
                     HStack(spacing: 6) {
                         if case .screen(let moment) = item.source {
                             Text(moment.appName)
@@ -125,8 +124,6 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
-                .allowsHitTesting(false)
-                .background(PanelDragArea(help: title))
                 Spacer(minLength: 0)
                 if model.canShowMatch { matchButton }
                 if let onTimeline {
@@ -165,13 +162,12 @@ struct MomentDetail: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
                     .frame(width: PanelMetrics.control)
-                    .allowsHitTesting(false)
             } else {
-                Text("Moment").font(.headline).allowsHitTesting(false)
+                Text("Moment").font(.headline)
                 Spacer(minLength: 0)
             }
         }
-        .padding(.leading, PanelMetrics.tight)
+        .padding(.leading, PanelMetrics.gap)
         .padding(.trailing, PanelMetrics.trailing)
         .frame(height: PanelMetrics.header)
         .background(PanelDragArea())
@@ -185,7 +181,6 @@ struct MomentDetail: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("recall.search.match.count")
-                    .allowsHitTesting(false)
             }
             Button {
                 model.showNextMatch()

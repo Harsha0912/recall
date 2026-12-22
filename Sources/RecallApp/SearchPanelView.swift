@@ -155,7 +155,6 @@ struct SearchPanelView: View {
                 }
             }
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
-            .allowsHitTesting(false)
             .task(id: model.loading) {
                 guard model.loading, model.search != nil else {
                     slow = false
@@ -182,7 +181,7 @@ struct SearchPanelView: View {
                 .help("Clear search")
                 .accessibilityLabel("Clear search")
             }
-            Divider().frame(height: 22).allowsHitTesting(false)
+            Divider().frame(height: 22)
             Button(action: replay) {
                 Image(systemName: "gobackward.30")
             }
@@ -584,18 +583,15 @@ extension EnvironmentValues {
 }
 
 struct PanelDragArea: NSViewRepresentable {
-    var help: String?
-
     func makeNSView(context: Context) -> PanelGrip.Mover {
         let view = PanelGrip.Mover()
+        view.moved = context.environment.panelMoved
         view.setAccessibilityElement(false)
-        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: PanelGrip.Mover, context: Context) {
         view.moved = context.environment.panelMoved
-        view.toolTip = help
     }
 }
 

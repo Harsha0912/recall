@@ -10,22 +10,19 @@ enum PanelMetrics {
     static let sidebar: CGFloat = 196
     static let corner: CGFloat = 21
     static let lift: CGFloat = 10
-    static let grip: CGFloat = (header - back) / 2
+    static let grip: CGFloat = 12
 
     static var trailing: CGFloat { edge + control + gap }
 }
 
 struct PanelIconButton: ButtonStyle {
-    var target = PanelMetrics.control
-
     func makeBody(configuration: Configuration) -> some View {
-        PanelIconLabel(configuration: configuration, target: target)
+        PanelIconLabel(configuration: configuration)
     }
 }
 
 private struct PanelIconLabel: View {
     let configuration: ButtonStyleConfiguration
-    let target: CGFloat
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
@@ -44,7 +41,6 @@ private struct PanelIconLabel: View {
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
             .opacity(enabled ? 1 : 0.4)
-            .frame(width: target, height: target)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
     }

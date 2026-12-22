@@ -147,9 +147,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             if !model.cleaningUp {
                 sidebar.frame(width: PanelMetrics.sidebar)
-                Divider().overlay(alignment: .top) {
-                    PanelDragArea().frame(height: PanelMetrics.header)
-                }
+                Divider()
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.page == .remoteMCP ? "Remote MCP" : model.section.rawValue)
@@ -160,7 +158,6 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: PanelMetrics.header)
                     .background(PanelDragArea())
-                    .zIndex(1)
                 if model.page == .remoteMCP, let remote = model.remote {
                     RemoteAccessView(access: remote)
                         .scrollContentBackground(.hidden)
@@ -189,7 +186,7 @@ struct SettingsView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, PanelMetrics.tight)
+            .padding(.leading, PanelMetrics.gap)
             .frame(height: PanelMetrics.header)
             .background(PanelDragArea())
             List(
@@ -431,8 +428,6 @@ private struct SettingsBackButton: View {
                 .primary.opacity(hovered ? 0.07 : 0),
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
-            .padding(.horizontal, PanelMetrics.gap - PanelMetrics.tight)
-            .frame(height: PanelMetrics.back)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
