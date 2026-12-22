@@ -127,7 +127,7 @@ let package = Package(
             name: "PerfHunt",
             dependencies: [
                 "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallKit",
-                "RecallEmbeddings",
+                "RecallEmbeddings", .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             path: "Tests/PerfHunt"
         ),

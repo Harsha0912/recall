@@ -32,6 +32,13 @@ case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
     try await AudioRuns.stages(Array(words.dropFirst()))
+case "offline":
+    try await OfflineRuns.run(
+        segments: Int(number(1, 32)), embeddings: Int(number(2, 32)),
+        minutes: Int(number(3, 10)), files: Array(words.dropFirst(4))
+    )
+case "shipped":
+    try await OfflineRuns.shipped(minutes: Int(number(1, 10)), files: Array(words.dropFirst(2)))
 case "whole":
     try await AudioRuns.whole(
         Array(words.dropFirst(3)), minutes: Int(number(1, 12)), relabels: words[2] == "relabel"
