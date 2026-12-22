@@ -175,7 +175,11 @@ extension AppDelegate {
         let log = logger
         Task.detached(priority: .utility) {
             do {
-                let result = try database.scrubFreePagesOnceIfDue()
+                var result = try database.scrubFreePagesOnceIfDue()
+                for _ in 0..<10 where result == .waitingForReaders {
+                    try await Task.sleep(for: .seconds(30))
+                    result = try database.scrubFreePagesOnceIfDue(rewritten: true)
+                }
                 log.log("free page scrub: \(String(describing: result), privacy: .public)")
             } catch {
                 let reason = String(describing: error)
