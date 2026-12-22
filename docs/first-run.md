@@ -8,7 +8,7 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel. Keep your existing installation.
 
-When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the Recall icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
+When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the Recall icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide, or [set up the command](../README.md#the-recall-command-in-a-downloaded-copy) first.
 
 ### Build from source
 
@@ -120,6 +120,7 @@ On source installs, run `recall search "purple harbor" --app TextEdit` to check 
 ## Next
 
 - Connect an AI app: "AI apps and MCP" in [Features](FEATURES.md).
+- Remove Recall: follow [the steps in the README](../README.md#a-downloaded-copy).
 
 ### Source installs only
 
