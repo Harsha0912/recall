@@ -103,7 +103,11 @@ package final class RemoteMCP: Sendable {
         imagesAllowed: @escaping @Sendable () -> Bool = { true },
         initialized: @escaping @Sendable () -> Void = {},
         approvalWait: Duration = .seconds(20),
-        onEvent: @escaping @Sendable (VisualEvent) -> Void = { _ in }
+        onEvent: @escaping @Sendable (VisualEvent) -> Void = { _ in },
+        clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        pause: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
+        }
     ) {
         self.queries = queries
         self.pairing = pairing
@@ -121,7 +125,9 @@ package final class RemoteMCP: Sendable {
                 origin: $0,
                 locked: { !available() || !imagesAllowed() },
                 limits: limits,
-                onEvent: onEvent
+                onEvent: onEvent,
+                clock: clock,
+                pause: pause
             )
         }
     }

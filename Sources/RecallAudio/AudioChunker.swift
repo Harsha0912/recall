@@ -104,6 +104,15 @@ public struct AudioChunker: Sendable {
         open != nil || !leftover.isEmpty
     }
 
+    var heldSamples: Int {
+        (open?.samples.count ?? 0) + leftover.count + preRoll.count
+    }
+
+    var holdsTooLittleSpeech: Bool {
+        guard let open, open.speechSamples > 0 else { return false }
+        return open.samples.count + leftover.count < sampleCount(for: rules.shortestFinalChunk)
+    }
+
     public mutating func append(_ samples: [Float], startingAt date: Date) -> [AudioChunk] {
         appendSlice(samples[...], startingAt: date)
     }

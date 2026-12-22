@@ -422,12 +422,12 @@ private final class ProbeScript {
 }
 
 private actor RigSlots {
-    static let shared = RigSlots(ProcessInfo.processInfo.activeProcessorCount)
+    static let shared = RigSlots(max(8, ProcessInfo.processInfo.activeProcessorCount))
 
     private var free: Int
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    init(_ count: Int) { free = max(2, count) }
+    init(_ count: Int) { free = count }
 
     func acquire() async {
         if free > 0 {
