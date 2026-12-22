@@ -45,6 +45,10 @@ private struct Dice: RandomNumberGenerator {
     }
 }
 
+private struct Report: Error, CustomStringConvertible {
+    let description: String
+}
+
 private struct Loss {
     var perEvent: [Double] = []
     var quietLoss = 0.0
@@ -172,8 +176,8 @@ struct WindowLossMeasurement {
             }
             return "\(rate):\(warned / 40)%"
         }
-        Issue.record(
-            "LOSS check \(check) buffer \(buffer) n \(sorted.count) quiet \(ms(loss.quietLoss)) mean \(ms(mean)) p50 \(ms(sorted[150])) p95 \(ms(sorted[285])) max \(ms(sorted[299])) | \(rates.joined(separator: " "))"
+        throw Report(
+            description: "LOSS check \(check) buffer \(buffer) n \(sorted.count) quiet \(ms(loss.quietLoss)) mean \(ms(mean)) p50 \(ms(sorted[150])) p95 \(ms(sorted[285])) max \(ms(sorted[299])) | \(rates.joined(separator: " "))"
         )
     }
 }
