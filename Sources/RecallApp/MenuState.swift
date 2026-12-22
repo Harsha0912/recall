@@ -48,6 +48,7 @@ struct MenuState: Equatable {
     var showsVideoRemoval: Bool {
         sourceLines.contains { $0.hasPrefix("Visual record: ") && $0.contains(" discarded video") }
     }
+    var quietStop: QuietStop?
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
@@ -197,7 +198,7 @@ struct MenuState: Equatable {
         let setup = isSetupPending ? "Setup pending" : nil
         return switch phase {
         case .starting: (.starting, setup)
-        case .recording: (.recording, nil)
+        case .recording: (.recording, shownQuietStop?.message)
         case .paused: (.paused, setup ?? closingNote ?? (isPausing ? "Pausing" : nil))
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")

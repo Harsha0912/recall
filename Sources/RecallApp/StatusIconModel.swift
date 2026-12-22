@@ -21,7 +21,8 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (shape, picture) = Self.picture(for: state)
+        let quiet = state.shownQuietStop.map { (Glyph.error, $0.message + ".") }
+        let (shape, picture) = quiet ?? Self.picture(for: state)
         let videoIsLost = state.control.videoIsUnknown
         let glyph = shape == .recording && videoIsLost ? .needsPermission : shape
         let words =

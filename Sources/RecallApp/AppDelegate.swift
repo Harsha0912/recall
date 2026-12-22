@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             writer.updateReady = { [unowned self] in
                 updateWorkIdle() && !controller.state.backupRemovalPending
             }
-            writer.databaseSchema = { [unowned self] in try? context?.database.schemaVersion() }
+            writer.databaseSchema = { [unowned self] in context == nil ? nil : databaseSchema }
         }
         return writer
     }()
@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return access
     }()
     let awayGate = AwayGate()
+    lazy var quietWatch = makeQuietWatch()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
     lazy var aiApps = AIAppsWindow(dataDirectory: dataDirectory)
@@ -70,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var isTurningOffGoogleDrive = false
     var todayReadAt: Date?
     var backupCheckDue = Date.distantPast
+    var databaseSchema: Int?
     lazy var updateSession = TrialUpdateSession.open(in: dataDirectory)
     lazy var localUpdates = LocalUpdateMonitor.enrolled(in: dataDirectory)
     lazy var appUpdater = AppUpdater.live()
@@ -174,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
                 let live = try makeSources(context: context)
+                databaseSchema = try? context.database.schemaVersion()
                 self.context = context
                 todayReadAt = nil
                 lifecycleCoordinator.visualRecordAllowed = context.visualRecord.enabled
@@ -286,8 +289,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard pendingFallbackRefresh !== sources else { return }
             pendingFallbackRefresh = sources
         }
-        Task {
-            let lines = await sources.statusLines()
+        quietWatch.ask({ await sources.statusLines() }) { [weak self] lines in
+            guard let self else { return }
             if fallback, pendingFallbackRefresh === sources { pendingFallbackRefresh = nil }
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
@@ -311,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func stateChanged(_ state: MenuState) {
         ownWindowScene.follow(state.control)
+        quietWatch.expect(state.expectedWork)
         updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }

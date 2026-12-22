@@ -630,8 +630,14 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
         lastCaptureAt: at(9, 40),
         writtenAt: at(9, 40)
     )
-    func warning(stale: Bool = false, now: Date = at(10, 0)) -> String? {
-        RecallQueries.captureWarning(status, isStale: stale, now: now, timeZone: utc)
+    func warning(stale: Bool = false, open: Bool = false, now: Date = at(10, 0)) -> String? {
+        RecallQueries.captureWarning(
+            status,
+            isStale: stale,
+            isOpen: open,
+            now: now,
+            timeZone: utc
+        )
     }
 
     #expect(warning() == nil)
@@ -644,6 +650,10 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
             == "Note: Recall.app is not running, so nothing after Fri Nov 28 09:40 "
             + "was recorded."
     )
+    #expect(warning(stale: true, open: true)?.contains("open but not answering") == true)
+    status.message = "Recall hasn’t looked at the screen since 9:41"
+    #expect(warning() == "Note: Recall hasn’t looked at the screen since 9:41.")
+    status.message = nil
     status.state = .paused
     status.pausedUntil = at(10, 15)
     #expect(
