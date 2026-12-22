@@ -120,7 +120,7 @@ func onlyACurrentTranscriptionFailureLimitsTheMenu(_ line: String) {
 @Test func permissionLossOutranksTranscriptionFailure() {
     var state = speaking(failingSpeech)
     state.sourceLines[1] = "Audio: mic needs Microphone permission"
-    #expect(infoLines(state) == ["Microphone Unavailable"])
+    #expect(infoLines(state) == ["Microphone Access Needed"])
     #expect(state.menuWarning?.action == .settings(.permissions))
     #expect(state.savedAges(at: now) == nil)
 }

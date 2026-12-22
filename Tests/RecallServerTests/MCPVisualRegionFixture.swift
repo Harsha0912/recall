@@ -232,6 +232,8 @@ struct RegionBoard {
         var limits = VisualFixture.limits
         limits.wait = .milliseconds(20)
         limits.regions = regions
+        let now = VisualLocks(ContinuousClock.now)
+        let poll = limits.poll
         let gate = VisualGate(
             trust: trust,
             origin: witness,
@@ -239,6 +241,11 @@ struct RegionBoard {
             limits: limits,
             onEvent: { event in
                 if case .requested(let pending) = event { asked.update { $0.append(pending) } }
+            },
+            clock: { now.value },
+            pause: { duration in
+                if duration == poll { now.update { $0 += duration } }
+                try await Task.sleep(for: duration)
             }
         )
         return RegionBoard(
@@ -256,7 +263,9 @@ struct RegionBoard {
             locked: locked,
             asked: asked,
             gate: gate,
-            connection: try gate.attest(VisualFixture.evidence(registration: registration)).get()
+            connection: try gate.attest(
+                VisualFixture.evidence(registration: registration, observedAt: now.value)
+            ).get()
         )
     }
 

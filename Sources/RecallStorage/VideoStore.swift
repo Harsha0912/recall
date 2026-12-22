@@ -5,15 +5,18 @@ public final class VideoStore: @unchecked Sendable {
     let database: Database
     let hidden: ShareFilter
     let coverage: CoverageFiles?
+    let provesApp: Bool
 
     init(
         database: Database,
         hidden: ShareFilter = ShareFilter(),
-        coverage: CoverageFiles? = nil
+        coverage: CoverageFiles? = nil,
+        provesApp: Bool = false
     ) {
         self.database = database
         self.hidden = hidden
         self.coverage = coverage
+        self.provesApp = provesApp
     }
 
     func dropped(_ segments: [VideoSegment]) -> [VideoSegment] {

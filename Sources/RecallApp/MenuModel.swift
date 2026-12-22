@@ -161,9 +161,9 @@ enum MenuModel {
         let deletes = deleteChoices.map { minutes in
             let duration =
                 switch minutes {
-                case 60: "1 hour"
-                case RecentDuration.minutesPerDay: "24 hours"
-                default: "\(minutes) minutes"
+                case 60: "Hour"
+                case RecentDuration.minutesPerDay: "24 Hours"
+                default: "\(minutes) Minutes"
                 }
             return MenuEntry.button(
                 MenuButton(
@@ -246,12 +246,12 @@ extension MenuState {
     var permissionProblem: String? { permissionProblem(compact: false) }
 
     private func permissionProblem(compact: Bool) -> String? {
-        if phase == .needsPermission { return "Accessibility Unavailable" }
+        if phase == .needsPermission { return "Accessibility Access Needed" }
         guard phase == .recording else { return nil }
         if sourceLines.contains(where: {
             $0.hasPrefix("Screen text: needs Accessibility permission")
         }) {
-            return "Accessibility Unavailable"
+            return "Accessibility Access Needed"
         }
         if control.recordsScreenPixels
             && sourceLines.contains(where: {
@@ -261,10 +261,10 @@ extension MenuState {
             || control.recordsSystemAudio
                 && systemStatus.hasPrefix("needs Screen Recording permission")
         {
-            return compact ? "Screen Access Needed" : "Screen Recording Unavailable"
+            return compact ? "Screen Access Needed" : "Screen Recording Access Needed"
         }
         if sourceLines.contains(where: { $0.hasPrefix("Audio: mic needs Microphone permission") }) {
-            return "Microphone Unavailable"
+            return "Microphone Access Needed"
         }
         return nil
     }

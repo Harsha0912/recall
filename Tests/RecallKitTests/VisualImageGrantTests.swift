@@ -21,6 +21,7 @@ struct VisualImageGrantTests {
             try #require(fd >= 0)
             defer { close(fd) }
             try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            defer { flock(fd, LOCK_UN) }
             #expect(throws: AISetupError.changed) { try settings.setFullAccess(grant, for: entry) }
             #expect(throws: AISetupError.changed) { try cli.revoke(.codex) }
             #expect(throws: AISetupError.changed) { try cli.register(.t3, now: .now) }

@@ -551,3 +551,28 @@ extension RemoteSetupTests {
         #expect(protected.hasButton("Stop and Revoke"))
     }
 }
+
+extension RemoteSetupTests {
+    @Test func aReadyTextPairingDoesNotWaitForAHandshake() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = ReturningSetup(
+            host: "desk.example.ts.net",
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        let connect = "Route ready. Clients with the current authorization can connect."
+        let wait = "Route ready. Waiting for the first client handshake."
+        let text = try SetupPanel(model, frame: "text-only-ready")
+        #expect(text.contains(connect))
+        #expect(!text.contains(wait))
+        model.connection = RemoteSetupConnection(
+            host: "desk.example.ts.net",
+            verifiedHost: "desk.example.ts.net",
+            images: true,
+            fullImages: false
+        )
+        let images = try SetupPanel(model, frame: "images-ready")
+        #expect(images.contains(wait))
+        #expect(!images.contains(connect))
+    }
+}

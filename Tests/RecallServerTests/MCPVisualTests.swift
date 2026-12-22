@@ -234,12 +234,11 @@ struct MCPVisualTests {
         #expect(await fixture.user.eventually { $0.open.count == 1 })
 
         held.update { $0 = false }
-        var limitsWait = 0
-        while fixture.gate.status(attempt: try #require(UUID(uuidString: request))) != .approved {
-            limitsWait += 1
+        let attempt = try #require(UUID(uuidString: request))
+        for _ in 0..<2_000 where fixture.gate.status(attempt: attempt) != .approved {
             try await Task.sleep(for: .milliseconds(5))
-            #expect(limitsWait < 2_000)
         }
+        try #require(fixture.gate.status(attempt: attempt) == .approved)
         #expect(try await screenImage(stranger, ["request": request]).isUnavailable)
         let fetches = await withTaskGroup(of: Int.self) { group in
             for _ in 0..<8 {
@@ -487,8 +486,34 @@ struct MCPVisualTests {
             try fixture.server(),
             ["since": fixture.at(0), "until": fixture.at(35)]
         )
+        #expect(fixture.user.withheld.value == [:])
         #expect(reply.images.count == 2)
         #expect(fixture.user.requests.value.last?.candidates == [ids[0], ids[3]])
+    }
+
+    @Test func oneFailedPreviewWithholdsTheWholeSet() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let ids = fixture.frames.compactMap(\.id)
+        try #require(ids.count == 4)
+        let origin = fixture.origin
+        fixture.user.before.update {
+            $0 = { _ in origin.surfaces.update { $0[ids[3]] = .unproven } }
+        }
+        try fixture.approve(fixture.frames[0], fixture.frames[1], fixture.frames[3])
+
+        let reply = try await completedScreenImage(
+            try fixture.server(),
+            ["since": fixture.at(0), "until": fixture.at(7)]
+        )
+
+        #expect(reply.isUnavailable)
+        let pending = try #require(fixture.user.requests.value.first)
+        #expect(pending.candidates == [ids[0], ids[1], ids[3]])
+        #expect(fixture.user.withheld.value == [ids[3]: .unprovenOrigin])
+        #expect(fixture.user.submissions.value.isEmpty)
+        #expect(fixture.gate.status(attempt: pending.attempt) == .failed)
+        #expect(fixture.opens.value == 0)
     }
 
     @Test func sharingRulesChangedBeforeThePreviewWithholdTheStill() async throws {
@@ -756,6 +781,7 @@ private func reviewFixture(
     limits.wait = .seconds(3)
     let fixture = try await VisualFixture.make(limits: limits)
     let held = VisualLocks(true)
+    fixture.user.held.update { $0 = held }
     fixture.user.before.update { hook in
         hook = { _ in
             for _ in 0..<4_000 where held.value {

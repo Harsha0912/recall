@@ -1,7 +1,7 @@
 import Foundation
 
 extension VisualLaunch {
-    public static let claudeRemoveArguments = ["mcp", "remove", "--scope", "user", serverName]
+    static let claudeRemoveArguments = ["mcp", "remove", "--scope", "user", serverName]
 
     public var claudeArguments: [String] {
         ["mcp", "add", "--scope", "user", Self.serverName, "--", command] + arguments
@@ -9,30 +9,71 @@ extension VisualLaunch {
 
     public var claudeCommand: String {
         let launch = ([command] + arguments).map(ClaudeSetup.quoted).joined(separator: " ")
-        return "claude mcp remove --scope user \(Self.serverName) 2>/dev/null; "
-            + "claude mcp add --scope user \(Self.serverName) -- \(launch)"
+        return "claude mcp add --scope user \(Self.serverName) -- \(launch)"
     }
 
-    public func connectClaude(using claude: URL, output: FileHandle? = nil) throws -> Int32 {
-        try ClaudeSetup.replace(
-            using: claude,
-            remove: Self.claudeRemoveArguments,
-            add: claudeArguments,
+    public func connectClaude(
+        using claude: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        output: FileHandle? = nil,
+        mayReplace: (ClaudeEntry) -> Bool = { _ in false }
+    ) -> ClaudeConnection {
+        ClaudeEntryChange(
+            name: Self.serverName,
+            claude: claude,
+            environment: environment,
             output: output
+        ).connect(
+            adding: claudeArguments,
+            matches: { $0.runs(command, arguments) && $0.variables.isEmpty },
+            mayReplace: mayReplace
         )
     }
 
-    public static func disconnectClaude(using claude: URL, output: FileHandle? = nil) throws
-        -> Int32
-    {
-        let remove = Process()
-        remove.executableURL = claude
-        remove.arguments = claudeRemoveArguments
-        remove.environment = ClaudeSetup.environment(for: claude)
-        remove.standardOutput = output ?? FileHandle.nullDevice
-        remove.standardError = output ?? FileHandle.nullDevice
-        try remove.run()
-        remove.waitUntilExit()
-        return remove.terminationStatus
+    public static func isRecallEntry(
+        _ entry: ClaudeEntry,
+        recall: URL,
+        dataDirectory: URL
+    ) -> Bool {
+        guard let id = entry.arguments.last.flatMap(UUID.init(uuidString:)) else { return false }
+        let registration = VisualRegistration(kind: .claudeCode, id: id, created: .distantPast)
+        let launch = VisualLaunch(
+            recall: recall,
+            dataDirectory: dataDirectory,
+            registration: registration
+        )
+        return entry.isOnlyCommand(launch.command, launch.arguments)
+    }
+
+    public static func disconnectClaude(
+        using claude: URL?,
+        recall: URL,
+        dataDirectory: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ClaudeRemoval {
+        do {
+            guard let entry = try ClaudeEntry.saved(serverName, environment: environment) else {
+                return .notListed
+            }
+            guard isRecallEntry(entry, recall: recall, dataDirectory: dataDirectory) else {
+                return .different(entry)
+            }
+        } catch {
+            return .unreadable
+        }
+        guard let claude else { return .failed }
+        let change = ClaudeEntryChange(
+            name: serverName,
+            claude: claude,
+            environment: environment,
+            output: .nullDevice
+        )
+        _ = change.run(claudeRemoveArguments, output: .nullDevice)
+        do {
+            return try ClaudeEntry.saved(serverName, environment: environment) == nil
+                ? .removed : .failed
+        } catch {
+            return .failed
+        }
     }
 }

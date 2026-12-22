@@ -1,6 +1,6 @@
 import Foundation
 
-enum SearchQuery {
+package enum SearchQuery {
     static func ftsQuery(from userText: String, phrase: Bool = false) -> String? {
         if phrase {
             return quoted(userText[...]).map { "text : " + $0 }
@@ -21,7 +21,7 @@ enum SearchQuery {
         return "\"\(pieces.joined(separator: " "))\""
     }
 
-    private static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
+    package static func isWordPart(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
             .nonspacingMark, .spacingMark, .enclosingMark,

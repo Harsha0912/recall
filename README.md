@@ -120,7 +120,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 | Microphone | Records your voice | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Use Calendar Suggestions…** | Enter a title and names yourself |
 
-Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** replaces the user-level `recall` entry in Claude Code. If you already have one, keep it and [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
+Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
 On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 
@@ -552,11 +552,11 @@ Recall saves new authorization values in this Mac’s Keychain. For an older pai
 
 Each copy stays on this Mac’s clipboard for up to 90 seconds. Recall leaves replacement contents alone. Other clipboard tools may retain the value. **Copy URL** and **⌘C** leave the authorization value alone while Recall owns that copy. Paste it first, then wait for it to clear or replace the clipboard contents before copying the URL. The setup window can appear in screenshots and screen sharing, including your machine’s address. It never displays the authorization value.
 
-**Route ready** means the HTTPS endpoint is available. The last authenticated setup time appears when a client completes its MCP initialization. It does not guarantee a current connection. Recall runs on your Mac without a separate cloud hosting subscription. Check your network and model providers for any charges.
+**Route ready** means the HTTPS endpoint is available. The last authenticated setup time appears when a client reports that its MCP initialization is complete. It does not guarantee a current connection. Recall runs on your Mac without a separate cloud hosting subscription. Check your network and model providers for any charges.
 
 Anyone holding the key can search shared history, including microphone and system speech, across dates. The same text masking and sharing filters apply. Saved images can contain visible secrets. **Full images** lets key holders retrieve eligible images without asking again. In review mode, approve the preview on the Mac and let the client continue the same request in the same MCP session. A client that skips session negotiation can only use text tools.
 
-The pairing lasts across launches until you choose **Stop and Revoke**. This revokes every value and disconnects all clients. To rotate access or change scope, stop and pair again. Previously copied answers stay with the recipient. If a route is busy or unavailable, check Tailscale and choose **Retry Connection**. Retry keeps the key. A changed Tailscale name requires a new pairing. After a pause or restart, reconnect the client to start a new MCP session.
+The pairing lasts across launches until you choose **Stop and Revoke**. This revokes every value and disconnects all clients. To rotate access or change scope, stop and pair again. Previously copied answers stay with the recipient. If a route is busy or unavailable, check Tailscale and choose **Retry Connection**. Retry keeps the key. A changed Tailscale name requires a new pairing. A client paired for text only can keep working after a pause or restart. If saved images are included, reconnect the client to start a new MCP session.
 
 ## Server and MCP
 
@@ -601,8 +601,8 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/apps` | `limit` (100, at most 500). Names of apps with screen text, most recent first |
 | `GET /v1/speakers` | `limit` (100, at most 500). Speaker labels, most recent first |
 | `GET /v1/search/modes` | none. The search modes that work now, and why meaning search is off |
-| `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures |
-| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
+| `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures. With hide rules set, a full-token request gets only frames taken up to 2 seconds after a text read of an app that isn't hidden. For a timed rule, this applies around its protected time |
+| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Full-token requests follow the same rule as `/v1/frames`. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
 | `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
 | `POST /v1/ui/ticket` | none. A one-time link to the search page |
 | `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket, once, for a token that only works for `GET` routes |
@@ -697,7 +697,7 @@ Claude Code:
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
-`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder. If Claude Code already has the same entry, it stays as it is. If it has a different one, Recall says what it runs and leaves it alone unless you add `--replace`. If a replacement fails, Recall tries to put the old entry back. If it can’t, it tells you where a copy is saved. With `--visual`, the `recall-visual` entry follows the same rules, but Recall updates its own entry without asking when only its registration ID is out of date. `--visual --revoke` always turns the image setup off, and removes the entry only if this Recall set it up. `recall connect` also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 
@@ -725,7 +725,7 @@ claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/m
 
 ## Search in Recall
 
-Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
+Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. The words you searched for are marked in its text. In a screen result, press Return again to go to them. Escape takes you back to the list. Press Escape there to close the panel.
 
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 
@@ -754,7 +754,7 @@ If you prefer a browser, run `recall ui` with the local server on (see "Server a
 recall ui              # open the page from the server in Recall.app
 recall ui --serve      # run a server in this terminal and open the page; Control-C stops it
 recall ui --no-open    # print the link instead of opening the browser
-recall ui --at "2h ago"  # open with the time filter 30 minutes either side of that moment
+recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
 `--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
@@ -767,13 +767,13 @@ The page has one search box and these filters:
 - When: any time, the last hour, today, yesterday, the last 7 days, or a custom from and to.
 - Kind (screen, audio or both), app, and speaker. The app and speaker lists hold what Recall has seen.
 
-Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. Press `/` outside a text field or list to jump to the search box.
+Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. A page opened with `--at` shows that moment straight away, beside up to 5 windows from the 30 minutes either side and when each was first seen in that time. Press `/` outside a text field or list to jump to the search box.
 
 Results come grouped by day. Each shows the time, the app or speaker, the window title and page address when there is one, and a few words with the match marked. Use the up and down arrows to move between results and Enter to open one.
 
 An open result shows:
 
-- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a visual record for that time, the page says so.
+- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a picture near that time, the page says so and shows the saved screen text. If the nearest picture shows a different moment, the page shows the text for the time you opened as well.
 - What was said a minute either side, with speaker labels. For an audio result, its own line is highlighted.
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.
