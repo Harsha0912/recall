@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
     var retention = RetentionSchedule()
+    lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
+    var dateCheck = RetentionSchedule(interval: CleanupDates.checkInterval)
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     var isFreePageScrubDue = true

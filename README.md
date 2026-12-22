@@ -256,6 +256,8 @@ recall retention run
 
 `recall status` shows the last run.
 
+If the Mac's date is suddenly more than 2 days later than Recall expected, this cleanup waits a day. After more than a week, or 3 days if any limit is under 14 days, it waits until you confirm the date in Settings > Storage, because a wrong date would delete everything. If the date is put right, it carries on by itself. Delete Recent and `recall delete` never wait.
+
 ## Search
 
 ```sh
@@ -547,6 +549,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
+- `cleanup-dates.json` holds the last date Recall saw at a cleanup and, if the date jumped, when it began to wait. It holds nothing you recorded. Without it, Recall starts from the date of the newest recording.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
 - `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.

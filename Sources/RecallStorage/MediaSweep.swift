@@ -44,7 +44,9 @@ public struct MediaSweep: Sendable {
             playbackFolder ?? EncryptedFileStore.playbackFolder(for: mediaFolder.dataDirectory)
     }
 
-    public func run(now: Date = Date()) throws -> MediaSweepReport {
+    public func run(now: Date = Date(), sparing spared: DateInterval? = nil) throws
+        -> MediaSweepReport
+    {
         let cutoff = now.addingTimeInterval(-Self.minimumAge)
         var report = MediaSweepReport()
         let discarded = DiscardedVideo(dataDirectory: mediaFolder.dataDirectory)
@@ -61,18 +63,29 @@ public struct MediaSweep: Sendable {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
-            remove(mediaFolder.root.appendingPathComponent(path), olderThan: cutoff, &report)
+            remove(
+                mediaFolder.root.appendingPathComponent(path),
+                olderThan: cutoff,
+                sparing: spared,
+                &report
+            )
         }
         let abandoned = EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder)
         report.removed += abandoned.removed
         report.errors += abandoned.errors
         for path in Self.files(under: playbackFolder) {
-            remove(playbackFolder.appendingPathComponent(path), olderThan: cutoff, &report)
+            remove(
+                playbackFolder.appendingPathComponent(path),
+                olderThan: cutoff,
+                sparing: spared,
+                &report
+            )
         }
         let coverage = CoverageFiles(dataDirectory: mediaFolder.dataDirectory)
             .reap(
                 keeping: known,
-                olderThan: now.addingTimeInterval(-CoverageFiles.inFlightAllowance)
+                olderThan: now.addingTimeInterval(-CoverageFiles.inFlightAllowance),
+                sparing: spared
             )
         report.removed += coverage.removed
         report.errors += coverage.errors
@@ -155,11 +168,16 @@ public struct MediaSweep: Sendable {
             || !PendingMediaRows.isAbsent(sidecar, in: mediaFolder)
     }
 
-    private func remove(_ url: URL, olderThan cutoff: Date, _ report: inout MediaSweepReport) {
+    private func remove(
+        _ url: URL,
+        olderThan cutoff: Date,
+        sparing spared: DateInterval?,
+        _ report: inout MediaSweepReport
+    ) {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff else {
-            return
-        }
+        guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff,
+            spared?.contains(changed) != true
+        else { return }
         do {
             try FileManager.default.removeItem(at: url)
             report.removed += 1

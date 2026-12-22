@@ -39,6 +39,7 @@ final class SettingsModel {
     private let login: LoginItem
     private let usage: () -> String?
     let storage: @Sendable () async throws -> StorageSnapshot
+    var oldRecordings: (@Sendable () async throws -> OldRecordings)?
     let handle: (MenuAction) -> Void
 
     init(
@@ -233,6 +234,14 @@ struct SettingsView: View {
                 }
             }
             if model.section == .storage {
+                if let jump = model.state.dateJump, jump.asks {
+                    DateJumpNote(
+                        jump: jump,
+                        isKept: !model.state.asksAboutDate,
+                        measure: model.oldRecordings,
+                        handle: model.handle
+                    )
+                }
                 StorageSummary(measure: model.storage, limitNote: model.state.storageLimitNote)
             }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in

@@ -67,9 +67,11 @@ package struct CoverageFiles: Equatable, Sendable {
         return removed
     }
 
-    func reap(keeping known: Set<String>, olderThan cutoff: Date) -> (
-        removed: Int, errors: [String]
-    ) {
+    func reap(
+        keeping known: Set<String>,
+        olderThan cutoff: Date,
+        sparing spared: DateInterval? = nil
+    ) -> (removed: Int, errors: [String]) {
         var removed = 0
         var errors: [String] = []
         let root = folder.root
@@ -77,9 +79,9 @@ package struct CoverageFiles: Equatable, Sendable {
             if let witness = Self.witness(forStored: path), known.contains(witness) { continue }
             let url = root.appendingPathComponent(path)
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-            guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff else {
-                continue
-            }
+            guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff,
+                spared?.contains(changed) != true
+            else { continue }
             do {
                 if try PendingMediaRows.unlinkPending(url) { removed += 1 }
             } catch {

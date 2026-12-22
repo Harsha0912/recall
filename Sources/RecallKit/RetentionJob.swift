@@ -28,6 +28,43 @@ public struct RetentionJob: Sendable {
         self.freeSpace = freeSpace
     }
 
+    public func dateJump(by dates: CleanupDates, now: Date, tidies: Bool = false) throws
+        -> DateJump?
+    {
+        let jump = try dates.check(
+            now: now,
+            asksAfter: policy.asksAfterJump,
+            newestRecording: { try database.newestRecording(notAfter: $0) },
+            losesPins: { try expiredPins(now: now) > 0 }
+        )
+        if let jump, tidies {
+            _ = try? MediaSweep(
+                database: database,
+                mediaFolder: mediaFolder,
+                mediaFiles: mediaFiles
+            ).run(now: now, sparing: jump.spared)
+        }
+        return jump
+    }
+
+    public func oldRecordings(now: Date = Date()) throws -> OldRecordings {
+        let report = try run(now: now, dryRun: true)
+        var old = OldRecordings(
+            videos: report.videoSegments.count + report.localOnly
+                + (report.budget?.videoSegments.count ?? 0) + (report.budget?.localOnly ?? 0),
+            sounds: report.audioSegments.count + (report.budget?.audioSegments.count ?? 0),
+            texts: report.textRecords,
+            pins: try expiredPins(now: now)
+        )
+        old.olderText = report.budget?.needsText ?? false
+        return old
+    }
+
+    private func expiredPins(now: Date) throws -> Int {
+        guard let days = policy.textDays else { return 0 }
+        return try database.pins.count(before: now.addingTimeInterval(-Double(days) * Self.day))
+    }
+
     public func run(
         now: Date = Date(),
         dryRun: Bool = false,

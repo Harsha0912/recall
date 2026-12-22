@@ -663,3 +663,34 @@ func whatGoogleDriveHeldBackIsNotDeletedAllAtOnceLater(signsInAgain: Bool) throw
 
     #expect(try history.videoFiles() == before)
 }
+
+@Test func afterWaitingForTheDateALowDiskStillCostsNoMoreThanRecallAdded() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 8)
+    defer { history.remove() }
+    let dates = CleanupDates(dataDirectory: history.folder)
+    var schedule = RetentionSchedule()
+    func jump(at hours: Double) throws -> DateJump? {
+        try RetentionJob(
+            database: history.database,
+            mediaFolder: history.media,
+            policy: automatic(),
+            lastCleanup: schedule.mark
+        ).dateJump(by: dates, now: history.date(hours))
+    }
+    #expect(try jump(at: 0) == nil)
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let before = try history.videoFiles()
+
+    #expect(try jump(at: 120)?.asks == false)
+    for piece in 0..<4 { try history.addVideo(at: 120.5 + Double(piece)) }
+    let added = 4 * history.pieceBytes
+    #expect(try jump(at: 132) != nil)
+    #expect(try history.videoFiles().isSuperset(of: before))
+    #expect(try jump(at: 145) == nil)
+    let report = try history.clean(&schedule, at: 145, free: gigabyte)
+
+    let gone = try before.subtracting(history.videoFiles())
+    #expect(!gone.isEmpty)
+    #expect(Int64(gone.count) * history.pieceBytes <= added)
+    #expect(report.videoSegments.isEmpty)
+}
