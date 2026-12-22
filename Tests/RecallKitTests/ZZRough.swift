@@ -282,7 +282,12 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     let root = MediaFolder(dataDirectory: folder).root
     let cleaner = Cleaner()
     let sweeping = MediaSweep(database: other, mediaFolder: MediaFolder(dataDirectory: folder), playbackFolder: playback, mediaFiles: media)
-    let cleaning = Task.detached { cleaner.run(sweeping, root: root, seed: life) }
+    let (finished, finishing) = AsyncStream.makeStream(of: Void.self)
+    Thread.detachNewThread {
+        cleaner.run(sweeping, root: root, seed: life)
+        finishing.finish()
+    }
+    defer { cleaner.done.withLock { $0 = true } }
 
     func undoWhileLocked() async throws -> Bool {
         try writer.database.execute("BEGIN IMMEDIATE")
@@ -359,7 +364,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     await video.savesFinished()
     await video.savesQueued()
     cleaner.done.withLock { $0 = true }
-    await cleaning.value
+    for await _ in finished {}
     let cleaned = cleaner.tally.withLock { $0 }
     if cleaned.lost > 0 { complain("the cleanup gave up on \(cleaned.lost)") }
 
