@@ -51,8 +51,10 @@ public enum Diversify {
         nearCopies: Bool = false,
         joiningSimilar: Bool = false
     ) -> [SearchItem] {
-        let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { $0.count > 1 }.map(String.init)
+        let words = SearchQuery.tellingWords(
+            query.lowercased().split { !$0.isLetter && !$0.isNumber }
+                .filter { $0.count > 1 }.map(String.init)
+        )
         guard !words.isEmpty else { return Array(items.prefix(limit)) }
         let folded = nearCopies ? words.map(fold) : []
         var windows: [[String]: Int] = [:]
