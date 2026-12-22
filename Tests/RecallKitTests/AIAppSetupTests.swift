@@ -3,6 +3,8 @@ import Testing
 
 @testable import RecallKit
 
+private let patientLimit = DispatchTimeInterval.seconds(120)
+
 private struct AIProfiles {
     let root: URL
     let desktop: URL
@@ -11,7 +13,7 @@ private struct AIProfiles {
     let setup: AIAppSetup
     let date = Date(timeIntervalSince1970: 1_800_000_000)
 
-    init(installed: Bool = true) throws {
+    init(installed: Bool = true, codexTimeout: DispatchTimeInterval = patientLimit) throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -28,7 +30,8 @@ private struct AIProfiles {
             codexConfig: codex,
             implicitDirectory: { root },
             installed: { _ in installed ? fake : nil },
-            now: { time }
+            now: { time },
+            codexTimeout: codexTimeout
         )
         try writeCLI()
     }
@@ -40,7 +43,8 @@ private struct AIProfiles {
             claudeConfig: desktop,
             codexConfig: codex,
             installed: { [fake] _ in fake },
-            now: { [date] in date }
+            now: { [date] in date },
+            codexTimeout: patientLimit
         )
     }
 
@@ -455,7 +459,7 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
 }
 
 @Test func codexTimeoutLeavesTheProfileUntouched() async throws {
-    let f = try AIProfiles()
+    let f = try AIProfiles(codexTimeout: CodexProfile.answerLimit)
     defer { f.cleanup() }
     try f.writeCLI(
         """
@@ -576,7 +580,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         claudeConfig: f.desktop,
         codexConfig: f.codex,
         implicitDirectory: { root },
-        installed: { _ in fake }
+        installed: { _ in fake },
+        codexTimeout: patientLimit
     )
     func checkProfile() throws {
         #expect(try Data(contentsOf: f.codex) == original)
@@ -628,7 +633,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         claudeConfig: f.desktop,
         codexConfig: f.codex,
         implicitDirectory: { root },
-        installed: { _ in fake }
+        installed: { _ in fake },
+        codexTimeout: patientLimit
     )
     #expect(try await custom.connect(.codex) == .conflict)
     try listing([:], duplicate: true)
@@ -675,7 +681,8 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         codexConfig: f.codex,
         implicitDirectory: { root },
         installed: { [fake = f.fake] _ in fake },
-        now: { [date = f.date] in date }
+        now: { [date = f.date] in date },
+        codexTimeout: patientLimit
     )
     func manual(_ command: String) -> Data {
         Data(

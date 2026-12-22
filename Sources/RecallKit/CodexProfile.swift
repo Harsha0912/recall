@@ -2,9 +2,11 @@ import Darwin
 import Foundation
 
 struct CodexProfile: Sendable {
+    static let answerLimit = DispatchTimeInterval.seconds(5)
+
     let executable: URL
     let home: URL
-    var timeout: DispatchTimeInterval = .seconds(5)
+    var timeout = CodexProfile.answerLimit
 
     static func executable(in roots: [URL]) -> URL? {
         for root in roots {
