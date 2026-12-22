@@ -111,7 +111,7 @@ case "browsestage":
 case "browse":
     let worked = try await BrowseRuns.run(
         label: words[1], seconds: Int(number(2, 300)), delay: number(3, 3.7),
-        early: words[4] == "early", go: words[5]
+        early: words[4] == "early", go: words[5], steady: words.contains("steady")
     )
     exit(worked ? 0 : 5)
 case "windownumbers":

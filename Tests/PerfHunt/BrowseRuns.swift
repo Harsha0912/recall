@@ -211,6 +211,7 @@ final class PopUpWatch: @unchecked Sendable {
     private var unsearched = 0
     private var marked: [(at: Double, samples: Int)] = []
     private var faint = 0
+    private var origins: [FrameOrigin: (pictures: Int, searched: Int, marked: Int)] = [:]
 
     init(marker: Marker, popUps: [PopUp], start: Date) {
         self.marker = marker
@@ -232,6 +233,10 @@ final class PopUpWatch: @unchecked Sendable {
         }
     }
 
+    func counted(_ origin: FrameOrigin) -> (pictures: Int, searched: Int, marked: Int) {
+        lock.withLock { origins[origin] ?? (pictures: 0, searched: 0, marked: 0) }
+    }
+
     func isOpen(at time: Double) -> Bool {
         popUps.contains { time >= $0.at && time <= $0.at + $0.life }
     }
@@ -241,6 +246,13 @@ final class PopUpWatch: @unchecked Sendable {
         let at = frame.capturedAt.timeIntervalSince(start)
         lock.withLock {
             pictures += 1
+            var mine = origins[frame.origin] ?? (pictures: 0, searched: 0, marked: 0)
+            mine.pictures += 1
+            if let found {
+                mine.searched += 1
+                if found >= Marker.enough { mine.marked += 1 }
+            }
+            origins[frame.origin] = mine
             if isOpen(at: at) { whileOpen += 1 }
             guard let found else {
                 unsearched += 1
@@ -390,7 +402,7 @@ enum BrowseRuns {
     ]
 
     static func run(
-        label: String, seconds: Int, delay: Double, early: Bool, go: String
+        label: String, seconds: Int, delay: Double, early: Bool, go: String, steady: Bool
     ) async throws -> Bool {
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
@@ -441,8 +453,22 @@ enum BrowseRuns {
                 exclusions: context.config.exclusions, detection: detection
             )
         )
-        await frames.apply(RecordingState())
+        var state = RecordingState()
+        state.visualTrial = VisualTrial(steadySampling: steady)
+        await frames.apply(state)
         try await frames.start()
+        let isSteady = await frames.trialInEffect.steadySampling
+        let isCapturing = await frames.capturing
+        let ticks = await frames.source.steadyCounts() != nil
+        say(
+            "browse \(label) recorder says steady sampling \(isSteady ? "ON" : "OFF"), "
+                + "steady timer \(ticks ? "running" : "not running"), capturing \(isCapturing)"
+        )
+        guard isCapturing, isSteady == steady, ticks == steady else {
+            await frames.stop()
+            say("browse \(label): STEADY SAMPLING IS NOT AS ASKED")
+            return false
+        }
         var openShots = 0
         var foundOpen = 0
         var foundClosed = 0
@@ -466,6 +492,8 @@ enum BrowseRuns {
         let reasons = FilterChangeCount.shared.lines.filter { !$0.hasPrefix("policy") }
         let line = await frames.statusLine()
         let counts = await frames.frameCounts()
+        let steadyLine = await frames.source.steadyCounts()?.line ?? "no steady counts"
+        let stillSteady = await frames.trialInEffect.steadySampling
         await frames.stop()
         let seen = watch.seen
         let late = tally.drops.filter { afterRelease.contains($0.key) }.values.reduce(0, +)
@@ -489,6 +517,14 @@ enum BrowseRuns {
                 + "with one open, "
                 + "\(foundClosed) at other times, \(failedShots) failed"
         )
+        say("browse \(label) at the end steady \(stillSteady ? "ON" : "OFF"): \(steadyLine)")
+        for (name, origin) in [("stream", FrameOrigin.stream), ("screenshot", .snapshot)] {
+            let mine = watch.counted(origin)
+            say(
+                "browse \(label) let through by the hold from \(name): \(mine.pictures), searched "
+                    + "\(mine.searched), showing a pop-up \(mine.marked)"
+            )
+        }
         for mark in seen.marked.prefix(8) {
             say("browse \(label) POP-UP SHOWN at \(f(mark.at)) s, \(mark.samples) samples")
         }
