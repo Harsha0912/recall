@@ -85,7 +85,7 @@ final class MeetingController {
         let least: TimeInterval
 
         func affects(_ call: ClosedRange<Date>) -> Bool {
-            range.overlaps(call) && range.clamped(to: call).length >= least
+            least == 0 && range.overlaps(call) && range.clamped(to: call).length >= least
         }
     }
 
