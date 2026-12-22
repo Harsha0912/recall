@@ -32,7 +32,7 @@ nonisolated struct MeetingConsent: Sendable {
             let next = preferences[endpoint.app] ?? .off
             let isConfirmed = signal == .confirmed(endpoint)
             guard next != .off,
-                endpoint.app != .zoom || (next == .ask && !isConfirmed),
+                !endpoint.app.usesMicrophoneOnly || (next == .ask && !isConfirmed),
                 !confirmed || isConfirmed,
                 preference != .always || next == .always
             else {
@@ -56,7 +56,7 @@ nonisolated struct MeetingConsent: Sendable {
     mutating func accept(_ endpoint: MeetingEndpoint) {
         guard prompt == endpoint else { return }
         prompt = nil
-        if confirmed || endpoint.app == .zoom {
+        if confirmed || endpoint.app.usesMicrophoneOnly {
             active = endpoint
         } else {
             waiting = endpoint

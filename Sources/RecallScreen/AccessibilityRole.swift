@@ -1,4 +1,5 @@
 enum AccessibilityRole {
+    static let button = "AXButton"
     static let secureTextField = "AXSecureTextField"
     static let staticText = "AXStaticText"
     static let textField = "AXTextField"

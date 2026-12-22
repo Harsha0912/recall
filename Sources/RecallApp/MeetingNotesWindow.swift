@@ -24,6 +24,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         context: CaptureContext,
         start: Date,
         end: Date,
+        noticed: Date?,
         app: MeetingApp,
         isIncomplete: @escaping @MainActor () -> Bool,
         canAccess: @escaping @MainActor () -> Bool
@@ -36,6 +37,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: range,
             app: app,
+            noticed: noticed,
             isIncomplete: isIncomplete,
             canAccess: canAccess
         )
@@ -88,6 +90,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 final class MeetingNotesModel: ObservableObject {
     let range: MeetingNotesRange
     let app: MeetingApp
+    private let noticed: Date?
     @Published var draft = MeetingNotesDraft()
     private var edited = false
 
@@ -108,6 +111,8 @@ final class MeetingNotesModel: ObservableObject {
     private var canAccess: (@MainActor () -> Bool)?
     private let isIncomplete: @MainActor () -> Bool
     @Published private(set) var incomplete = false
+    @Published private(set) var endsMidSpeech = false
+    var missesTheEnd: Bool { incomplete || endsMidSpeech }
     static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
@@ -116,6 +121,7 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        noticed: Date? = nil,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -124,6 +130,7 @@ final class MeetingNotesModel: ObservableObject {
         self.context = context
         self.range = range
         self.app = app
+        self.noticed = noticed
         self.canAccess = canAccess
     }
 
@@ -154,17 +161,19 @@ final class MeetingNotesModel: ObservableObject {
         if !edited { draft.notes = "" }
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, app] in
+        task = Task { [weak self, range, app, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
-                    app: app
+                    app: app,
+                    noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
                     return
                 }
                 lines = preview.lines
+                endsMidSpeech = preview.endsMidSpeech
                 if edited && !previous.isSubset(of: Set(lines.compactMap(\.recordID))) {
                     feedback =
                         "Some quotes are no longer available. Review your edited draft before copying."
@@ -172,7 +181,7 @@ final class MeetingNotesModel: ObservableObject {
                 if !edited {
                     draft.notes = MeetingHighlights.draft(
                         lines: preview.lines,
-                        partial: preview.partial || incomplete
+                        partial: preview.partial || missesTheEnd
                     )
                 }
                 loading = false
@@ -224,9 +233,18 @@ final class MeetingNotesModel: ObservableObject {
         }
     }
 
+    var source: String {
+        switch app {
+        case .zoom: "Microphone only. May include unrelated speech."
+        case .meet:
+            "Microphone only. Google Meet’s sound isn’t recorded yet, so the other people may be missing. May include unrelated speech."
+        case .teams, .webex: "Microphone and system audio may include unrelated speech."
+        }
+    }
+
     var contextText: String {
         let text = draft.context(range: range, app: app)
-        return incomplete ? text + "\n" + Self.incompleteNote : text
+        return missesTheEnd ? text + "\n" + Self.incompleteNote : text
     }
 
     func copy(notes: Bool) {
@@ -312,9 +330,7 @@ private struct MeetingNotesView: View {
                     .border(.secondary.opacity(0.3))
                 Text("Transcript preview").font(.headline)
                 Text(
-                    model.app == .zoom
-                        ? "Microphone only. May include unrelated speech."
-                        : "Microphone and system audio may include unrelated speech."
+                    model.source
                 )
                 .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
@@ -330,7 +346,7 @@ private struct MeetingNotesView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 188)
-                if model.incomplete {
+                if model.missesTheEnd {
                     Label(MeetingNotesModel.incompleteNote, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
