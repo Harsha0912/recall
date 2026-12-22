@@ -1,0 +1,204 @@
+import Foundation
+import RecallCore
+import Testing
+import os
+
+@testable import RecallAudio
+@testable import RecallStorage
+
+private struct GapRig {
+    let context: CaptureContext
+    let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+    let mic: FakeAudioInput
+    let recorder: AudioRecorder
+    let gaps = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+    let away = OSAllocatedUnfairLock(initialState: false)
+
+    init(
+        permission: AudioPermission = .granted,
+        failingStarts: Int = 0,
+        failingWith failure: any Error = CocoaError(.fileLocking)
+    ) throws {
+        context = try makeTestContext()
+        let (clock, gaps, away) = (clock, gaps, away)
+        mic = FakeAudioInput(
+            permission: permission,
+            failingStarts: failingStarts,
+            failingWith: failure,
+            heard: { clock.heard(at: $0) }
+        )
+        recorder = AudioRecorder(
+            context: context,
+            chunkHandler: CollectingHandler(),
+            inputs: [.mic: mic],
+            options: AudioRecorderOptions(streams: [.mic]),
+            timing: .fast,
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            isAway: { away.withLock { $0 } },
+            now: { clock.instant }
+        )
+        recorder.onMicrophoneGap { gap in gaps.withLock { $0.append(gap) } }
+    }
+
+    var reported: [ClosedRange<Date>] { gaps.withLock { $0 } }
+
+    func at(_ seconds: Double) -> Date { clock.wall(at: seconds) }
+
+    func speak(from: Double, to: Double) {
+        mic.push(TestAudio.syllables(seconds: to - from), startingAt: at(from))
+        clock.set(at(to))
+    }
+
+    func close() async {
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        try? FileManager.default.removeItem(at: context.dataDirectory)
+    }
+}
+
+private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
+    #expect(gap.map { abs($0.lowerBound.timeIntervalSince(from)) < 0.01 } == true)
+    #expect(gap.map { abs($0.upperBound.timeIntervalSince(to)) < 0.01 } == true)
+}
+
+@Suite(.timeLimit(.minutes(1))) struct MicrophoneGapTests {
+    @Test(arguments: [true, false])
+    func aRestartedMicrophoneReportsWhatItMissed(changed: Bool) async throws {
+        let rig = try GapRig()
+        try await rig.recorder.start()
+        rig.speak(from: 0, to: 3)
+        if changed {
+            rig.mic.interrupt()
+            await rig.mic.started(times: 2)
+        }
+        let back = changed ? 4.5 : 3
+        rig.speak(from: back, to: back + 3)
+        #expect(rig.reported.count == (changed ? 1 : 0))
+        if changed { expect(rig.reported.first, from: rig.at(3), to: rig.at(4.5)) }
+        #expect(rig.recorder.openMicrophoneGap == nil)
+        await rig.close()
+    }
+
+    @Test(arguments: [0.5, 2])
+    func aStalledMicrophoneCountsOnceASecondIsMissing(stall: Double) async throws {
+        let rig = try GapRig()
+        try await rig.recorder.start()
+        rig.speak(from: 0, to: 3)
+        rig.clock.set(rig.at(3 + stall))
+        #expect((rig.recorder.openMicrophoneGap != nil) == (stall >= 1))
+        rig.speak(from: 3 + stall, to: 5 + stall)
+        #expect(rig.reported.count == (stall >= 1 ? 1 : 0))
+        #expect(rig.recorder.openMicrophoneGap == nil)
+        await rig.close()
+    }
+
+    @Test func aMicrophoneThatNeverComesBackIsStillMissing() async throws {
+        let rig = try GapRig()
+        try await rig.recorder.start()
+        rig.speak(from: 0, to: 3)
+        rig.mic.interrupt()
+        rig.clock.set(rig.at(20))
+        expect(rig.recorder.openMicrophoneGap, from: rig.at(3), to: rig.at(20))
+        #expect(rig.reported.isEmpty)
+        await rig.close()
+    }
+
+    @Test func aMicrophoneWithoutPermissionIsMissing() async throws {
+        let rig = try GapRig(permission: .missing("Microphone"))
+        try await rig.recorder.start()
+        #expect(rig.recorder.openMicrophoneGap == nil)
+        rig.clock.set(rig.at(20))
+        #expect(rig.recorder.openMicrophoneGap != nil)
+        await rig.close()
+    }
+
+    @Test func aMacWithoutAMicrophoneMissesNothing() async throws {
+        let rig = try GapRig(failingStarts: .max, failingWith: AudioInputError.noDevice("mic"))
+        try await rig.recorder.start()
+        rig.clock.set(rig.at(20))
+        #expect(rig.recorder.openMicrophoneGap == nil)
+        #expect(rig.reported.isEmpty)
+        await rig.close()
+    }
+
+    enum Stop: CaseIterable, Sendable {
+        case sleep, pause, lock
+    }
+
+    @Test(arguments: Stop.allCases)
+    func timeAsleepPausedOrLockedIsNotAGap(_ stop: Stop) async throws {
+        let rig = try GapRig()
+        try await rig.recorder.start()
+        rig.speak(from: 0, to: 3)
+        switch stop {
+        case .sleep: await rig.recorder.setAsleep(true, start: 1)
+        case .pause: await rig.recorder.apply(RecordingState(paused: true))
+        case .lock:
+            rig.away.withLock { $0 = true }
+            rig.speak(from: 3, to: 20)
+        }
+        if stop != .lock { #expect(rig.recorder.openMicrophoneGap == nil) }
+        rig.clock.set(rig.at(20))
+        switch stop {
+        case .sleep: await rig.recorder.setAsleep(false, start: 1)
+        case .pause: await rig.recorder.apply(RecordingState())
+        case .lock: rig.away.withLock { $0 = false }
+        }
+        rig.speak(from: 20.2, to: 23)
+        #expect(rig.reported.isEmpty)
+        #expect(rig.recorder.openMicrophoneGap == nil)
+        rig.mic.interrupt()
+        await rig.mic.started(times: stop == .lock ? 2 : 3)
+        rig.speak(from: 25, to: 27)
+        #expect(rig.reported.count == 1)
+        await rig.close()
+    }
+
+    @Test(arguments: [true, false])
+    func soundLeftOutForAPreviewIsAGapInTheMicrophone(playing: Bool) async throws {
+        let context = try makeTestContext()
+        defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let mic = FakeAudioInput(heard: { clock.heard(at: $0) })
+        let previews = PreviewAudioGate(clock: { clock.instant })
+        let gaps = MicrophoneGaps(now: { clock.instant })
+        let reported = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        gaps.onGap { gap in reported.withLock { $0.append(gap) } }
+        let queue = ChunkQueue(handler: CollectingHandler())
+        let recorder = StreamRecorder(
+            input: mic,
+            saver: AudioSegmentSaver(
+                database: context.database,
+                mediaFiles: context.mediaFiles,
+                workFolder: context.dataDirectory.appendingPathComponent("work")
+            ),
+            chunker: AudioChunker(stream: .mic),
+            timing: .fast,
+            previews: previews,
+            gaps: gaps,
+            isAway: { false },
+            now: { clock.instant }
+        )
+        func speak(_ from: Double, _ to: Double) {
+            mic.push(
+                TestAudio.syllables(seconds: to - from),
+                startingAt: clock.wall(at: from)
+            )
+            clock.set(clock.wall(at: to))
+        }
+        await recorder.turnOn(sendingTo: queue)
+        speak(0, 3)
+        var playback = playing ? previews.start { true } : nil
+        speak(3, 6)
+        #expect((gaps.open != nil) == playing)
+        withExtendedLifetime(playback) {}
+        playback = nil
+        speak(6, 9)
+        #expect(reported.withLock { $0.count } == (playing ? 1 : 0))
+        #expect(gaps.open == nil)
+        await recorder.turnOff(keepingOpenChunk: true)
+        queue.finish()
+        await queue.waitUntilDone()
+    }
+}

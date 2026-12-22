@@ -9,6 +9,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var granted: AudioPermission
     private var failuresLeft: Int
     private var stopsLeft: Int
+    private let failure: any Error
     private let stopDelay: Duration
     private let startDelay = Duration.milliseconds(100)
     private let holdsStoppingStarts: Bool
@@ -25,6 +26,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     init(
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
+        failingWith failure: any Error = CocoaError(.fileLocking),
         stoppingStarts: Int = 0,
         stopDelay: Duration = .zero,
         holdingStoppingStarts: Bool = false,
@@ -34,6 +36,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         self.heard = heard
         granted = permission
         failuresLeft = failingStarts
+        self.failure = failure
         stopsLeft = stoppingStarts
         self.stopDelay = stopDelay
         holdsStoppingStarts = holdingStoppingStarts
@@ -61,7 +64,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             startCount += 1
             if failuresLeft > 0 {
                 failuresLeft -= 1
-                throw CocoaError(.fileLocking)
+                throw failure
             }
             self.onSamples = onSamples
             self.onStop = onStop

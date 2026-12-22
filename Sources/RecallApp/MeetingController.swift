@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RecallAudio
 
 struct MeetingOffer: Equatable {
     let id: UUID
@@ -79,6 +80,15 @@ final class MeetingController {
         var gaveUp: Bool { self == .refused || self == .lost }
     }
 
+    private struct Loss {
+        let range: ClosedRange<Date>
+        let least: TimeInterval
+
+        func affects(_ call: ClosedRange<Date>) -> Bool {
+            range.overlaps(call) && range.clamped(to: call).length >= least
+        }
+    }
+
     struct Check {
         let id = UUID()
         let revision: UUID
@@ -99,6 +109,7 @@ final class MeetingController {
     private let endAudio: () -> Void
     private let finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)?
     private let finishMicrophone: ((Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)?
+    private let microphoneGap: () -> ClosedRange<Date>?
     private let now: () -> Date
     private let clock: () -> ContinuousClock.Instant
     private let schedulesChecks: Bool
@@ -113,8 +124,8 @@ final class MeetingController {
     private var sound = Sound.off
     private var loop: Task<Void, Never>?
     private var closed = false
-    private var lostRanges: [ClosedRange<Date>] = []
-    private static let mostLostRanges = 256
+    private var losses: [Loss] = []
+    private static let mostLosses = 256
     private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
 
     init(
@@ -126,6 +137,7 @@ final class MeetingController {
         endAudio: @escaping () -> Void,
         finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
         finishMicrophone: ((Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
+        microphoneGap: @escaping () -> ClosedRange<Date>? = { nil },
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
         schedulesChecks: Bool = true
@@ -138,6 +150,7 @@ final class MeetingController {
         self.endAudio = endAudio
         self.finishAudio = finishAudio
         self.finishMicrophone = finishMicrophone
+        self.microphoneGap = microphoneGap
         self.now = now
         self.clock = clock
         self.schedulesChecks = schedulesChecks
@@ -319,13 +332,19 @@ final class MeetingController {
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
-    func audioLost(_ range: ClosedRange<Date>) {
-        lostRanges = lostRanges.suffix(Self.mostLostRanges - 1) + [range]
+    func audioLost(_ range: ClosedRange<Date>) { lose(Loss(range: range, least: 0)) }
+
+    func microphoneMissed(_ range: ClosedRange<Date>) {
+        lose(Loss(range: range, least: AudioRecorder.shortestMicrophoneGap))
+    }
+
+    private func lose(_ loss: Loss) {
+        losses = losses.suffix(Self.mostLosses - 1) + [loss]
         if let review = status.previous { markLostSound(in: review) }
     }
 
     private func missesSound(_ review: MeetingReview) -> Bool {
-        lostRanges.contains { $0.overlaps(review.start...review.end) }
+        losses.contains { $0.affects(review.start...review.end) }
     }
 
     private func markLostSound(in review: MeetingReview) {
@@ -386,7 +405,7 @@ final class MeetingController {
                 )
                 next.previous = ended
                 review = ended
-                markLostSound(in: ended)
+                if let gap = microphoneGap() { microphoneMissed(gap) }
             }
             if let review { incompleteReviews.insert(review.id) }
             if callEnded {
@@ -403,7 +422,7 @@ final class MeetingController {
         if next.active != consent.active { finishActive(callEnded: callEnded) }
         if forget {
             incompleteReviews = []
-            lostRanges = []
+            losses = []
             next.previous = nil
             next.notice = nil
         }
@@ -456,4 +475,8 @@ final class MeetingController {
             onStatus(next)
         }
     }
+}
+
+extension ClosedRange<Date> {
+    fileprivate var length: TimeInterval { upperBound.timeIntervalSince(lowerBound) }
 }
