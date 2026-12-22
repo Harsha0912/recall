@@ -99,9 +99,9 @@ extension SearchDragTests {
             }
             let grip = try #require(descendant(PanelGrip.Handle.self, in: host))
             let strip = grip.convert(grip.bounds, to: nil)
-            let center = NSPoint(x: strip.minX + 34, y: strip.minY - 24)
+            let center = NSPoint(x: host.bounds.minX + 26, y: host.bounds.maxY - 30)
             if expanded {
-                let drag = NSPoint(x: center.x, y: strip.midY)
+                let drag = NSPoint(x: strip.minX + 12, y: strip.midY)
                 try #require(target(at: drag) === grip)
                 try click(NSPoint(x: center.x + 26, y: center.y))
                 try #require(model.timeline === session)
@@ -208,7 +208,8 @@ extension SearchDragTests {
         }
         try await settledLayout(stage)
         let top = Int((stage.offset / stage.rows.layout.stride).rounded(.up))
-        try await markRows(stage, top + 1, top + 3)
+        let first = atEnd ? model.items.count - 3 : top + 1
+        try await markRows(stage, first, first + 2)
         let offset = stage.offset
         let marked = stage.marks.selection
         let size = stage.window.frame.size
