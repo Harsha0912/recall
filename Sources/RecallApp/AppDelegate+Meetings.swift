@@ -57,14 +57,15 @@ extension AppDelegate {
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
                     meetingDetectionAvailable,
-                    endpoint.app != .zoom, CGPreflightScreenCaptureAccess(),
+                    !endpoint.app.usesMicrophoneOnly, let bundleID = endpoint.app.bundleID,
+                    CGPreflightScreenCaptureAccess(),
                     SystemAudioExclusions.processIDs(
-                        running: [(processID: endpoint.pid, bundleID: endpoint.app.bundleID)],
+                        running: [(processID: endpoint.pid, bundleID: bundleID)],
                         silenced: context.config.exclusions.effectiveBundleIDs
                     ).isEmpty
                 else { return false }
                 return audio.updateMeetingAudio(
-                    bundleID: endpoint.app.bundleID,
+                    bundleID: bundleID,
                     pid: endpoint.pid,
                     continuing: continuing
                 )
@@ -76,6 +77,17 @@ extension AppDelegate {
                     return {}
                 }
                 return audio.finishMeetingAudio(report: report)
+            },
+            finishMicrophone: { [weak self] end, report in
+                guard let self, let audio = statusItem.audio, let context else {
+                    report(false)
+                    return {}
+                }
+                let database = context.database
+                let wait = Task.detached(priority: .utility) {
+                    report(await audio.writesMicrophone(until: end, in: database))
+                }
+                return { wait.cancel() }
             }
         )
         monitor.onStatus = { [weak self, weak monitor] status in
@@ -103,6 +115,7 @@ extension AppDelegate {
             context: context,
             start: review.start,
             end: review.end,
+            noticed: review.noticed,
             app: review.app,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
