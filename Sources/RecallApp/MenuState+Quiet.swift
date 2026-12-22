@@ -1,14 +1,23 @@
 import RecallKit
 
 extension MenuState {
-    var shownQuietStop: QuietStop? { phase == .recording ? quietStop : nil }
+    var shownQuietStop: QuietStop? {
+        phase == .recording || phase == .starting ? quietStop : nil
+    }
 
     var expectedWork: QuietWatch.Expected {
-        let text = isDatabaseOpen && phase == .recording && control.recordsScreen
-        return QuietWatch.Expected(
-            text: text,
-            pictures: text && control.recordsScreenPixels && permissionProblem == nil
-        )
+        let text =
+            isDatabaseOpen && (phase == .recording || phase == .starting)
+            && control.recordsScreen
+        return QuietWatch.Expected(text: text, pictures: text && saysItRecordsPictures)
+    }
+
+    private var saysItRecordsPictures: Bool {
+        control.recordsScreenPixels
+            && sourceLines.contains {
+                $0.hasPrefix("Visual record: recording")
+                    || $0.hasPrefix("Visual record: no frames from macOS")
+            }
     }
 }
 

@@ -21,7 +21,7 @@ private func lines(appPath: String?) throws -> String {
 }
 
 @Test func anOpenAppThatStoppedAnsweringIsNotCalledClosed() throws {
-    let own = try #require(StuckApp.executable(of: ProcessInfo.processInfo.processIdentifier))
+    let own = try #require(AppStatus.executable(of: ProcessInfo.processInfo.processIdentifier))
     let folder = URL(fileURLWithPath: own).deletingLastPathComponent().path
 
     #expect(try lines(appPath: folder).contains("open but not answering (last seen 10 min ago)"))

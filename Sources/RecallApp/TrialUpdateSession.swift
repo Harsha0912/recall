@@ -131,14 +131,30 @@ extension AppDelegate {
         )
     }
 
-    func checkForUpdate(manual: UUID? = nil) {
-        if let database = context?.database,
-            manual != nil || controller.state.updates != nil || backupCheckDue <= Date()
-        {
+    private func noteBackupRemoval(pending: Bool) {
+        guard controller.state.backupRemovalPending != pending else { return }
+        controller.update { $0.backupRemovalPending = pending }
+    }
+
+    private func checkBackupRemoval(in database: RecallDatabase) {
+        backupCheckDue = .distantFuture
+        Task {
+            let pending = await Task.detached(priority: .utility) {
+                (try? database.hasPendingBackupRemoval()) != false
+            }.value
             backupCheckDue = Date().addingTimeInterval(30)
-            let pending = (try? database.hasPendingBackupRemoval()) != false
-            if controller.state.backupRemovalPending != pending {
-                controller.update { $0.backupRemovalPending = pending }
+            guard context?.database === database else { return }
+            noteBackupRemoval(pending: pending)
+        }
+    }
+
+    func checkForUpdate(manual: UUID? = nil) {
+        if let database = context?.database {
+            if manual != nil || controller.state.updates != nil {
+                backupCheckDue = Date().addingTimeInterval(30)
+                noteBackupRemoval(pending: (try? database.hasPendingBackupRemoval()) != false)
+            } else if backupCheckDue <= Date() {
+                checkBackupRemoval(in: database)
             }
         }
         guard let updateSession else { return }

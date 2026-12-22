@@ -289,8 +289,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         quietWatch.asked()
         Task {
-            let lines = await sources.statusLines()
-            quietWatch.answered()
+            let watch = quietWatch
+            let lines = await Task.detached {
+                let lines = await sources.statusLines()
+                watch.answered()
+                return lines
+            }.value
             if fallback, pendingFallbackRefresh === sources { pendingFallbackRefresh = nil }
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }

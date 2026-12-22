@@ -13,7 +13,7 @@ enum AppStatusLines {
             return ["Recall app:    no status yet (the app has not run with this data folder)"]
         }
         if status.isStale() {
-            if StuckApp.isOpen(status) {
+            if status.isOpenButSilent() {
                 return [
                     "Recall app:    open but not answering (last seen \(ago(status.writtenAt))), "
                         + "so recent work may be missing"
