@@ -57,9 +57,9 @@ struct Router: Sendable {
                 return await mcpResponse(request.body)
             case ("GET", "/v1/recording"):
                 try parameters.requireOnly([])
-                return .json(queries.recordingControl.currentOrPaused())
+                return .json(queries.recordingControl.currentOrPaused().reported)
             case ("POST", "/v1/control"):
-                return .json(try queries.control(body: request.body))
+                return .json(try queries.control(body: request.body).reported)
             default:
                 break
             }

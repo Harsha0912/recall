@@ -50,6 +50,7 @@ import Testing
         try control.write(RecordingState(paused: true))
         try OnboardingRecord.checkCaptureStart(in: root)
         try FileManager.default.removeItem(at: control.fileURL)
+        #expect(try control.read().paused)
         #expect(throws: InitialCaptureError.self) {
             try OnboardingRecord.checkCaptureStart(in: root)
         }

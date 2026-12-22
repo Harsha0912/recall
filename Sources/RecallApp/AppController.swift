@@ -57,6 +57,8 @@ final class AppController {
     func pauseIfFirstLaunch(record: OnboardingRecord?) {
         guard record == nil else { return }
         try? perform(.pause)
+        guard state.control.videoIsUnknown else { return }
+        try? save { $0.visualRecordEnabled = true }
     }
 
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {

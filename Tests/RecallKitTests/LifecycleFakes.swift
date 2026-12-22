@@ -223,6 +223,7 @@ struct LifecycleRig {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-lifecycle-tests-\(UUID().uuidString)")
         control = RecordingControl(dataDirectory: folder)
+        try control.write(RecordingState())
         try setUp(control)
         let deadline = deadline
         coordinator = LifecycleCoordinator(

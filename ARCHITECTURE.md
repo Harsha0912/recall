@@ -562,7 +562,7 @@ The code has no comments. These are the facts the comments held that names and t
 
 ### Core rules
 
-- Setting `paused` clears `pausedUntil`, so "pause for 15 minutes" writes `paused` first and `pausedUntil` second. A key missing from `control.json` takes its default, so older files load.
+- Setting `paused` clears `pausedUntil`, so "pause for 15 minutes" writes `paused` first and `pausedUntil` second. A missing `callMode` or trial key in `control.json` counts as off. A missing `paused` or `visualRecordEnabled` is never guessed: see "What Recall does without an answer" in `docs/decisions/2026-12-22-keep-the-switches-when-the-file-has-no-answer.md`.
 - `Redactor` is idempotent because no rule matches a mask; a new rule must keep that. The password rule skips a value starting with `[` because that is already a mask, which is one reason rule order matters. A rule masks only the group that holds the secret, so the context stays readable.
 - The shortest `captureIntervalSeconds` is 0.5 s. A hot key ends in one letter or digit and includes Control, Option or Command; Shift alone is refused because Shift-R is a capital R. An empty string turns a shortcut off, and two equal shortcuts are an error. Key codes follow key position on the US layout, not the letter.
 - `CaptureSource` methods can be called from different threads, so a source is an actor or locks its state.

@@ -2,17 +2,24 @@ import Foundation
 
 public struct RecordingState: Equatable, Codable, Sendable {
     public var paused: Bool {
-        didSet { pausedUntil = nil }
+        didSet {
+            pausedUntil = nil
+            pauseIsUnknown = false
+        }
     }
     public var pausedUntil: Date?
     public var callMode: Bool
-    public var visualRecordEnabled: Bool
+    public var visualRecordEnabled: Bool {
+        didSet { videoIsUnknown = false }
+    }
     public var discardBuffersRequestedAt: Date?
     public var simulation: SimulationRequest?
     public var request: AppRequest?
     public var updateStop: UpdateStopRequest?
     public var isAway = false
     public var screenAway = false
+    public private(set) var pauseIsUnknown = false
+    public private(set) var videoIsUnknown = false
     private var trial: VisualTrial?
     private var ownWindowChoice: OwnWindowRecording?
     private var ownWindowMore: Bool?
@@ -49,16 +56,19 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let defaults = RecordingState()
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        paused = try container.decodeIfPresent(Bool.self, forKey: .paused) ?? defaults.paused
+        let savedPause = try container.decodeIfPresent(Bool.self, forKey: .paused)
+        paused = savedPause ?? true
+        pauseIsUnknown = savedPause == nil
         callMode = try container.decodeIfPresent(Bool.self, forKey: .callMode) ?? defaults.callMode
-        visualRecordEnabled =
-            try container.decodeIfPresent(Bool.self, forKey: .visualRecordEnabled)
-            ?? defaults.visualRecordEnabled
+        let savedVideo = try container.decodeIfPresent(Bool.self, forKey: .visualRecordEnabled)
+        visualRecordEnabled = savedVideo ?? false
+        videoIsUnknown = savedVideo == nil
         discardBuffersRequestedAt = try container.decodeIfPresent(
             Date.self,
             forKey: .discardBuffersRequestedAt
         )
-        pausedUntil = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
+        let end = try container.decodeIfPresent(Date.self, forKey: .pausedUntil)
+        pausedUntil = savedPause == nil ? nil : end
         simulation = try container.decodeIfPresent(SimulationRequest.self, forKey: .simulation)
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
         updateStop = try? container.decodeIfPresent(UpdateStopRequest.self, forKey: .updateStop)
@@ -70,7 +80,61 @@ public struct RecordingState: Equatable, Codable, Sendable {
             (try? container.decodeIfPresent(Bool.self, forKey: .ownWindowMore)) ?? false
     }
 
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if !pauseIsUnknown {
+            try container.encode(paused, forKey: .paused)
+            try container.encodeIfPresent(pausedUntil, forKey: .pausedUntil)
+        }
+        try container.encode(callMode, forKey: .callMode)
+        if !videoIsUnknown {
+            try container.encode(visualRecordEnabled, forKey: .visualRecordEnabled)
+        }
+        try container.encodeIfPresent(discardBuffersRequestedAt, forKey: .discardBuffersRequestedAt)
+        try container.encodeIfPresent(simulation, forKey: .simulation)
+        try container.encodeIfPresent(request, forKey: .request)
+        try container.encodeIfPresent(updateStop, forKey: .updateStop)
+        try container.encodeIfPresent(trial, forKey: .trial)
+        try container.encodeIfPresent(ownWindowChoice, forKey: .ownWindowChoice)
+        try container.encodeIfPresent(ownWindowMore, forKey: .ownWindowMore)
+    }
+
     public static let unreadable = RecordingState(paused: true)
+
+    package static let notSaved: RecordingState = {
+        var state = RecordingState(paused: true, visualRecordEnabled: false)
+        state.pauseIsUnknown = true
+        state.videoIsUnknown = true
+        return state
+    }()
+
+    package var isIncomplete: Bool { pauseIsUnknown || videoIsUnknown }
+
+    package var reported: RecordingState {
+        var state = self
+        state.pauseIsUnknown = false
+        state.videoIsUnknown = false
+        return state
+    }
+
+    package func filled(from last: RecordingState?) -> RecordingState {
+        guard let last else { return self }
+        var state = self
+        if pauseIsUnknown {
+            state.paused = last.paused
+            state.pausedUntil = last.pausedUntil
+            state.pauseIsUnknown = last.pauseIsUnknown
+        }
+        if videoIsUnknown {
+            state.visualRecordEnabled = last.visualRecordEnabled
+            state.videoIsUnknown = last.videoIsUnknown
+        }
+        return state
+    }
+
+    package func knowsMore(than other: RecordingState) -> Bool {
+        (other.pauseIsUnknown && !pauseIsUnknown) || (other.videoIsUnknown && !videoIsUnknown)
+    }
 
     public func timedPauseIsOver(at now: Date) -> Bool {
         guard paused, let pausedUntil else { return false }
@@ -107,7 +171,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
 
     public var recordsScreenPixels: Bool { recordsScreen && visualRecordEnabled }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
         case trial = "visualTrial"
