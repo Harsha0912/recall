@@ -379,14 +379,28 @@ struct UpdateWaitTests {
                 updater.setConsent(.automatic)
             } else {
                 updater.updateNow(from: .menu)
+                let offer = UpdateOffer(
+                    version: "2.0",
+                    bytes: 1,
+                    downloaded: false,
+                    informationOnly: false,
+                    majorUpgrade: false
+                )
+                #expect(updater.updateNowFound(offer) == .install)
             }
             rig.wait = .locked
-            rig.download(updater)
+            if automatic {
+                rig.download(updater)
+            } else {
+                #expect(
+                    updater.postponeRelaunch(version: "2.0", relaunch: { rig.relaunches += 1 })
+                )
+            }
             for _ in 0..<720 {
                 rig.advance(5)
                 updater.tick()
             }
-            #expect(rig.installs == 0)
+            #expect(rig.installs + rig.relaunches == 0)
             #expect(updater.waitingFor == .locked)
 
             rig.wait = nil
@@ -394,7 +408,7 @@ struct UpdateWaitTests {
                 updater.tick()
                 rig.advance(5)
             }
-            #expect(rig.installs == 1)
+            #expect(rig.installs + rig.relaunches == 1)
         }
     }
 
