@@ -28,7 +28,7 @@ struct HiddenAppsSection: View {
                 ForEach(Array(zip(model.hiddenApps, names)), id: \.0.bundleID) { rule, name in
                     row(for: rule, name: name, isShared: names.count { $0 == name } > 1)
                 }
-                add
+                add.marked(.hiddenApps, model.mark)
             }
         } footer: {
             SettingsNote(FrontApp.hiddenAppsNote)

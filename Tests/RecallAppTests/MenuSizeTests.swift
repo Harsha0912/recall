@@ -156,7 +156,7 @@ import Testing
     try invoke(try #require(menu.item(withTitle: "Review Permissions…")))
     #expect(actions.last == .settings(.permissions))
     try invoke(try #require(menu.item(withTitle: "Settings…")))
-    #expect(actions.last == .settings(.general))
+    #expect(actions.last == .settings(.first))
     try invoke(try #require(menu.item(withTitle: "Search Recall…")))
     #expect(actions.last == .openSearchPage)
     try invoke(try #require(menu.item(withTitle: "Quit & Close AI Connections")))
