@@ -33,6 +33,49 @@ extension EmbeddingStore {
         return kept
     }
 
+    package func owners(_ kind: EmbeddedKind, since: Date?, until: Date?) throws -> Set<Int64>? {
+        guard since != nil || until != nil else { return nil }
+        let owner = kind == .moment ? "moments" : "transcript_segments"
+        let time = kind == .moment ? "timestamp" : "started_at"
+        let checks = kind == .moment && hidesMoments
+        let shown =
+            checks
+            ? try MomentStore.originalSQL("o.")
+                + " AND " + HiddenFunction.shownSQL(hidden, table: "o.") : "1"
+        func seconds(_ date: Date?, or open: Double) -> Double {
+            guard let seconds = date?.timeIntervalSince1970, !seconds.isNaN else { return open }
+            return seconds
+        }
+        var start = seconds(since, or: -.infinity)
+        let end = seconds(until, or: .infinity)
+        var limit = checks ? Self.vectorPageSize : Self.chunkPageSize
+        var found: Set<Int64> = []
+        while true {
+            try Task.checkCancellation()
+            var rows = 0
+            var last = start
+            try database.locked {
+                let statement = try database.prepare(
+                    """
+                    SELECT o.rowid, o.\(time), \(shown) FROM \(owner) AS o
+                    WHERE o.\(time) >= ?1 AND o.\(time) < ?2 ORDER BY o.\(time) LIMIT ?3
+                    """
+                )
+                try statement.bind(start, at: 1)
+                try statement.bind(end, at: 2)
+                try statement.bind(limit, at: 3)
+                while try statement.step() {
+                    if statement.int(at: 2) != 0 { found.insert(statement.int64(at: 0)) }
+                    last = statement.double(at: 1)
+                    rows += 1
+                }
+            }
+            if rows < limit { return found }
+            if last == start { limit *= 2 }
+            start = last
+        }
+    }
+
     package func scoreChunks(
         _ kind: EmbeddedKind,
         model: String,

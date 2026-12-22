@@ -1,8 +1,8 @@
-# Read vectors straight through when nothing narrows the search
+# Read vectors straight through when no app or speaker is chosen
 
 Meaning search compares the query with every stored vector. For each vector it also looked up the moment and the shared vector, three separate lookups per row, and SQLCipher takes a lock and often decrypts a page for each.
 
-When a search has no app, speaker or time filter, `MeaningSearch` now reads the shared vectors once, in the order they're stored, and keeps one score per vector. It then reads the list of chunks and picks the best ones. A vector that many moments share is scored once, and each page is copied into one reused buffer, with no new array for each vector.
+When a search has no app or speaker filter, `MeaningSearch` now reads the shared vectors once, in the order they're stored, and keeps one score per vector. It then reads the list of chunks and picks the best ones. A vector that many moments share is scored once, and each page is copied into one reused buffer, with no new array for each vector.
 
 - **Same results.** The chunks are read in the same order as before, so ties fall the same way. A test compares it with the filtered scan, which still does every lookup.
 - **Recordings of Recall's own windows** are left out unless a search picks an app. The scan doesn't look at apps, so it picks four times as many moments as wanted, plus 100, and then drops those recordings. If too few are left, it starts again the old way.

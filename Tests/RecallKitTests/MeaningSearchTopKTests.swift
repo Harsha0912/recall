@@ -157,14 +157,18 @@ struct MeaningSearchTopKTests {
             }
         }
         let search = MeaningSearch(store: database.embeddings, model: model)
-        let everything = VectorFilter(since: .distantPast)
         for limit in [0, 1, 3, 20, 59, 60, 200] {
             let straight = try search.nearestMoments(
                 to: [1],
                 filter: VectorFilter(),
                 limit: limit
             )
-            let filtered = try search.nearestMoments(to: [1], filter: everything, limit: limit)
+            let filtered = try search.nearestOneByOne(
+                .moment,
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
             #expect(straight == filtered)
             #expect(straight.count == min(limit, 60))
             #expect(
@@ -248,9 +252,10 @@ struct MeaningSearchTopKTests {
         #expect(straight.first == .init(ownerID: 3, chunk: 0, similarity: 9))
         #expect(
             try straight
-                == search.nearestMoments(
+                == search.nearestOneByOne(
+                    .moment,
                     to: [1],
-                    filter: VectorFilter(since: .distantPast),
+                    filter: VectorFilter(),
                     limit: 3
                 )
         )
@@ -327,9 +332,10 @@ struct MeaningSearchTopKTests {
                 filter: VectorFilter(),
                 limit: limit
             )
-            let filtered = try search.nearestMoments(
+            let filtered = try search.nearestOneByOne(
+                .moment,
                 to: [1],
-                filter: VectorFilter(since: .distantPast),
+                filter: VectorFilter(),
                 limit: limit
             )
             #expect(straight == filtered)
@@ -356,9 +362,10 @@ struct MeaningSearchTopKTests {
         )
         #expect(
             try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 10)
-                == search.nearestMoments(
+                == search.nearestOneByOne(
+                    .moment,
                     to: [1],
-                    filter: VectorFilter(since: .distantPast),
+                    filter: VectorFilter(),
                     limit: 10
                 )
         )
@@ -420,9 +427,10 @@ struct MeaningSearchTopKTests {
                     filter: VectorFilter(),
                     limit: limit
                 )
-                let filtered = try search.nearestMoments(
+                let filtered = try search.nearestOneByOne(
+                    .moment,
                     to: [1],
-                    filter: VectorFilter(since: .distantPast),
+                    filter: VectorFilter(),
                     limit: limit
                 )
                 #expect(straight == filtered)
@@ -537,9 +545,22 @@ struct MeaningSearchTopKTests {
         )
         #expect(straight?.map(\.ownerID) == [1])
         #expect(
-            try search.nearestMoments(
+            try search.nearestDirectly(
+                .moment,
                 to: [1],
                 filter: VectorFilter(since: .distantPast),
+                limit: 5
+            )?.map(\.ownerID) == [1]
+        )
+        #expect(
+            try database.hiding(rule).embeddings.owners(.moment, since: .distantPast, until: nil)
+                == [1]
+        )
+        #expect(
+            try search.nearestOneByOne(
+                .moment,
+                to: [1],
+                filter: VectorFilter(),
                 limit: 5
             ).map(\.ownerID) == [1]
         )
@@ -568,12 +589,283 @@ struct MeaningSearchTopKTests {
                 filter: VectorFilter(),
                 limit: limit
             )
-            let filtered = try search.nearestTranscripts(
+            let filtered = try search.nearestOneByOne(
+                .transcript,
                 to: [1],
-                filter: VectorFilter(since: .distantPast),
+                filter: VectorFilter(),
                 limit: limit
             )
             #expect(straight == filtered)
+        }
+    }
+
+    private func addTimedMoments(_ count: Int, to database: RecallDatabase, seed: UInt64) throws {
+        var random = SeededGenerator(seed: seed)
+        try database.inTransaction {
+            for index in 0..<count {
+                let app = ["Notes", "Vault", "Notes", "Safari", "Recall"][index % 5]
+                let minute = Double((index * 7) % count / 2)
+                try database.moments.insert(
+                    Moment(
+                        timestamp: MeaningFixture.start.addingTimeInterval(minute * 60),
+                        appName: app,
+                        bundleID: app == "Recall"
+                            ? OwnApp.bundleID : "com.example.\(app.lowercased())",
+                        windowTitle: "Page",
+                        text: "moment \(index)",
+                        source: .accessibility
+                    )
+                )
+            }
+            for chunk in 0..<count * 2 {
+                let score = Float(Int.random(in: -9...9, using: &random))
+                try link(score, to: 1 + chunk % count, chunk: chunk / count, in: database)
+            }
+        }
+    }
+
+    @Test func aStraightScanWithATimeLimitFindsExactlyWhatOneByOneDoes() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        try addTimedMoments(2_000, to: database, seed: 0xDA7E)
+        func minute(_ value: Double) -> Date {
+            MeaningFixture.start.addingTimeInterval(value * 60)
+        }
+        let ranges: [(since: Date?, until: Date?, isStraight: Bool)] = [
+            (nil, minute(1_000), true), (nil, minute(700), true), (nil, minute(3), true),
+            (nil, minute(0), true), (minute(0), nil, true), (minute(640), nil, true),
+            (minute(997), nil, true), (minute(5_000), nil, true),
+            (minute(100), minute(800), true), (minute(100.5), minute(799.5), true),
+            (minute(100), minute(130), false), (.distantPast, .distantFuture, true),
+            (minute(.nan), minute(500), true), (minute(500), minute(.nan), true),
+            (minute(-.infinity), minute(.infinity), true),
+            (Date(timeIntervalSince1970: -5), minute(500), true),
+        ]
+        let views = [
+            database, database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: [])),
+        ]
+        for view in views {
+            let search = MeaningSearch(store: view.embeddings, model: model)
+            for range in ranges {
+                let filter = VectorFilter(since: range.since, until: range.until)
+                for limit in [1, 10, 100, 300] {
+                    let straight = try search.nearestDirectly(
+                        .moment,
+                        to: [1],
+                        filter: filter,
+                        limit: limit
+                    )
+                    let slow = try search.nearestOneByOne(
+                        .moment,
+                        to: [1],
+                        filter: filter,
+                        limit: limit
+                    )
+                    let label = "\(filter), \(limit)"
+                    #expect((straight != nil) == range.isStraight, "\(label)")
+                    #expect(straight == nil || straight == slow, "\(label)")
+                    #expect(
+                        try search.nearestMoments(to: [1], filter: filter, limit: limit) == slow,
+                        "\(label)"
+                    )
+                }
+            }
+            for filter in [
+                VectorFilter(app: "Notes"), VectorFilter(app: "Notes", until: minute(900)),
+                VectorFilter(speaker: "me", until: minute(900)),
+            ] {
+                #expect(
+                    try search.nearestDirectly(.moment, to: [1], filter: filter, limit: 10) == nil
+                )
+            }
+        }
+    }
+
+    @Test(arguments: [10, 1_000, 1_001, 1_600])
+    func hiddenMomentsNeverMakeASearchWithATimeLimitStartAgain(hidden: Int) throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        let count = hidden + 400
+        try database.inTransaction {
+            for index in 0..<count + 1_500 {
+                try fixture.addMoment(
+                    "moment \(index)",
+                    app: index < hidden || index >= count ? "Vault" : "Notes",
+                    minutes: Double(index)
+                )
+                let score = index < count ? -index : index
+                try link(Float(score), to: index + 1, chunk: 0, in: database)
+            }
+        }
+        let view = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+        let search = MeaningSearch(store: view.embeddings, model: model)
+        let filter = VectorFilter(
+            until: MeaningFixture.start.addingTimeInterval(Double(count) * 60)
+        )
+        for limit in [1, 100, 300] {
+            let straight = try search.nearestDirectly(
+                .moment,
+                to: [1],
+                filter: filter,
+                limit: limit
+            )
+            #expect(straight?.map(\.ownerID) == (1...limit).map { Int64(hidden + $0) })
+            #expect(
+                try straight
+                    == search.nearestOneByOne(.moment, to: [1], filter: filter, limit: limit)
+            )
+        }
+    }
+
+    @Test func aMomentThatBecomesHiddenDuringAScanWithATimeLimitIsLeftOut() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        for row in 1...3 { try link(Float(row), to: row, chunk: 0, in: database) }
+        let hiddenFrom = MeaningFixture.start.addingTimeInterval(600)
+        let rule = ShareFilter(
+            intervals: [
+                .init(
+                    bundleID: "com.example.notes",
+                    start: hiddenFrom,
+                    end: hiddenFrom.addingTimeInterval(600)
+                )
+            ]
+        )
+        let search = MeaningSearch(store: database.hiding(rule).embeddings, model: model)
+        let filter = VectorFilter(since: .distantPast)
+        #expect(
+            try search.nearestDirectly(.moment, to: [1], filter: filter, limit: 5)?
+                .map(\.ownerID) == [3, 2, 1]
+        )
+        let during = try search.nearestDirectly(.moment, to: [1], filter: filter, limit: 5) {
+            let grow = try database.database.prepare(
+                "UPDATE moments SET updated_at = ? WHERE rowid = 3"
+            )
+            try grow.bind(hiddenFrom.addingTimeInterval(60), at: 1)
+            _ = try grow.step()
+        }
+        #expect(during?.map(\.ownerID) == [2, 1])
+    }
+
+    @Test func aDeleteDuringAScanWithATimeLimitStartsItAgain() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        for row in 1...3 { try link(Float(row), to: row, chunk: 0, in: database) }
+        let search = MeaningSearch(store: database.embeddings, model: model)
+        let filter = VectorFilter(until: MeaningFixture.start.addingTimeInterval(600))
+        #expect(
+            try search.nearestDirectly(.moment, to: [1], filter: filter, limit: 5)?
+                .map(\.ownerID) == [3, 2, 1]
+        )
+        let during = try search.nearestDirectly(.moment, to: [1], filter: filter, limit: 5) {
+            _ = try database.moments.delete(
+                from: MeaningFixture.start.addingTimeInterval(120),
+                to: .distantFuture
+            )
+        }
+        #expect(during == nil)
+    }
+
+    @Test func manyRecordsAtTheSameTimeAreAllListed() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        let page = EmbeddingStore.chunkPageSize
+        var times: [Double] = []
+        for (time, count) in [(10.0, 3), (20, 2 * page + 5), (30, page - 1), (40, page), (50, 7)] {
+            times += Array(repeating: time, count: count)
+        }
+        try database.inTransaction {
+            let moment = try database.database.prepare(
+                """
+                INSERT INTO moments (id, timestamp, app_name, bundle_id, window_title, text, source)
+                VALUES (?1, ?2, 'Notes', 'com.example.notes', '', 'words', 'accessibility')
+                """
+            )
+            let speech = try database.database.prepare(
+                """
+                INSERT INTO transcript_segments (stream, started_at, ended_at, text)
+                VALUES ('mic', ?1, ?1 + 5, 'words')
+                """
+            )
+            for (index, time) in times.enumerated() {
+                try moment.reset()
+                try moment.bind("moment-\(index)", at: 1)
+                try moment.bind(time, at: 2)
+                _ = try moment.step()
+                try speech.reset()
+                try speech.bind(time, at: 1)
+                _ = try speech.step()
+            }
+        }
+        func date(_ time: Double?) -> Date? { time.map(Date.init(timeIntervalSince1970:)) }
+        for kind in EmbeddedKind.allCases {
+            for (since, until) in [
+                (10.0, nil), (nil, 50.0), (20, 40), (20, 20), (15, 30), (40, 41), (60, nil),
+            ] as [(Double?, Double?)] {
+                let found = try database.embeddings.owners(
+                    kind,
+                    since: date(since),
+                    until: date(until)
+                )
+                let wanted = times.indices.filter {
+                    times[$0] >= since ?? 0 && times[$0] < until ?? 100
+                }
+                #expect(found == Set(wanted.map { Int64($0 + 1) }))
+            }
+            #expect(try database.embeddings.owners(kind, since: nil, until: nil) == nil)
+        }
+    }
+
+    @Test func aStraightSpeechScanWithATimeLimitFindsExactlyWhatOneByOneDoes() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let owners = try (0..<700).map {
+            try #require(
+                try fixture.addTranscript("row \($0)", minutes: Double($0 * 3 % 700)).id
+            )
+        }
+        var random = SeededGenerator(seed: 0x5A1D)
+        let rows = (0..<1_400).map { index in
+            StoredVector(
+                ownerID: owners[index % 700],
+                chunk: index / 700,
+                vector: [Float(Int.random(in: -4...4, using: &random))]
+            )
+        }
+        try insert(rows[...], into: fixture.database)
+        let search = MeaningSearch(store: fixture.database.embeddings, model: model)
+        func minute(_ value: Double) -> Date {
+            MeaningFixture.start.addingTimeInterval(value * 60)
+        }
+        for (since, until) in [
+            (nil, minute(350)), (minute(350), nil), (minute(20), minute(690)),
+        ] as [(Date?, Date?)] {
+            let filter = VectorFilter(since: since, until: until)
+            for limit in [1, 40, 1_000] {
+                let straight = try search.nearestDirectly(
+                    .transcript,
+                    to: [1],
+                    filter: filter,
+                    limit: limit
+                )
+                #expect(straight?.isEmpty == false)
+                #expect(
+                    try straight
+                        == search.nearestOneByOne(
+                            .transcript,
+                            to: [1],
+                            filter: filter,
+                            limit: limit
+                        )
+                )
+            }
         }
     }
 }

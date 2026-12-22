@@ -36,20 +36,27 @@ struct MeaningSearch {
         ) {
             return found
         }
-        var matches = TopMatches(limit: limit)
-        try store.forEachMomentVector(model: model, filter: filter) { stored in
-            matches.consider(stored, query: query)
-        }
-        return matches.top()
+        return try nearestOneByOne(.moment, to: query, filter: filter, limit: limit)
     }
 
     func nearestTranscripts(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
         if let found = try nearestDirectly(.transcript, to: query, filter: filter, limit: limit) {
             return found
         }
+        return try nearestOneByOne(.transcript, to: query, filter: filter, limit: limit)
+    }
+
+    func nearestOneByOne(
+        _ kind: EmbeddedKind,
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int
+    ) throws -> [Match] {
         var matches = TopMatches(limit: limit)
-        try store.forEachTranscriptVector(model: model, filter: filter) { stored in
-            matches.consider(stored, query: query)
+        let consider = { (stored: StoredVector) in matches.consider(stored, query: query) }
+        switch kind {
+        case .moment: try store.forEachMomentVector(model: model, filter: filter, consider)
+        case .transcript: try store.forEachTranscriptVector(model: model, filter: filter, consider)
         }
         return matches.top()
     }
@@ -61,13 +68,16 @@ struct MeaningSearch {
         limit: Int,
         betweenPasses: () throws -> Void = {}
     ) throws -> [Match]? {
-        guard filter == VectorFilter() else { return nil }
+        guard filter.app == nil, filter.speaker == nil,
+            try !store.fitsOnePage(kind, model: model, filter: filter)
+        else { return nil }
         guard limit > 0 else { return [] }
         let hides = kind == .moment && store.hidesMoments
         guard !hides || limit <= Self.mostWithHideRules else { return nil }
         let fewest = hides ? Self.mostWithHideRules : limit
         let wanted = kind == .moment ? max(fewest, min(fewest, 100_000) * 4 + 100) : limit
         let deletions = try store.deletions()
+        let inRange = try store.owners(kind, since: filter.since, until: filter.until)
         var matches = TopMatches(limit: wanted)
         try store.scoreChunks(
             kind,
@@ -75,6 +85,7 @@ struct MeaningSearch {
             score: { $0.count == query.count ? VectorMath.dot($0, query) : .nan },
             betweenPasses: betweenPasses,
             into: { found in
+                if let inRange, !inRange.contains(found.ownerID) { return }
                 matches.consider(
                     Match(ownerID: found.ownerID, chunk: found.chunk, similarity: found.score)
                 )

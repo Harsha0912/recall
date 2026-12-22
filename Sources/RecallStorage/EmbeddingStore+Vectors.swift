@@ -84,7 +84,7 @@ extension EmbeddingStore {
         )
     }
 
-    private func fitsOnePage(_ kind: EmbeddedKind, model: String, filter: VectorFilter) throws
+    package func fitsOnePage(_ kind: EmbeddedKind, model: String, filter: VectorFilter) throws
         -> Bool
     {
         guard let since = filter.since, let until = filter.until,

@@ -68,9 +68,26 @@ func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int, visible: I
 
     let view = fixture.database.hiding(rules)
     let words = try #require(try await engine.embed(["Porto venue"], as: .query).first)
-    let straight = try MeaningSearch(store: view.embeddings, model: engine.modelID)
-        .nearestDirectly(.moment, to: words, filter: VectorFilter(), limit: 300)
-    #expect((straight == nil) == (hidden > 1_000))
+    let search = MeaningSearch(store: view.embeddings, model: engine.modelID)
+    for limit in [1, 42, 160, 300] {
+        let oneByOne = try search.nearestOneByOne(
+            .moment,
+            to: words,
+            filter: VectorFilter(),
+            limit: limit
+        )
+        #expect(!oneByOne.isEmpty)
+        for filter in [VectorFilter(), VectorFilter(since: .distantPast)] {
+            let straight = try search.nearestDirectly(
+                .moment,
+                to: words,
+                filter: filter,
+                limit: limit
+            )
+            #expect((straight == nil) == (hidden > 1_000 && filter.since == nil))
+            #expect(straight == nil || straight == oneByOne)
+        }
+    }
 
     let everything = try await fixture.service(engine: engine).search(
         SearchRequest(query: "Porto vennue eighty", limit: 5)
@@ -87,9 +104,9 @@ func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int, visible: I
             var request = SearchRequest(query: query, mode: mode, limit: limit)
             let fast = try await shared.search(request)
             request.since = .distantPast
-            let slow = try await shared.search(request)
+            let dated = try await shared.search(request)
             let label = "\(query), \(mode), \(limit)"
-            #expect(fast == slow, "\(label)")
+            #expect(fast == dated, "\(label)")
             if let isWeak {
                 #expect((fast.note == SearchService.weakMatchNote) == isWeak, "\(label)")
             }
