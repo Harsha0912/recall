@@ -103,6 +103,7 @@ final class SearchPanelModel: ObservableObject {
                     completed = nil
                 }
                 stopPage()
+                typed()
             }
         }
     }
@@ -133,12 +134,18 @@ final class SearchPanelModel: ObservableObject {
     weak var detailPlayer: MomentDetailModel? {
         willSet { if newValue !== detailPlayer { objectWillChange.send() } }
     }
-    @Published var timeline: TimelineSession?
+    @Published var timeline: TimelineSession? {
+        didSet {
+            guard timeline == nil else { return }
+            typedUnderTimeline = false
+            uncover()
+        }
+    }
     @Published var focus = 0
     let marks = SearchSelectionModel()
     @Published private(set) var items: [SearchItem] = [] {
         didSet {
-            marks.sync(items: items, scope: request)
+            marks.sync(items: items, scope: completed ?? request)
             pictures?.keepOnly(items)
         }
     }
@@ -154,6 +161,21 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var latestDemand: Int?
     @Published private(set) var latestLoaded = 0
     @Published private(set) var latestFailed = false
+    private(set) var opened: SearchRequest?
+    private var choice = Choice.top
+    private var running: Running?
+    private var runs = 0
+    private var typedAt = ContinuousClock.now
+    private var typedUnderTimeline = false
+    private var uncovered: CheckedContinuation<Void, Never>?
+    var typingPause: Duration = .milliseconds(130)
+    var longestEarlySearch: Duration = .milliseconds(250)
+    private var shownEarly = false
+    private var hasLeft = false
+    private var cleared = false
+    private var typedOver = SearchSelection()
+    var longestHeldAnswer: Duration = .seconds(3)
+    @Published private(set) var held: Hold?
     private var cursor: PanelCursor?
     private var session = 0
     private var demands = 0
@@ -168,6 +190,25 @@ final class SearchPanelModel: ObservableObject {
     private var extended = false
     private static let lookahead = 15
     static let latestInterval: Duration = .seconds(1)
+    private static let shortestEarlyQuery = 4
+
+    enum Hold {
+        case scrolled
+        case marked
+    }
+
+    private enum Choice {
+        case top
+        case picked
+        case cleared
+    }
+
+    private struct Running {
+        let id: Int
+        let input: SearchRequest
+        let since = ContinuousClock.now
+        let task: Task<Void, Never>
+    }
 
     private struct Deferred: Equatable {
         let mark: LatestMark?
@@ -195,7 +236,39 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var loading: Bool { completed != request }
-    var showsOlderResults: Bool { loading && !items.isEmpty }
+    var showsOlderResults: Bool { searching && !items.isEmpty }
+
+    var isCleared: Bool { searching && cleared }
+
+    var showsMore: Bool { hasMore && !loading }
+
+    var searching: Bool { loading && !showsEarlierWords }
+
+    private var showsEarlierWords: Bool {
+        guard let completed, !items.isEmpty, error == nil, !hasLeft,
+            shownEarly || completed.mode == request.mode
+        else { return false }
+        return Self.follows(completed, request)
+    }
+
+    static func follows(_ shown: SearchRequest, _ typed: SearchRequest) -> Bool {
+        var same = shown
+        same.query = typed.query
+        if same.mode == .keyword, typed.mode == .hybrid { same.mode = .hybrid }
+        let from = shown.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let to = typed.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard same == typed, let first = from.first, let next = to.first else { return false }
+        return first.lowercased() == next.lowercased()
+    }
+
+    private static func early(_ request: SearchRequest) -> SearchRequest? {
+        let words = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count >= shortestEarlyQuery, request.phrase || request.mode != .meaning
+        else { return nil }
+        var early = request
+        if !early.phrase { early.mode = .keyword }
+        return early
+    }
 
     static func isLatest(_ request: SearchRequest) -> Bool {
         !request.phrase && request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -259,6 +332,19 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var listTitle: String {
+        if loading, !items.isEmpty, let completed {
+            guard !Self.isLatest(completed) else { return "Latest moments" }
+            let words = completed.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind =
+                completed.phrase
+                ? "Phrase" : onlyNearest ? "Nearest" : shownEarly ? "Word" : "Top"
+            let title = "\(kind) matches for “\(words)”"
+            return switch held {
+            case .scrolled: "\(title) · Scroll up for all matches"
+            case .marked: "\(title) · Clear the selection for all matches"
+            case nil: title
+            }
+        }
         if request.phrase { return "Phrase matches · Previews may omit words" }
         if onlyNearest { return "No close match · These are the nearest and may be unrelated" }
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -287,24 +373,139 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func refresh(_ input: SearchRequest, using search: PanelSearch) async {
-        guard completed != input else { return }
-        do {
-            if !input.query.isEmpty { try await Task.sleep(for: .milliseconds(130)) }
-            let mark = Self.isLatest(input) ? try? await search.latestMark(input) : nil
-            let page = try await search.page(input)
-            try Task.checkCancellation()
-            accept(
-                SearchResponse(items: page.items, mode: page.mode, note: page.note),
-                for: input,
-                next: page.next,
-                mark: mark
-            )
-        } catch is CancellationError {
-        } catch {
-            guard !Task.isCancelled, input == request else { return }
-            accept(SearchResponse(items: [], mode: input.mode), for: input)
-            self.error = (error as? PanelSearchError)?.errorDescription ?? "Search unavailable."
+        guard completed != input else {
+            stopSearching()
+            return
         }
+        if running?.input != input {
+            if !input.query.isEmpty {
+                if let running, running.input != Self.early(running.input) { stopSearching() }
+                if running == nil, let early = Self.early(input), completed != early || hasLeft {
+                    start(early, using: search)
+                }
+                do {
+                    try await Task.sleep(for: typingPause)
+                    while let running, running.input != input,
+                        ContinuousClock.now - running.since < longestEarlySearch
+                    {
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled, input == request, completed != input else { return }
+            if running?.input != input { start(input, using: search) }
+        }
+        await running?.task.value
+    }
+
+    func stopSearching() {
+        running?.task.cancel()
+        running = nil
+        if held != nil { held = nil }
+        uncover()
+    }
+
+    private func uncover() {
+        uncovered?.resume()
+        uncovered = nil
+    }
+
+    private var holding: Hold? {
+        guard loading, showsEarlierWords else { return nil }
+        if let viewport = marks.viewport, !marks.isPlaced(viewport) { return .scrolled }
+        let isMarked = !marks.selection.isEmpty && marks.selection.marks != typedOver.marks
+        return isMarked ? .marked : nil
+    }
+
+    private func typed() {
+        typedAt = .now
+        typedUnderTimeline = timeline != nil
+        if typedUnderTimeline { uncover() }
+        marks.placed = marks.viewport
+        typedOver = marks.selection
+        if held != nil { held = nil }
+        if let completed {
+            if completed == request {
+                (shownEarly, hasLeft, cleared) = (false, false, false)
+                stopSearching()
+                reachedRow(furthest)
+            } else if !Self.follows(completed, request) {
+                hasLeft = true
+                if Self.isLatest(request), !Self.isLatest(completed) { cleared = true }
+            }
+        }
+        if let running, !Self.follows(running.input, request) { stopSearching() }
+        if choice == .cleared, !items.isEmpty { selection = 0 }
+        if choice == .cleared || !showsEarlierWords { choice = .top }
+    }
+
+    private func start(_ input: SearchRequest, using search: PanelSearch) {
+        stopSearching()
+        runs += 1
+        let id = runs
+        let task = Task { [weak self] in
+            var mark: LatestMark?
+            let found: Result<PanelPage, any Error>
+            do {
+                if Self.isLatest(input) { mark = try? await search.latestMark(input) }
+                found = .success(try await search.page(input))
+            } catch {
+                found = .failure(error)
+            }
+            await self?.finish(id, input, found, mark: mark, using: search)
+        }
+        running = Running(id: id, input: input, task: task)
+    }
+
+    private func finish(
+        _ id: Int,
+        _ input: SearchRequest,
+        _ found: Result<PanelPage, any Error>,
+        mark: LatestMark?,
+        using search: PanelSearch
+    ) async {
+        let count: Int? = if case .success(let page) = found { page.items.count } else { nil }
+        let isEmpty = count == 0
+        let since = ContinuousClock.now
+        while running?.id == id {
+            let hold = holding
+            let hint = (count ?? 0) > 0 ? hold : nil
+            if held != hint { held = hint }
+            let isTooSoon =
+                isEmpty && input == request && !Self.isLatest(input)
+                && ContinuousClock.now - typedAt < typingPause
+            guard marks.phase != .idle || hold != nil || isTooSoon else { break }
+            let pause: Duration =
+                isTooSoon ? .milliseconds(5) : .milliseconds(hold == nil ? 50 : 200)
+            do { try await Task.sleep(for: pause, tolerance: pause / 4) } catch { return }
+        }
+        guard running?.id == id else { return }
+        if timeline != nil, !typedUnderTimeline { await withCheckedContinuation { uncovered = $0 } }
+        guard running?.id == id else { return }
+        guard input != request || ContinuousClock.now - since < longestHeldAnswer else {
+            start(input, using: search)
+            return
+        }
+        running = nil
+        switch found {
+        case .success(let page):
+            let result = SearchResponse(items: page.items, mode: page.mode, note: page.note)
+            if input == request {
+                accept(result, for: input, next: page.next, mark: mark)
+            } else if !page.items.isEmpty, openWhenReady == nil, Self.follows(input, request) {
+                show(result, for: input, next: page.next, mark: mark)
+            }
+        case .failure(let failure) where input == request && !(failure is CancellationError):
+            accept(SearchResponse(items: [], mode: input.mode), for: input)
+            error = (failure as? PanelSearchError)?.errorDescription ?? "Search unavailable."
+        case .failure: break
+        }
+        guard loading, ContinuousClock.now - typedAt < typingPause,
+            let early = Self.early(request), early != input, completed != early || hasLeft
+        else { return }
+        start(early, using: search)
     }
 
     func accept(
@@ -314,36 +515,74 @@ final class SearchPanelModel: ObservableObject {
         mark: LatestMark? = nil
     ) {
         guard request == input else { return }
-        stopPage()
-        furthest = 0
-        current(mark)
-        extended = false
-        items = result.items
-        note = result.note
-        error = nil
-        selection = max(0, min(items.count - 1, queuedMoves))
-        queuedMoves = 0
-        completed = input
-        cursor = next
-        hasMore = next != nil
+        show(result, for: input, next: next, mark: mark)
         if let waiting = openWhenReady, waiting.request == input {
             openWhenReady = nil
             guard items.indices.contains(selection) else { return }
             let chosen = items[selection]
-            if waiting.timeline { showMoment(chosen) } else { detail = chosen }
+            if waiting.timeline {
+                showMoment(chosen)
+            } else {
+                opened = input
+                detail = chosen
+            }
         }
     }
 
+    private func show(
+        _ result: SearchResponse,
+        for input: SearchRequest,
+        next: PanelCursor?,
+        mark: LatestMark?
+    ) {
+        let kept =
+            choice == .picked && completed.map { Self.follows($0, request) } == true
+                && items.indices.contains(selection) ? items[selection].rowKey : nil
+        stopPage()
+        furthest = 0
+        current(mark)
+        extended = false
+        if hasLeft { marks.startOver() }
+        completed = input
+        shownEarly = input.mode != request.mode
+        (hasLeft, cleared) = (false, false)
+        items = result.items
+        typedOver = SearchSelection()
+        note = result.note
+        error = nil
+        if let kept {
+            let index = items.firstIndex { $0.rowKey == kept }
+            if index == nil { choice = .cleared }
+            selection = index ?? -1
+        } else if choice == .cleared {
+            selection = -1
+        } else {
+            choice = queuedMoves > 0 ? .picked : .top
+            selection = max(0, min(items.count - 1, queuedMoves))
+        }
+        queuedMoves = 0
+        cursor = next
+        hasMore = next != nil
+    }
+
+    func pick(_ index: Int) {
+        openWhenReady = nil
+        selection = index
+        choice = .picked
+    }
+
     func step(_ delta: Int) {
-        guard let detail, detailPlayer?.sound != .asking, !loading, canStep(delta),
-            items.indices.contains(selection), items[selection].rowKey == detail.rowKey
+        guard let detail, detailPlayer?.sound != .asking, !searching, canStep(delta),
+            items[selection].rowKey == detail.rowKey
         else { return }
         move(delta)
+        opened = completed
         self.detail = items[selection]
     }
 
     func canStep(_ delta: Int) -> Bool {
-        detail != nil && items.indices.contains(selection + delta)
+        detail != nil && items.indices.contains(selection)
+            && items.indices.contains(selection + delta)
     }
 
     var onlyNearest: Bool { note == SearchService.weakMatchNote && !items.isEmpty }
@@ -364,9 +603,12 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func move(_ delta: Int) {
-        if loading, !request.query.isEmpty { queuedMoves = max(0, queuedMoves + delta) }
-        guard !loading, !items.isEmpty else { return }
-        selection = max(0, min(items.count - 1, selection + delta))
+        guard !searching else {
+            if !request.query.isEmpty { queuedMoves = max(0, queuedMoves + delta) }
+            return
+        }
+        guard !items.isEmpty else { return }
+        pick(max(0, min(items.count - 1, selection + delta)))
         reachedRow(selection)
     }
 
@@ -675,7 +917,7 @@ final class SearchPanelModel: ObservableObject {
             showMoment(detail)
             return
         }
-        guard !loading else {
+        guard !searching else {
             waitToOpen(timeline: true)
             return
         }
@@ -691,7 +933,7 @@ final class SearchPanelModel: ObservableObject {
         if index == nil, lostSelection() { return }
         let row = index ?? selection
         guard items.indices.contains(row) else { return }
-        selection = row
+        pick(row)
         showMoment(items[row])
     }
 
@@ -720,7 +962,7 @@ final class SearchPanelModel: ObservableObject {
             guard canCopyText(), let detail else { return false }
             return copy([detail])
         }
-        guard settings == nil, timeline == nil, access(), !loading else { return false }
+        guard settings == nil, timeline == nil, access(), !searching else { return false }
         let chosen: [SearchItem]
         if index == nil, !marks.selection.isEmpty {
             chosen = marks.selection.items(in: marks.rows).sorted { $0.time < $1.time }
@@ -795,12 +1037,15 @@ final class SearchPanelModel: ObservableObject {
 
     func open() {
         guard detail == nil, timeline == nil else { return }
-        if loading {
+        if searching {
             waitToOpen(timeline: false)
             return
         }
         guard !lostSelection() else { return }
         guard items.indices.contains(selection) else { return }
+        openWhenReady = nil
+        choice = .picked
+        opened = completed
         detail = items[selection]
     }
 
@@ -810,6 +1055,7 @@ final class SearchPanelModel: ObservableObject {
         timeline = nil
         detail = nil
         returned = true
+        opened = nil
         focus += 1
     }
 }
