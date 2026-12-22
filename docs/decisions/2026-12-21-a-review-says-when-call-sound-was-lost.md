@@ -55,6 +55,6 @@ A click shorter than 0.15 seconds does not count, but many of them in one call a
 
 If system audio stays silent while an allowed app plays, and a second recording does not help either, the review does not say so.
 
-Sound from before recording has started is not reported. Neither is audio that cannot be converted to the recorder's format.
+For the app's own sound, anything from before recording started is reported only if it started late or its start had to be tried again. See [A review says when a call's sound started late](2026-12-22-a-review-says-when-call-sound-started-late.md). Audio that cannot be converted to the recorder's format is not reported.
 
 Tests use generated audio and scripted signals. `MeetingEndTests.swift`, `LostSoundTests.swift` and `MeetingCoverageTests.swift` cover this.

@@ -562,6 +562,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { filter == nil && (sourceCalls.anyOverdue || spare != nil) }
     }
 
+    func startedLate(generation: Int) -> Bool { meeting.startedLate(generation) }
+
     func missed(_ samples: ArraySlice<Float>) {
         lock.withLock { held.miss(samples) }
     }
