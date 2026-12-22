@@ -92,6 +92,7 @@ struct OnboardingView: View {
                 Button("Skip for now", action: onSkip)
                 Button("Start recording", action: onFinish)
                     .buttonStyle(.borderedProminent)
+                    .tint(RecallPalette.button)
             }
         }
         .padding(24)

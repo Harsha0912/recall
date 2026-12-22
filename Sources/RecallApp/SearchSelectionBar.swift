@@ -83,7 +83,7 @@ struct SearchSelectionBar: View {
         .font(.system(size: 12))
         .padding(.horizontal, 20)
         .frame(height: 36)
-        .background(Color.accentColor.opacity(0.08))
+        .background(RecallPalette.selection.opacity(0.08))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recall.search.selection")
     }
