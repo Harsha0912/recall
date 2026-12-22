@@ -6,26 +6,22 @@ struct ShownFilter: Equatable, Sendable {
     static let notificationCenter = "com.apple.notificationcenterui"
     private static let steps = 20
 
-    var processIDs: Set<Int32>
+    var contents: FilterContents
+    var knownProcessIDs: Set<Int32>
     var leftOutProcessIDs: Set<Int32>
-    var exceptedWindowIDs: Set<UInt32>
-    var ownWindowIDs: Set<UInt32>
     var notificationProcessIDs: Set<Int32>
 
     init(_ plan: CaptureFilterPlan) {
-        processIDs = plan.streamProcessIDs
+        contents = plan.contents
+        knownProcessIDs = plan.streamProcessIDs.union(plan.windowByWindow)
         leftOutProcessIDs = plan.leftOutProcessIDs
-        exceptedWindowIDs = plan.exceptedWindowIDs
-        ownWindowIDs = Set(plan.ownWindows.keys)
         notificationProcessIDs = Set(
             plan.bundleIDs.filter { $0.value == Self.notificationCenter }.keys
         )
     }
 
     func shows(_ window: OnScreenWindow) -> Bool {
-        ownWindowIDs.contains(window.windowID)
-            || processIDs.contains(window.processID)
-                && !exceptedWindowIDs.contains(window.windowID)
+        contents.shows(windowID: window.windowID, processID: window.processID)
     }
 
     func hasNothingToSee(
@@ -39,7 +35,7 @@ struct ShownFilter: Equatable, Sendable {
         guard !here.contains(where: { shows($0) && $0.mayHoldContent }) else { return false }
         let leftOut = here.filter { !shows($0) && $0.isNormal }
         let isAnyUnlisted = leftOut.contains {
-            !processIDs.contains($0.processID) && !leftOutProcessIDs.contains($0.processID)
+            !knownProcessIDs.contains($0.processID) && !leftOutProcessIDs.contains($0.processID)
                 && !known.contains($0.processID)
         }
         return isAnyUnlisted || Self.covers(leftOut.map(\.frame), display)
