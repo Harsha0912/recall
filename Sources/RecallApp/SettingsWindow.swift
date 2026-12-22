@@ -349,7 +349,11 @@ struct SettingsView: View {
             }
             if model.section == .permissions { permissionRows }
             if model.section == .storage {
-                StorageSummary(measure: model.storage, mark: model.mark)
+                StorageSummary(
+                    measure: model.storage,
+                    mark: model.mark,
+                    limitNote: model.state.storageLimitNote
+                )
             }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
                 section(group, first: index == 0)
