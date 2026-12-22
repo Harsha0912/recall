@@ -2,7 +2,7 @@ import Foundation
 import RecallCore
 import RecallEmbeddings
 import RecallKit
-import RecallStorage
+@testable import RecallStorage
 import RecallTestSupport
 import Testing
 
@@ -129,6 +129,7 @@ func deletionReportsOnlyPinsInTheSelectedRange(count: Int, wording: String) thro
     #expect(report.records.frames == 1)
     #expect(report.filesDeleted == 2)
     #expect(!report.summary.contains("Google Drive"))
+    #expect(!report.summary.contains("full backup"))
     #expect(report.summary.contains("Copies shared outside Recall are unaffected."))
     #expect(report.fileErrors.isEmpty)
     #expect(try database.moments.search("surprise").isEmpty)
@@ -316,4 +317,17 @@ func unreadableBackupDirectoryReportsIncompleteDeletionAndRetries() throws {
 
     #expect(report.records.backups.isEmpty)
     #expect(!report.summary.contains("copy"))
+}
+
+@Test func aDeletionSaysWhenTheFullBackupStillHoldsIt() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-backup-note-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    _ = try database.backupLine()
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder)
+    ).deleteLast(minutes: 5)
+    #expect(report.summary.contains("Removal from your full backup is pending."))
 }

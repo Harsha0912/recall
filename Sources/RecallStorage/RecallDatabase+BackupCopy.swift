@@ -3,7 +3,9 @@ import Foundation
 import SQLCipher
 
 extension RecallDatabase {
-    func copyForBackup(to target: URL, key: Data) throws -> Int {
+    func copyForBackup(to target: URL, key: Data) throws
+        -> (schema: Int, line: BackupLine?)
+    {
         guard !hasPendingPurge else { throw HistoryBackupError.deletionUnfinished }
         let journal = URL(fileURLWithPath: fileURL.path + "-wal")
         try database.inTransaction {
@@ -18,7 +20,7 @@ extension RecallDatabase {
             let copy = try Database(url: target, key: key, exclusive: true)
             try copy.execute("DROP TABLE IF EXISTS backup_retirement")
             try Self.checkWhole(copy)
-            return try Schema.version(of: copy)
+            return (try Schema.version(of: copy), try BackupLine.read(from: copy))
         }
     }
 

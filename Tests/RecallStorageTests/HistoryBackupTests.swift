@@ -237,7 +237,7 @@ private let day = backupDay
         try Data("left behind".utf8).write(to: staging.appendingPathComponent("recall.db"))
 
         switch step {
-        case .downloaded, .checked, .settingsSaved:
+        case .downloaded, .checked, .replayed, .settingsSaved:
             #expect(try new.keys.readKey(named: .database) == nil)
             #expect(try new.keys.readKey(named: .media) == nil)
         case .databasePlaced, .mediaKeySaved:
