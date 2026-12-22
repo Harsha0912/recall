@@ -64,7 +64,7 @@ struct MomentDetail: View {
                 }
             }
         }
-        .tint(.blue)
+        .tint(RecallPalette.accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
             request: model.pendingSound,
@@ -299,6 +299,7 @@ struct MomentDetail: View {
                             .frame(width: 42, height: 42)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(RecallPalette.button)
                     .buttonBorderShape(.circle)
                     .accessibilityLabel(model.playing ? "Pause audio" : "Play matching audio")
                     .soundTrigger(asking: model.sound == .asking, action: model.togglePlayback)

@@ -46,7 +46,7 @@ struct MomentTimeline: View {
                 Spacer(minLength: 0)
             }
         }
-        .tint(.blue)
+        .tint(RecallPalette.button)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
             request: player.pendingSound,
@@ -395,7 +395,7 @@ struct MomentTimeline: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(
-            current ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04),
+            current ? RecallPalette.selection.opacity(0.16) : Color.primary.opacity(0.04),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
         .contentShape(Rectangle())
@@ -556,7 +556,7 @@ struct MomentTimeline: View {
             HStack(spacing: 6) {
                 Label("Live", systemImage: "circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(RecallPalette.recording)
                     .accessibilityIdentifier("recall.search.timeline.live")
                 switch player.captureState {
                 case .paused:
