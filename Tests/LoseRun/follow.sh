@@ -12,4 +12,10 @@ cat "$work/.piece"
 seen=$((seen + $(wc -l < "$work/.piece")))
 echo "$seen" > "$work/.seen"
 if [ "$(wc -l < "$work/main.log" | tr -d ' ')" -gt "$seen" ]; then echo "FOLLOW AGAIN $(date +%s)"; exit 0; fi
-if grep -q '^LOSE FINISHED' "$work/main.log"; then echo "FOLLOW DONE"; elif ! tmux -L lose has-session -t lose 2>/dev/null; then echo "LOSE DIED"; echo "FOLLOW DONE"; else echo "FOLLOW AGAIN $(date +%s)"; fi
+over() {
+    echo "ALL RESULTS AGAIN"
+    grep -E '^(START|BUILT|TOOLS|PLAN|PART|PROBLEMS|LOSE)|RESULT|BROKEN|RESTORE|SPACE|FILLED|SECOND COPY|NEW WHILE|NO OLDER' "$work/main.log" | cut -c1-420 | head -c 24000
+    echo
+    tail -2 "$work/main.log" | cut -c1-200
+}
+if grep -q '^LOSE FINISHED' "$work/main.log"; then over; echo "FOLLOW DONE"; elif ! tmux -L lose has-session -t lose 2>/dev/null; then over; echo "LOSE DIED"; echo "FOLLOW DONE"; else echo "FOLLOW AGAIN $(date +%s)"; fi
