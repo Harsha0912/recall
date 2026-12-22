@@ -757,6 +757,38 @@ struct ZoomNotesTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(5)), arguments: [false, true])
+    func lateSoundGetsOneWarningEvenIfItAlsoStartedSlowly(startedSlowly: Bool) async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try fixture.see(.possible(zoom))
+        try fixture.accept()
+        for _ in 0..<5 { try fixture.see(.possible(zoom)) }
+        for _ in 0..<3 { try fixture.see(.confirmed(zoom)) }
+        try fixture.see(.none)
+        fixture.reports[0](!startedSlowly)
+        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        let review = try #require(controller.status.previous)
+        #expect(controller.incompleteReviews == [review.id])
+        let history = try PanelSearchFixture()
+        defer { history.clean() }
+        let model = MeetingNotesModel(
+            context: history.context,
+            range: try #require(MeetingNotesRange(start: review.start, end: review.end)),
+            app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
+            soundCameLate: review.soundCameLate,
+            isIncomplete: { controller.incompleteReviews.contains(review.id) },
+            canAccess: { true }
+        )
+        model.refresh()
+        while model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.warnings == [model.gap])
+        #expect(model.gap.contains("Zoom’s sound was on for only part of this call"))
+        #expect(!model.contextText.contains(MeetingNotesModel.incompleteNote))
+    }
+
     @Test func refusedSoundWithoutAMicrophoneEndsTheNotes() throws {
         for losesMicrophoneLater in [false, true] {
             let fixture = Fixture()
