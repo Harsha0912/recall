@@ -57,6 +57,7 @@ struct TimelineLine: Identifiable, Equatable, Sendable {
     let start: Date
     let title: String
     let text: String
+    var gist = ""
 
     var id: TimelineSource { source }
 }
@@ -477,7 +478,8 @@ struct TimelineEvidence: Sendable {
                 start: period.start,
                 title: moment.windowTitle.isEmpty || moment.windowTitle == name
                     ? name : "\(name) · \(moment.windowTitle)",
-                text: moment.text
+                text: moment.text,
+                gist: CapturedText.gist(of: moment.text)
             )
         case .audio(let record):
             let track = period.source.track.name
