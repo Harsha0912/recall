@@ -74,3 +74,17 @@ private func textScreen(cursor: Bool = false, extraLine: Bool = false) -> LumaTh
     #expect(keeper.shouldKeep(picture, displayID: 1, at: moment(2)))
     #expect(!keeper.shouldKeep(picture, displayID: 2, at: moment(2)))
 }
+
+@Test func aRequestedPictureNeverCostsTheNextNormalOne() {
+    var keeper = FrameKeeper(maxFramesPerSecond: 0.5)
+    let first = textScreen()
+    let changed = textScreen(extraLine: true)
+    keeper.markKept(first, displayID: 1, at: moment(0))
+    #expect(keeper.shouldKeep(changed: 1, displayID: 1, at: moment(1), requested: true))
+    #expect(!keeper.shouldKeep(changed: 0, displayID: 1, at: moment(1), requested: true))
+    keeper.markKept(changed, displayID: 1, at: moment(1.8), requested: true)
+    #expect(keeper.shouldKeep(first, displayID: 1, at: moment(2)))
+    #expect(!keeper.shouldKeep(changed, displayID: 1, at: moment(2)))
+    keeper.markKept(first, displayID: 1, at: moment(2))
+    #expect(!keeper.shouldKeep(changed, displayID: 1, at: moment(3)))
+}
