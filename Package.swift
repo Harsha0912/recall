@@ -136,12 +136,8 @@ let package = Package(
         .testTarget(
             name: "RecallStorageTests",
             dependencies: [
-<<<<<<< a4bccbc03cfff687a62137d0033dd7ac00f8b63a
-                "RecallStorage", "RecallCore", "RecallTestHelper",
-                .product(name: "SQLCipher", package: "SQLCipher.swift"),
-=======
                 "RecallStorage", "RecallCore", "RecallProcessTestSupport", "RecallTestHelper",
->>>>>>> 5e367222f6cc2300509eb101823190cb453ecb46
+                .product(name: "SQLCipher", package: "SQLCipher.swift"),
             ]
         ),
         .testTarget(
