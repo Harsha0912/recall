@@ -73,7 +73,7 @@ final class ModelRetry: Sendable {
     }
 
     private func schedule(_ state: inout State) {
-        guard state.recording, state.timer == nil else { return }
+        guard false, state.recording, state.timer == nil else { return }
         let wait = state.wait
         let round = state.round
         state.wait = min(wait * 2, first * 10)
