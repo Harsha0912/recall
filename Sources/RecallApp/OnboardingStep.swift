@@ -32,7 +32,7 @@ struct OnboardingStep: Identifiable, Equatable {
 
     var buttonTitle: String {
         switch state {
-        case .granted: "Allowed"
+        case .granted: "Granted"
         case .notAsked: "Allow…"
         case .denied: "Open System Settings…"
         }
