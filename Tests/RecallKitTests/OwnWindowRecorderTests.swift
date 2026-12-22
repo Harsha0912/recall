@@ -32,6 +32,7 @@ private struct Rig {
     let context: CaptureContext
     let windows = OwnWindows()
     let away = Switch()
+    let control: RecordingControl
     let recorder: OwnWindowRecorder
     let old = Date().addingTimeInterval(-86_400)
     let session = CaptureSessionID()
@@ -58,10 +59,15 @@ private struct Rig {
             }
         )
         let away = away
+        control = RecordingControl(dataDirectory: folder)
+        try control.write(RecordingState())
+        let pause = SavedPause(control: control)
         recorder = OwnWindowRecorder(
             context: context,
             windows: windows,
             isAway: { away.answer() },
+            isPaused: { pause.isPaused },
+            changes: pause.changes,
             timing: OwnWindowRecorder.Timing(settle: settle, tick: tick),
             now: clock
         )
@@ -228,6 +234,38 @@ private struct Rig {
     }
 
     func remove() { try? FileManager.default.removeItem(at: folder) }
+}
+
+@Test func aRecallWindowOpenedAroundAPauseIsNotSavedFromIt() async throws {
+    let rig = try Rig(settle: 0.3, clock: { Date() })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.control.update { $0.paused = true }
+    rig.recorder.show(try rig.view())
+    try await Task.sleep(for: .seconds(1))
+    #expect(try rig.copies().isEmpty)
+    #expect(!rig.isRecording)
+
+    try rig.control.update { $0.paused = false }
+    let resumed = Date()
+    #expect(try await rig.becomes(true))
+    let copies = try rig.copies()
+    #expect(copies.count == 1)
+    #expect(copies.allSatisfy { $0.timestamp >= resumed })
+    await rig.recorder.stop()
+}
+
+@Test func aQuickPauseWhileARecallWindowWaitsToBeSavedStartsItAgain() async throws {
+    let rig = try Rig(settle: 0.5, clock: { Date() })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    try rig.control.update { $0.paused = true }
+    try rig.control.update { $0.paused = false }
+    let resumed = Date()
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().allSatisfy { $0.timestamp >= resumed })
+    await rig.recorder.stop()
 }
 
 @Test func recallWindowsStayOutWhenTheChoiceIsOff() async throws {

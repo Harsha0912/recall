@@ -33,12 +33,14 @@ actor StreamRecorder {
     private var lastSaveError: String?
     private var inputGeneration = 0
     private var wanted = false
+    private var lastOrder = 0
     private var running = false
     private var stopDuringStart: String?
     private var discardOnStop = false
     private var startsNewStretch = false
     private var busy = false
     private var starting = false
+    private var askedInputAt: ContinuousClock.Instant?
     private var session = 0
     private var runningSince: ContinuousClock.Instant?
     private var discardedUntil: ContinuousClock.Instant?
@@ -80,7 +82,19 @@ actor StreamRecorder {
         if reportsStreamCounts { self.chunker.enableGateCounts() }
     }
 
-    func turnOn(sendingTo queue: ChunkQueue, answering request: Int = 0) async {
+    private func isOutdated(_ order: Int?) -> Bool {
+        guard let order else { return false }
+        guard order >= lastOrder else { return true }
+        lastOrder = order
+        return false
+    }
+
+    func turnOn(
+        sendingTo queue: ChunkQueue,
+        answering request: Int = 0,
+        order: Int? = nil
+    ) async {
+        guard !isOutdated(order) else { return }
         if answer(request) { discardWhatWasHeard() }
         self.queue = queue
         if !wanted, starting {
@@ -102,7 +116,12 @@ actor StreamRecorder {
         await tryStart()
     }
 
-    func turnOff(keepingOpenChunk wantsChunk: Bool, answering request: Int = 0) async {
+    func turnOff(
+        keepingOpenChunk wantsChunk: Bool,
+        answering request: Int = 0,
+        order: Int? = nil
+    ) async {
+        guard !isOutdated(order) else { return }
         let keep = !answer(request) && wantsChunk
         if wanted, starting { offSince = now() }
         wanted = false
@@ -118,7 +137,7 @@ actor StreamRecorder {
             await tryStart()
         } else {
             phase = .off
-            if keep, stream == .system, busy, !starting {
+            if busy, !starting {
                 await withCheckedContinuation { stopWaiters.append($0) }
             }
         }
@@ -174,7 +193,14 @@ actor StreamRecorder {
         return details
     }
 
+    private var isInputSilent: Bool {
+        guard let askedInputAt else { return false }
+        return now() - askedInputAt >= (stream == .mic ? .seconds(10) : .seconds(30))
+    }
+
     func status() -> String {
+        guard !isInputSilent, wanted || !input.isStillClosing else { return "not answering" }
+        if askedInputAt != nil, !wanted { return "still closing" }
         let text: String
         switch phase {
         case .off: text = "off"
@@ -238,6 +264,8 @@ actor StreamRecorder {
         let previews = self.previews
         let isAway = self.isAway
         let stream = self.stream
+        askedInputAt = now()
+        defer { askedInputAt = nil }
         do {
             try await input.start(
                 generation: inputGeneration,
@@ -286,7 +314,9 @@ actor StreamRecorder {
             scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
             return
         }
+        askedInputAt = nil
         guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
+            askedInputAt = now()
             await input.stop()
             continuation.finish()
             if wanted, inputGeneration == input.bufferedGeneration {
@@ -326,7 +356,9 @@ actor StreamRecorder {
             endedMeetings[inputGeneration] = await ending.value
             return
         }
+        askedInputAt = now()
         await input.stop()
+        askedInputAt = nil
         samplesIn?.finish()
         samplesIn = nil
         let drain = drainTask

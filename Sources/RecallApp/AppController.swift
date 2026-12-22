@@ -8,6 +8,7 @@ final class AppController {
     private(set) var state = MenuState()
 
     var onChange: (MenuState) -> Void = { _ in }
+    var onSave: () -> Void = {}
 
     init(control: RecordingControl) {
         self.control = control
@@ -98,5 +99,6 @@ final class AppController {
 
     private func save(_ change: (inout RecordingState) -> Void) throws {
         controlChanged(try control.update(change))
+        onSave()
     }
 }

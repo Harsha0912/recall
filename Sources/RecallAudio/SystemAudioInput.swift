@@ -178,7 +178,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     func savePermission(generation: Int) -> AudioSavePermission {
         let automatic = !meeting.isManual
         return AudioSavePermission(automatic: automatic) { [self] in
-            if !automatic, manualState(generation: generation).paused { return false }
+            let paused =
+                automatic ? savedControl().paused : manualState(generation: generation).paused
+            if paused { return false }
             return allowsBufferedAudio(generation: generation)
         }
     }
@@ -515,6 +517,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     func discardHeld() {
         lock.withLock { ledger.dropped(.away, held.dropAll()) }
+    }
+
+    var isStillClosing: Bool {
+        lock.withLock { filter == nil && sourceCalls.anyOverdue }
     }
 
     var heldSeconds: TimeInterval {

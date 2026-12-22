@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saveFramesWhenTimelineOpens()
         wireRecentReplay()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
+        controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
 

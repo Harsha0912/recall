@@ -56,7 +56,7 @@ extension FrameRecorder {
             ),
             ledger: ledger
         )
-        let settings = FrameSourceSettings(
+        var settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: rate,
             exclusions: context.config.exclusions,
@@ -65,6 +65,7 @@ extension FrameRecorder {
         )
         let frontWindow = self.frontWindow
         let isAway = self.isAway
+        settings.arrival = ArrivalBlock(isBlocked: isAway)
         ledger.watching()
         do {
             try await source.start(

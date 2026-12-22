@@ -21,9 +21,11 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
         away: [AwayReason],
         control: RecordingState,
         visualRecordAllowed: Bool,
-        trouble: SourceTrouble = []
+        trouble: SourceTrouble = [],
+        pausing: Bool = false
     ) -> SubsystemStates {
         let awayLine = "away (\(away.map(\.rawValue).joined(separator: ", ")))"
+        let paused = pausing ? "pausing" : "paused"
         if asleep {
             return SubsystemStates(
                 capture: "asleep",
@@ -33,7 +35,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
             )
         }
         guard let running, running == wanted else {
-            let moving = wanted ? "starting" : "stopping"
+            let starting = control.paused ? paused : "starting"
+            let moving = wanted ? starting : "stopping"
             return SubsystemStates(capture: moving, video: moving, audio: moving, indexer: moving)
         }
         if !running {
@@ -45,8 +48,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
             )
         }
         let sessionAway = away.contains { $0.stopsAudio }
-        let screenBlock: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
-        let audioBlock: String? = control.paused ? "paused" : (sessionAway ? awayLine : nil)
+        let screenBlock: String? = control.paused ? paused : (away.isEmpty ? nil : awayLine)
+        let audioBlock: String? = control.paused ? paused : (sessionAway ? awayLine : nil)
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
         let missing = "not recording"
         let video = trouble.contains(.video) ? missing : "recording"

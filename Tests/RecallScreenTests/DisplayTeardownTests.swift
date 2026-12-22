@@ -281,6 +281,27 @@ private final class TestDisplayStream: CapturedDisplay {
             listWindows: { [] }
         )
     }
+
+    @Test func aPictureThatArrivesDuringAPauseIsNotHeldForAfterResume() async throws {
+        let source = ScreenCaptureFrameSource()
+        let flow = makeFlow()
+        let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
+        await source.beginFlow(flow, plan: plan, displays: [1])
+        let paused = OSAllocatedUnfairLock(initialState: true)
+        let deliver = await source.gated(
+            flow: flow,
+            displayFrame: CGRect(x: 0, y: 0, width: 640, height: 360),
+            arrival: ArrivalBlock(isBlocked: { paused.withLock { $0 } })
+        )
+        deliver(squareFrame(x: 0, at: 1))
+        #expect(flow.held.count == 0)
+        #expect(flow.ledger.snapshot.received == 1)
+        paused.withLock { $0 = false }
+        deliver(squareFrame(x: 20, at: 2))
+        #expect(flow.held.count == 1)
+        await source.stop()
+    }
+
     @Test func queuedSurveyCannotAdoptAReplacementDuringStartup() async throws {
         let source = ScreenCaptureFrameSource()
         let old = makeFlow()
