@@ -84,6 +84,15 @@ enum ProcessTimes {
 }
 
 enum CaptureRuns {
+    static let watched: Set<String> = [
+        "replayd", "SELF", "WindowServer", "runningboardd", "launchservicesd", "tccd", "coreaudiod",
+        "ControlCenter", "VTEncoderXPCService", "systemstatusd",
+    ]
+
+    static func notable(_ moved: [(String, Double)]) -> [(String, Double)] {
+        moved.filter { watched.contains($0.0) } + moved.filter { !watched.contains($0.0) }.prefix(2)
+    }
+
     typealias Finish = @Sendable () async -> Void
 
     static func repeating(
@@ -167,7 +176,7 @@ enum CaptureRuns {
                         tally.add("survey_ms", (ContinuousClock.now - start) / .milliseconds(1))
                     }
                 )
-            case "picture", "samefilter", "shots":
+            case "picture", "pictureall", "pictureapps", "picturewindows", "samefilter", "shots":
                 try await stream(part, context: context, tally: tally, finish: &finish)
             case "raw16", "raw48", "rawquiet", "rawboth":
                 let content = try await SCShareableContent.everything()
@@ -258,7 +267,7 @@ enum CaptureRuns {
                 "capture \(mode)\(times > 1 ? "#\(time)" : ""): replayd \(named("replayd")) self \(named("SELF")) "
                     + "WindowServer \(named("WindowServer")) machine \(percent(busy)) "
                     + "resting \(resting)->\(UserInput.isResting()) all "
-                    + moved.prefix(9).map { "\($0.0.replacingOccurrences(of: " ", with: "_"))=\(percent($0.1))" }
+                    + notable(moved).map { "\($0.0.replacingOccurrences(of: " ", with: "_"))=\(percent($0.1))" }
                     .joined(separator: " ")
                     + " counts "
                     + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\(f($0.value, 1))" }
@@ -322,10 +331,22 @@ enum CaptureRuns {
         let (content, plan) = try await CaptureSurvey(exclusions: .defaults).take()
         guard let display = content.displays.max(by: { $0.width * $0.height < $1.width * $1.height })
         else { throw FrameSourceError.noDisplays }
-        nonisolated(unsafe) let filter =
-            part == "shotsexcluding"
-            ? SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-            : content.filter(for: display, plan: plan)
+        nonisolated(unsafe) let filter: SCContentFilter
+        switch part {
+        case "shotsexcluding", "pictureall":
+            filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        case "pictureapps":
+            filter = SCContentFilter(
+                display: display, excludingApplications: Array(content.applications.prefix(3)),
+                exceptingWindows: []
+            )
+        case "picturewindows":
+            filter = SCContentFilter(
+                display: display, excludingWindows: Array(content.windows.prefix(5))
+            )
+        default:
+            filter = content.filter(for: display, plan: plan)
+        }
         if part.hasPrefix("shots") {
             let scale = Double(filter.pointPixelScale) * settings.resolutionScale
             nonisolated(unsafe) let configuration = DisplayStream.configuration(
