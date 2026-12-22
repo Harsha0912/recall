@@ -36,6 +36,7 @@ public struct RetentionJob: Sendable {
         let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
+        let oldText = try dryRun ? 0 : textCutoff.map(database.deleteText(startedBefore:)) ?? 0
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
@@ -67,7 +68,7 @@ public struct RetentionJob: Sendable {
             }
             if let textCutoff {
                 report.textRecords =
-                    try database.moments.delete(from: .distantPast, to: textCutoff)
+                    try oldText + database.moments.delete(from: .distantPast, to: textCutoff)
                     + database.transcripts.delete(from: .distantPast, to: textCutoff)
                 try database.pins.delete(from: .distantPast, to: textCutoff)
                 if report.textRecords > 0 { database.markPurgePending() }
