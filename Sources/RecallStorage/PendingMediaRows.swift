@@ -55,12 +55,15 @@ public enum PendingMediaRows {
         UnsavedMedia.settle(row.file)
     }
 
-    public static func keepOrRecordLoss(_ row: MediaRow, in files: EncryptedFileStore) {
+    @discardableResult
+    public static func keepOrRecordLoss(_ row: MediaRow, in files: EncryptedFileStore) -> Bool {
         do {
             try keep(row, in: files)
+            return true
         } catch {
             UnsavedMedia.settle(row.file)
             MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+            return false
         }
     }
 

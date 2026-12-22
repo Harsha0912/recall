@@ -981,15 +981,15 @@ struct MeetNotesTests {
         let whole = try await review()
         #expect(whole.lines.map(\.quote) == ["I will send the drawing."])
         #expect(whole.source.contains("other people may be missing"))
-        #expect(!whole.missesTheEnd)
+        #expect(!whole.coverageIncomplete)
         #expect(whole.contextText.contains("Use only microphone transcript"))
         #expect(!whole.contextText.contains(MeetingNotesModel.incompleteNote))
         try insert(.mic, 21.5, 22, "Talking after the call.")
-        #expect(try await !review().missesTheEnd)
+        #expect(try await !review().coverageIncomplete)
         try insert(.mic, late ? 20.2 : 19, late ? 20.8 : 21, "Thanks, goodbye.")
         let cut = try await review()
         #expect(cut.lines.count == 1)
-        #expect(cut.missesTheEnd)
+        #expect(cut.coverageIncomplete)
         #expect(cut.contextText.hasSuffix(MeetingNotesModel.incompleteNote))
     }
 }

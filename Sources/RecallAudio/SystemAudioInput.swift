@@ -557,6 +557,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { filter == nil && (sourceCalls.anyOverdue || spare != nil) }
     }
 
+    func missed(_ samples: ArraySlice<Float>) {
+        lock.withLock { held.miss(samples) }
+    }
+
     var heldSeconds: TimeInterval {
         lock.withLock { held.heldSeconds }
     }
@@ -585,24 +589,29 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 stuck.pause()
                 spare?.end()
                 edge.away()
+                held.miss(piece.samples[...])
                 ledger.dropped(.away, held.dropAll() + piece.seconds)
                 return
             }
             guard edge.allows(piece, at: now(), uptime: uptime()) else {
+                if sourceStarted { held.miss(piece.samples[...]) }
                 ledger.dropped(.away, piece.seconds)
                 return
             }
             guard !surveyCalls.anyOverdue else {
+                held.miss(piece.samples[...])
                 ledger.dropped(.surveyFailed, piece.seconds)
                 return
             }
             guard filter != .hearingNothing else {
                 stuck.pause()
+                held.miss(piece.samples[...])
                 ledger.dropped(silencedBy, piece.seconds)
                 return
             }
             guard filterTask == nil, appliedFilter == filter else {
                 stuck.pause()
+                if sourceStarted { held.miss(piece.samples[...]) }
                 ledger.dropped(.settling, piece.seconds)
                 return
             }
