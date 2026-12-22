@@ -23,6 +23,11 @@ private final class DisplayReference: @unchecked Sendable {
     }
 }
 
+private struct SurveyedScreen: @unchecked Sendable {
+    let content: SCShareableContent
+    let plan: CaptureFilterPlan
+}
+
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
@@ -49,11 +54,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private(set) var lastSurveyAt = ContinuousClock.now
     private var surveyPace = SurveyPace()
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
+    private var reportStop: (@Sendable (String) -> Void)?
+    private let deadline: CaptureDeadline
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
 
     public init(detection: BrowserDetection = .shared) {
+        self.init(detection: detection, deadline: CaptureDeadline())
+    }
+
+    init(detection: BrowserDetection = .shared, deadline: CaptureDeadline) {
         self.detection = detection
+        self.deadline = deadline
     }
 
     public func leftOutNote() async -> String? {
@@ -91,11 +103,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
         recordingEvidence = settings.trial != .off
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
-        let (content, plan) = try await survey()
+        let surveyed = try await deadline.run(within: deadline.start) {
+            try await self.surveyScreen()
+        }
+        let (content, plan) = (surveyed.content, surveyed.plan)
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
         deliver = onFrame
+        reportStop = onStop
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
@@ -143,7 +159,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams.append(display)
         do {
-            try await display.start()
+            try await deadline.run(within: deadline.start) { try await display.start() }
             try Task.checkCancellation()
             guard streams.contains(where: { $0 === display }) else { throw CancellationError() }
         } catch {
@@ -174,6 +190,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let previous = flow
         flow = nil
         deliver = nil
+        reportStop = nil
         for stream in closing { stream.retire() }
         refreshTask?.cancel()
         refreshTask = nil
@@ -194,13 +211,37 @@ public actor ScreenCaptureFrameSource: FrameSource {
             await previous?.stopped()
             await withTaskGroup(of: Void.self) { group in
                 for stream in closing {
-                    group.addTask { await stream.stop() }
+                    group.addTask { await self.close(stream) }
                 }
             }
             shutdown = nil
         }
         shutdown = task
         await task.value
+    }
+
+    private nonisolated func close(_ stream: any CapturedDisplay) async {
+        let answer: Void? = try? await deadline.run(within: deadline.stop) { await stream.stop() }
+        if answer == nil {
+            Logger(subsystem: "io.github.harsha0912.recall", category: "visual").error(
+                "gave up on stopping a display stream that macOS did not answer"
+            )
+        }
+    }
+
+    private func surveyScreen() async throws -> SurveyedScreen {
+        let (content, plan) = try await survey()
+        return SurveyedScreen(content: content, plan: plan)
+    }
+
+    func reportStops(to handler: @escaping @Sendable (String) -> Void) {
+        reportStop = handler
+    }
+
+    private func stoppedAnswering(_ flow: FrameFlow) {
+        guard self.flow === flow, let report = reportStop else { return }
+        reportStop = nil
+        report(FrameSourceError.notAnswering.description)
     }
 
     private func refresh(for flow: FrameFlow) async {
@@ -230,6 +271,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !Task.isCancelled, flow != nil, resting != streamsResting else { return }
         streamsResting = resting
         let current = flow
+        let late = current.map { flow in
+            deadline.watch(within: deadline.refresh) { [weak self] in
+                await self?.stoppedAnswering(flow)
+            }
+        }
+        defer { late?.cancel() }
         for reference in streams.map(DisplayReference.init) {
             guard flow === current, !Task.isCancelled else { return }
             await reference.display?.rest(resting)
@@ -300,6 +347,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.begin(afterWaiting: !streamsResting && received - receivedAtLastSurvey >= 2)
         receivedAtLastSurvey = received
         defer { watch.finish() }
+        let late = deadline.watch(within: deadline.refresh) { [weak self] in
+            await self?.stoppedAnswering(flow)
+        }
+        defer { late.cancel() }
         let surveyResult = await repeatSurvey(for: flow) { source in
             try await survey(source, watch)
         }
