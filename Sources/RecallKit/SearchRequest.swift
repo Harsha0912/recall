@@ -19,6 +19,8 @@ public struct SearchRequest: Equatable, Sendable {
     package var phrase = false
     package var matchLastWordPrefix = false
     package var groupsRepeatedSpeech = false
+    package var newerFirst = 0.0
+    package var askedAt: Date?
     public var answerLines = false
     public var mode: SearchMode
     public var kind: SearchKind

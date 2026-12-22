@@ -137,6 +137,8 @@ public struct RecallQueries: Sendable {
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
         request.groupsRepeatedSpeech = groupsRepeatedSpeech
+        request.newerFirst = NewerFirst.forApps
+        request.askedAt = parameters.now
         guard followsSharing else { return try await searcher.search(request) }
         var current = self
         for _ in 1...SearchService.maximumReads {

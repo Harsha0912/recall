@@ -83,6 +83,50 @@ enum TextBytes {
         }
     }
 
+    static func letterHash(of text: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        func add(_ value: UInt64) { hash = (hash ^ value) &* 0x0000_0100_0000_01b3 }
+        guard text.utf8.allSatisfy({ $0 < 128 }) else {
+            let plain = text.lowercased().decomposedStringWithCanonicalMapping
+            for scalar in plain.unicodeScalars
+            where scalar.properties.isAlphabetic
+                || scalar.properties.numericType != nil
+            {
+                add(UInt64(scalar.value))
+            }
+            return hash
+        }
+        for byte in text.utf8 where ascii(byte) == .word { add(UInt64(lowercase(byte))) }
+        return hash
+    }
+
+    static func lineHashes(in text: String) -> Set<UInt64> {
+        var text = text
+        return text.withUTF8 { bytes in
+            var found: Set<UInt64> = []
+            var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+            var length = 0
+            var pending = 0
+            for index in 0...bytes.count {
+                let byte = index < bytes.count ? bytes[index] : 10
+                if byte == 10 || byte == 13 {
+                    if length > 0 { found.insert(hash) }
+                    hash = 0xcbf2_9ce4_8422_2325
+                    length = 0
+                    pending = 0
+                } else if byte == 32 || byte == 9 {
+                    pending = length > 0 ? 1 : 0
+                } else {
+                    if pending > 0 { hash = (hash ^ 32) &* 0x0000_0100_0000_01b3 }
+                    pending = 0
+                    hash = (hash ^ UInt64(lowercase(byte))) &* 0x0000_0100_0000_01b3
+                    length += 1
+                }
+            }
+            return found
+        }
+    }
+
     @inline(__always)
     private static func ascii(_ byte: UInt8) -> Kind {
         let letter = byte | 32
