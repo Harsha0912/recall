@@ -100,10 +100,11 @@ struct MomentTimeline: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(
+                PanelIconButton(target: PanelMetrics.back, reach: PanelMetrics.backReach)
+            )
             .focused($backFocused)
             .onChange(of: backFocused) { player.backControlFocused = backFocused }
             .accessibilityFocused($readingBack)

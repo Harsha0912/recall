@@ -12,20 +12,30 @@ enum PanelMetrics {
     static let lift: CGFloat = 10
     static let grip: CGFloat = (header - back) / 2
 
+    static let backReach = EdgeInsets(
+        top: grip - tight,
+        leading: 0,
+        bottom: grip,
+        trailing: 2 * tight
+    )
+
     static var trailing: CGFloat { edge + control + gap }
+    static var backCorner: CGFloat { tight + back + backReach.trailing }
 }
 
 struct PanelIconButton: ButtonStyle {
     var target = PanelMetrics.control
+    var reach = EdgeInsets()
 
     func makeBody(configuration: Configuration) -> some View {
-        PanelIconLabel(configuration: configuration, target: target)
+        PanelIconLabel(configuration: configuration, target: target, reach: reach)
     }
 }
 
 private struct PanelIconLabel: View {
     let configuration: ButtonStyleConfiguration
     let target: CGFloat
+    let reach: EdgeInsets
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
@@ -45,8 +55,13 @@ private struct PanelIconLabel: View {
             )
             .opacity(enabled ? 1 : 0.4)
             .frame(width: target, height: target)
+            .padding(reach)
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
+            .padding(.top, -reach.top)
+            .padding(.leading, -reach.leading)
+            .padding(.bottom, -reach.bottom)
+            .padding(.trailing, -reach.trailing)
     }
 }
 
