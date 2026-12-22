@@ -39,6 +39,7 @@ import Testing
     private func wait(
         callMode: Bool = false,
         onCall: Bool = true,
+        savingCall: Bool = false,
         backupRemoval: Bool = false,
         libraryOpen: Bool = true,
         libraryFailed: Bool = false
@@ -49,6 +50,7 @@ import Testing
         return UpdateWait.app(
             callMode: callMode,
             onCall: UpdateCallCheck(sounds: { sounds }).onCall,
+            savingCall: savingCall,
             backupRemoval: backupRemoval,
             libraryOpen: libraryOpen,
             libraryFailed: libraryFailed,
@@ -66,6 +68,18 @@ import Testing
         #expect(wait(onCall: false, libraryOpen: false, libraryFailed: true) == .startupFailed)
         #expect(wait(onCall: false, libraryOpen: false) == .busy)
         #expect(wait(onCall: false, backupRemoval: true) == .backupRemoval)
+    }
+
+    @Test func theLastWordsOfACallHoldTheUpdateWhateverStateTheLibraryIsIn() {
+        let saving = UpdateWait.held(.recording)
+        #expect(wait(savingCall: true) == .onCall)
+        #expect(wait(onCall: false, savingCall: true) == saving)
+        #expect(wait(onCall: false, savingCall: true, backupRemoval: true) == saving)
+        #expect(wait(onCall: false, savingCall: true, libraryOpen: false) == saving)
+        #expect(
+            wait(onCall: false, savingCall: true, libraryOpen: false, libraryFailed: true)
+                == saving
+        )
     }
 
     @Test func otherAppsThatKeepTheMicrophoneOpenNeverHoldAnUpdate() {
