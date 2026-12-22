@@ -434,6 +434,7 @@ func recallLog(_ pid: pid_t, from start: Date) -> [LogLine] {
 final class Typist: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
+    private var changed = 0
     private let file: URL
     private var pid: pid_t = 0
 
@@ -467,16 +468,54 @@ final class Typist: @unchecked Sendable {
                 lines.append(
                     (0..<9).map { _ in "word\(Int.random(in: 0..<40_000))" }.joined(separator: " ")
                 )
-                if lines.count > 30 { lines.removeFirst(12) }
-                AXUIElementSetAttributeValue(
+                if lines.count > 8 { lines.removeAll() }
+                let page = lines.joined(separator: "\n")
+                let result = AXUIElementSetAttributeValue(
                     box.area,
                     kAXValueAttribute as CFString,
-                    lines.joined(separator: "\n") as CFString
+                    page as CFString
                 )
+                let shown = attribute(box.area, kAXValueAttribute) as? String
+                if result == .success, shown == page {
+                    lock.withLock { changed += 1 }
+                } else {
+                    type(" word\(Int.random(in: 0..<40_000)) word\(step)")
+                }
+                nudge(step)
                 usleep(1_000_000)
             }
         }
         return true
+    }
+
+    private func type(_ text: String) {
+        for character in text {
+            let units = Array(String(character).utf16)
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+                event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                event?.postToPid(pid)
+            }
+        }
+    }
+
+    private func nudge(_ step: Int) {
+        guard let place = CGEvent(source: nil)?.location else { return }
+        let point = CGPoint(x: place.x + (step % 2 == 0 ? 1 : -1), y: place.y)
+        CGEvent(
+            mouseEventSource: nil,
+            mouseType: .mouseMoved,
+            mouseCursorPosition: point,
+            mouseButton: .left
+        )?.post(tap: .cghidEventTap)
+    }
+
+    var report: String {
+        let shown = search(AXUIElementCreateApplication(pid)) {
+            attribute($0, kAXRoleAttribute) as? String == "AXTextArea"
+        }
+        return
+            "changed \(lock.withLock { changed }) characters \((shown.flatMap { attribute($0, kAXValueAttribute) as? String } ?? "").count)"
     }
 
     func front() {
@@ -532,14 +571,18 @@ func recordRun(_ arguments: [String]) throws {
     let menu = wait(60) { copy.menuItem("Settings") != nil }.map { _ in now() - zero }
     let recording = wait(90, every: 10_000) { copy.status()["state"] as? String == "recording" }
         .map { _ in now() - zero }
-    let frame = wait(60, every: 20_000) {
-        (copy.status()["sources"] as? [String] ?? []).contains {
-            $0.hasPrefix("Visual record") && !$0.contains(" 0 frames")
-                && $0.contains("frames kept")
-        }
-    }.map { _ in now() - zero }
+    let frame =
+        !label.contains("first")
+        ? nil
+        : wait(60, every: 20_000) {
+            (copy.status()["sources"] as? [String] ?? []).contains {
+                $0.hasPrefix("Visual record") && !$0.contains(" 0 frames")
+                    && $0.contains("frames kept")
+            }
+        }.map { _ in now() - zero }
+    if !label.contains("first") { sleep(3) }
     let early = usage(copy.pid)
-    sleep(12)
+    sleep(5)
     let later = usage(copy.pid)
     var log = recallLog(copy.pid, from: begun)
     func text(_ value: Double?) -> String { value.map { f($0, 0) } ?? "never" }
@@ -548,8 +591,8 @@ func recordRun(_ arguments: [String]) throws {
             + "sources_ms \(text(log.first { $0.message.hasPrefix("started ") }?.at)) "
             + "recording_ms \(text(recording)) first_save_ms \(text(savedTimes(log).first)) "
             + "first_frame_status_ms \(text(frame)) cpu_ms \(f(early.cpu, 0)) "
-            + "next12s_cpu_ms \(f(later.cpu - early.cpu, 0)) app_MB \(f(later.footprint, 1)) "
-            + "log_lines \(log.count)"
+            + "next5s_cpu_ms \(f(later.cpu - early.cpu, 0)) app_MB \(f(later.footprint, 1)) "
+            + "log_lines \(log.count) screen \(typist.report)"
     )
     if label.contains("first") {
         for line in log.prefix(8) { say("line \(f(line.at, 0)) \(line.message.prefix(130))") }
