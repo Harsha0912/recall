@@ -59,6 +59,14 @@ done
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
 app='^RecallAppTests\.'
 
+swift() {
+  if [[ "${1:-}" == test ]]; then
+    /usr/bin/python3 -IB scripts/watch_tests.py swift "$@"
+  else
+    command swift "$@"
+  fi
+}
+
 print_groups() {
   printf "probes='%s'\nlegacy='%s'\napp='%s'\n" "$probes" "$legacy" "$app"
 }
@@ -68,6 +76,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_watch_tests.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
