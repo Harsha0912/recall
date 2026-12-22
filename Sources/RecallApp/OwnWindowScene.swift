@@ -107,6 +107,7 @@ final class OwnWindowScene {
             return view(of: item, player: player, windowID: windowID)
         }
         let items = model.loading ? [] : model.items
+        guard model.request.app == nil || !items.isEmpty else { return nil }
         var lines = ["Quick Search", model.listTitle]
         let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { lines.append("Search: \(query)") }

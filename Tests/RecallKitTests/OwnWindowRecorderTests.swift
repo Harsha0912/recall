@@ -1012,3 +1012,56 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
     let row = try #require(try rig.database.moments.rowID(for: copies[0].id))
     #expect(try rig.database.showsWindowCopy(row: row, under: filter))
 }
+
+@Test func aTimedHideMovedWithTheClockKeepsEarlierWindowsHidden() async throws {
+    let clock = StoppedClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    let vault = "com.example.Vault"
+    let steady = ContinuousClock.now
+    let start = clock.now
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture)
+            .filter { OwnApp.isRecall($0.bundleID) }.map(\.windowTitle)
+    }
+    func save(_ title: String, _ moments: [Moment] = []) async throws {
+        try rig.recorder.show(rig.view(moments, title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    let secret = try rig.original(app: "Vault", bundleID: vault)
+    try await rig.start(.always)
+    try await save("before", [secret])
+    #expect(try shared() == ["before"])
+    try ConfigFile.setAppHide(
+        vault,
+        duration: .oneHour,
+        dataDirectory: rig.folder,
+        now: start
+    )
+    #expect(try shared().isEmpty)
+    try await save("during")
+    #expect(try shared() == ["during"])
+
+    let hidden = try Data(contentsOf: rig.folder.appendingPathComponent("config.json"))
+    var hideClock = AppHideClock(now: start, steady: steady)
+    clock.move(by: -7_200)
+    try hideClock.check(
+        dataDirectory: rig.folder,
+        now: clock.now,
+        steady: steady + .seconds(30)
+    )
+    let moved = try Data(contentsOf: rig.folder.appendingPathComponent("config.json"))
+    #expect(moved != hidden)
+    #expect(try shared().isEmpty)
+    clock.move(by: 86_400)
+    #expect(try shared().isEmpty)
+    clock.move(by: -79_200)
+    try await save("after")
+    #expect(try shared() == ["after"])
+    let rows = try rig.copies().map(\.windowTitle)
+    #expect(Set(rows) == ["before", "during", "after"])
+}

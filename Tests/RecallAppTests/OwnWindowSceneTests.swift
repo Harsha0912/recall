@@ -107,6 +107,16 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+@Test func aSearchThatOnlyNamesAnAppIsLeftOut() {
+    let model = SearchPanelModel()
+    #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
+    model.request.app = "Vault"
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    model.request.app = nil
+    #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
+}
+
+@MainActor
 @Test func aTimelineCoversItsWholeSelectionAndReplayIsLeftOut() throws {
     let model = SearchPanelModel()
     model.showTimeline([screen("one", at: 1_000), screen("two", at: 5_000)])
