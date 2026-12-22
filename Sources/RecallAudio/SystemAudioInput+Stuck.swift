@@ -226,6 +226,7 @@ extension SystemAudioInput {
             else { return nil }
             liveCapture = spare.id
             liveFrom = stuck.heardUntil
+            held.missEarlierSound()
             return closing
         }
     }

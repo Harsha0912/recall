@@ -133,6 +133,9 @@ final class MeetingController {
     private var soundWasOffered = true
     private var loop: Task<Void, Never>?
     private var closed = false
+    private var lostRanges: [ClosedRange<Date>] = []
+    private static let mostLostRanges = 256
+    private var reviewsMissingSound: Set<UUID> = []
     private var savingEnd:
         (id: UUID, app: MeetingApp, since: ContinuousClock.Instant, withdraw: () -> Void)?
 
@@ -406,6 +409,17 @@ final class MeetingController {
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
+    func audioLost(_ range: ClosedRange<Date>) {
+        lostRanges = lostRanges.suffix(Self.mostLostRanges - 1) + [range]
+        if let review = status.previous { markLostSound(in: review) }
+    }
+
+    private func markLostSound(in review: MeetingReview) {
+        guard lostRanges.contains(where: { $0.overlaps(review.start...review.end) }) else { return }
+        reviewsMissingSound.insert(review.id)
+        incompleteReviews.insert(review.id)
+    }
+
     private func finishCall(_ review: MeetingReview?, of endpoint: MeetingEndpoint) {
         let finish: (@escaping @Sendable (Bool) -> Void) -> () -> Void
         switch sound {
@@ -436,7 +450,7 @@ final class MeetingController {
                 guard let review else { return }
                 if self.endedSound?.id == review {
                     self.endedSound?.saved = complete
-                } else if complete {
+                } else if complete, !self.reviewsMissingSound.contains(review) {
                     self.incompleteReviews.remove(review)
                 } else if self.status.previous?.id == review {
                     self.incompleteReviews.insert(review)
@@ -474,6 +488,7 @@ final class MeetingController {
                 )
                 next.previous = ended
                 review = ended
+                markLostSound(in: ended)
             }
             if let review, soundCameLate || ending?.saved != true {
                 incompleteReviews.insert(review.id)
@@ -495,6 +510,8 @@ final class MeetingController {
         if consent.active == nil { sound = .off }
         if forget {
             incompleteReviews = []
+            lostRanges = []
+            reviewsMissingSound = []
             next.previous = nil
             next.notice = nil
         }

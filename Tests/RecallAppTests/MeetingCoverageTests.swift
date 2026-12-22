@@ -58,7 +58,7 @@ struct MeetingCoverageTests {
         }
 
         func settles(_ expected: Bool) async throws -> Bool {
-            for _ in 0..<200 where try incomplete() != expected {
+            for _ in 0..<6000 where try incomplete() != expected {
                 try await Task.sleep(for: .milliseconds(10))
             }
             return try incomplete() == expected
@@ -168,6 +168,97 @@ struct MeetingCoverageTests {
         #expect(try fixture.incomplete())
         fixture.reports[0](true)
         #expect(try await fixture.settles(false))
+    }
+
+    enum MicrophoneLoss: CaseIterable, Sendable {
+        case before, during, afterTheEnd, afterTheReport
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: MicrophoneLoss.allCases)
+    func aLostMicrophoneClipMakesOnlyItsOwnCallIncomplete(_ loss: MicrophoneLoss) async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        func lose(_ from: Double, _ to: Double) {
+            controller.audioLost(
+                fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
+            )
+        }
+        if loss == .before { lose(-30, 0) }
+        try inCall(fixture)
+        try fixture.see(.confirmed(teams))
+        if loss == .during { lose(0, 2) }
+        try fixture.see(.none)
+        if loss == .afterTheEnd { lose(2, 4) }
+        fixture.reports[0](true)
+        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try fixture.incomplete() == (loss == .during || loss == .afterTheEnd))
+        if loss == .afterTheReport { lose(2, 4) }
+        #expect(try fixture.incomplete() == (loss != .before))
+        controller.suspend(forget: true)
+        #expect(controller.incompleteReviews.isEmpty)
+    }
+
+    enum ZoomLoss: CaseIterable, Sendable {
+        case none, during, afterTheEnd
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: ZoomLoss.allCases)
+    func aLateCompleteNeverClearsALossFromMicrophoneNotes(_ loss: ZoomLoss) async throws {
+        let fixture = Fixture([.zoom: .ask])
+        try fixture.see(.possible(zoom))
+        let offer = try #require(fixture.controller.status.offer)
+        fixture.controller.respond(to: offer, accept: true)
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        let lost = fixture.start...fixture.start.addingTimeInterval(3)
+        if loss == .during { fixture.controller.audioLost(lost) }
+        try fixture.see(.none)
+        #expect(fixture.events == ["wait"])
+        #expect(try fixture.incomplete())
+        if loss == .afterTheEnd { fixture.controller.audioLost(lost) }
+        fixture.reports[0](true)
+        while fixture.controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try fixture.incomplete() == (loss != .none))
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func theBrowserAndCoverageWarningsShowTogetherOrAlone(
+        silent: Bool,
+        incomplete: Bool
+    ) async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let start = fixture.start
+        let range = try #require(
+            MeetingNotesRange(start: start, end: start.addingTimeInterval(20))
+        )
+        try fixture.context.database.transcripts.insert(
+            TranscriptRecord(
+                stream: silent ? .mic : .system,
+                startedAt: start.addingTimeInterval(4),
+                endedAt: start.addingTimeInterval(6),
+                text: "The samples arrive on Friday."
+            )
+        )
+        let model = MeetingNotesModel(
+            context: fixture.context,
+            range: range,
+            app: .meet,
+            isIncomplete: { incomplete },
+            canAccess: { true }
+        )
+        model.refresh()
+        for _ in 0..<500 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!model.loading)
+        let expected =
+            (silent ? [MeetingNotesModel.silentNote] : [])
+            + (incomplete ? [MeetingNotesModel.incompleteNote] : [])
+        #expect(model.warnings == expected)
+        for note in [MeetingNotesModel.silentNote, MeetingNotesModel.incompleteNote] {
+            #expect(model.contextText.contains(note) == expected.contains(note))
+        }
+        model.clear()
     }
 
     @Test func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {

@@ -801,6 +801,8 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
         _ = await eventually(within: 20) {
             source.isListening || input.lock.withLock { input.spare == nil }
         }
+        let missed = input.lock.withLock { input.held.missedSound }
+        #expect(missed == (source.switchCount == 1))
     }
 
     #expect(source.switchCount == 1)

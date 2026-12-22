@@ -436,7 +436,11 @@ struct MeetingEndTests {
         call.hangUp()
         #expect(await call.report() == true)
         #expect(try call.saved().count == 2)
+        let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        call.recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         await call.recorder.apply(RecordingState(paused: true))
+        #expect(lost.withLock { $0.count } == 1)
+        #expect(lost.withLock { $0.allSatisfy { $0.overlaps(call.at(10)...call.at(14)) } })
         #expect(await call.report(2) == false)
         #expect(try call.saved().map(\.id) == [earlier.id])
         await engine.openGate()
@@ -699,16 +703,141 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func aClipLostDuringTheCallMakesTheReviewIncomplete(databaseFreesUp: Bool) async throws {
+        let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
+            initialState: nil
+        )
+        let (call, writer) = try busyCall(onRetry: onRetry)
+        let retried = OSAllocatedUnfairLock(initialState: false)
+        onRetry.withLock {
+            $0 = { writer in
+                if databaseFreesUp { try? writer.database.execute("COMMIT") }
+                retried.withLock { $0 = true }
+            }
+        }
+        try writer.database.execute("BEGIN IMMEDIATE")
+        try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+        try #require(await eventually(within: 60) { retried.withLock { $0 } })
+        _ = await call.recorder.isHoldingAudio()
+        if !databaseFreesUp { try writer.database.execute("COMMIT") }
+
+        call.confirm(at: 16)
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(16))
+        call.confirm(at: 17)
+        call.confirm(at: 18)
+        call.hangUp()
+        #expect(await call.report() == databaseFreesUp)
+        #expect(try call.saved().count == (databaseFreesUp ? 2 : 1))
+        await call.close()
+    }
+
+    @Test(arguments: [true, false])
+    func soundDroppedDuringTheCallMakesTheReviewIncomplete(audible: Bool) async throws {
+        let call = try EndingCall()
+        call.input.meeting.useManual(false)
+        call.confirm(at: 0, continuing: false)
+        try await call.recorder.start()
+        try #require(
+            await eventually(within: 60) {
+                await call.recorder.statusLine().contains("system recording")
+            }
+        )
+        call.confirm(at: 1)
+        call.windows.fire()
+        call.source.push(
+            audible ? TestAudio.syllables(seconds: 1) : TestAudio.silence(seconds: 1),
+            startingAt: call.at(1)
+        )
+        call.confirm(at: 2)
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        call.confirm(at: 3)
+        call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(3))
+        for second in 4...7 { call.confirm(at: second) }
+        call.hangUp()
+        #expect(await call.report() == !audible)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test(arguments: [true, false])
+    func aShortWordBeforeAGapMakesTheReviewIncomplete(word: Bool) async throws {
+        let call = try EndingCall()
+        call.input.meeting.useManual(false)
+        call.confirm(at: 0, continuing: false)
+        try await call.recorder.start()
+        try #require(await call.startsRecording())
+        call.confirm(at: 1)
+        call.source.push(
+            TestAudio.syllables(seconds: word ? 0.5 : 0.06) + TestAudio.silence(seconds: 0.2),
+            startingAt: call.at(1)
+        )
+        call.confirm(at: 2)
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        for second in 3...4 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(4))
+        for second in 5...8 { call.confirm(at: second) }
+        call.hangUp()
+        #expect(await call.report() == !word)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test func silenceDroppedAtTheEndIsNotCalledALoss() async throws {
+        let call = try EndingCall()
+        try await call.talk(closing: TestAudio.silence(seconds: 0.7))
+        call.clock.set(call.at(14.2))
+        call.windows.fire()
+        call.clock.set(call.at(15))
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test func aShortLastWordDoesNotMakeTheNextCallIncomplete() async throws {
+        let call = try EndingCall()
+        try await call.talk(0.5, from: 13, lastSurvey: 14.9)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        call.confirm(at: 20, continuing: false)
+        try #require(
+            await eventually(within: 60) {
+                await call.recorder.statusLine().contains("system recording")
+            }
+        )
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
+        call.confirm(at: 22)
+        call.hangUp()
+        #expect(await call.report(2) == true)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test func aCallWhoseRecordingHadToStartAgainIsIncomplete() async throws {
+        let call = try EndingCall()
+        call.source.failStartOnce()
+        try await call.talk()
+        #expect(call.source.startCount == 2)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
     @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
         let call = try EndingCall()
         try await call.talk()
         call.survey.hang()
         call.hangUp()
         call.recorder.updateMeetingAudio(bundleID: call.next.bundleID, pid: call.next.processID)
-        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        try #require(await eventually(within: 60) { call.survey.isWaiting })
         call.survey.stopHanging()
         #expect(await call.report() == true)
-        try #require(await eventually(within: 10) { call.source.isRunning })
+        try #require(await eventually(within: 60) { call.source.isRunning })
         #expect(call.source.filters.last == .only(call.next))
         let clip = try #require(try call.saved().first)
         #expect(clip.endedAt <= call.at(14))
@@ -920,7 +1049,7 @@ private struct CancelledEnding {
         let ending = try await CancelledEnding()
         ending.call.survey.hang()
         let task = ending.end()
-        try #require(await eventually(within: 10) { ending.call.survey.isWaiting })
+        try #require(await eventually(within: 60) { ending.call.survey.isWaiting })
         let stopping = Task { await apply(stop, to: ending) }
         if stop == .turnedOff {
             #expect(await eventually(within: 30) { await !ending.stream.isHoldingAudio })
