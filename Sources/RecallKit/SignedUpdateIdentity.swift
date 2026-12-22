@@ -39,7 +39,7 @@ package enum SignedUpdateIdentity {
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }()
 
-    static func satisfiesDeveloperID(_ bundle: URL) -> Bool {
+    package static func satisfiesDeveloperID(_ bundle: URL) -> Bool {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let flags = SecCSFlags(
