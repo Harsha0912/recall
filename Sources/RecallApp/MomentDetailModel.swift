@@ -175,9 +175,67 @@ final class MomentDetailModel {
             }
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
-            stop()
-            loading = false
-            message = "This moment is no longer available."
+            showGone()
+        }
+    }
+
+    private func showGone() {
+        stop()
+        loading = false
+        message = "This moment is no longer available."
+    }
+
+    func watch(item: SearchItem, context: CaptureContext, every interval: Duration = .seconds(2))
+        async
+    {
+        while (try? await Task.sleep(for: interval, tolerance: interval / 4)) != nil {
+            await recheck(item: item, context: context)
+        }
+    }
+
+    func recheck(item: SearchItem, context: CaptureContext) async {
+        guard let snapshot, canAccess() else { return }
+        let token = loadID
+        let shown = screenFrame?.momentID
+        let present = try? await snapshot.present(
+            with: item,
+            showing: shown,
+            database: context.database
+        )
+        guard let present, !Task.isCancelled, token == loadID, canAccess() else { return }
+        guard present.has(item.source) else { return showGone() }
+        var kept = self.snapshot
+        kept?.keep(present)
+        if kept?.moments != self.snapshot?.moments
+            || kept?.transcripts != self.snapshot?.transcripts
+        {
+            self.snapshot = kept
+        }
+        if let shown, shown == screenFrame?.momentID, !present.has(shown) {
+            screenTask?.cancel()
+            imageID = UUID()
+            image = nil
+            frameLoading = false
+            previewMessage = "This frame is no longer available."
+        }
+        guard let picture = localPicture else { return }
+        let isKept = await Self.stillSaved(picture, in: context)
+        guard !isKept, !Task.isCancelled, token == loadID, canAccess(), localPicture == picture
+        else { return }
+        localPicture = nil
+        localScreen = LocalPlayScreen()
+        showScreen(changedDisplays: true)
+    }
+
+    @concurrent
+    private static func stillSaved(_ picture: LocalPicture, in context: CaptureContext) async
+        -> Bool
+    {
+        do {
+            try LocalPlayLookup(context: context, hidden: hidden(in: context)).recheck(picture)
+            return true
+        } catch {
+            return false
         }
     }
 
