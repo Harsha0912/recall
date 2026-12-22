@@ -127,7 +127,7 @@ class Names:
                 stream = "mic" if turn % 2 else "system"
                 self.rows.append({"t": "a", "at": round(talk + turn * 7, 3), "until": round(talk + turn * 7 + 6, 3), "stream": stream,
                                   "who": "me" if turn % 2 else "speaker 2", "text": line, "m": None})
-            self.key.append(base | {"id": f"n{number:02}-heard", "kind": "name, asked for speech", "needs": ["speech"], "also": [],
+            self.key.append(base | {"id": f"n{number:02}-heard", "kind": "name, asked for speech", "needs": ["speech"], "also": sorted(r["at"] for r in self.rows if r["t"] == "a" and name in r["text"].split() + r["text"].replace(",", "").split()),
                                     "from": talk, "to": talk + 27, "right": [[talk, talk + 27]], "q": rng.choice(HEARD).format(n=name)})
 
     def asked(self, letter, number, kind, question, pages, right, fresh):
