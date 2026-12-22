@@ -11,17 +11,35 @@ public final class HTTPServer: Sendable {
     private let allowedOrigins: [String]
     private let listener = LockedListener()
     private let activity = RequestActivity()
+    private let lanes: RequestLanes
 
-    public init(
+    public convenience init(
         queries: RecallQueries,
         dataDirectory: URL,
         allowedOrigins: [String] = [],
         claudeHidden: ShareFilter
     ) {
+        self.init(
+            queries: queries,
+            dataDirectory: dataDirectory,
+            allowedOrigins: allowedOrigins,
+            claudeHidden: claudeHidden,
+            lanes: .shared
+        )
+    }
+
+    init(
+        queries: RecallQueries,
+        dataDirectory: URL,
+        allowedOrigins: [String] = [],
+        claudeHidden: ShareFilter,
+        lanes: RequestLanes
+    ) {
         self.queries = queries
         self.claude = queries.hiding(claudeHidden)
         self.token = ServerToken(dataDirectory: dataDirectory)
         self.allowedOrigins = allowedOrigins
+        self.lanes = lanes
     }
 
     public func start(
@@ -47,7 +65,11 @@ public final class HTTPServer: Sendable {
             ),
             searchPage: page
         )
-        let http = HTTPListener(activity: activity) { request in
+        let http = HTTPListener(
+            activity: activity,
+            lanes: lanes,
+            refusal: { router.refusal(of: $0) }
+        ) { request in
             await router.respond(to: request)
         }
         let actual = try await http.start(port: port) { [weak listener] error in

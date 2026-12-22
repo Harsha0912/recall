@@ -7,6 +7,16 @@ import Testing
 
 @testable import RecallServer
 
+extension RequestLanes {
+    static func forOneTest() -> RequestLanes {
+        RequestLanes(
+            turns: 4,
+            quick: RequestThreads("test", limit: 4),
+            questions: RequestThreads("test-questions", limit: 4)
+        )
+    }
+}
+
 struct TestServer {
     let folder: URL
     let database: RecallDatabase
@@ -19,7 +29,8 @@ struct TestServer {
 
     static func start(
         allowedOrigins: [String] = [],
-        claudeHidden: ShareFilter = ShareFilter()
+        claudeHidden: ShareFilter = ShareFilter(),
+        lanes: RequestLanes = .forOneTest()
     ) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
@@ -42,7 +53,8 @@ struct TestServer {
             queries: queries,
             dataDirectory: folder,
             allowedOrigins: allowedOrigins,
-            claudeHidden: claudeHidden
+            claudeHidden: claudeHidden,
+            lanes: lanes
         )
         let port = try await server.start(port: 0)
         let token = try ServerToken(dataDirectory: folder).loadOrCreate()
