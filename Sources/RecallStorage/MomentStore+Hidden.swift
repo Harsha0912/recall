@@ -18,12 +18,8 @@ extension VideoStore {
 }
 
 extension RecallDatabase {
-    public func hiding(_ asked: ShareFilter) -> RecallDatabase {
-        var filter = asked
-        if !filter.isEmpty, let changed = filter.windowCopiesHiddenThrough {
-            filter.windowCopiesHiddenThrough = try? copiesHidden(through: changed)
-        }
-        return RecallDatabase(
+    public func hiding(_ filter: ShareFilter) -> RecallDatabase {
+        RecallDatabase(
             sharing: self,
             moments: MomentStore(database: database, hidden: filter),
             pins: PinStore(database: database, hidden: filter),
@@ -47,8 +43,16 @@ enum HiddenFunction {
         let quoted = rules.replacingOccurrences(of: "'", with: "''")
         let prefix = "NOT \(name)('\(quoted)', \(table)bundle_id, \(table)url, "
         let shown = prefix + "\(table)timestamp, coalesce(\(table)updated_at, \(table)timestamp))"
-        guard let alsoAt, !filter.intervals.isEmpty else { return shown }
-        return shown + " AND " + prefix + "\(alsoAt), \(alsoAt))"
+        let copies = copiesSQL(filter, table: table)
+        guard let alsoAt, !filter.intervals.isEmpty else { return "(\(shown)\(copies))" }
+        return "(\(shown) AND " + prefix + "\(alsoAt), \(alsoAt))\(copies))"
+    }
+
+    private static func copiesSQL(_ filter: ShareFilter, table: String) -> String {
+        guard let after = filter.windowCopiesShownAfter, !filter.hidesRecallItself else {
+            return ""
+        }
+        return " OR (\(table)bundle_id = '\(OwnApp.bundleID)' AND \(table)rowid > \(after))"
     }
 
     static func register(on handle: OpaquePointer) -> Int32 {

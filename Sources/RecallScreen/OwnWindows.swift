@@ -2,7 +2,7 @@ import Foundation
 
 public final class OwnWindows: @unchecked Sendable {
     public static let shared = OwnWindows()
-    static let longestWait: Duration = .seconds(4)
+    public static let longestWait: Duration = .seconds(4)
 
     private struct Shown {
         var windowID: UInt32

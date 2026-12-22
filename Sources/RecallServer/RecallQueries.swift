@@ -14,6 +14,8 @@ package struct ClaudeSharing: Sendable {
         try lastFilter.withLock { previous in
             if let current = try ConfigFile.claudeFilter(in: directory) {
                 previous = current
+            } else {
+                previous?.windowCopiesShownAfter = nil
             }
             return previous
         }

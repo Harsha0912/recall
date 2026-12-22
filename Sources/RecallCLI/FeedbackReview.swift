@@ -120,10 +120,8 @@ struct FeedbackPolicy: Sendable {
     var exclusions: ExclusionList
     var hiddenFromAI: ShareFilter
     var visualRecordOff: Bool
-    var settingsChangedAt: Date?
 
-    init(config: RecallConfig, settingsChangedAt: Date? = nil) {
-        self.settingsChangedAt = settingsChangedAt
+    init(config: RecallConfig) {
         exclusions = config.exclusions
         hiddenFromAI = config.claudeHidden
         visualRecordOff = config.visualRecord.enabled == false
@@ -409,11 +407,7 @@ struct FeedbackReview: Equatable, Sendable {
             $0.timestamp <= captured + allowance && seenUntil($0) >= captured - allowance
         }
         for moment in window + [linked] {
-            if OwnApp.isRecall(moment.bundleID), let changed = policy.settingsChangedAt,
-                min(moment.timestamp, captured) <= changed
-            {
-                return .failure(.hiddenFromAI)
-            }
+            if OwnApp.isRecall(moment.bundleID) { return .failure(.hiddenFromAI) }
             if policy.exclusions.exclusionReason(
                 bundleID: moment.bundleID,
                 windowTitle: moment.windowTitle,

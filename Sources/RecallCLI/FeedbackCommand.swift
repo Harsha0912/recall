@@ -65,10 +65,7 @@ struct FeedbackPreviewCommand: ParsableCommand {
             }
             return try EncryptedFileStore(dataDirectory: directory, key: key)
         }
-        let policy = FeedbackPolicy(
-            config: try ConfigFile.load(dataDirectory: directory),
-            settingsChangedAt: ConfigFile.changedAt(in: directory)
-        )
+        let policy = FeedbackPolicy(config: try ConfigFile.load(dataDirectory: directory))
         let selection = try selection()
         print(
             try RunLoopWait.run { [frames, display] in

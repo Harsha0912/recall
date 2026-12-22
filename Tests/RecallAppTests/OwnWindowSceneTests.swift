@@ -95,8 +95,15 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     #expect(view.moments.map(\.id) == [moment.id, neighbour.id])
     #expect(view.transcripts.compactMap(\.id) == [4])
     #expect(view.frames == [frame])
+    player.loading = false
+    #expect(!OwnWindowScene.waits(for: model))
     player.frameLoading = true
     #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    #expect(OwnWindowScene.waits(for: model))
+    model.detailPlayer = nil
+    #expect(OwnWindowScene.waits(for: model))
+    model.detail = nil
+    #expect(!OwnWindowScene.waits(for: model))
 }
 
 @MainActor

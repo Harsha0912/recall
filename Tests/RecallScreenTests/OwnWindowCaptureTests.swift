@@ -390,3 +390,24 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
         .released
     #expect(released.map(\.capturedAt) == [fresh.capturedAt])
 }
+
+@Test func aDroppedPictureIsAskedForAgain() async throws {
+    let token = UUID()
+    let own = OwnWindows()
+    own.show(9, as: token)
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(),
+        listWindows: { [search, notes] },
+        ownWindows: own
+    )
+    await flow.started(plan: plan([9: token]), displays: [1])
+    own.approve(token)
+    _ = await flow.surveyed(startedAt: .now, plan: plan([:]), displays: [1]) { _ in true }
+    _ = await flow.surveyed(startedAt: .now, plan: plan([9: token]), displays: [1]) { _ in true }
+    #expect(flow.gate.ownWindowNeedsPicture)
+    #expect(!flow.arrived(squareFrame(x: 10, at: 0), onDisplayAt: display))
+    #expect(flow.gate.ownWindowNeedsPicture)
+}

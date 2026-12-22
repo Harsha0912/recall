@@ -4,7 +4,7 @@ public struct ShareFilter: Equatable, Codable, Sendable {
     public var bundleIDs: [String]
     public var hosts: [String]
     public var intervals: [AppHideInterval]
-    public var windowCopiesHiddenThrough: Date?
+    public var windowCopiesShownAfter: Int64?
 
     public init(bundleIDs: [String] = [], hosts: [String] = [], intervals: [AppHideInterval] = []) {
         self.intervals = intervals
@@ -21,10 +21,7 @@ public struct ShareFilter: Equatable, Codable, Sendable {
     }
 
     public func hides(bundleID: String, url: String?, at: Date, through: Date? = nil) -> Bool {
-        if !isEmpty, OwnApp.isRecall(bundleID) {
-            guard let changed = windowCopiesHiddenThrough else { return true }
-            if at <= changed { return true }
-        }
+        if !isEmpty, OwnApp.isRecall(bundleID) { return true }
         let wanted = bundleID.lowercased()
         func matches(_ hidden: String) -> Bool {
             let lowered = hidden.lowercased()
@@ -37,6 +34,17 @@ public struct ShareFilter: Equatable, Codable, Sendable {
         return intervals.contains {
             $0.start <= last && at < $0.end && (wanted.isEmpty || matches($0.bundleID))
         }
+    }
+
+    public var hidesRecallItself: Bool {
+        (bundleIDs + intervals.map(\.bundleID)).contains {
+            $0.isEmpty || OwnApp.bundleID.hasPrefix($0.lowercased())
+        }
+    }
+
+    public func showsWindowCopy(row: Int64) -> Bool {
+        guard let after = windowCopiesShownAfter, !hidesRecallItself else { return false }
+        return row > after
     }
 
     private func hidesSite(_ url: String?) -> Bool {

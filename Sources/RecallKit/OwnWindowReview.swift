@@ -117,7 +117,12 @@ public struct OwnWindowReview: Sendable {
     }
 
     public func allows(_ view: OwnWindowView, now: Date = Date()) throws -> Bool {
-        let config = try ConfigFile.load(dataDirectory: dataDirectory)
+        try allows(view, under: ConfigFile.load(dataDirectory: dataDirectory), now: now)
+    }
+
+    func allows(_ view: OwnWindowView, under config: RecallConfig, now: Date = Date()) throws
+        -> Bool
+    {
         let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden)
         let policy = RetentionPolicy.resolve(config: config, hardware: hardware)
         let oldest = Self.oldestShown(textDays: policy.textDays, now: now)

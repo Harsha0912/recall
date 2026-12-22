@@ -23,9 +23,12 @@ private struct Rig {
     let old = Date().addingTimeInterval(-86_400)
     let session = CaptureSessionID()
 
-    init(config: [String: Any] = [:], settle: TimeInterval = 0.02, tick: TimeInterval = 0.05)
-        throws
-    {
+    init(
+        config: [String: Any] = [:],
+        settle: TimeInterval = 0.02,
+        tick: TimeInterval = 0.05,
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let folder = folder
         let key = DatabaseKey.random()
@@ -46,7 +49,8 @@ private struct Rig {
             context: context,
             windows: windows,
             isAway: { away.isOn },
-            timing: OwnWindowRecorder.Timing(settle: settle, tick: tick)
+            timing: OwnWindowRecorder.Timing(settle: settle, tick: tick),
+            now: clock
         )
         if !config.isEmpty { try write(config) }
     }
@@ -456,35 +460,116 @@ private struct Rig {
     #expect(try !rig.copies().isEmpty)
 }
 
-@Test func copiesMadeAfterASettingsChangeAreSharedAndEarlierOnesAreNot() async throws {
-    let rig = try Rig()
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var offset: TimeInterval = 0
+    var now: Date { lock.withLock { Date().addingTimeInterval(offset) } }
+    func move(by seconds: TimeInterval) { lock.withLock { offset += seconds } }
+}
+
+@Test func aHiddenCopyStaysHiddenThroughClockChangesAndUnrelatedSaves() async throws {
+    let clock = TestClock()
+    let rig = try Rig(clock: { clock.now })
     defer { rig.remove() }
-    let changed = Date()
-    for offset in [-100.0, 100] {
-        try rig.database.moments.insert(
-            Moment(
-                timestamp: changed.addingTimeInterval(offset),
-                appName: "Recall",
-                bundleID: OwnApp.bundleID,
-                windowTitle: offset < 0 ? "before" : "after",
-                text: "copy",
-                source: .accessibility
-            )
-        )
+    let vault = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
     }
+    func save(_ title: String) async throws {
+        rig.recorder.show(try rig.view(title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    try await rig.start(.always)
+    try await save("before")
+    #expect(try shared() == ["before"])
+    let old = try Data(contentsOf: rig.folder.appendingPathComponent("own-windows.json"))
+    try rig.write(vault)
+    #expect(try shared().isEmpty)
+
+    clock.move(by: -7_200)
+    for (index, date) in [-7_200.0, -86_400, 7_200].enumerated() {
+        let config = vault as [String: Any]
+        try rig.write(
+            config.merging(["server": ["enabled": index % 2 == 0]]) { $1 },
+            changedAt: Date().addingTimeInterval(date)
+        )
+        #expect(try shared().isEmpty)
+    }
+    try await save("after")
+    #expect(try shared() == ["after"])
+    clock.move(by: 14_400)
     try rig.write(
-        ["claudeHiddenBundleIDs": ["com.example.Vault"]],
-        changedAt: changed.addingTimeInterval(-86_400)
+        vault.merging(["server": ["enabled": true]] as [String: Any]) { $1 } as [String: Any]
     )
+    #expect(try shared() == ["after"])
+
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    try old.write(to: file)
+    #expect(try shared().isEmpty)
+    try Data("{".utf8).write(to: file)
+    #expect(try shared().isEmpty)
+    try FileManager.default.removeItem(at: file)
+    #expect(try shared().isEmpty)
+    try await save("last")
+    #expect(try shared() == ["last"])
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault", "com.example.Diary"]])
+    #expect(try shared().isEmpty)
+    try rig.write([:])
+    #expect(try shared().sorted() == ["after", "before", "last"])
+}
+
+@Test func deletedRowsNeverMakeAHiddenCopyVisible() async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    for index in 0..<5 {
+        try rig.original("Recall \(index)", app: "Recall", bundleID: OwnApp.bundleID)
+    }
+    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
+    #expect(WindowCopyRules.shownAfter(config, in: rig.folder) == 5)
+    _ = try rig.database.deleteRecords(from: .distantPast, to: .distantFuture)
+    try rig.original("early", app: "Recall", bundleID: OwnApp.bundleID)
+    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
+    #expect(WindowCopyRules.shownAfter(config, in: rig.folder) == 1)
+    try rig.original("later", app: "Recall", bundleID: OwnApp.bundleID)
     let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
-    let titles = try rig.database.hiding(filter).moments
-        .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
-    #expect(titles == ["after"])
-    let undated = ShareFilter(bundleIDs: ["com.example.Vault"])
-    #expect(
-        try rig.database.hiding(undated).moments
-            .moments(from: .distantPast, to: .distantFuture).isEmpty
-    )
+    let shared = try rig.database.hiding(filter).moments
+        .moments(from: .distantPast, to: .distantFuture)
+    #expect(shared.map(\.text) == ["later"])
+}
+
+@Test func nothingIsWrittenBesideTheHistoryUntilAWindowIsSaved() async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json").path
+    try await rig.start(.off)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.staysOut())
+    #expect(!FileManager.default.fileExists(atPath: file))
+    await rig.record(.always)
+    #expect(try await rig.becomes(true))
+    #expect(FileManager.default.fileExists(atPath: file))
+    let saved = try String(contentsOfFile: file, encoding: .utf8)
+    #expect(!saved.contains("Vault"))
+}
+
+@Test func movingTheClockBackWhileAWindowIsShownIsSafe() async throws {
+    let clock = TestClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.becomes(true))
+    clock.move(by: -120)
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    try await Task.sleep(for: .milliseconds(200))
+    clock.move(by: 3_600)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await rig.recorder.statusLine() != "off")
 }
 
 @Test func aDeleteRequestForgetsTheOpenWindowUntilItIsShownAgain() async throws {
@@ -667,23 +752,6 @@ private struct Rig {
     }
     let left = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(Set(left.map(\.file)) == Set(kept.map(\.file)))
-}
-
-@Test func aSettingsDateInTheFutureHidesCopiesWithoutPilingThemUp() async throws {
-    let rig = try Rig()
-    defer { rig.remove() }
-    try rig.write(
-        ["claudeHiddenBundleIDs": ["com.example.Vault"]],
-        changedAt: Date().addingTimeInterval(3_600)
-    )
-    try await rig.start(.always)
-    rig.recorder.show(try rig.view())
-    #expect(try await rig.becomes(true))
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(try rig.copies().count == 1)
-    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
-    let shared = rig.database.hiding(filter).moments
-    #expect(try shared.moments(from: .distantPast, to: .distantFuture).isEmpty)
 }
 
 @Test func somethingDatedAfterNowKeepsAWindowOut() throws {

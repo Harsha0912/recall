@@ -73,10 +73,8 @@ struct VisualPolicy: Sendable {
     let exclusions: ExclusionList
     let hidden: ShareFilter
     let visualRecordOff: Bool
-    let settingsChangedAt: Date?
 
-    init(config: RecallConfig, settingsChangedAt: Date? = nil) {
-        self.settingsChangedAt = settingsChangedAt
+    init(config: RecallConfig) {
         var protected = config.exclusions
         protected.recordsPrivateWindows = false
         exclusions = protected
@@ -118,11 +116,14 @@ struct VisualEvidence: Sendable {
         else { throw VisualWithheld.unprovenOrigin }
         for app in apps {
             guard !app.isEmpty else { throw VisualWithheld.unprovenOrigin }
-            if OwnApp.isRecall(app), let changed = policy.settingsChangedAt, captured <= changed {
-                throw VisualWithheld.hidden
-            }
             if policy.exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) != nil {
                 throw VisualWithheld.protected
+            }
+            if OwnApp.isRecall(app) {
+                guard let row = frame.momentRowID, policy.hidden.showsWindowCopy(row: row) else {
+                    throw VisualWithheld.hidden
+                }
+                continue
             }
             if policy.hidden.hides(bundleID: app, url: nil, at: captured, through: through) {
                 throw VisualWithheld.hidden
@@ -191,6 +192,12 @@ struct VisualEvidence: Sendable {
             ) != nil {
                 throw VisualWithheld.protected
             }
+            if OwnApp.isRecall(moment.bundleID) {
+                guard let row = try raw.moments.rowID(for: moment.id),
+                    policy.hidden.showsWindowCopy(row: row)
+                else { throw VisualWithheld.hidden }
+                continue
+            }
             if policy.hidden.hides(
                 bundleID: moment.bundleID,
                 url: moment.url,
@@ -236,10 +243,7 @@ extension RecallQueries {
             return VisualEvidence(
                 raw: database.hiding(ShareFilter()),
                 shared: current.database,
-                policy: VisualPolicy(
-                    config: config,
-                    settingsChangedAt: ConfigFile.changedAt(in: dataDirectory)
-                ),
+                policy: VisualPolicy(config: config),
                 origin: origin,
                 files: mediaFiles
             )

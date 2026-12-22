@@ -4,7 +4,7 @@ import Testing
 
 @testable import RecallStorage
 
-private let day = Date(timeIntervalSince1970: 1_800_000_000)
+private let day = Date(timeIntervalSince1970: 1_790_000_000)
 
 private func at(_ seconds: TimeInterval) -> Date { day.addingTimeInterval(seconds) }
 
@@ -241,13 +241,18 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
     try video("copy", from: 101, to: 112, frames: [105, 110], showing: [copy], in: database)
     try video("other", display: 2, from: 0, to: 200, frames: [5, 105, 150], in: database)
     var filter = ShareFilter(bundleIDs: ["com.example.Vault"])
-    filter.windowCopiesHiddenThrough = at(500)
+    filter.windowCopiesShownAfter = 2
     let hidden = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(hidden.map(\.capturedAt) == [at(5), at(105), at(150)])
     #expect(hidden.allSatisfy { $0.displayID == 2 })
-    filter.windowCopiesHiddenThrough = at(50)
+    filter.windowCopiesShownAfter = 1
     let shared = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(shared.count == 5)
+    #expect(try titles(database.hiding(filter)) == ["work", "copy", "next"])
+    filter.bundleIDs.append(OwnApp.bundleID)
+    #expect(try titles(database.hiding(filter)) == ["work", "next"])
+    filter = ShareFilter(bundleIDs: ["com.example.Vault"])
+    #expect(try titles(database.hiding(filter)) == ["work", "next"])
 }
 
 @Test func unsavedMicCallAndScreenFilesOutsideTheDeletedMinutesStay() throws {
@@ -284,40 +289,4 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
         discardPendingIn: media
     )
     #expect(whole.pendingFilesDeleted == 6)
-}
-
-@Test func aClockMovedBackBeforeAHideCannotShowEarlierCopies() throws {
-    let database = try TempDatabase().openDatabase()
-    try insert("work", from: 0, to: 10, in: database)
-    try insert("before", copy: true, from: 7_000, to: 7_030, in: database)
-    #expect(try database.copiesHidden(through: at(3_600), now: at(3_600)) == at(7_000))
-    try insert("clock back", from: 3_500, to: 3_510, in: database)
-    #expect(try database.copiesHidden(through: at(3_600), now: at(9_000)) == at(7_000))
-    try insert("after", copy: true, from: 3_700, to: 3_730, in: database)
-    try insert("later", copy: true, from: 8_000, to: 8_030, in: database)
-    #expect(try database.copiesHidden(through: at(3_600), now: at(9_000)) == at(7_000))
-
-    var filter = ShareFilter(bundleIDs: ["com.example.Vault"])
-    filter.windowCopiesHiddenThrough = at(3_600)
-    let shared = database.hiding(filter)
-    #expect(try titles(shared) == ["work", "clock back", "later"])
-}
-
-@Test func aClockMovedBackIsNoticedFromTheFirstThingSavedAfterTheHide() throws {
-    let database = try TempDatabase().openDatabase()
-    try insert("work", from: 0, to: 10, in: database)
-    try insert("before", copy: true, from: 7_000, to: 7_030, in: database)
-    try insert("much later", from: 5_000, to: 5_010, in: database)
-    #expect(try database.copiesHidden(through: at(3_600), now: at(9_000)) == at(7_000))
-}
-
-@Test func aSteadyClockHidesOnlyWhatCameBeforeTheChange() throws {
-    let database = try TempDatabase().openDatabase()
-    #expect(try database.copiesHidden(through: at(50), now: at(900)) == at(50))
-    try insert("before", copy: true, from: 10, to: 20, in: database)
-    try insert("work", from: 40, to: 45, in: database)
-    try insert("after", copy: true, from: 55, to: 70, in: database)
-    try insert("more", from: 71, to: 80, in: database)
-    try insert("later", copy: true, from: 500, to: 520, in: database)
-    #expect(try database.copiesHidden(through: at(50), now: at(900)) == at(50))
 }

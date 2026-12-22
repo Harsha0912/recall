@@ -52,15 +52,32 @@ final class OwnWindowScene {
         }
         tracking += 1
         let current = tracking
-        let view = withObservationTracking {
-            shownView()
+        let (view, waits) = withObservationTracking {
+            (shownView(), isWaiting())
         } onChange: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.tracking == current else { return }
                 self.contentChanges()
             }
         }
-        recorder.show(view)
+        if waits { recorder.hold() } else { recorder.show(view) }
+    }
+
+    private func isWaiting() -> Bool {
+        guard let window = panel?.window, let model = panel?.model, isFocused(window) else {
+            return false
+        }
+        return Self.waits(for: model)
+    }
+
+    static func waits(for model: SearchPanelModel) -> Bool {
+        guard model.settings == nil else { return false }
+        if let timeline = model.timeline {
+            return !timeline.isRecent && timeline.player.frameLoading && !timeline.player.playing
+        }
+        guard model.detail != nil else { return false }
+        guard let player = model.detailPlayer else { return true }
+        return !player.playing && (player.frameLoading || player.loading)
     }
 
     private func contentChanges() {
@@ -121,7 +138,8 @@ final class OwnWindowScene {
 
     private static func view(of timeline: TimelineSession, windowID: UInt32) -> OwnWindowView? {
         let player = timeline.player
-        guard !timeline.isRecent, player.localPicture == nil, !player.playing, !player.frameLoading
+        guard !timeline.isRecent, player.localPicture == nil, !player.playing, !player.frameLoading,
+            player.sound != .asking
         else { return nil }
         let periods = TimelineSelection.periods(from: timeline.items)
         guard periods.rejected == 0 else { return nil }
@@ -144,7 +162,7 @@ final class OwnWindowScene {
         windowID: UInt32
     ) -> OwnWindowView? {
         guard let snapshot = player.snapshot, player.localPicture == nil, !player.playing,
-            !player.frameLoading
+            !player.frameLoading, player.sound != .asking
         else { return nil }
         var lines = ["Opened memory", line(item)]
         switch item.source {

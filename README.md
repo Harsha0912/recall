@@ -494,12 +494,16 @@ What happens to these recordings:
 
 - The picture is of the whole display, so other apps visible beside the Recall window are in it. That video belongs to the Recall-window recording and goes when it goes.
 - Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
-- Changing any setting in `config.json`, which includes hiding an app, hides earlier Recall-window recordings from AI apps while any hide rule is on.
+- Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all.
+- Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules and a row number, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, the recordings stay hidden.
+- `recall feedback preview` always leaves them out.
 - Their video is deleted after half your video limit: 7 days with the 14-day limit.
 - Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. Changing a setting never deletes them by itself.
 - If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
+- If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
 - While you drag a Recall window, or for 2 seconds after it closes, video of the displays it touched counts as part of its recording and is deleted with it.
+- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes.
 
 ### Record private windows
 

@@ -18,7 +18,10 @@ public enum ConfigFile {
         do {
             guard let data = try read(fileURL) else { return defaults }
             var config = try UserSettings.decode(from: data).applied(to: defaults)
-            config.claudeHidden = dated(config.claudeHidden, in: dataDirectory)
+            config.claudeHidden.windowCopiesShownAfter = WindowCopyRules.shownAfter(
+                config,
+                in: dataDirectory
+            )
             return config
         } catch let error as UserSettingsError {
             throw ConfigFileError(path: fileURL.path, reason: error.description)
@@ -30,24 +33,12 @@ public enum ConfigFile {
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
         let defaults = RecallConfig(dataDirectory: directory)
-        let filter = try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
-        return dated(filter, in: directory)
-    }
-
-    package static func changedAt(in directory: URL) -> Date? {
-        var file = stat()
-        guard stat(url(in: directory).path, &file) == 0 else { return nil }
-        let latest = [file.st_mtimespec, file.st_ctimespec].map {
-            TimeInterval($0.tv_sec) + TimeInterval($0.tv_nsec) / 1_000_000_000
-        }
-        return latest.max().map(Date.init(timeIntervalSince1970:))
-    }
-
-    private static func dated(_ filter: ShareFilter, in directory: URL) -> ShareFilter {
-        guard !filter.isEmpty else { return filter }
-        var dated = filter
-        dated.windowCopiesHiddenThrough = changedAt(in: directory)
-        return dated
+        var config = try UserSettings.decode(from: data).applied(to: defaults)
+        config.claudeHidden.windowCopiesShownAfter = WindowCopyRules.shownAfter(
+            config,
+            in: directory
+        )
+        return config.claudeHidden
     }
 
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {

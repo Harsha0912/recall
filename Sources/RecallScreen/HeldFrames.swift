@@ -26,10 +26,11 @@ final class HeldFrames: @unchecked Sendable {
 
     var count: Int { lock.withLock { hold.count } }
 
-    func add(_ frame: ScreenFrame) {
+    @discardableResult
+    func add(_ frame: ScreenFrame) -> Bool {
         guard let copy = PixelBuffers.copy(frame.pixelBuffer) else {
             ledger.dropped(.copyFailed)
-            return
+            return false
         }
         var held = frame
         held.pixelBuffer = copy
@@ -39,6 +40,7 @@ final class HeldFrames: @unchecked Sendable {
             $0.add(held, capturedAt: frame.heldAt, pixelsFrom: pixelsFrom, bytes: bytes)
         }
         if kept { ledger.held() }
+        return kept
     }
 
     func windowAppeared(at time: ContinuousClock.Instant) {

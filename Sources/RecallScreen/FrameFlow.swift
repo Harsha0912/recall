@@ -131,8 +131,7 @@ actor FrameFlow {
                         display: displayFrame
                     )
                 }
-            held.add(stamped)
-            if let token = admitted.ownWindow { gate.ownWindowPictured(token) }
+            if held.add(stamped), let token = admitted.ownWindow { gate.ownWindowPictured(token) }
             return false
         case .filterChanging:
             witness.forget(frame.displayID)
