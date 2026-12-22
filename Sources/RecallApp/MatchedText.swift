@@ -6,18 +6,24 @@ struct MatchedText: View, Equatable {
     let text: String
     let matches: SearchMatches
     let current: Int?
+    var layout: CapturedText?
 
-    private var target: Range<String.Index>? {
+    private nonisolated var pieces: [CapturedText.Piece] {
+        layout?.pieces
+            ?? [CapturedText.Piece(style: .body, source: text.startIndex..<text.endIndex)]
+    }
+
+    private var target: String.Index? {
         guard let current, matches.stops.indices.contains(current) else { return nil }
-        return matches.stops[current]
+        return matches.stops[current].lowerBound
     }
 
     var body: some View {
-        styled(through: text.endIndex)
+        styled(marked())
             .textSelection(.enabled)
             .background(alignment: .topLeading) {
                 if let target {
-                    styled(through: target.upperBound)
+                    styled(marked(through: target))
                         .fixedSize(horizontal: false, vertical: true)
                         .hidden()
                         .accessibilityHidden(true)
@@ -28,25 +34,73 @@ struct MatchedText: View, Equatable {
             }
     }
 
-    private func styled(through end: String.Index) -> some View {
-        Text(marked(through: end))
-            .font(.body)
+    private func styled(_ text: AttributedString) -> some View {
+        Text(text)
             .lineSpacing(4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    func marked(through end: String.Index) -> AttributedString {
+    nonisolated func marked(through target: String.Index? = nil) -> AttributedString {
         var result = AttributedString()
-        var start = text.startIndex
-        for range in matches.words where range.upperBound <= end {
-            result += AttributedString(text[start..<range.lowerBound])
-            var word = AttributedString(text[range])
-            word.font = .body.weight(.semibold)
-            word.backgroundColor = Color.yellow.opacity(0.32)
-            result += word
-            start = range.upperBound
+        for piece in pieces {
+            guard let source = piece.source else {
+                result += Self.run(piece.literal, piece.style)
+                continue
+            }
+            var start = source.lowerBound
+            for word in words(in: source) {
+                let word = word.clamped(to: source)
+                result += Self.run(text[start..<word.lowerBound], piece.style)
+                var found = Self.run(text[word], piece.style)
+                found.font = Self.font(piece.style).weight(.semibold)
+                found.foregroundColor = .primary
+                found.backgroundColor = Color.yellow.opacity(0.32)
+                result += found
+                start = word.upperBound
+                if let target, word.contains(target) { return result }
+            }
+            result += Self.run(text[start..<source.upperBound], piece.style)
         }
-        result += AttributedString(text[start..<max(start, end)])
         return result
+    }
+
+    private nonisolated func words(in source: Range<String.Index>) -> ArraySlice<
+        Range<String.Index>
+    > {
+        var low = 0
+        var high = matches.words.count
+        while low < high {
+            let middle = (low + high) / 2
+            if matches.words[middle].upperBound <= source.lowerBound {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return matches.words[low...].prefix { $0.lowerBound < source.upperBound }
+    }
+
+    private nonisolated static func run(_ text: some StringProtocol, _ style: CapturedText.Style)
+        -> AttributedString
+    {
+        var run = AttributedString(String(text))
+        run.font = font(style)
+        switch style {
+        case .label, .caption: run.foregroundColor = .primary.opacity(0.68)
+        case .heading, .body, .gap: break
+        }
+        if style == .heading { run.accessibilityHeadingLevel = .h3 }
+        if style == .caption { run.accessibilityHeadingLevel = .h2 }
+        return run
+    }
+
+    private nonisolated static func font(_ style: CapturedText.Style) -> Font {
+        switch style {
+        case .body: .body
+        case .heading: .body.weight(.semibold)
+        case .label: .callout
+        case .caption: .subheadline.weight(.semibold)
+        case .gap: .system(size: 7)
+        }
     }
 }

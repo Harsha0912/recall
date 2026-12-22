@@ -169,7 +169,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
@@ -183,6 +183,7 @@ The menu shows recording status, whether private windows are included and an act
 | Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
+| Hidden Apps | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
@@ -431,7 +432,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 ```
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
-- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. Manage active rules in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
+- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
 - `claudeHiddenBundleIDs` holds permanent rules, `aiHiddenIntervals` stores protected periods, and `claudeHiddenHosts` covers sites and their subdomains. Use `recall config show` to check active rules. AI clients, hooks, `recall context`, `recall search` and full-token history requests omit matching screen records. Recording continues, audio transcripts remain available and local search still shows hidden records. New rules apply on the next request or context copy. If the file disappears, running readers keep the last valid rules. Invalid settings block sharing until you fix the file.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and **Settings… > Recording** show the current mode. The menu shows **Private windows included** when enabled. Quit and reopen Recall after changing it.

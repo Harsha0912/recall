@@ -59,6 +59,10 @@ struct SearchMatches: Equatable, Sendable {
         stops = Self.densest(hits)
     }
 
+    mutating func follow(_ layout: CapturedText) {
+        stops = layout.readingOrder(stops)
+    }
+
     private static func terms(of request: SearchRequest) -> [Term] {
         if request.phrase {
             let pieces = words(in: request.query[...]).map(folded)
