@@ -80,7 +80,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         buttons(entries).map(\.action).suffix(3) == [
-            .settings(.first), .quitClosingConnections, .quit,
+            .openSettings, .quitClosingConnections, .quit,
         ]
     )
 }

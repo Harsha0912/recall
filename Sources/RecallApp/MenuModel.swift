@@ -222,7 +222,7 @@ enum MenuModel {
             .button(
                 MenuButton(
                     title: "Settings…",
-                    action: .settings(.first),
+                    action: .openSettings,
                     isEnabled: !state.isAway && !state.isAsleep
                 )
             ),

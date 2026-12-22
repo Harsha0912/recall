@@ -35,15 +35,20 @@ extension AppDelegate {
                 refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
+        case .openSettings:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            if searchPanel.hasCoveredPage {
+                remoteAccess.show()
+            } else {
+                showSettings(.first)
+            }
         case .settings(let section):
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            if section == .first, searchPanel.hasCoveredPage {
-                remoteAccess.show()
-            } else {
-                showSettings(section)
-            }
+            showSettings(section)
         case .chooseUpdates:
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return

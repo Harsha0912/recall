@@ -22,6 +22,7 @@ enum MenuAction: Equatable {
     case openAIApps
     case browserAudioSettings
     case requestPermissions
+    case openSettings
     case settings(SettingsSection)
     case chooseUpdates
     case openDataFolder
