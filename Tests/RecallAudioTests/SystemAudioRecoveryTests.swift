@@ -14,6 +14,8 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     private var listingsLeft: Int
     private var stallsStarts: Bool
     private var failsUpdates: Bool
+    private var stallsStops = false
+    private var stalledStops: [CheckedContinuation<Void, Never>] = []
     private var stalledListings: [CheckedContinuation<Void, Never>] = []
     private var stalledStarts: [CheckedContinuation<Void, Never>] = []
     private var timedOut = 0
@@ -80,7 +82,30 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
         if fails { throw CocoaError(.featureUnsupported) }
     }
 
-    func stop(session: Int) async {}
+    func stop(session: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let stalls = lock.withLock {
+                if stallsStops { stalledStops.append(continuation) }
+                return stallsStops
+            }
+            if !stalls { continuation.resume() }
+        }
+    }
+
+    var waitingStops: Int { lock.withLock { stalledStops.count } }
+
+    func stallStops(_ value: Bool) {
+        lock.withLock { stallsStops = value }
+    }
+
+    func finishStops() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            stallsStops = false
+            defer { stalledStops.removeAll() }
+            return stalledStops
+        }
+        waiting.forEach { $0.resume() }
+    }
 
     func answerNewCalls() {
         lock.withLock {
@@ -397,11 +422,51 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         await input.stop()
     }
 
+    @Test func aStopThatIsNeverAnsweredHoldsBackANewStreamForALimitedTime() async throws {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller])
+        let timer = TestTimer()
+        defer {
+            source.finishStops()
+            timer.setFiresAtOnce(true)
+            timer.releaseAll()
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            now: { clock.instant }
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        source.stallStops(true)
+        let stopping = Task { await input.stop() }
+        #expect(await eventually(within: 5) { source.waitingStops == 1 })
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await stopping.value
+        timer.setFiresAtOnce(false)
+        source.stallStops(false)
+
+        clock.set(clock.wall(at: 19))
+        await #expect(throws: SystemAudioNotResponding.self) {
+            try await input.start(onSamples: { _ in }, onStop: { _ in })
+        }
+        #expect(source.startCount == 1)
+
+        clock.set(clock.wall(at: 21))
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        #expect(source.startCount == 2)
+        #expect(source.waitingStops == 1)
+        let piece = AudioSamples(samples: [0.5], startedAt: clock.now, heardAt: clock.instant)
+        source.emit(piece, fromStart: 0)
+        #expect(input.heldSeconds == 0)
+        await input.stop()
+    }
+
     @Test func eachCallGivenUpInARowWaitsLonger() {
         let began = ContinuousClock.now
         var calls = OverdueCalls()
         var now = began
-        for wait in [20, 40, 80, 160, 320, 600, 600] {
+        for wait in [20, 40, 80, 120, 120] {
             let call = calls.beginOverdue(at: now)
             now += .seconds(wait - 1)
             let early = calls.giveUp(at: now)
