@@ -51,6 +51,9 @@ struct Perf {
         case "questions":
             try await PerfSplit(folder).questions()
             PerfMemory.report("questions")
+        case "names":
+            try await PerfSplit(folder).names()
+            PerfMemory.report("names")
         case "split": try await PerfSplit(folder).run()
         case "sentence":
             await PerfTyping(folder).measure()

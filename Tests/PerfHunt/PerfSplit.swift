@@ -3,6 +3,7 @@ import RecallCore
 import RecallEmbeddings
 @testable import RecallKit
 import RecallServer
+@testable import RecallApp
 
 @testable import RecallStorage
 
@@ -99,6 +100,53 @@ struct PerfSplit {
                 }
             }
             if after < 0 { return "\(rows) rows \(bytes / 1_048_576) MB" }
+        }
+    }
+
+    func names() async throws {
+        let words = PerfText.words
+        let kinds: [(String, [String])] = [
+            ("common word", (0..<10).map { words[5 + $0 * 3] }),
+            ("less common word", (0..<10).map { words[400 + $0 * 37] }),
+            ("two words", (0..<10).map { "\(words[60 + $0 * 7]) \(words[140 + $0 * 11])" }),
+        ]
+        let panel = Perf.panel(database, folder)
+        let queries = RecallQueries(
+            database: database,
+            searcher: ServiceSearch(database: database, engine: PerfEngine()),
+            control: RecordingControl(dataDirectory: folder),
+            dataDirectory: folder
+        )
+        _ = try await panel.page(SearchRequest(query: words[33], limit: 40))
+        for (name, list) in kinds {
+            for people in [true, false] {
+                var times: [Double] = []
+                var found = 0
+                for query in list + list {
+                    let start = ContinuousClock.now
+                    if people {
+                        found += try await panel.page(SearchRequest(query: query, limit: 40))
+                            .items.count
+                    } else {
+                        found += try await queries.search(
+                            QueryParameters(["q": query, "limit": "10"])
+                        ).results.count
+                    }
+                    times.append((ContinuousClock.now - start) / .milliseconds(1))
+                }
+                let sorted = times.sorted()
+                print(
+                    String(
+                        format: "OP\t%@\t%.1f\t%.1f\t%.1f\t%.1f\t%d found",
+                        "\(name), \(people ? "Quick Search" : "AI app")" as NSString,
+                        sorted[sorted.count * 9 / 10],
+                        sorted[sorted.count / 2],
+                        sorted[0],
+                        sorted[sorted.count - 1],
+                        found
+                    )
+                )
+            }
         }
     }
 
