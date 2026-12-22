@@ -6,22 +6,31 @@ struct ShownFilter: Equatable, Sendable {
     static let notificationCenter = "com.apple.notificationcenterui"
     private static let steps = 20
 
-    var contents: FilterContents
-    var knownProcessIDs: Set<Int32>
+    var processIDs: Set<Int32>
     var leftOutProcessIDs: Set<Int32>
+    var exceptedWindowIDs: Set<UInt32>
+    var ownWindowIDs: Set<UInt32>
+    var windowByWindow: FilterContents?
     var notificationProcessIDs: Set<Int32>
 
     init(_ plan: CaptureFilterPlan) {
-        contents = plan.contents
-        knownProcessIDs = plan.streamProcessIDs.union(plan.windowByWindow)
+        processIDs = plan.streamProcessIDs.union(plan.windowByWindow)
         leftOutProcessIDs = plan.leftOutProcessIDs
+        exceptedWindowIDs = plan.exceptedWindowIDs
+        ownWindowIDs = Set(plan.ownWindows.keys)
+        windowByWindow = plan.isWindowByWindow ? plan.contents : nil
         notificationProcessIDs = Set(
             plan.bundleIDs.filter { $0.value == Self.notificationCenter }.keys
         )
     }
 
     func shows(_ window: OnScreenWindow) -> Bool {
-        contents.shows(windowID: window.windowID, processID: window.processID)
+        if let windowByWindow {
+            return windowByWindow.shows(windowID: window.windowID, processID: window.processID)
+        }
+        return ownWindowIDs.contains(window.windowID)
+            || processIDs.contains(window.processID)
+                && !exceptedWindowIDs.contains(window.windowID)
     }
 
     func hasNothingToSee(
@@ -35,7 +44,7 @@ struct ShownFilter: Equatable, Sendable {
         guard !here.contains(where: { shows($0) && $0.mayHoldContent }) else { return false }
         let leftOut = here.filter { !shows($0) && $0.isNormal }
         let isAnyUnlisted = leftOut.contains {
-            !knownProcessIDs.contains($0.processID) && !leftOutProcessIDs.contains($0.processID)
+            !processIDs.contains($0.processID) && !leftOutProcessIDs.contains($0.processID)
                 && !known.contains($0.processID)
         }
         return isAnyUnlisted || Self.covers(leftOut.map(\.frame), display)

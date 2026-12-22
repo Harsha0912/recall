@@ -139,6 +139,96 @@ extension CaptureGate.Verdict {
     }
 }
 
+private let screen = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+
+private func hadNothingToSee(
+    _ windows: [OnScreenWindow],
+    through plan: CaptureFilterPlan,
+    excluding known: Set<Int32>
+) -> Bool {
+    let quiet = plan.bundleIDs.filter { $0.value == "com.apple.notificationcenterui" }.keys
+    let here = windows.filter {
+        !$0.isClear && !quiet.contains($0.processID) && $0.isSeen(on: screen)
+    }
+    func wasShown(_ window: OnScreenWindow) -> Bool {
+        if plan.ownWindows[window.windowID] != nil { return true }
+        return plan.streamProcessIDs.contains(window.processID)
+            && !plan.exceptedWindowIDs.contains(window.windowID)
+    }
+    if here.contains(where: { wasShown($0) && $0.mayHoldContent }) { return false }
+    let leftOut = here.filter { !wasShown($0) && $0.isNormal }
+    let named = plan.streamProcessIDs.union(plan.leftOutProcessIDs).union(known)
+    if leftOut.contains(where: { !named.contains($0.processID) }) { return true }
+    let points = (0..<400).map {
+        CGPoint(x: 25 + 50 * Double($0 % 20), y: 17.5 + 35 * Double($0 / 20))
+    }
+    return points.count { point in leftOut.contains { $0.frame.contains(point) } } >= 360
+}
+
+private func randomPlan(_ dice: inout SeededDice, isTrial: Bool) -> CaptureFilterPlan {
+    let own: [UInt32: UUID] = dice.roll(3) == 0 ? [UInt32(1 + dice.roll(8)): UUID()] : [:]
+    let names = [
+        "test.notes", "test.browser", "", "com.apple.notificationcenterui", "test.excluded",
+        "test.own",
+    ]
+    var plan = CaptureFilterPlan.make(
+        apps: (10...15).map {
+            ScreenApp(
+                processID: $0,
+                bundleID: names[Int($0) - 10],
+                kind: $0 == 11 ? .browser : .other
+            )
+        },
+        windows: [],
+        exclusions: WindowWorld.exclusions,
+        ownProcessID: 15,
+        ownBundleID: "test.own",
+        recordingEvidence: isTrial,
+        ownWindows: own
+    )
+    for window in UInt32(1)...8 where dice.roll(3) == 0 { plan.exceptedWindowIDs.insert(window) }
+    return plan
+}
+
+private func randomWindows(_ dice: inout SeededDice) -> [OnScreenWindow] {
+    (0..<dice.roll(4)).map { _ in
+        let isWide = dice.roll(2) == 0
+        let place = CGRect(
+            x: isWide ? 0 : 100 * dice.roll(9),
+            y: isWide ? 0 : 100 * dice.roll(6),
+            width: isWide ? 1_000 : 50 + 100 * dice.roll(6),
+            height: isWide ? 700 : 50 + 100 * dice.roll(5)
+        )
+        var window = OnScreenWindow(
+            windowID: UInt32(1 + dice.roll(8)),
+            processID: Int32(10 + dice.roll(7)),
+            title: "",
+            frame: place,
+            layer: dice.pick([0, 0, 0, 3, 20, 25, -1])
+        )
+        window.isClear = dice.roll(8) == 0
+        return window
+    }
+}
+
+@Test(arguments: [false, true])
+func withTheSwitchOffTheSamePicturesHaveNothingToSee(isTrial: Bool) {
+    var answers: [Bool: Int] = [:]
+    for seed in 1...4_000 {
+        var dice = SeededDice(state: UInt64(seed))
+        let plan = randomPlan(&dice, isTrial: isTrial)
+        let windows = randomWindows(&dice)
+        let known: Set<Int32> = dice.roll(3) == 0 ? [16] : []
+        let before = hadNothingToSee(windows, through: plan, excluding: known)
+        let now = ShownFilter(plan).hasNothingToSee(among: windows, on: screen, excluding: known)
+        #expect(plan.windowByWindow.isEmpty)
+        #expect(now == before, "seed \(seed)")
+        answers[before, default: 0] += 1
+    }
+    #expect((answers[true] ?? 0) > 200)
+    #expect((answers[false] ?? 0) > 200)
+}
+
 @Test func withTheSwitchOffFiltersAndRefusalsAreAsTheyWere() async {
     var found: [String] = []
     for seed in 1...16 { found.append(await behaviour(seed: seed)) }
