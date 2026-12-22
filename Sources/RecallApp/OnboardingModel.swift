@@ -40,6 +40,19 @@ final class OnboardingModel {
         self.startsAtLogin = loginItem.isOn
     }
 
+    var isReturning = false
+
+    var returnSummary: String? {
+        guard isReturning else { return nil }
+        let done = steps.filter(\.isDone).map(\.title)
+        guard !done.isEmpty else { return nil }
+        let on = "\(done.formatted(.list(type: .and))) \(done.count == 1 ? "is" : "are") on."
+        let left = missing.map(\.title)
+        return left.isEmpty
+            ? "\(on) Nothing is left to allow."
+            : "\(on) Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+    }
+
     var missing: [Permission] {
         steps.filter { !$0.isDone }.map(\.permission)
     }

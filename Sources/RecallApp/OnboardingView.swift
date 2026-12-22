@@ -13,7 +13,11 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
+                .font(.title2).bold()
+            if let summary = model.returnSummary {
+                Text(summary).fixedSize(horizontal: false, vertical: true)
+            }
             Text(
                 "Choose what to record. For searchable screen text, allow Accessibility. "
                     + "You can use local search without an AI app."

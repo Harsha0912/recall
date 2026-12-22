@@ -108,8 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
+        let previous = try? AppStatusFile.read(in: dataDirectory)
         statusWriter.write(controller.state)
-        showOnboardingIfNeeded()
+        showOnboardingIfNeeded(previous: previous)
         attachLifecycle()
         startHousekeeping()
         setUpGoogleDrive()
@@ -118,13 +119,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         followAppUpdater()
     }
 
-    private func showOnboardingIfNeeded() {
+    private func showOnboardingIfNeeded(previous: AppStatus?) {
         let window = OnboardingWindow.shared(for: dataDirectory)
         window.onAction = { [weak self] action in self?.handle(action) }
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        let opened = window.showIfNeeded(controller: controller)
+        let opened = window.showIfNeeded(controller: controller, previous: previous)
         if !opened && !AccessibilityReader.isTrusted {
             AccessibilityReader.requestPermission()
         }
