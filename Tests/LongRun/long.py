@@ -140,8 +140,19 @@ class Watch(threading.Thread):
             return {}
 
     def recording(self):
+        return self.why_not() is None
+
+    def why_not(self):
         state = self.status()
-        return state.get("state") == "recording" and not (state.get("lifecycle") or {}).get("away")
+        away = (state.get("lifecycle") or {}).get("away")
+        written = state.get("writtenAt")
+        try:
+            age = time.time() - (when(written) if isinstance(written, str) else written + 978307200)
+        except (TypeError, ValueError):
+            age = 0
+        if age > 120:
+            return "status is old"
+        return None if state.get("state") == "recording" and not away else f"{state.get('state')} away {away}"
 
     def tick(self, span):
         now = ps()
@@ -170,13 +181,13 @@ class Watch(threading.Thread):
             for tally in (self.ten, self.block):
                 tally.peak["all"] = max(tally.peak["all"], held)
             if self.recall and self.present:
-                good = self.recording()
+                reason = self.why_not()
+                good = reason is None
                 for tally in (self.ten, self.block):
                     tally.active += span
                     tally.off += 0 if good else span
                 if not good:
-                    state = self.status()
-                    self.states[f"{state.get('state')} away {(state.get('lifecycle') or {}).get('away')}"] += round(span)
+                    self.states[reason] += round(span)
 
     def run(self):
         last = time.time()
