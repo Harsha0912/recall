@@ -58,6 +58,7 @@ public enum PendingMediaRows {
         do {
             try keep(row, in: files)
         } catch {
+            guard isAbsent(row.file, in: files.folder) else { return }
             MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
         }
     }
@@ -267,7 +268,7 @@ public enum PendingMediaRows {
                 report.unread += 1
                 return
             }
-            return giveUp(sidecar, in: files, &report)
+            return giveUp(sidecar, beside: media, in: files, &report)
         }
         let identity: FileIdentity
         do {
@@ -277,7 +278,7 @@ public enum PendingMediaRows {
                 report.unread += 1
                 return
             }
-            return giveUp(sidecar, in: files, &report)
+            return giveUp(sidecar, beside: row.file, in: files, &report)
         }
         do {
             let saved = try busyRetry.run {
@@ -309,11 +310,13 @@ public enum PendingMediaRows {
 
     private static func giveUp(
         _ sidecar: String,
+        beside media: String,
         in files: EncryptedFileStore,
         _ report: inout MediaRecoveryReport
     ) {
         do {
-            if try unlinkPending(files.folder.url(for: sidecar)) { report.lost += 1 }
+            guard try unlinkPending(files.folder.url(for: sidecar)) else { return }
+            if isAbsent(media, in: files.folder) { report.lost += 1 }
         } catch {
             report.errors.append("\(sidecar): \(error)")
         }

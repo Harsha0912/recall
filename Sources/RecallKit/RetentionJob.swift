@@ -30,6 +30,8 @@ public struct RetentionJob: Sendable {
         dryRun: Bool = false,
         keepsMedia: Bool = false
     ) throws -> RetentionReport {
+        let removal = dryRun ? nil : MediaRemoval(in: mediaFolder.dataDirectory)
+        defer { removal?.end() }
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
         let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
@@ -109,6 +111,7 @@ public struct RetentionJob: Sendable {
         } catch {
             report.fileErrors.append("copies on Google Drive: \(error)")
         }
+        removal?.end()
         sweepLeftovers(into: &report)
         for name in report.backups {
             do {

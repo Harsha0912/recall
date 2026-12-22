@@ -20,6 +20,8 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
+        let removal = MediaRemoval(in: mediaFolder.dataDirectory)
+        defer { removal.end() }
         let records = try database.deleteRecords(
             from: start,
             to: end,
