@@ -101,10 +101,9 @@ struct MomentDetail: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(PanelIconButton(target: PanelMetrics.back))
+            .buttonStyle(PanelIconButton())
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
-            .padding(.trailing, PanelMetrics.tight - PanelMetrics.gap)
             if model.canShowDetails {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline).lineLimit(1)
@@ -122,7 +121,6 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
-                .allowsHitTesting(false)
                 Spacer(minLength: 0)
                 if model.canShowMatch { matchButton }
                 Image(systemName: "lock.fill")
@@ -130,13 +128,12 @@ struct MomentDetail: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
                     .frame(width: PanelMetrics.control)
-                    .allowsHitTesting(false)
             } else {
-                Text("Moment").font(.headline).allowsHitTesting(false)
+                Text("Moment").font(.headline)
                 Spacer(minLength: 0)
             }
         }
-        .padding(.leading, PanelMetrics.tight)
+        .padding(.leading, PanelMetrics.gap)
         .padding(.trailing, PanelMetrics.trailing)
         .frame(height: PanelMetrics.header)
         .background(PanelDragArea())
@@ -150,7 +147,6 @@ struct MomentDetail: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("recall.search.match.count")
-                    .allowsHitTesting(false)
             }
             Button {
                 model.showNextMatch()

@@ -142,7 +142,6 @@ struct SearchPanelView: View {
                 .foregroundStyle(focused ? Color.accentColor : .secondary)
                 .frame(width: PanelMetrics.control, height: PanelMetrics.control)
                 .accessibilityHidden(true)
-                .allowsHitTesting(false)
             TextField("Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
@@ -161,7 +160,7 @@ struct SearchPanelView: View {
                 .help("Clear search")
                 .accessibilityLabel("Clear search")
             }
-            Divider().frame(height: 22).allowsHitTesting(false)
+            Divider().frame(height: 22)
             Button(action: replay) {
                 Image(systemName: "gobackward.30")
             }
