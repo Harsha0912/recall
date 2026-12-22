@@ -133,6 +133,7 @@ extension AppDelegate {
         logger.log("google drive: \(failures) errors; \(summary, privacy: .private)")
         let shown = controller.state.googleDrive?.note
         let note = Self.retentionNote(after: result.archive, showing: shown)
+        if job.kind == .early, note == nil { return result.retention }
         await showGoogleDrive(note: note)
         return result.retention
     }

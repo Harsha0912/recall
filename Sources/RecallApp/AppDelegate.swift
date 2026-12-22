@@ -59,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sessionWatcher = SessionWatcher()
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
-    var retention = RetentionSchedule()
+    var cleanups = CleanupSchedule()
+    var cleanupResults = CleanupResults()
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     var isFreePageScrubDue = true

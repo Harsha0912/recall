@@ -16,7 +16,7 @@ With generated history on `main`, 36 GB of video and 1 GB free, one cleanup left
 
 ## What stays the same
 
-A budget set by hand, the tier budget of 20 or 50 GB, the keep-until dates, the last 24 hours, audio waiting for its text, and when cleanup runs.
+A budget set by hand, the tier budget of 20 or 50 GB, the keep-until dates, the last 24 hours, audio waiting for its text, and when the regular cleanup runs. [Early ones](2026-12-22-clean-up-sooner-when-space-is-low.md) never apply the limit.
 
 ## What it costs
 

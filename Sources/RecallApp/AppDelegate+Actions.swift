@@ -272,43 +272,50 @@ extension AppDelegate {
     }
 
     func runRetentionIfDue(now: Date = Date()) {
-        guard let context, googleDriveWork.canStartRetentionOrBackUp, retention.isDue(now: now)
+        guard let context, googleDriveWork.canStartRetentionOrBackUp,
+            let kind = cleanups.start(
+                now: now,
+                freeSpace: { EarlyCleanup.freeSpace(in: context.dataDirectory) }
+            )
         else { return }
-        retention.markRun(at: now)
         isRetentionRunning = true
         let media = MediaFolder(dataDirectory: context.dataDirectory)
-        let job = RetentionJob(
+        var job = RetentionJob(
             database: context.database,
             mediaFolder: media,
             policy: context.retention,
             mediaFiles: context.mediaFiles,
-            lastCleanup: retention.mark
+            lastCleanup: cleanups.mark
         )
+        job.kind = kind
+        let cleanup = job
         let drive = googleDrive?.session
         Task {
             defer { isRetentionRunning = false }
             do {
-                let report = try await runRetention(job, drive: drive, media: media)
+                let report = try await runRetention(cleanup, drive: drive, media: media)
                 await localServer?.clearFrameCache()
-                logger.log("retention: \(report.summary, privacy: .public)")
+                let early = kind == .early ? " early, low disk space" : ""
+                logger.log("retention\(early): \(report.summary, privacy: .public)")
                 for failure in report.fileErrors {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 for problem in report.problems {
                     logger.error("retention: \(problem, privacy: .public)")
                 }
-                statusWriter.retention = report.summary
-                retention.finished(report, startedAt: now)
-                let note = retention.limitNote
+                cleanupResults.record(report, from: kind)
+                cleanups.finished(report, startedAt: now)
+                let note = cleanups.limitNote
                 if note != controller.state.storageLimitNote {
                     controller.update { $0.storageLimitNote = note }
                 }
-                controller.update { $0.cleanupNeedsSpace = report.ranOutOfSpace }
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
-                statusWriter.retention = "failed: \(error)"
-                controller.update { $0.cleanupNeedsSpace = RetentionJob.isDiskFull(error) }
+                cleanupResults.record(error, from: kind)
             }
+            let results = cleanupResults
+            statusWriter.retention = results.status
+            controller.update { $0.cleanupNeedsSpace = results.needsSpace }
             statusWriter.write(controller.state)
         }
     }
