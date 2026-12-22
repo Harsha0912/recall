@@ -159,7 +159,7 @@ struct MenuState: Equatable {
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
-        case .error(let message): "Error: \(message)"
+        case .error(let message): "Error: \(detailedError(message))"
         }
     }
 
