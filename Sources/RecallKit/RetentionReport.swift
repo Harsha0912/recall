@@ -15,6 +15,9 @@ public struct RetentionReport: Equatable, Sendable {
     public var budget: BudgetReport?
     public var backups: [String] = []
     public var textRecords = 0
+    public var problems: [String] = []
+    public var deletedFirst = 0
+    public var ranOutOfSpace = false
 
     public init(
         policy: RetentionPolicy,
@@ -28,6 +31,29 @@ public struct RetentionReport: Equatable, Sendable {
         self.audioSegments = audioSegments
         self.videoSegments = videoSegments
         self.frames = frames
+    }
+
+    public var hasFailures: Bool {
+        !fileErrors.isEmpty || !problems.isEmpty || budget?.errors.isEmpty == false
+    }
+
+    private var trouble: String {
+        var text = ""
+        if deletedFirst > 0 {
+            text +=
+                " The disk was full, so Recall deleted \(deletedFirst) old recording "
+                + "file\(deletedFirst == 1 ? "" : "s") before it could change the database."
+        }
+        if let first = fileErrors.first {
+            text += " Deletions that failed: \(fileErrors.count), first: \(first)."
+        }
+        if !problems.isEmpty {
+            text += " Some of it could not be done: \(problems.joined(separator: "; "))."
+        }
+        if ranOutOfSpace {
+            text += " This disk is full. Free up some space, and the next run tries again."
+        }
+        return text
     }
 
     public var summary: String {
@@ -47,6 +73,6 @@ public struct RetentionReport: Equatable, Sendable {
         let removed =
             backups.isEmpty
             ? "" : " \(verb) \(backups.count) database backups older than \(backupDays) days."
-        return ages + kept + removed + (budget.map { " " + $0.summary } ?? "")
+        return ages + kept + removed + (budget.map { " " + $0.summary } ?? "") + trouble
     }
 }

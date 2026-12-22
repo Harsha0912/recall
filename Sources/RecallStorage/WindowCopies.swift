@@ -130,6 +130,23 @@ extension RecallDatabase {
         }
     }
 
+    public func deleteCopiesOfOldText(before cutoff: Date, copiesBefore copyCutoff: Date) throws
+        -> (records: Int, videoSegments: [VideoSegment])
+    {
+        try database.inWriteScope {
+            let old = try database.prepare(
+                """
+                SELECT EXISTS (SELECT 1 FROM moments WHERE timestamp < ?1)
+                    OR EXISTS (SELECT 1 FROM transcript_segments WHERE started_at < ?1)
+                """
+            )
+            try old.bind(cutoff, at: 1)
+            guard try old.step(), old.int(at: 0) != 0 else { return (0, []) }
+            let copies = try deleteCopies(from: .distantPast, to: copyCutoff)
+            return (copies.moments, copies.videoSegments)
+        }
+    }
+
     public func deleteTextWithCopies(before cutoff: Date, copiesBefore copyCutoff: Date) throws
         -> (records: Int, videoSegments: [VideoSegment])
     {

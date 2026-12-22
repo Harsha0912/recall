@@ -242,7 +242,12 @@ struct SettingsView: View {
                     firstSearch
                     AgentInstructionsView()
                 }
-                if model.section == .storage { StorageSummary(measure: model.storage) }
+                if model.section == .storage {
+                    StorageSummary(
+                        measure: model.storage,
+                        cleanupNeedsSpace: model.state.cleanupNeedsSpace
+                    )
+                }
                 ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                     switch row {
                     case .entry(.info(let text)):

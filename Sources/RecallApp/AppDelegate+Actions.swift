@@ -293,10 +293,15 @@ extension AppDelegate {
                 for failure in report.fileErrors {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
+                for problem in report.problems {
+                    logger.error("retention: \(problem, privacy: .public)")
+                }
                 statusWriter.retention = report.summary
+                controller.update { $0.cleanupNeedsSpace = report.ranOutOfSpace }
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
                 statusWriter.retention = "failed: \(error)"
+                controller.update { $0.cleanupNeedsSpace = RetentionJob.isDiskFull(error) }
             }
             statusWriter.write(controller.state)
         }
