@@ -38,3 +38,70 @@ func searchWithAQuoteGluedToALetterDoesNotThrow(query: String) throws {
     #expect(SearchQuery.ftsQuery(from: input) == "\"red\" \"OR\" \"blue green\"*")
     #expect(SearchQuery.ftsQuery(from: "***", phrase: true) == nil)
 }
+
+@Test func aLongPastedTextLooksForItsLongestDifferentWords() throws {
+    let words = (0..<3_000).map { number in
+        number % 3 == 0 ? "the" : number % 10 == 1 ? "wonderful\(number)" : "word\(number)"
+    }
+    let query = try #require(SearchQuery.ftsQuery(from: words.joined(separator: " ")))
+    let terms = query.split(separator: " ")
+
+    #expect(terms.count == SearchQuery.mostWords)
+    #expect(Set(terms).count == terms.count)
+    #expect(!terms.contains("\"the\""))
+    #expect(terms.prefix(2) == ["\"wonderful1\"", "\"wonderful11\""])
+}
+
+@Test(arguments: [1, 5, 64]) func anOrdinarySearchKeepsEveryWord(count: Int) {
+    let words = (0..<count).map { $0 % 2 == 0 ? "the" : "word\($0)" }
+    let query = SearchQuery.ftsQuery(from: words.joined(separator: " ") + "*")
+
+    #expect(query == words.map { "\"\($0)\"" }.joined(separator: " ") + "*")
+}
+
+@Test func pastingAWholePageFindsThatPage() throws {
+    let store = try TempDatabase().open()
+    let page = (0..<2_000).map { $0 % 4 == 0 ? "the" : "word\($0)" }.joined(separator: " ")
+    try store.insert(makeMoment(page))
+    try store.insert(makeMoment("the word1 word2 of another page"))
+
+    #expect(try store.search(page).map(\.moment.text) == [page])
+}
+
+@Test func aPastedPageThatStartsWithCommonWordsIsStillFound() throws {
+    let store = try TempDatabase().open()
+    let common = (0..<64).map { "menu\($0)" }
+    let page = (common + (0..<2_000).map { "sentence\($0)" }).joined(separator: " ")
+    try store.insert(makeMoment(page))
+    for number in 0..<150 {
+        try store.insert(makeMoment((common + ["other\(number)"]).joined(separator: " ")))
+    }
+
+    #expect(try store.search(page, limit: 120).map(\.moment.text) == [page])
+}
+
+@Test func aLongTypedSentenceKeepsAllItsWords() throws {
+    let store = try TempDatabase().open()
+    let sentence =
+        "the shed by the garden needs a new roof before the rain comes and the paint in the "
+        + "shed by the fence needs to dry before we put the tools back in the shed"
+    try store.insert(makeMoment(sentence))
+    try store.insert(makeMoment(sentence.replacingOccurrences(of: "tools", with: "pots")))
+
+    #expect(SearchQuery.ftsQuery(from: sentence)?.split(separator: " ").count == 34)
+    #expect(try store.search(sentence).map(\.moment.text) == [sentence])
+}
+
+@Test(arguments: [
+    ("\u{5EAD}\u{306E}\u{8A2D}\u{8A08}", "\u{8A2D}\u{8A08}"),
+    ("\u{4ECA}\u{5929}\u{8BA8}\u{8BBA}\u{82B1}\u{56ED}", "\u{82B1}\u{56ED}"),
+    ("\u{0E2A}\u{0E27}\u{0E19}\u{0E2A}\u{0E27}\u{0E22}", "\u{0E2A}\u{0E27}\u{0E22}"),
+])
+func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throws {
+    let store = try TempDatabase().open()
+    try store.insert(makeMoment(text))
+
+    #expect(try store.search(text).count == 1)
+    #expect(try store.search(word).isEmpty)
+    #expect(try store.search(word + "*").isEmpty)
+}
