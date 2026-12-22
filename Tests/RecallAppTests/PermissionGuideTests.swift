@@ -271,6 +271,17 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 }
 
 @MainActor
+@Test func aSwitchThatIsOnButDoesNotWorkIsRemovedAndAddedAgain() {
+    let model = guideModel()
+    #expect(!model.detail.contains("click −"))
+    model.dragBegan()
+    model.dragEnded(accepted: true, overSettings: true)
+    #expect(model.detail.contains("select Recall in the list, click −, then add it again"))
+    model.showSteps()
+    #expect(model.detail.contains("select Recall in the list, click −, then add it again"))
+}
+
+@MainActor
 @Test func theWordsPointAtTheList() {
     let model = guideModel()
     let titles = [PermissionGuidePlacement.Side.below, .above, .right, .left, .overSidebar].map {

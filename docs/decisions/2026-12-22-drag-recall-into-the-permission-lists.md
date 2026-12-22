@@ -1,6 +1,6 @@
 # Drag Recall into the permission lists
 
-Turning on Accessibility or Screen & System Audio Recording used to raise macOS's question and open System Settings at the same time. People then pressed **+** and searched for Recall, where more than one copy can show up.
+Turning on Accessibility or Screen & System Audio Recording used to raise macOS's question and open System Settings at the same time. In a trial install, that led to pressing **+** and searching for Recall, where two copies showed up.
 
 Recall now opens the right list and shows a small panel under it with the running copy as a tile to drag. It doesn't raise macOS's question for these two. The microphone still uses macOS's own question.
 
@@ -8,6 +8,7 @@ Recall now opens the right list and shows a small panel under it with the runnin
 - The panel finds the System Settings window through the public window list, which needs no permission for positions. It checks only while it's open.
 - It goes under, beside or above the window. When nothing fits, it covers part of the sidebar and never the lists. It hides while a macOS question or another app would be underneath it.
 - It never says access is on. It goes away when macOS reports that it is.
+- If a switch is on but access is still missing, the panel says to remove Recall from the list and add it again. The entry can belong to a copy with an older signature. In a trial on macOS 26.2, turning the switch off and on did not help and removing it did.
 - A copy that runs from a disk image or a quarantine folder gets no tile, only directions to move it to Applications.
 
 ## Coming back after Quit & Reopen

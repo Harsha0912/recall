@@ -61,15 +61,18 @@ final class PermissionGuideModel {
                 ? "If you see two lists, use the first one. Already there? Turn on its switch."
                 : "Already there? Turn on its switch."
         case .dropped:
-            "macOS may ask for your password first. If the switch is on but \(name) still "
-                + "needs access, turn it off and on again."
+            "macOS may ask for your password first. \(stuck)"
         case .steps:
-            "Already in the list? Turn on its switch. If it’s on but \(name) still needs "
-                + "access, turn it off and on again."
+            "Already in the list? Turn on its switch. \(stuck)"
         case .moveFirst:
             "This is a temporary copy. Quit it, drag \(name) into Applications and open it "
                 + "from there. Then allow access."
         }
+    }
+
+    private var stuck: String {
+        "If it’s on but \(name) still needs access, select \(name) in the list, click −, "
+            + "then add it again."
     }
 
     var stepsButton: String { stage == .dropped ? "Not in the list?" : "Can’t drag it?" }
