@@ -124,7 +124,9 @@ enum DownloadAdvice: Equatable {
         {
             return .keep(copy.bundle)
         }
-        return copy.age(against: download) == .older ? .replace(copy.bundle) : .unsure(copy.bundle)
+        let canReplace =
+            copy.age(against: download) == .older && copy.bundle.lastPathComponent == "Recall.app"
+        return canReplace ? .replace(copy.bundle) : .unsure(copy.bundle)
     }
 
     static func look(

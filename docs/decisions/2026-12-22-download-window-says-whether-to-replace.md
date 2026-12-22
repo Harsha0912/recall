@@ -12,6 +12,7 @@ The message now looks at the copies in both Applications folders. A copy that's 
 - **A download without a Developer ID signature:** never replace anything.
 - **Two copies and neither is running:** it asks the person to open the one they use and then the download again. The running one counts.
 - **A copy it can't read:** Recall can't tell.
+- **A renamed copy:** no replace steps, because dragging the download in would replace whatever is called Recall there instead.
 
 A button shows the installed copy in Finder. Recall doesn't replace anything itself.
 

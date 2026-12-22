@@ -289,6 +289,17 @@ struct DownloadAdviceTests {
         #expect(try mac.advice() == .unsure(odd))
     }
 
+    @Test func aRenamedCopyNeverGetsAnotherOneReplaced() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let old = try mac.put(mac.main)
+        let renamed = mac.main.appending(path: "Recall Old.app", directoryHint: .notDirectory)
+        try FileManager.default.moveItem(at: old, to: renamed)
+        #expect(try mac.advice(running: [renamed]) == .unsure(renamed))
+        try mac.put(mac.main, date: nil)
+        #expect(try mac.advice(running: [renamed]) == .unsure(renamed))
+    }
+
     @Test func aLinkToTheOtherFolderIsNotASecondCopy() throws {
         let mac = Mac()
         defer { mac.remove() }
