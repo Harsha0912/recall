@@ -79,9 +79,11 @@ quick() {
   /usr/bin/python3 -IB scripts/test_disk_image.py
   xcrun swiftc -swift-version 6 -j 6 -typecheck scripts/make-install-picture.swift
   /usr/bin/python3 -IB scripts/test_distribute.py
+  /usr/bin/python3 -IB scripts/test_collect_licenses.py
   /usr/bin/python3 -IB scripts/test_release_readiness.py
   bash scripts/test-build-identity.sh
   bash scripts/test-build-signing.sh
+  bash scripts/test-release-values.sh
   node --test scripts/appcast.test.mjs
   node --test scripts/search-page-*.test.mjs
 }

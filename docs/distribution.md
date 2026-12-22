@@ -45,13 +45,16 @@ You need a Developer ID Application certificate in your Keychain, a notarytool k
 
 Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
+First set the four values in `scripts/release-values.sh`: the version, the oldest macOS, the public update key and whether Google Drive is on. They end up inside the app, so a later change needs a new build and new tests. `RELEASE_DECIDED` stays `no` until all four are final. Until then, and with a missing or made-up update key, a shipping build stops. The version must match `Sources/RecallCore/RecallVersion.swift`, and the build stops if it doesn't. With Google Drive off, a shipping build leaves the Google client out even if this Mac has one.
+
 1. Check out the reviewed commit in a clean folder outside your home folder, so that no build path from your home folder ends up in the binaries. The release step refuses a bundle that contains your home folder path.
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
 
    ```sh
-   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" \
-       RECALL_FEED_PUBLIC_KEY="<SUPublicEDKey>" scripts/build-app.sh
+   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" scripts/build-app.sh
    ```
+
+   For a practice build, `RECALL_FEED_PUBLIC_KEY` and `RECALL_FEED_URL` replace the real update key and address. The build says so, and `release` refuses it unless you pass `--practice`. It compares every other app with the four values and the real address.
 
    `security find-identity -v -p codesigning` lists the SHA-1 next to each identity. Use it instead of the identity's name. With an individual membership the name holds the member's legal name, and it would end up in shell history and logs, so a shipping build refuses it. Don't share the output of that command or of `codesign -d`. The name belongs only in the signature. `release.json` holds the team ID, not the name.
 
@@ -106,6 +109,7 @@ Run it from the revision the release was made from. This needs no credentials. I
 ## What leaves the Mac
 
 - Notarization uploads the app and the disk image to Apple. That includes everything in the bundle, such as a Google Drive client ID and secret if the build has one. The release stops unless you pass `--publish-drive-client` for such a build, because publishing the download publishes them too.
+- The release refuses an app without the license notices of the software it includes (`Contents/Resources/Licenses.txt`). `scripts/build-app.sh` collects them from the packages it builds with.
 - The release refuses verification-only builds, attended update-channel builds and bundles that contain the builder's home folder path.
 - The release refuses a build whose update settings could check or install on their own. Update checks stay off until the person opts in from Recall.
 - Nothing else is sent. The release writes no logs or local paths into the public files.
