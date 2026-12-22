@@ -19,7 +19,21 @@ struct MeaningSearch {
         }
     }
 
-    func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
+    func nearestMoments(
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int,
+        betweenPasses: () throws -> Void = {}
+    ) throws -> [Match] {
+        if let found = try nearestDirectly(
+            .moment,
+            to: query,
+            filter: filter,
+            limit: limit,
+            betweenPasses: betweenPasses
+        ) {
+            return found
+        }
         var matches = TopMatches(limit: limit)
         try store.forEachMomentVector(model: model, filter: filter) { stored in
             matches.consider(stored, query: query)
@@ -28,11 +42,38 @@ struct MeaningSearch {
     }
 
     func nearestTranscripts(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
+        if let found = try nearestDirectly(.transcript, to: query, filter: filter, limit: limit) {
+            return found
+        }
         var matches = TopMatches(limit: limit)
         try store.forEachTranscriptVector(model: model, filter: filter) { stored in
             matches.consider(stored, query: query)
         }
         return matches.top()
+    }
+
+    private func nearestDirectly(
+        _ kind: EmbeddedKind,
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int,
+        betweenPasses: () throws -> Void = {}
+    ) throws -> [Match]? {
+        guard store.canScanDirectly(filter) else { return nil }
+        let deletions = try store.deletions()
+        var matches = TopMatches(limit: limit)
+        try store.scoreChunks(
+            kind,
+            model: model,
+            score: { $0.count == query.count ? VectorMath.dot($0, query) : .nan },
+            betweenPasses: betweenPasses,
+            into: { found in
+                matches.consider(
+                    Match(ownerID: found.ownerID, chunk: found.chunk, similarity: found.score)
+                )
+            }
+        )
+        return try store.deletions() == deletions ? matches.top() : nil
     }
 
     private struct TopMatches {
@@ -45,11 +86,15 @@ struct MeaningSearch {
         }
 
         mutating func consider(_ stored: StoredVector, query: [Float]) {
-            guard limit > 0, stored.vector.count == query.count else { return }
+            guard stored.vector.count == query.count else { return }
             let similarity = VectorMath.dot(stored.vector, query)
-            let match = Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity)
+            consider(Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity))
+        }
+
+        mutating func consider(_ match: Match) {
+            guard limit > 0 else { return }
             if let cutoff, !Self.ranksBefore(match, cutoff) { return }
-            guard similarity > best[match.ownerID]?.similarity ?? -.infinity else { return }
+            guard match.similarity > best[match.ownerID]?.similarity ?? -.infinity else { return }
             best[match.ownerID] = match
 
             if best.count / 2 >= limit {
