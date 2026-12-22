@@ -8,6 +8,7 @@ final class PermissionGuide {
     static let guided: Set<Permission> = [.accessibility, .screenRecording]
     static let patience: TimeInterval = 300
     static let longest: TimeInterval = 900
+    static let dropPatience: TimeInterval = 20
 
     var openSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var isGranted: (Permission) -> Bool = { Permissions.current().state(of: $0) == .granted }
@@ -28,6 +29,7 @@ final class PermissionGuide {
     private var lastSeen: TimeInterval = 0
     private var opened: TimeInterval = 0
     private var lastMoved: TimeInterval = -.infinity
+    private var waitingSince: TimeInterval?
     private var lastChecked: TimeInterval = -.infinity
     private var hasSeenSettings = false
     private var heights: [PermissionGuideModel.Stage: [CGFloat: CGFloat]] = [:]
@@ -57,6 +59,7 @@ final class PermissionGuide {
         opened = lastSeen
         lastMoved = -.infinity
         lastChecked = -.infinity
+        waitingSince = nil
         schedule(after: 0.1)
     }
 
@@ -84,6 +87,7 @@ final class PermissionGuide {
         guard time - opened < Self.longest, time - lastSeen < Self.patience else { return close() }
         let desktop = desktop()
         if !desktop.isSettingsRunning, hasSeenSettings || time - lastSeen > 15 { return close() }
+        explainIfNothingHappened(model, desktop: desktop, time: time)
         guard let settings = desktop.settings else {
             hide()
             return schedule(after: 0.5)
@@ -108,6 +112,22 @@ final class PermissionGuide {
     func dragEnded(accepted: Bool, at point: NSPoint) {
         model?.dragEnded(accepted: accepted, overSettings: lastSettings?.contains(point) == true)
         update()
+    }
+
+    private func explainIfNothingHappened(
+        _ model: PermissionGuideModel,
+        desktop: PermissionGuideDesktop,
+        time: TimeInterval
+    ) {
+        guard model.stage == .dropped, model.permission == .accessibility else {
+            waitingSince = nil
+            return
+        }
+        guard desktop.isInFront, desktop.questions.isEmpty, let waitingSince else {
+            waitingSince = time
+            return
+        }
+        if time - waitingSince >= Self.dropPatience { model.showSteps() }
     }
 
     private func hide() {

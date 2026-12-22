@@ -277,6 +277,31 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 }
 
 @MainActor
+@Test func aDropThatChangesNothingShowsTheExactClicksByItself() {
+    func drop(_ permission: Permission) -> Desk {
+        let desk = Desk()
+        desk.guide.open(permission)
+        desk.pass(0.1)
+        desk.guide.model?.dragBegan()
+        desk.guide.dragEnded(accepted: true, at: NSPoint(x: 800, y: 600))
+        return desk
+    }
+    let desk = drop(.accessibility)
+    desk.pass(PermissionGuide.dropPatience - 1)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.desktop.questions = [CGRect(x: 0, y: 800, width: 100, height: 100)]
+    desk.pass(1)
+    desk.desktop.questions = []
+    desk.pass(PermissionGuide.dropPatience - 1)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.pass(2)
+    #expect(desk.guide.model?.stage == .steps)
+    let screen = drop(.screenRecording)
+    screen.pass(PermissionGuide.dropPatience * 2)
+    #expect(screen.guide.model?.stage == .dropped)
+}
+
+@MainActor
 @Test func aTemporaryCopyIsNeverOfferedForDragging() {
     let desk = Desk(isTemporary: true)
     desk.guide.open(.accessibility)
