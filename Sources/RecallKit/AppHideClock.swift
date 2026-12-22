@@ -32,6 +32,20 @@ package struct AppHideClock: Sendable {
         self.steady = steady
     }
 
+    package static func resuming(
+        in dataDirectory: URL,
+        now: Date = Date(),
+        steady: ContinuousClock.Instant = .now
+    ) -> AppHideClock {
+        guard let written = try? AppStatusFile.read(in: dataDirectory)?.writtenAt else {
+            return AppHideClock(now: now, steady: steady)
+        }
+        let hides = (try? ConfigFile.load(dataDirectory: dataDirectory))?.claudeHidden.intervals
+        let nearby = written.addingTimeInterval(2 * tolerance)
+        let started = (hides ?? []).map(\.start).filter { $0 <= nearby }.max()
+        return AppHideClock(now: max(now, written, started ?? written), steady: steady)
+    }
+
     package func latestRecord(before end: Date, saved: Date?) -> LatestRecord {
         let seen = earlier.filter { $0.lowerBound < end }.map { min($0.upperBound, end) }.max()
         return LatestRecord(

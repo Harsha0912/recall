@@ -42,6 +42,22 @@ struct BGEGraphTests {
     }
 
     @available(macOS 26, *)
+    @Test func mappedWeightsGiveExactlyTheVectorsThatCopiedWeightsGive() async throws {
+        let folder = temporaryFolder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try GeneratedBGE.write(to: folder.appendingPathComponent("model.safetensors"))
+        let copied = try BGEGraph(folder: folder, copiesLayers: true)
+        let mapped = try BGEGraph(folder: folder)
+        for count in Array(2...20) + [31, 32, 33, 64, 127, 128, 300, 511, 512] {
+            let tokens = (0..<count).map { Int32(($0 * 7_919 + count) % 30_522) }
+            let expected = try await copied.encode(tokens)
+            let actual = try await mapped.encode(tokens)
+            #expect(actual.map(\.bitPattern) == expected.map(\.bitPattern), "\(count) tokens")
+        }
+    }
+
+    @available(macOS 26, *)
     @Test(
         .enabled(
             if: ProcessInfo.processInfo.environment["RECALL_LIVE_EMBEDDINGS"] == "1"
@@ -56,10 +72,17 @@ struct BGEGraphTests {
         let model = EmbeddingModel.bgeSmallEnglish
         let url = folder.url(for: model)
         let graph = try BGEGraph(folder: url)
+        let copied = try BGEGraph(folder: url, copiesLayers: true)
         for invalid: [Int32] in [[], [-1], [30_522], Array(repeating: 1, count: 513)] {
             await #expect(throws: BNNSGraph.Error.self) { try await graph.encode(invalid) }
         }
         #expect(try await graph.encode([30_521]).count == model.dimensions)
+        for count in 2...512 {
+            let tokens = (0..<count).map { Int32(($0 * 7_919 + count) % 30_522) }
+            let expected = try await copied.encode(tokens)
+            let actual = try await graph.encode(tokens)
+            #expect(actual == expected, "\(count) tokens")
+        }
         let reference = try await Bert.loadModelBundle(from: url)
         let engine = HuggingFaceEmbeddingEngine(model: model, folder: folder)
         let options = EncodeOptions(
@@ -83,6 +106,7 @@ struct BGEGraphTests {
             let baseline = VectorMath.normalized(values)
             let tokens = try reference.tokenizer.tokenizeText(input, maxLength: 512)
             let compiled = try await graph.encode(tokens)
+            #expect(try await copied.encode(tokens) == compiled)
             let actual = try await engine.embed([text], as: purpose)
             try #require(actual.count == 1)
             let result = actual[0]
