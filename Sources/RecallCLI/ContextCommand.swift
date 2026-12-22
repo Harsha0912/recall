@@ -30,9 +30,14 @@ struct ContextCommand: ParsableCommand {
     }
 
     private func minutes() throws -> Int {
-        guard let minutes = RecentDuration.minutes(from: last), minutes <= Self.maximumMinutes
-        else {
-            throw ValidationError("Cannot read --last \(last). Try 20m, 30m or 2h.")
+        guard let minutes = RecentDuration.minutes(from: last) else {
+            throw ValidationError("Cannot read --last \(last). Try 20m, 30m or 2h, up to 24h.")
+        }
+        guard minutes <= Self.maximumMinutes else {
+            throw ValidationError(
+                "--last \(last) is too long. This note covers at most a day, so try 24h. "
+                    + "To look further back, use recall search with --since."
+            )
         }
         return minutes
     }
