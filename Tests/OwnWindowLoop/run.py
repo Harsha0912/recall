@@ -323,7 +323,7 @@ def keep_pairs(this, number):
     kept = 0
     for step in this["steps"]:
         best = [s for s in this["shots"] if s["windowOnly"] and table.during(step, s) and table.shows(step, s, this["steps"])]
-        if not best or kept == 3:
+        if not best or kept == 3 or step["kind"] == "behind":
             continue
         shot = max(best, key=lambda s: s["at"])
         kept += 1
