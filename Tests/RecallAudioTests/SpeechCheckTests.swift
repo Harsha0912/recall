@@ -46,7 +46,7 @@ private extension SileroSpeechCheck {
 @Test(arguments: [false, true])
 func overlappingSpeechChecksShareTheFirstLoad(fails: Bool) async throws {
     let gate = FakeSpeechCheck(.speech, holds: true)
-    let check = SileroSpeechCheck {
+    let check = SileroSpeechCheck(patience: .seconds(60)) {
         _ = await gate.verdict(on: [])
         if fails { throw CocoaError(.fileReadUnknown) }
         return { samples in samples.first == 1 }
@@ -61,13 +61,91 @@ func overlappingSpeechChecksShareTheFirstLoad(fails: Bool) async throws {
     #expect(await gate.asked == 1)
 }
 
+private actor LoadScript {
+    private var held: CheckedContinuation<Void, Never>?
+    private var open = false
+    private(set) var loads = 0
+
+    func load(failing: Int) async throws {
+        loads += 1
+        let mine = loads
+        if !open { await withCheckedContinuation { held = $0 } }
+        if mine <= failing { throw CocoaError(.fileReadUnknown) }
+    }
+
+    func finish() {
+        open = true
+        held?.resume()
+        held = nil
+    }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSlowSpeechCheckModelIsWaitedForOnceAndUsedWhenItLoads() async throws {
+    let script = LoadScript()
+    let check = SileroSpeechCheck(patience: .seconds(3)) {
+        try await script.load(failing: 0)
+        return { samples in samples.first == 1 }
+    }
+
+    #expect(await check.outcome(on: [1]) == .unavailable)
+    let clock = ContinuousClock()
+    let later = await clock.measure {
+        for _ in 0..<5 { #expect(await check.outcome(on: [0]) == .unavailable) }
+    }
+    #expect(later < .seconds(3))
+    #expect(await eventually { await script.loads == 1 })
+
+    await script.finish()
+    #expect(await eventually { await check.outcome(on: [1]) == .speech })
+    #expect(await check.outcome(on: [0]) == .noSpeech)
+    #expect(await script.loads == 1)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func aSpeechCheckModelThatIsSlowAndThenFailsIsTriedAgain() async throws {
+    let script = LoadScript()
+    let check = SileroSpeechCheck(patience: .milliseconds(50), retryDelay: 0) {
+        try await script.load(failing: 1)
+        return { samples in samples.first == 1 }
+    }
+    #expect(await check.outcome(on: [1]) == .unavailable)
+    #expect(await eventually { await script.loads == 1 })
+
+    await script.finish()
+
+    #expect(await eventually { await check.outcome(on: [1]) == .speech })
+    #expect(await script.loads == 2)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+func soundIsSavedWhileTheSpeechCheckModelIsStillLoading(quits: Bool) async throws {
+    let script = LoadScript()
+    let check = SileroSpeechCheck(patience: .milliseconds(50)) {
+        try await script.load(failing: 0)
+        return { _ in true }
+    }
+    let rig = try SpeechRig(check: check)
+    try await rig.recorder.start()
+
+    rig.mic.push(TestAudio.syllables(seconds: quits ? 5 : 31), startingAt: Date())
+    if quits {
+        #expect(await eventually(within: 20) { await rig.recorder.isHoldingAudio() })
+        await rig.recorder.stop()
+    }
+
+    #expect(await eventually(within: 30) { rig.segments.count == 1 })
+    await script.finish()
+    await rig.recorder.stop()
+}
+
 private struct SpeechRig {
     let context: CaptureContext
     let mic = FakeAudioInput()
     let handler = CollectingHandler()
     let recorder: AudioRecorder
 
-    init(check: FakeSpeechCheck, reportsStreamCounts: Bool = false) throws {
+    init(check: any SpeechCheck, reportsStreamCounts: Bool = false) throws {
         context = try makeTestContext()
         recorder = AudioRecorder(
             context: context,
