@@ -321,6 +321,7 @@ public actor AudioRecorder: CaptureSource {
         } else if streamsOn.remove(.system) != nil {
             queue?.finishStretches()
         }
+        updateModelRetries()
     }
 
     private func dropWaiting(in queue: ChunkQueue) async {
@@ -337,6 +338,7 @@ public actor AudioRecorder: CaptureSource {
             state.isStopped || asleep || (!started && startCount > 0),
             discarding: state.paused
         )
+        updateModelRetries()
         updates += 1
         let order = updates
         let request = saveGate.discardRequests
@@ -383,5 +385,12 @@ public actor AudioRecorder: CaptureSource {
             saver.finishDeletes()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
+        updateModelRetries()
+    }
+
+    private func updateModelRetries() {
+        chunkHandler.retryModel(
+            whileRecording: recorders.contains { activeQueue(for: $0.stream) != nil }
+        )
     }
 }
