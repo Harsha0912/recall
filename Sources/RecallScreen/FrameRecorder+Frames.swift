@@ -42,6 +42,12 @@ extension FrameRecorder {
         }
         guard videoGap.hold == nil else { return }
         privacySkip.allowed()
+        guard !frame.hasNothingToSee else {
+            keeper.forgetThumbnail(displayID: frame.displayID)
+            recentFrames?.forget(displayID: frame.displayID)
+            ledger.dropped(.nothingToSee)
+            return
+        }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return

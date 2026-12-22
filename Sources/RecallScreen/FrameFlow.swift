@@ -130,6 +130,7 @@ actor FrameFlow {
             }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.ownWindow = admitted.ownWindow
+            stamped.hasNothingToSee = admitted.hasNothingToSee
             stamped.front =
                 admitted.ownWindow != nil
                 ? nil

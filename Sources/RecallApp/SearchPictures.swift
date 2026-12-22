@@ -188,7 +188,7 @@ final class SearchPictures {
 }
 
 actor SearchPictureReader {
-    private static let darkestShown: UInt8 = 8
+    private static let darkestShown: UInt8 = 3
 
     private let context: CaptureContext
     private let movies = MomentMovieReader()
