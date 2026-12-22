@@ -926,6 +926,9 @@ private final class BackedUpMac: @unchecked Sendable {
         for file in files[1...] {
             mac.drive.add(file, try Data(contentsOf: mac.folder.appendingPathComponent(file)))
         }
+        #expect(try await waiting() == 4)
+        let checked = try await archiver.backUp(mac.database, finishedBefore: later)
+        #expect(checked.alreadyThere.count == 3 && checked.badCopies == [files[0]])
         #expect(try await waiting() == 1)
         #expect(
             try await archiver.count(in: mac.database, finishedBefore: day) == RecordingsCount()
@@ -950,6 +953,56 @@ private final class BackedUpMac: @unchecked Sendable {
         await #expect(throws: URLError.self) {
             _ = try await other.count(in: mac.database, finishedBefore: later)
         }
+    }
+
+    @Test func onlyACopyWithTheSameContentCountsAsSafelyOnDrive() async throws {
+        let mac = try BackedUpMac()
+        let media = try EncryptedFileStore.open(in: mac.folder, keyStore: mac.keys)
+        let file = try media.write(
+            Data("sound".utf8),
+            kind: .audio,
+            startedAt: day,
+            fileExtension: "m4a"
+        )
+        _ = try mac.database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: file,
+                startedAt: day,
+                endedAt: day.addingTimeInterval(30),
+                bytes: 5
+            )
+        )
+        let url = mac.folder.appendingPathComponent(file)
+        let whole = try Data(contentsOf: url)
+        let later = day.addingTimeInterval(600)
+        func archiver() -> MediaArchiver {
+            MediaArchiver(
+                drive: mac.drive.client,
+                mediaFolder: MediaFolder(dataDirectory: mac.folder)
+            )
+        }
+        func count() async throws -> RecordingsCount {
+            try await archiver().count(in: mac.database, finishedBefore: later)
+        }
+
+        let sent = try await archiver().backUp(mac.database, finishedBefore: later)
+        #expect(sent.uploaded == [file])
+        #expect(try await count() == RecordingsCount())
+
+        #expect(removexattr(url.path, SavedChecksum.attribute, 0) == 0)
+        #expect(try await count() == RecordingsCount(waiting: 1))
+        _ = try await archiver().backUp(mac.database, finishedBefore: later)
+        #expect(try await count() == RecordingsCount())
+
+        var wrong = whole
+        wrong[wrong.count / 2] ^= 1
+        mac.drive.signIn(as: "second")
+        mac.drive.add(file, wrong)
+        #expect(try await count() == RecordingsCount(waiting: 1))
+        let checked = try await archiver().backUp(mac.database, finishedBefore: later)
+        #expect(checked.badCopies == [file])
+        #expect(try await count() == RecordingsCount(waiting: 1))
     }
 
     @Test func videoThatNeverLeavesThisMacIsNotCountedAsMissing() async throws {
@@ -1005,6 +1058,10 @@ private final class BackedUpMac: @unchecked Sendable {
                 mediaFolder: MediaFolder(dataDirectory: folder)
             ).count(in: database, finishedBefore: later)
         }
+        _ = try await MediaArchiver(
+            drive: mac.drive.client,
+            mediaFolder: MediaFolder(dataDirectory: mac.folder)
+        ).backUp(mac.database, finishedBefore: later)
         #expect(try await count(mac.database, in: mac.folder) == RecordingsCount())
 
         try await mac.backup().turnOn(code: mac.code, now: later)

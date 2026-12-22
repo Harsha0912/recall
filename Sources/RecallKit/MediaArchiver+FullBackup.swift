@@ -27,12 +27,23 @@ extension MediaArchiver {
         for file in video + audio where !deleted.contains(file) {
             let copies = stored[file] ?? []
             if isOnThisMac(file) {
-                if copyProblem(file, in: copies, checksContent: false) != nil { found.waiting += 1 }
-            } else if copies.count != 1, !(copies.isEmpty && neverSent.contains(file)) {
+                if !isKnownToMatch(file, in: copies) { found.waiting += 1 }
+            } else if (try? DriveFile.onlyCopy(of: file, in: copies)) == nil,
+                !(copies.isEmpty && neverSent.contains(file))
+            {
                 found.missing += 1
             }
         }
         return found
+    }
+
+    private func isKnownToMatch(_ file: String, in copies: [DriveFile]) -> Bool {
+        guard let copy = try? DriveFile.onlyCopy(of: file, in: copies),
+            (try? matches(copy, file, checksContent: false)) == true,
+            let url = try? mediaFolder.url(for: file),
+            let saved = try? SavedChecksum.read(for: url)
+        else { return false }
+        return saved == copy.md5Checksum
     }
 
     public static func deleteRecordings(from drive: DriveClient) async throws {
