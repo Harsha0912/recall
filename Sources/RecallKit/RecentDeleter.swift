@@ -29,7 +29,10 @@ public struct RecentDeleter: Sendable {
             from: start,
             to: end,
             discardPendingIn: mediaFolder,
-            beforeScrub: { removeFiles(of: $0, into: &report) }
+            beforeScrub: {
+                removeFiles(of: $0, into: &report)
+                deleteEarlier(from: start, to: end, into: &report)
+            }
         )
         return report
     }
@@ -37,15 +40,7 @@ public struct RecentDeleter: Sendable {
     private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
         report.filesDeleted = records.pendingFilesDeleted
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
-        do {
-            report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
-                files,
-                in: mediaFolder.dataDirectory
-            )
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-            report.driveCopiesMayRemain = true
-        }
+        forgetOnDrive(files, into: &report)
         for file in files {
             do {
                 try mediaFolder.delete(file)
@@ -56,11 +51,41 @@ public struct RecentDeleter: Sendable {
         }
         report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder).errors
     }
+
+    private func forgetOnDrive(_ files: [String], into report: inout DeletionReport) {
+        do {
+            let isQueued = try DriveForgetList.addIfEnabled(files, in: mediaFolder.dataDirectory)
+            report.driveRemovalQueued = report.driveRemovalQueued || isQueued
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
+            report.driveCopiesMayRemain = true
+        }
+    }
+
+    private func deleteEarlier(from start: Date, to end: Date, into report: inout DeletionReport) {
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
+        do {
+            let chosen = try earlier.recordings().filter { $0.overlaps(from: start, to: end) }
+            forgetOnDrive(chosen.compactMap(\.mediaFile), into: &report)
+            for recording in chosen {
+                do {
+                    guard try earlier.remove(recording) else { continue }
+                    report.filesDeleted += 1
+                    if recording.isPlayable { report.earlierDeleted += 1 }
+                } catch {
+                    report.fileErrors.append("\(recording.url.lastPathComponent): \(error)")
+                }
+            }
+        } catch {
+            report.fileErrors.append("recordings from an earlier history: \(error)")
+        }
+    }
 }
 
 public struct DeletionReport: Equatable, Sendable {
     public var records: DeletedRecords
     public var filesDeleted = 0
+    public var earlierDeleted = 0
     public var fileErrors: [String] = []
     fileprivate var driveRemovalQueued = false
     package var driveCopiesMayRemain = false
@@ -90,7 +115,10 @@ public struct DeletionReport: Equatable, Sendable {
             + count(records.audioSegments.count, "audio record") + ", "
             + count(records.videoSegments.count, "video record") + " and "
             + count(records.frames, "frame")
-        var notes = backupNote(listingErrors: listingErrors)
+        var notes =
+            earlierDeleted == 0
+            ? "" : " Also deleted \(count(earlierDeleted, "recording")) from an earlier history."
+        notes += backupNote(listingErrors: listingErrors)
         if driveRemovalQueued {
             notes += " Removal of matching copies on Google Drive is pending."
         }

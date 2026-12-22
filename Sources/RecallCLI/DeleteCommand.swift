@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RecallKeychain
 import RecallKit
 import RecallStorage
 
@@ -30,7 +31,19 @@ struct DeleteCommand: ParsableCommand {
             print(Self.preview(span: span))
             throw ExitCode.failure
         }
-        guard let database = try RecallDatabase.openExisting(in: data.directory) else {
+        let found: RecallDatabase?
+        do {
+            found = try Self.open(in: data.directory)
+        } catch StorageError.historyMissing {
+            let message =
+                "The main database is empty, so its history is missing. Nothing was deleted.\n"
+                + "To delete older sound and video, open Recall so it starts a new history, then "
+                + "run this again. That also deletes the copies from before an upgrade, and one "
+                + "of them may hold the only text you have left.\n"
+            FileHandle.standardError.write(Data(message.utf8))
+            throw ExitCode.failure
+        }
+        guard let database = found else {
             if try DatabaseUpgrade.hasBackupFiles(in: data.directory) {
                 let message =
                     "The main database is missing. Local backup files remain. Nothing was deleted.\n"
@@ -66,6 +79,19 @@ struct DeleteCommand: ParsableCommand {
         if report.hasFailures {
             throw ExitCode.failure
         }
+    }
+
+    static func open(
+        in directory: URL,
+        keyStore: KeyStore = KeychainKeyStore(),
+        upgrade: DatabaseUpgrade = .printing
+    ) throws -> RecallDatabase? {
+        try RecallDatabase.openExisting(
+            in: directory,
+            keyStore: keyStore,
+            needsHistory: true,
+            upgrade: upgrade
+        )
     }
 
     static func preview(span: String) -> String {
