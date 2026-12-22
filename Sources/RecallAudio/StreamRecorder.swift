@@ -101,7 +101,7 @@ actor StreamRecorder {
         self.queue = queue
         if !wanted, starting {
             if discardOnStop {
-                discardedUntil = now()
+                discardWhatWasHeard()
                 discardOnStop = false
             } else if let offSince {
                 offDuringStart.append(offSince..<max(offSince, now()))
