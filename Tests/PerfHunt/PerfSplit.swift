@@ -159,6 +159,7 @@ enum Split {
             let whole = (ContinuousClock.now - start) / .milliseconds(1)
             var parts = SplitClock.shared.take()
             parts["inside"] = whole
+            parts["memory"] = ServeGauge.footprint()
             for entry in PerfTrace.shared.take() {
                 let name =
                     if entry.sql.contains("_fts MATCH") {
@@ -284,9 +285,9 @@ enum Split {
         for (index, parts) in calls.enumerated() {
             print(
                 String(
-                    format: "FIRST\t%@\t%@\t%d\ttotal %.0f\topen %.0f\t%@\t%.0f",
+                    format: "FIRST\t%@\t%@\t%d\ttotal %.0f\topen %.0f\tmemory %.0f\t%@\t%.0f",
                     label as NSString, tool as NSString, index, parts["total"] ?? 0, opened,
-                    text(parts) as NSString, parts["digest"] ?? 0
+                    parts["memory"] ?? 0, text(parts) as NSString, parts["digest"] ?? 0
                 )
             )
         }
@@ -352,6 +353,38 @@ enum Split {
         )
     }
 
+    static func saves(_ folder: URL, _ label: String, _ seconds: Double) throws {
+        let database = try Perf.open(folder)
+        var random = PerfRandom(state: 77)
+        let start = ContinuousClock.now
+        var waits: [Double] = []
+        var failed = 0
+        print("SAVING")
+        fflush(stdout)
+        while (ContinuousClock.now - start) / .seconds(1) < seconds {
+            let moment = Moment(
+                timestamp: Date(),
+                appName: "Notes",
+                bundleID: "test.Notes",
+                windowTitle: "recording",
+                text: (0..<12).map { _ in PerfText.block(&random) }.joined(),
+                source: .accessibility
+            )
+            let began = ContinuousClock.now
+            do { try database.moments.insert(moment) } catch { failed += 1 }
+            waits.append((ContinuousClock.now - began) / .milliseconds(1))
+            usleep(20_000)
+        }
+        waits.sort()
+        print(
+            String(
+                format: "SAVES\t%@\t%d\tfailed %d\tmiddle %.1f\tslow 1 in 100 %.1f\tslowest %.1f",
+                label as NSString, waits.count, failed, waits[waits.count / 2],
+                waits[waits.count * 99 / 100], waits.last ?? 0
+            )
+        )
+    }
+
     static func recorder(_ folder: URL) async throws {
         let database = try Perf.open(folder)
         let indexer = EmbeddingIndexer(
@@ -387,6 +420,8 @@ enum Split {
         case "splitlaunch": try launch(arguments[2], arguments[3])
         case "splitprofile":
             try profile(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
+        case "splitsaves":
+            try saves(URL(fileURLWithPath: arguments[2]), arguments[3], Double(arguments[4])!)
         case "splitfirst":
             try first(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
         case "splitlayers": try layers(URL(fileURLWithPath: arguments[2]))
