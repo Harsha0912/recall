@@ -3,9 +3,19 @@ import Foundation
 import RecallCore
 import ScreenCaptureKit
 
+func listingUnlessGivenUp<Listing>(
+    _ list: () async throws -> Listing
+) async throws -> Listing {
+    let listing = try await list()
+    try Task.checkCancellation()
+    return listing
+}
+
 extension SCShareableContent {
     static func everything() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        try await listingUnlessGivenUp {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
     }
 
     func screenApps(detection: BrowserDetection = .shared) -> [ScreenApp] {

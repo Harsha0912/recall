@@ -103,8 +103,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         recordingEvidence = settings.trial != .off
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
-        let surveyed = try await deadline.run(within: deadline.start) {
-            try await self.surveyScreen()
+        let surveyed: SurveyedScreen
+        do {
+            surveyed = try await deadline.run(within: deadline.start) {
+                try await self.surveyScreen()
+            }
+        } catch {
+            if opening == token { records = WindowRecords() }
+            throw error
         }
         let (content, plan) = (surveyed.content, surveyed.plan)
         try Task.checkCancellation()
