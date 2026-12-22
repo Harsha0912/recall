@@ -394,6 +394,8 @@ recall frame --at 10m --out frame.png               # ten minutes ago
 recall frame --moment 4211 --out frame.png          # accepts a numeric row ID or a screen result UUID from search --json
 ```
 
+`--at` saves the nearest picture within 10 minutes. If there is none, the command writes no file, names the nearest time that has a picture and exits with an error.
+
 The PNG is written readable by you only.
 
 What it records:
