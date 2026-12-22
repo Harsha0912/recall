@@ -748,3 +748,13 @@ private func toolText(_ reply: [String: Any]) -> String {
         #expect(refused["result"] == nil)
     }
 }
+
+@Test func assistantsLearnThatAVeryLongWindowMayBeSavedInPart() throws {
+    for name in ["search", "get_timeline"] {
+        let tool = try #require(
+            MCPTools.definitions.first { $0.objectValue?["name"]?.stringValue == name }
+        )
+        let description = try #require(tool.objectValue?["description"]?.stringValue)
+        #expect(description.hasSuffix(MCPTools.savedInPart))
+    }
+}

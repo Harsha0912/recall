@@ -1,3 +1,9 @@
+import Foundation
+
+public enum ShownPart: Sendable {
+    case whole, partly, hidden
+}
+
 public protocol AccessibilityNode {
     var role: String? { get }
     var subrole: String? { get }
@@ -16,9 +22,16 @@ public protocol AccessibilityNode {
     func readInterfaceField() -> (label: String?, value: String?)
     func readWebArea() -> (url: AttributeRead, children: [Self]?)
     func readNode() -> (role: String?, isSecure: Bool, children: [Self]?)
+    func shownCharacters() -> NSRange?
+    func shownChildren() -> ((Self) -> ShownPart)?
+    func shownPage() -> ((Self) -> ShownPart)?
 }
 
 extension AccessibilityNode {
+    public func shownCharacters() -> NSRange? { nil }
+    public func shownChildren() -> ((Self) -> ShownPart)? { nil }
+    public func shownPage() -> ((Self) -> ShownPart)? { nil }
+
     public var valueRead: AttributeRead { AttributeRead(value) }
     public var titleRead: AttributeRead { AttributeRead(title) }
     public var labelRead: AttributeRead { AttributeRead(label) }

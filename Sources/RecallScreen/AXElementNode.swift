@@ -89,6 +89,78 @@ struct AXElementNode: AccessibilityNode {
         return AXValueCreate(.axError, &error).flatMap { Self.children(from: $0) }
     }
 
+    func shownCharacters() -> NSRange? {
+        guard let value = attribute(kAXVisibleCharacterRangeAttribute),
+            CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        var range = CFRange()
+        let boxed = unsafeDowncast(value, to: AXValue.self)
+        guard AXValueGetValue(boxed, .cfRange, &range), range.location >= 0, range.length > 0
+        else { return nil }
+        return NSRange(location: range.location, length: range.length)
+    }
+
+    func shownChildren() -> ((AXElementNode) -> ShownPart)? {
+        for name in [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute] {
+            let shown = Set(nodes(name).map(\.element))
+            if !shown.isEmpty { return { shown.contains($0.element) ? .whole : .hidden } }
+        }
+        return nil
+    }
+
+    func shownPage() -> ((AXElementNode) -> ShownPart)? {
+        let deadline = ContinuousClock.now + Self.longestPageQuestion
+        var results: [AXElementNode] = []
+        for key in ["AXStaticTextSearchKey", "AXTextFieldSearchKey", "AXGraphicSearchKey"] {
+            guard ContinuousClock.now < deadline else { return nil }
+            let found = shownInPage(key)
+            if found == nil, key != "AXGraphicSearchKey" { return nil }
+            results += found ?? []
+        }
+        var shown: Set<AXUIElement> = []
+        var above: Set<AXUIElement> = [element]
+        for found in results {
+            guard ContinuousClock.now < deadline else { return nil }
+            var path: [AXUIElement] = []
+            var next = found.node(kAXParentAttribute)?.element
+            while let parent = next, !above.contains(parent), path.count < Self.deepestPage {
+                guard ContinuousClock.now < deadline else { return nil }
+                path.append(parent)
+                next = Self.bounded(parent).node(kAXParentAttribute)?.element
+            }
+            guard let next, above.contains(next) else { continue }
+            above.formUnion(path)
+            shown.insert(found.element)
+        }
+        guard !shown.isEmpty else { return nil }
+        return { node in
+            if above.contains(node.element) { return .partly }
+            return shown.contains(node.element) ? .whole : .hidden
+        }
+    }
+
+    private static let longestPageQuestion: Duration = .milliseconds(250)
+    private static let deepestPage = 60
+    private static let mostResults = 1_000
+
+    private func shownInPage(_ key: String) -> [AXElementNode]? {
+        let asked: [String: Any] = [
+            "AXDirection": "AXDirectionNext", "AXImmediateDescendantsOnly": false,
+            "AXResultsLimit": Self.mostResults, "AXSearchKey": key, "AXVisibleOnly": true,
+        ]
+        var value: CFTypeRef?
+        let result = AXUIElementCopyParameterizedAttributeValue(
+            element,
+            "AXUIElementsForSearchPredicate" as CFString,
+            asked as CFDictionary,
+            &value
+        )
+        guard result == .success, let found = value as? [AXUIElement],
+            found.count < Self.mostResults
+        else { return nil }
+        return found.map(Self.bounded)
+    }
+
     private func copyValues(_ names: [String]) -> [AnyObject]? {
         var values: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(
