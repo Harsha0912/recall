@@ -8,6 +8,6 @@ A moment is matched by its ID and its start time. The number of a deleted speech
 
 "Remove from selection" only removes, and "Add to selection" only adds, also when the selection changed after the name was read.
 
-**Not solved:** "Select through here" ends at the row that was read, but without a selection it starts at the keyboard's row. If new moments push that row out of the list, the keyboard is on the newest row, and the range starts there.
+**Not solved:** "Select through here" ends at the row that was read. It starts where the last selection started, or else at the keyboard's row. If the list changed since, that start can be another moment than expected, for example the newest one after new moments pushed the keyboard's row out of the list.
 
 Nothing is announced when the list changes, as before.

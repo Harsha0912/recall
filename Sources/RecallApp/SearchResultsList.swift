@@ -877,7 +877,8 @@ final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
     override func isAccessibilityElement() -> Bool { onRow { _, _ in true } ?? false }
 
     override func accessibilityParent() -> Any? {
-        MainActor.assumeIsolated { list?.index(of: self) == nil ? nil : list }
+        let parent: SearchRowsView? = onRow { list, _ in list }
+        return parent
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
