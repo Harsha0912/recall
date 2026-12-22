@@ -38,13 +38,26 @@ extension MeetingAccess {
     nonisolated static func soundSource(of endpoint: MeetingEndpoint, in context: CaptureContext)
         -> String?
     {
-        guard !endpoint.app.usesMicrophoneOnly, let bundleID = endpoint.app.bundleID,
+        soundSource(of: endpoint, bundleID: endpoint.bundleID, in: context)
+    }
+
+    nonisolated static func soundSource(
+        of endpoint: MeetingEndpoint,
+        bundleID: String?,
+        in context: CaptureContext
+    ) -> String? {
+        guard let bundleID,
             SystemAudioExclusions.processIDs(
                 running: [(processID: endpoint.pid, bundleID: bundleID)],
                 silenced: context.config.exclusions.effectiveBundleIDs
             ).isEmpty
         else { return nil }
         if endpoint.app == .zoom, MeetingAccess(context)?.hearsZoom() != true { return nil }
+        if endpoint.app == .meet {
+            guard let browser = MeetBrowser(rawValue: bundleID),
+                MeetingAccess(context)?.offersMeet(in: browser) == true
+            else { return nil }
+        }
         return bundleID
     }
 }
