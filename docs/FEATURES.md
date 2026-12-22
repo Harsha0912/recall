@@ -133,7 +133,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 ```
 
 - **Opt-in**: `"audio": {"multilingual": true}` switches to a model for 25 European languages, weaker in English.
-- If the model cannot download, audio stays saved and `recall transcribe --pending` catches up later.
+- If the Mac is offline before the model has downloaded, audio stays saved and Recall tries again by itself while recording. `recall transcribe --pending` also catches up.
 
 ## AI apps and MCP
 

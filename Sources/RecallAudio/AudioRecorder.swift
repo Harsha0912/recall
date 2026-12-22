@@ -256,6 +256,7 @@ public actor AudioRecorder: CaptureSource {
         } else if streamsOn.remove(.system) != nil {
             queue?.finishStretches()
         }
+        updateModelRetries()
     }
 
     private func update() async {
@@ -263,6 +264,7 @@ public actor AudioRecorder: CaptureSource {
             state.isStopped || asleep || (!started && startCount > 0),
             discarding: state.paused
         )
+        updateModelRetries()
         var ended = false
         for recorder in recorders {
             if recorder.stream == .system, let meeting = systemInput?.meeting {
@@ -290,5 +292,12 @@ public actor AudioRecorder: CaptureSource {
             saver.forgetMicEnd()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
+        updateModelRetries()
+    }
+
+    private func updateModelRetries() {
+        chunkHandler.retryModel(
+            whileRecording: recorders.contains { activeQueue(for: $0.stream) != nil }
+        )
     }
 }
