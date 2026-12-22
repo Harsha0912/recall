@@ -17,7 +17,8 @@ What was chosen:
 - A copy's video lives half the video limit, and a window that shows older video is left out, so a copied picture does not outlive the video it shows. Two gaps remain: shortening the video limit, and cleanup that removes video early to save space.
 - The settings file's change date is the later of its modified and status-change dates, so restoring an old file does not show hidden copies again.
 - A frame counts only when it was drawn after the window was cleared, not when it arrived.
-- When something that was beside an opened memory disappears, that window is left out until it shows something else.
+- An opened memory and a timeline show one picture at a time, so only that picture must be proven, with the text listed around it. Checking the whole stretch left nearly every memory out, because one frame taken while an app was starting has no app list. While either is playing or loading a picture, it is left out.
+- When text that was part of an open timeline disappears, that window is left out until it shows something else.
 
 Left out for now: Replay, meeting windows, setup, Hidden Apps, Diagnostics and Remote MCP. Their content is live, private or not provable from saved history.
 

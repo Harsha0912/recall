@@ -10,7 +10,6 @@ final class OwnWindowScene {
     static let recordedSections: Set<SettingsSection> = [
         .general, .recording, .aiApps, .storage, .permissions, .advanced,
     ]
-    static let nearby: TimeInterval = 125
     static let margin: TimeInterval = 8
 
     var recorder: OwnWindowRecorder? {
@@ -86,7 +85,10 @@ final class OwnWindowScene {
     static func view(of model: SearchPanelModel, windowID: UInt32) -> OwnWindowView? {
         if let settings = model.settings { return view(of: settings, windowID: windowID) }
         if let timeline = model.timeline { return view(of: timeline, windowID: windowID) }
-        if let item = model.detail { return view(of: item, windowID: windowID) }
+        if let item = model.detail {
+            guard let player = model.detailPlayer else { return nil }
+            return view(of: item, player: player, windowID: windowID)
+        }
         let items = model.loading ? [] : model.items
         var lines = ["Quick Search", model.listTitle]
         let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,7 +120,9 @@ final class OwnWindowScene {
     }
 
     private static func view(of timeline: TimelineSession, windowID: UInt32) -> OwnWindowView? {
-        guard !timeline.isRecent, timeline.player.localPicture == nil else { return nil }
+        let player = timeline.player
+        guard !timeline.isRecent, player.localPicture == nil, !player.playing, !player.frameLoading
+        else { return nil }
         let periods = TimelineSelection.periods(from: timeline.items)
         guard periods.rejected == 0 else { return nil }
         let spans = TimelineSelection(periods: periods.kept).stretches.map {
@@ -129,27 +133,34 @@ final class OwnWindowScene {
             title: "Timeline",
             lines: ["Timeline"] + timeline.items.map(line),
             items: timeline.items,
-            spans: spans
+            spans: spans,
+            frames: player.frame.map { [$0.record] } ?? []
         )
     }
 
-    private static func view(of item: SearchItem, windowID: UInt32) -> OwnWindowView? {
-        let start = item.time.addingTimeInterval(-nearby)
-        var end = item.time.addingTimeInterval(nearby)
+    private static func view(
+        of item: SearchItem,
+        player: MomentDetailModel,
+        windowID: UInt32
+    ) -> OwnWindowView? {
+        guard let snapshot = player.snapshot, player.localPicture == nil, !player.playing,
+            !player.frameLoading
+        else { return nil }
         var lines = ["Opened memory", line(item)]
         switch item.source {
         case .screen(let moment): lines.append(moment.text)
-        case .audio(let record):
-            end = max(end, record.endedAt.addingTimeInterval(margin))
-            lines.append(record.text)
+        case .audio(let record): lines.append(record.text)
         }
-        return view(
+        var view = view(
             windowID: windowID,
             title: "Opened memory",
             lines: lines,
             items: [item],
-            spans: [start...end]
+            frames: [player.frame, player.screenFrame?.record].compactMap { $0 }
         )
+        view.moments += snapshot.moments
+        view.transcripts += snapshot.transcripts
+        return view
     }
 
     private static func view(
@@ -157,13 +168,15 @@ final class OwnWindowScene {
         title: String,
         lines: [String],
         items: [SearchItem] = [],
-        spans: [ClosedRange<Date>] = []
+        spans: [ClosedRange<Date>] = [],
+        frames: [FrameRecord] = []
     ) -> OwnWindowView {
         var view = OwnWindowView(
             windowID: windowID,
             title: title,
             text: lines.filter { !$0.isEmpty }.joined(separator: "\n"),
-            spans: spans
+            spans: spans,
+            frames: frames
         )
         for item in items {
             switch item.source {

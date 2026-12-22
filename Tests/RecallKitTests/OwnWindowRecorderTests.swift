@@ -155,14 +155,19 @@ private struct Rig {
     }
 
     func view(_ moments: [Moment] = [], spans: Bool = false, title: String = "Quick Search")
-        -> OwnWindowView
+        throws -> OwnWindowView
     {
-        OwnWindowView(
+        let frames = try database.video.frames(
+            from: old.addingTimeInterval(-10),
+            to: old.addingTimeInterval(10)
+        )
+        return OwnWindowView(
             windowID: 9,
             title: title,
             text: "shown words",
             moments: moments,
-            spans: spans ? [old.addingTimeInterval(-10)...old.addingTimeInterval(10)] : []
+            spans: spans ? [old.addingTimeInterval(-10)...old.addingTimeInterval(10)] : [],
+            frames: spans ? frames : []
         )
     }
 
@@ -208,7 +213,7 @@ private struct Rig {
     defer { rig.remove() }
     try await rig.start(.off)
     rig.recorder.setMarking(true)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.staysOut())
     #expect(await rig.recorder.statusLine() == "off")
 }
@@ -217,7 +222,7 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view([try rig.original()]))
+    try rig.recorder.show(rig.view([try rig.original()]))
     #expect(try rig.copies().isEmpty)
     #expect(try await rig.becomes(true))
     let copy = try #require(try rig.copies().first)
@@ -230,7 +235,7 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.whileMarking)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.staysOut())
     rig.recorder.setMarking(true)
     #expect(try await rig.becomes(true))
@@ -247,7 +252,7 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.becomes(true))
     var off = RecordingState()
     off.ownWindows = .off
@@ -264,7 +269,7 @@ private struct Rig {
     rig.away.set(true)
     #expect(try await rig.becomes(false))
     let count = try rig.copies().count
-    rig.recorder.show(rig.view(title: "Timeline"))
+    try rig.recorder.show(rig.view(title: "Timeline"))
     try await Task.sleep(for: .milliseconds(150))
     #expect(!rig.isRecording)
     #expect(try rig.copies().count == count)
@@ -274,12 +279,12 @@ private struct Rig {
     let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view([try rig.original()]))
+    try rig.recorder.show(rig.view([try rig.original()]))
     #expect(try await rig.becomes(true))
     rig.recorder.hold()
     #expect(!rig.isRecording)
     let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 60)
-    rig.recorder.show(rig.view([secret]))
+    try rig.recorder.show(rig.view([secret]))
     #expect(!rig.isRecording)
     try await Task.sleep(for: .milliseconds(150))
     #expect(!rig.isRecording)
@@ -290,10 +295,10 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.becomes(true))
     rig.recorder.hold()
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(rig.isRecording)
 }
 
@@ -401,7 +406,7 @@ private struct Rig {
     defer { rig.remove() }
     try Data("{".utf8).write(to: rig.folder.appendingPathComponent("config.json"))
     try await rig.start(.always)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.staysOut())
 }
 
@@ -409,7 +414,7 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view([try rig.original()]))
+    try rig.recorder.show(rig.view([try rig.original()]))
     #expect(try await rig.becomes(true))
     let token = try #require(rig.windows.approvedToken(9))
     let saved = rig.windows.copies(of: token)
@@ -441,7 +446,7 @@ private struct Rig {
     defer { rig.remove() }
     try await rig.start(.always)
     let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
-    rig.recorder.show(rig.view([shown]))
+    try rig.recorder.show(rig.view([shown]))
     #expect(try await rig.becomes(true))
     try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
     #expect(try await rig.becomes(false))
@@ -486,14 +491,14 @@ private struct Rig {
     let rig = try Rig()
     defer { rig.remove() }
     try await rig.start(.always)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.becomes(true))
     await rig.recorder.discardBuffered()
     #expect(!rig.isRecording)
     await rig.record(.always)
     try await Task.sleep(for: .milliseconds(150))
     #expect(!rig.isRecording)
-    rig.recorder.show(rig.view())
+    try rig.recorder.show(rig.view())
     #expect(try await rig.becomes(true))
 }
 
@@ -595,7 +600,7 @@ private struct Rig {
     try await rig.start(.always)
     let shown = try rig.original()
     try rig.original("neighbour", at: 7)
-    let view = rig.view([shown], spans: true)
+    let view = try rig.view([shown], spans: true)
     rig.recorder.show(view)
     #expect(try await rig.becomes(true))
     rig.recorder.show(nil)
@@ -609,4 +614,33 @@ private struct Rig {
     try await Task.sleep(for: .milliseconds(200))
     #expect(!rig.isRecording)
     #expect(try rig.copies().isEmpty)
+}
+
+@Test func onlyThePictureOnScreenNeedsAProvenListOfApps() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: ["com.apple.Notes"])
+    let view = try rig.view([shown], spans: true)
+    #expect(view.frames.count == 1)
+    try rig.video(daysAgo: 1 - 8.0 / 86_400)
+    #expect(try rig.view([shown], spans: true).frames.count == 2)
+    #expect(try rig.review.allows(view))
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+    let id = try #require(view.frames.first?.videoSegmentID)
+    try rig.database.video.deleteSegment(id: id)
+    #expect(try !rig.review.allows(view))
+}
+
+@Test func aPictureOfAHiddenAppIsLeftOutByItsTextToo() throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let shown = try rig.original(at: 60)
+    try rig.original(app: "Vault", bundleID: "com.example.Vault", at: -1)
+    try rig.picture(apps: ["com.apple.Notes"])
+    var view = try rig.view([shown])
+    #expect(try rig.review.allows(view))
+    view.frames = try rig.view([shown], spans: true).frames
+    #expect(view.frames.count == 1)
+    #expect(try !rig.review.allows(view))
 }

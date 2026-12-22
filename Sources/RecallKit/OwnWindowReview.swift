@@ -10,6 +10,7 @@ public struct OwnWindowView: Equatable, Sendable {
     public var moments: [Moment]
     public var transcripts: [TranscriptRecord]
     public var spans: [ClosedRange<Date>]
+    public var frames: [FrameRecord]
 
     public init(
         windowID: UInt32,
@@ -17,7 +18,8 @@ public struct OwnWindowView: Equatable, Sendable {
         text: String,
         moments: [Moment] = [],
         transcripts: [TranscriptRecord] = [],
-        spans: [ClosedRange<Date>] = []
+        spans: [ClosedRange<Date>] = [],
+        frames: [FrameRecord] = []
     ) {
         self.windowID = windowID
         self.title = title
@@ -25,11 +27,11 @@ public struct OwnWindowView: Equatable, Sendable {
         self.moments = moments
         self.transcripts = transcripts
         self.spans = spans
+        self.frames = frames
     }
 }
 
 public struct OwnWindowReview: Sendable {
-    static let mostFrames = 20_000
     private static let day: TimeInterval = 86_400
 
     static func copyLife(textDays: Int?) -> TimeInterval {
@@ -48,11 +50,9 @@ public struct OwnWindowReview: Sendable {
     struct Sources: Equatable {
         var moments: Set<UUID> = []
         var transcripts: Set<Int64> = []
-        var frames: Set<Int64> = []
 
         func isMissing(from later: Sources) -> Bool {
             !moments.isSubset(of: later.moments) || !transcripts.isSubset(of: later.transcripts)
-                || !frames.isSubset(of: later.frames)
         }
     }
 
@@ -146,7 +146,8 @@ public struct OwnWindowReview: Sendable {
             guard wanted.allSatisfy({ stored[$0] != nil }) else { return false }
         }
         let oldestVideo = Self.oldestVideo(videoDays: policy.videoDays, now: now)
-        return try view.spans.allSatisfy { try allows($0, rules: rules, oldestVideo: oldestVideo) }
+        return try view.spans.allSatisfy { try allows($0, rules: rules) }
+            && view.frames.allSatisfy { try allows($0, rules: rules, oldestVideo: oldestVideo) }
     }
 
     func sources(of view: OwnWindowView) throws -> Sources {
@@ -161,55 +162,40 @@ public struct OwnWindowReview: Sendable {
             found.moments.formUnion(moments.map(\.id))
             let transcripts = try database.transcripts.segments(from: span.lowerBound, to: end)
             found.transcripts.formUnion(transcripts.compactMap(\.id))
-            let frames = try database.video.frames(
-                from: span.lowerBound,
-                to: end,
-                displayID: nil,
-                limit: Self.mostFrames + 1
-            )
-            found.frames.formUnion(frames.compactMap(\.id))
         }
         return found
     }
 
-    private func allows(_ span: ClosedRange<Date>, rules: Rules, oldestVideo: Date) throws -> Bool {
-        let end = span.upperBound.addingTimeInterval(0.001)
-        let moments = try database.moments.moments(
+    private func allows(_ span: ClosedRange<Date>, rules: Rules) throws -> Bool {
+        try database.moments.moments(
             from: span.lowerBound,
-            to: end,
+            to: span.upperBound.addingTimeInterval(0.001),
             withText: false
-        )
-        guard moments.allSatisfy(rules.allows) else { return false }
-        let reader = CoverageReader(database: database, files: mediaFiles)
-        guard try reader.localOnlyFrames(from: span.lowerBound, to: end).isEmpty else {
-            return false
-        }
-        let frames = try database.video.frames(
-            from: span.lowerBound,
-            to: end,
-            displayID: nil,
-            limit: Self.mostFrames + 1
-        )
-        guard frames.count <= Self.mostFrames,
-            frames.allSatisfy({ $0.capturedAt >= oldestVideo })
+        ).allSatisfy(rules.allows)
+    }
+
+    private func allows(_ frame: FrameRecord, rules: Rules, oldestVideo: Date) throws -> Bool {
+        guard let id = frame.id, let stored = try database.video.frame(id: id), stored == frame,
+            stored.capturedAt >= oldestVideo
         else { return false }
-        for (displayID, frames) in Dictionary(grouping: frames, by: \.displayID) {
-            let answers = try reader.coverage(
-                from: span.lowerBound.addingTimeInterval(-0.001),
-                to: end,
-                displayID: displayID
-            )
-            var index = 0
-            for frame in frames.sorted(by: { $0.capturedAt < $1.capturedAt }) {
-                let time = frame.capturedAt.addingTimeInterval(CoverageLimits.timeTolerance)
-                while index < answers.count, answers[index].end <= time { index += 1 }
-                guard index < answers.count, answers[index].start <= time,
-                    case .kept(let evidence) = answers[index].answer,
-                    !evidence.restriction.isLocalOnly, let apps = evidence.apps,
-                    rules.allows(apps, from: answers[index].start, to: answers[index].end)
-                else { return false }
-            }
+        if let rowID = stored.momentRowID {
+            guard let moment = try database.moments.moments(rowIDs: [rowID])[rowID],
+                rules.allows(moment)
+            else { return false }
         }
-        return true
+        let time = stored.capturedAt
+        let around = time.addingTimeInterval(-2)...time.addingTimeInterval(2)
+        guard try allows(around, rules: rules) else { return false }
+        let answers = try CoverageReader(database: database, files: mediaFiles).coverage(
+            from: time.addingTimeInterval(-0.001),
+            to: time.addingTimeInterval(0.001),
+            displayID: stored.displayID
+        )
+        let instant = time.addingTimeInterval(CoverageLimits.timeTolerance)
+        guard let answer = answers.first(where: { $0.start <= instant && $0.end > instant }),
+            case .kept(let evidence) = answer.answer, !evidence.restriction.isLocalOnly,
+            let apps = evidence.apps
+        else { return false }
+        return rules.allows(apps, from: answer.start, to: answer.end)
     }
 }

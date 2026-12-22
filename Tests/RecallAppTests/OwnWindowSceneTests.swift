@@ -65,17 +65,38 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
-@Test func anOpenedMemoryCoversEverythingAroundIt() throws {
+@Test func anOpenedMemoryNamesItsNeighboursAndThePictureOnScreen() throws {
     let model = SearchPanelModel()
-    model.detail = screen("opened", at: 1_000)
+    let opened = screen("opened", at: 1_000)
+    model.detail = opened
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    let player = MomentDetailModel()
+    model.detailPlayer = player
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    guard case .screen(let moment) = opened.source,
+        case .screen(let neighbour) = screen("beside", at: 1_100).source,
+        case .audio(let said) = speech("said", at: 990).source
+    else { return }
+    let frame = FrameRecord(
+        id: 7,
+        capturedAt: moment.timestamp,
+        displayID: 1,
+        videoSegmentID: 3,
+        offsetMilliseconds: 0,
+        momentRowID: 1
+    )
+    player.snapshot = MomentDetailSnapshot(
+        moments: [neighbour],
+        transcripts: [said],
+        frames: [frame]
+    )
     let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
     #expect(view.title == "Opened memory")
-    let span = try #require(view.spans.first)
-    #expect(span.lowerBound <= Date(timeIntervalSince1970: 880))
-    #expect(span.upperBound >= Date(timeIntervalSince1970: 1_120))
-    model.detail = speech("spoken", at: 1_000)
-    let spoken = try #require(OwnWindowScene.view(of: model, windowID: 9)?.spans.first)
-    #expect(spoken.upperBound >= Date(timeIntervalSince1970: 1_204))
+    #expect(view.moments.map(\.id) == [moment.id, neighbour.id])
+    #expect(view.transcripts.compactMap(\.id) == [4])
+    #expect(view.frames == [frame])
+    player.frameLoading = true
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
 }
 
 @MainActor

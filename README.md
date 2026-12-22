@@ -482,7 +482,8 @@ With it on, Recall saves Quick Search, an opened memory, the timeline and most S
 A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
 
 - anything from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
-- a stretch of video with no saved list of the apps in it. Recall saves that list only while **Steady Video Sampling** or **Keep Browser Video Without an Address** is on, so an opened memory or timeline with pictures needs one of them to have been on when it was recorded
+- a picture with no saved list of the apps in it. Recall saves that list only while **Steady Video Sampling** or **Keep Browser Video Without an Address** is on, so an opened memory or timeline with pictures needs one of them to have been on when it was recorded
+- a memory or timeline that is playing or still loading its picture
 - video older than half your video limit
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date
