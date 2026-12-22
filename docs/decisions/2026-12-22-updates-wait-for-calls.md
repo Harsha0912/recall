@@ -15,7 +15,8 @@ Some apps keep the microphone open all day, such as dictation and other recorder
 - A call in an app that isn't on the list isn't noticed. Call mode still holds the update.
 - A call in a browser or chat app that closes the microphone while muted isn't noticed while it's muted.
 - A call that starts in the moment between the last check and the restart isn't noticed.
-- The check runs on the main thread. It took about 10 ms on one Mac with 48 apps in the list. A cached answer would be out of date exactly at the end of the notice.
+- The check runs on the main thread, only while an update is ready to install. It took about 10 ms on one Mac with 48 processes in macOS's audio list. If macOS's audio service stalls, Recall's menu could freeze until it recovers. An old cached answer would be worse, because it could miss a call that just started.
+- Apps that show web pages with Apple's engine can look like Safari. One that keeps the microphone open that way holds the update.
 - A web page that keeps the microphone open holds the update. Quitting Recall may install it.
 - It needs macOS 14.2.
 
