@@ -79,6 +79,7 @@ for commit in "$@"; do
     small() { [ -f "$1" ] && sips -Z 520 -s format jpeg -s formatOptions 35 "$1" --out "$work/pack/$short/$2.jpg" > /dev/null 2>&1; }
     for name in after-setup marker-settings secret-page stopped; do small "$work/shots-$short/$name.png" "$name"; done
     for picture in $(ls "$work/shots-$short"/1-[1-6]-*.png 2>/dev/null | grep -v bare); do small "$picture" "truth-$(basename "$picture" .png)"; done
+    case "$modes" in *timeline*|*pages*|*moved*) for picture in $(ls "$work/shots-$short"/[1-9]-*.png 2>/dev/null | grep -v bare | head -45); do small "$picture" "scene-$(basename "$picture" .png)"; done ;; esac
     for scene in 0 1 2; do
         total=$(ls "$work/frames-$short-$scene" 2>/dev/null | wc -l | tr -d ' ')
         every=$((total / 9 + 1)) count=0

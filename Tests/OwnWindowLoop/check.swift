@@ -108,7 +108,10 @@ for shot in plan.shots {
         var cursor: [String: [Double]] = [:]
         for name in shot.truths {
             guard let truth = truths[name] else { continue }
-            away[name] = difference(pixels, truth.cursor, plan.area)
+            let place = truth.panel ?? plan.area
+            let isMoved = windowOnly && place != plan.area
+            let pixels = isMoved ? gray(picture, onto: place) : pixels
+            away[name] = difference(pixels, truth.cursor, windowOnly ? place : plan.area)
             if let point = truth.pointer, let plain = truth.plain {
                 let box = [point[0] - 4, point[1] - 4, 20, 24]
                 cursor[name] = [

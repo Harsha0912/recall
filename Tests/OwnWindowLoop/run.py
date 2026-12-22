@@ -458,6 +458,53 @@ def opened(step):
         step("closed", close, 1.5, kind="behind", both=False)
 
 
+def timeline(step):
+    step("open", open_search, 1.2, kind="empty", title="Quick Search")
+    step("type walnut", lambda: drive("type", 0.12, "walnut ladder"), 2.5, kind="walnut", query="walnut ladder")
+    step("result walnut", lambda: drive("key", 36), 4, kind="detail walnut", title="Opened memory")
+    step("timeline", lambda: drive("key", 15, "c"), 5, kind="timeline", title="Timeline")
+    step("timeline earlier", lambda: [drive("key", 126) for _ in range(2)], 4, kind="timeline earlier", title="Timeline")
+    step("timeline scrub", lambda: [drive("key", 124) for _ in range(3)], 3, kind="timeline scrub", title="Timeline")
+
+    def pull():
+        area = panel()
+        if area:
+            drive("drag", area[0] + area[2] * 0.7, area[1] + area[3] * 0.82, area[0] + area[2] * 0.35, area[1] + area[3] * 0.82)
+    step("timeline dragged", pull, 5, kind="timeline dragged", title="Timeline")
+    step("closed", close, 2, kind="behind")
+
+
+def pages(step):
+    step("open", open_search, 1.2, kind="empty", title="Quick Search")
+    step("settings", lambda: drive("key", 43, "c"), 2.5, kind="settings first", title="Settings")
+    for name in ("Recording", "Calls & Sound", "AI Apps on This Mac", "Cloud AI Apps", "Hidden from AI", "Shortcuts", "Storage", "Startup & Updates", "Permissions", "Status", "Developer"):
+        def choose():
+            place = drive("find", name)
+            if place:
+                drive("click", place[0] + place[2] / 2, place[1] + place[3] / 2)
+            else:
+                note("no settings page", name)
+        step("settings " + name.lower().replace("&", "and"), choose, 2.5, kind="settings " + name, title="Settings: " + name)
+    step("closed", close, 2, kind="behind")
+
+
+def moved(step):
+    step("open", open_search, 1.5, kind="empty", title="Quick Search")
+    step("type copper", lambda: drive("type", 0.12, "copper lantern"), 2.5, kind="copper", query="copper lantern")
+
+    def pull():
+        area = panel()
+        if area:
+            drive("drag", area[0] + area[2] / 2, area[1] + 6, area[0] + area[2] / 2 + 120, area[1] + 66)
+    step("moved", pull, 3, kind="copper", query="copper lantern", repeats=True)
+    step("pinned", lambda: note("pin pressed", drive("press", "Pin Quick Search")), 3, kind="copper", query="copper lantern", repeats=True)
+    step("another app in front", lambda: drive("click", 110, 760), 3, kind="copper", query="copper lantern", repeats=True)
+    note("in front after the click", drive("front"), "Recall is", recall.pid, "panel", panel())
+    step("back in the window", open_search, 3, kind="copper", query="copper lantern", repeats=True)
+    note("unpin pressed", drive("press", "Unpin Quick Search"))
+    step("closed", close, 2, kind="behind")
+
+
 def lists_tool(*words):
     done = subprocess.run([str(work / f"count-{label}/ListCount"), str(data), SECRET, *map(str, words)], capture_output=True, text=True, timeout=120)
     for line in (done.stdout + done.stderr[-300:]).splitlines():
@@ -654,11 +701,11 @@ try:
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
-    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened}
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved}
     for asked in [m for m in modes if m not in ("dark", "breaks")]:
         how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n != "opened"])]:
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved")])]:
             try:
                 scene(name, how, script)
             except Exception as error:
