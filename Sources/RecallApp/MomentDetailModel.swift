@@ -29,6 +29,7 @@ final class MomentDetailModel {
     var previewMessage: String?
     var audioMessage: String?
     private(set) var matches = SearchMatches()
+    private(set) var captured: CapturedText?
     private(set) var match: Int?
     private(set) var matchJumps = 0
     private var playback: PreviewAudioGate.Playback?
@@ -125,8 +126,11 @@ final class MomentDetailModel {
         do {
             let loaded = try await MomentDetailSnapshot.load(item: item, context: context)
             let found = await Self.matches(for: item, request: request)
+            let layout = await Self.layout(of: item)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             matches = found
+            if let layout { matches.follow(layout) }
+            captured = layout
             snapshot = loaded
             loading = false
             switch item.source {
@@ -185,6 +189,11 @@ final class MomentDetailModel {
         return await Task.detached(priority: .userInitiated) {
             SearchMatches(of: request, in: text)
         }.value
+    }
+
+    private static func layout(of item: SearchItem) async -> CapturedText? {
+        guard case .screen(let moment) = item.source, !moment.text.isEmpty else { return nil }
+        return await Task.detached(priority: .userInitiated) { CapturedText(moment.text) }.value
     }
 
     var canShowMatch: Bool { canShowDetails && momentID != nil && !matches.stops.isEmpty }
@@ -578,6 +587,7 @@ final class MomentDetailModel {
         soundSelection = nil
         image = nil
         matches = SearchMatches()
+        captured = nil
         match = nil
         snapshot = nil
     }

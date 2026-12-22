@@ -351,7 +351,8 @@ struct MomentDetail: View {
             MatchedText(
                 text: text.isEmpty ? "No text was captured for this moment." : text,
                 matches: text.isEmpty ? SearchMatches() : model.matches,
-                current: model.match
+                current: model.match,
+                layout: text.isEmpty ? nil : model.captured
             )
             .equatable()
         }
