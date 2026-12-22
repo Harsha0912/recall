@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallKit
 import RecallStorage
@@ -55,6 +56,15 @@ final class SearchPanelModel: ObservableObject {
         focus += 1
     }
 
+    var access: @MainActor () -> Bool = { false }
+    struct CopyNotice: Equatable {
+        let id = UUID()
+        let text: String
+        let worked: Bool
+    }
+
+    @Published private(set) var copied: CopyNotice?
+    var clipboard: @MainActor () -> NSPasteboard = { .general }
     private var openWhenReady: SearchRequest?
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
@@ -77,7 +87,9 @@ final class SearchPanelModel: ObservableObject {
     @Published var apps: [String] = []
     @Published var speakers: [String] = []
     @Published var selection = 0
-    @Published var detail: SearchItem?
+    @Published var detail: SearchItem? {
+        didSet { if oldValue?.rowKey != detail?.rowKey { copied = nil } }
+    }
     weak var detailPlayer: MomentDetailModel? {
         willSet { if newValue !== detailPlayer { objectWillChange.send() } }
     }
@@ -535,6 +547,59 @@ final class SearchPanelModel: ObservableObject {
         if latestDemand != nil { latestDemand = nil }
     }
 
+    var showsDetail: Bool { settings == nil && timeline == nil && detail != nil }
+
+    func canCopyText() -> Bool {
+        guard showsDetail, access() else { return false }
+        guard detailPlayer?.message == nil else {
+            announce("This moment is no longer available", worked: false)
+            return false
+        }
+        guard detailPlayer?.canShowDetails == true else {
+            speak("Still opening. Try again.")
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    func copyText() -> Bool {
+        guard canCopyText(), let detail else { return false }
+        guard !detail.text.isEmpty else {
+            announce("No text to copy", worked: false)
+            return false
+        }
+        let board = clipboard()
+        board.clearContents()
+        guard board.setString(detail.text, forType: .string) else {
+            announce("Couldn’t copy. Try again.", worked: false)
+            return false
+        }
+        announce("Copied text", worked: true)
+        return true
+    }
+
+    private func announce(_ text: String, worked: Bool) {
+        let notice = CopyNotice(text: text, worked: worked)
+        copied = notice
+        speak(text)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if self?.copied == notice { self?.copied = nil }
+        }
+    }
+
+    private func speak(_ text: String) {
+        NSAccessibility.post(
+            element: NSApplication.shared,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: text,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
+    }
+
     func open() {
         guard detail == nil, timeline == nil else { return }
         if loading {
@@ -553,5 +618,14 @@ final class SearchPanelModel: ObservableObject {
         timeline = nil
         detail = nil
         focus += 1
+    }
+}
+
+extension SearchItem {
+    var text: String {
+        switch source {
+        case .screen(let moment): moment.text
+        case .audio(let record): record.text
+        }
     }
 }
