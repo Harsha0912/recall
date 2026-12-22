@@ -33,7 +33,9 @@ Gaps in microphone capture are not reported, such as a change of device or a pre
 
 A clip is matched to a call by its whole length, including up to a second before the speech and three seconds after it. A clip lost just outside a call can mark that call too.
 
-Speech a pause drops from memory is judged by level only, so a noise can count as speech.
+Speech a pause drops from memory, and a short word before a gap, are judged by level only, so a noise can count as speech.
+
+Microphone sound that has arrived but is still queued when a pause lands is dropped without a report. That is normally a fraction of a second. It can be a few seconds if the recorder is waiting on a busy database.
 
 Only the latest review can still change. If another call has ended since, the earlier review keeps what it said.
 

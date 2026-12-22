@@ -178,6 +178,7 @@ public struct AudioChunker: Sendable {
     public mutating func discard() {
         if open != nil { gates?.discarded += 1 }
         clear()
+        tooShortToKeep = nil
     }
 
     private mutating func clear() {
