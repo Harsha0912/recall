@@ -256,3 +256,13 @@ private struct RetentionFixture {
 
     #expect(try fixture.database.pins.newest().map(\.title) == ["New"])
 }
+
+@Test func theSummarySaysWhichRecordingsWereKeptForLater() {
+    let policy = RetentionPolicy(videoDays: 7, audioDays: 30, textDays: nil)
+    var report = RetentionReport(policy: policy, dryRun: false)
+    #expect(!report.summary.contains("could not be read"))
+    report.unreadRecordings = 1
+    #expect(report.summary.contains("Kept 1 recording that could not be read yet"))
+    report.unreadRecordings = 2
+    #expect(report.summary.contains("Kept 2 recordings that could not be read yet"))
+}
