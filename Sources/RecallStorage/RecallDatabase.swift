@@ -79,11 +79,11 @@ public final class RecallDatabase: @unchecked Sendable {
             timeout: .infinity,
             whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
         ) {
-            let found = try storedVersion(databaseURL: databaseURL, key: key, creates: creates)
+            let found = try storedVersion(databaseURL: databaseURL, key: key, creates: true)
             if found > 0, found < Schema.latestVersion {
                 try upgrade.run(databaseURL: databaseURL, key: key)
             }
-            let database = try Database(url: databaseURL, key: key, creates: creates && found == 0)
+            let database = try Database(url: databaseURL, key: key, creates: true)
             try database.execute("PRAGMA journal_mode = WAL")
             try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
             try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
