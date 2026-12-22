@@ -31,6 +31,7 @@ struct BackupLine: Equatable, Sendable {
             number INTEGER PRIMARY KEY,
             started_at REAL NOT NULL,
             ended_at REAL NOT NULL,
+            earliest_at REAL,
             moments BLOB NOT NULL
         );
         DELETE FROM backup_started;

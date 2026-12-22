@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import RecallCore
 
 struct BackupDeletion: Codable, Equatable, Sendable {
     static let largestFile: Int64 = 16 * 1024 * 1024
@@ -11,6 +12,7 @@ struct BackupDeletion: Codable, Equatable, Sendable {
     var number: Int
     var start: Double
     var end: Double
+    var earliest: Double?
     var moments: [UUID]
     var restoredFrom: BackupLine.Source?
 
@@ -70,13 +72,16 @@ extension RecallDatabase {
 
     func recordDeletionForBackup(from start: Date, to end: Date) throws -> Bool {
         guard let line = try BackupLine.read(from: database) else { return false }
+        let earliest = try moments.earliest(overlapping: start, end)
+        let copies = try earliest.map { try moments.copies(reaching: $0) } ?? []
         try saveDeletion(
             BackupDeletion(
                 line: line.id,
                 number: line.deletions + 1,
                 start: start.timeIntervalSince1970,
                 end: end.timeIntervalSince1970,
-                moments: try moments.startedEarlier(than: start, overlapping: end)
+                earliest: earliest?.timeIntervalSince1970,
+                moments: try moments.startedEarlier(than: start, overlapping: end) + copies
             )
         )
         return true
@@ -85,14 +90,15 @@ extension RecallDatabase {
     func saveDeletion(_ deletion: BackupDeletion) throws {
         let insert = try database.prepare(
             """
-            INSERT INTO backup_deletions (number, started_at, ended_at, moments)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO backup_deletions (number, started_at, ended_at, earliest_at, moments)
+            VALUES (?, ?, ?, ?, ?)
             """
         )
         try insert.bind(deletion.number, at: 1)
         try insert.bind(deletion.start as Double?, at: 2)
         try insert.bind(deletion.end as Double?, at: 3)
-        try insert.bind(JSONEncoder().encode(deletion.moments), at: 4)
+        try insert.bind(deletion.earliest, at: 4)
+        try insert.bind(JSONEncoder().encode(deletion.moments), at: 5)
         _ = try insert.step()
         let update = try database.prepare("UPDATE backup_line SET deletions = ?")
         try update.bind(deletion.number, at: 1)
@@ -103,7 +109,10 @@ extension RecallDatabase {
         try database.locked {
             guard let line = try BackupLine.read(from: database) else { return [] }
             let rows = try database.prepare(
-                "SELECT number, started_at, ended_at, moments FROM backup_deletions ORDER BY number"
+                """
+                SELECT number, started_at, ended_at, earliest_at, moments
+                FROM backup_deletions ORDER BY number
+                """
             )
             var deletions: [BackupDeletion] = []
             while try rows.step() {
@@ -113,7 +122,8 @@ extension RecallDatabase {
                         number: rows.int(at: 0),
                         start: rows.double(at: 1),
                         end: rows.double(at: 2),
-                        moments: try JSONDecoder().decode([UUID].self, from: rows.data(at: 3)),
+                        earliest: rows.isNull(at: 3) ? nil : rows.double(at: 3),
+                        moments: try JSONDecoder().decode([UUID].self, from: rows.data(at: 4)),
                         restoredFrom: line.restoredFrom
                     )
                 )
@@ -132,19 +142,59 @@ extension RecallDatabase {
     }
 
     func replay(_ deletion: BackupDeletion) throws {
-        try inTransaction { try moments.delete(deletion.moments) }
+        try inTransaction {
+            try deleteVideo(showing: deletion.moments)
+            try moments.delete(deletion.moments)
+            if let earliest = deletion.earliest {
+                _ = try deleteCopies(
+                    from: Date(timeIntervalSince1970: earliest),
+                    to: .distantFuture
+                )
+            }
+        }
         let range = deletion.range
         guard try deleteRecords(from: range.from, to: range.to).purged else {
             throw HistoryBackupError.deletionUnfinished
+        }
+    }
+
+    private func deleteVideo(showing copies: [UUID]) throws {
+        let delete = try database.prepare(
+            """
+            DELETE FROM video_segments WHERE id IN (
+                SELECT frames.video_segment_id FROM frames
+                JOIN moments ON moments.rowid = frames.moment_rowid
+                WHERE moments.id = ?1 AND moments.bundle_id = '\(OwnApp.bundleID)'
+            )
+            """
+        )
+        for id in copies {
+            try delete.reset()
+            try delete.bind(id.uuidString, at: 1)
+            _ = try delete.step()
         }
     }
 }
 
 extension MomentStore {
     func startedEarlier(than start: Date, overlapping end: Date) throws -> [UUID] {
+        try ids(overlapping: start, end, where: "timestamp < ?1")
+    }
+
+    func copies(reaching earliest: Date) throws -> [UUID] {
+        try ids(
+            overlapping: earliest,
+            .distantFuture,
+            where: "timestamp < ?1 AND bundle_id = '\(OwnApp.bundleID)'"
+        )
+    }
+
+    private func ids(overlapping start: Date, _ end: Date, where condition: String) throws
+        -> [UUID]
+    {
         try database.locked {
             let rows = try database.prepare(
-                "SELECT id FROM moments WHERE \(Self.overlapsSQL) AND timestamp < ?1"
+                "SELECT id FROM moments WHERE \(Self.overlapsSQL) AND \(condition)"
             )
             try TimeRange.bind(start, end, to: rows)
             var ids: [UUID] = []

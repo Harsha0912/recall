@@ -61,3 +61,7 @@ Automatic cleanup is not recorded, whether it is by age or by the storage budget
 They sit next to the backup line, in a small table that the first backup or restore creates. A Mac that never uses backup keeps exactly the database it has, and an older Recall can still open one that did. An older Recall does not record its deletions, so the backup keeps what it deleted until the next backup finishes.
 
 Code: `Sources/RecallStorage/BackupDeletions.swift`, `BackupLine.swift`, `HistoryBackup.swift`, `HistoryRestore.swift` and `RecallDatabase+Delete.swift`. Tests: `Tests/RecallStorageTests/BackupDeletionTests.swift`.
+
+## Recordings of Recall's own windows
+
+A delete also removes every recording of a Recall window made since the earliest item that touches the deleted range, because such a recording may show what was deleted. After the delete that point can no longer be worked out: the item is gone, and a backup may hold a shorter version of it or not hold it at all. So the deletion record also keeps the earliest time, and the IDs of recordings that began before it and were still open then. A restore removes those recordings, their video and everything of that kind made later.
