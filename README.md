@@ -107,7 +107,7 @@ RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
-The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
 In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 

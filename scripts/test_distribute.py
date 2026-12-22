@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import hashlib
 import io
@@ -337,7 +338,9 @@ class Base(unittest.TestCase):
     def app(self, **kwargs):
         return make_app(self.root / "build", **kwargs)
 
-    def main(self, *argv):
+    def main(self, *argv, practice=True):
+        if practice and argv[0] == "release":
+            argv += ("--practice",)
         err, out = io.StringIO(), io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             code = ship.main(list(argv), self.tools)
@@ -554,6 +557,37 @@ class Release(Base):
             sig["timestamp"] = True
             self.tools.write_sig(path, sig)
         return app
+
+    def test_a_real_release_needs_the_decided_values(self):
+        real = base64.b64encode(bytes(range(120, 152))).decode()
+        values = self.root / "release-values.sh"
+        previous, ship.RELEASE_VALUES = ship.RELEASE_VALUES, values
+        self.addCleanup(setattr, ship, "RELEASE_VALUES", previous)
+
+        def attempt(number, info=None, **changes):
+            chosen = {"VERSION": "0.2.0", "MINIMUM_MACOS": "14.0", "FEED_PUBLIC_KEY": real, "GOOGLE_DRIVE": "off", "DECIDED": "yes"}
+            chosen.update(changes)
+            values.write_text("".join(f'RELEASE_{name}="{value}"\n' for name, value in chosen.items()))
+            app = make_app(self.root / f"values-{number}", info={"SUPublicEDKey": real, "SUFeedURL": ship.RELEASE_FEED, **(info or {})})
+            return self.main("release", "--app", str(app), "--revision", REVISION, "--notary-profile", "recall-notary",
+                             "--out", str(self.root / f"out-{number}"), "--resign", "--first-release", practice=False)
+
+        code, _, err = attempt("good")
+        self.assertEqual(code, 0, err)
+        for number, (info, changes) in enumerate((
+            (None, {"DECIDED": "no"}),
+            (None, {"DECIDED": ""}),
+            (None, {"VERSION": "0.2.1"}),
+            (None, {"MINIMUM_MACOS": "15.0"}),
+            (None, {"FEED_PUBLIC_KEY": ""}),
+            (None, {"GOOGLE_DRIVE": "on"}),
+            ({"SUFeedURL": "https://updates.example.invalid/appcast.xml"}, {}),
+            ({"SUPublicEDKey": FEED_KEY}, {"FEED_PUBLIC_KEY": FEED_KEY}),
+        )):
+            code, _, err = attempt(number, info, **changes)
+            self.assertEqual(code, 1, changes)
+            self.assertIn("error: release-values:", err)
+            self.assertFalse((self.root / f"out-{number}").exists())
 
     def test_ships_the_exact_signatures_of_a_timestamped_build(self):
         app = self.shipping_app()

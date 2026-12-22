@@ -28,7 +28,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 printf 'public enum RecallVersion {\n    public static let current = "2.3.4"\n}\n' >"$work/Version.swift"
 key="$(printf '%032d' 7 | base64)"
-RELEASE_VERSION="2.3.4" RELEASE_MINIMUM_MACOS="15.0" RELEASE_FEED_PUBLIC_KEY="$key" RELEASE_GOOGLE_DRIVE="on"
+RELEASE_VERSION="2.3.4" RELEASE_MINIMUM_MACOS="15.0" RELEASE_FEED_PUBLIC_KEY="$key" RELEASE_GOOGLE_DRIVE="on" RELEASE_DECIDED="yes"
+made_up="$key"
+key="$(/usr/bin/python3 -IB -c 'import base64; print(base64.b64encode(bytes(range(120, 152))).decode())')"
 check_release_values "$work/Version.swift"
 
 RELEASE_VERSION="2.3.5" refuses "says 2.3.4, but" check_release_values "$work/Version.swift"
@@ -40,6 +42,17 @@ done
 RELEASE_FEED_PUBLIC_KEY="short" refuses "not an update key" check_release_values "$work/Version.swift"
 RELEASE_FEED_PUBLIC_KEY="$(printf 'A%.0s' {1..43})=" refuses "not an update key" check_release_values "$work/Version.swift"
 RELEASE_GOOGLE_DRIVE="maybe" refuses "on or off" check_release_values "$work/Version.swift"
+
+RELEASE_DECIDED="maybe" refuses "yes or no" check_release_values "$work/Version.swift"
+export RECALL_SHIPPING=1
+refuses "made-up key" check_release_values "$work/Version.swift"
+RELEASE_FEED_PUBLIC_KEY="" refuses "is missing" check_release_values "$work/Version.swift"
+RELEASE_DECIDED="no" refuses "aren't decided yet" check_release_values "$work/Version.swift"
+RELEASE_DECIDED="no" RECALL_FEED_PUBLIC_KEY="$made_up" check_release_values "$work/Version.swift" ||
+    fail "A practice build needs its own key only"
+RELEASE_FEED_PUBLIC_KEY="$key"
+check_release_values "$work/Version.swift" || fail "Refused a real key"
+unset RECALL_SHIPPING
 
 used_key() (
     use_release_feed_key

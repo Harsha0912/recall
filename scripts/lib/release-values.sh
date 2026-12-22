@@ -25,7 +25,36 @@ check_release_values() (
         echo "error: RELEASE_GOOGLE_DRIVE must be on or off" >&2
         return 1
     fi
+    if [[ "$RELEASE_DECIDED" != yes && "$RELEASE_DECIDED" != no ]]; then
+        echo "error: RELEASE_DECIDED must be yes or no" >&2
+        return 1
+    fi
+    if ! shipping_build || [[ -n "${RECALL_FEED_PUBLIC_KEY+x}" ]]; then
+        return 0
+    fi
+    if [[ "$RELEASE_DECIDED" != yes ]]; then
+        echo "error: the values in scripts/release-values.sh aren't decided yet" >&2
+        return 1
+    fi
+    if [[ -z "$RELEASE_FEED_PUBLIC_KEY" ]]; then
+        echo "error: RELEASE_FEED_PUBLIC_KEY is missing" >&2
+        return 1
+    fi
+    if made_up_key "$RELEASE_FEED_PUBLIC_KEY"; then
+        echo "error: RELEASE_FEED_PUBLIC_KEY is a made-up key" >&2
+        return 1
+    fi
 )
+
+made_up_key() {
+    /usr/bin/python3 -IB - "$1" <<'PY'
+import base64
+import sys
+
+key = base64.b64decode(sys.argv[1])
+sys.exit(0 if len(set(key)) < 16 or all(byte < 128 for byte in key) else 1)
+PY
+}
 
 use_release_feed_key() {
     if shipping_build && [[ -z "${RECALL_FEED_PUBLIC_KEY+x}" ]]; then

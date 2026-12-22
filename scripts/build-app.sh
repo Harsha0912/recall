@@ -159,6 +159,9 @@ fi
 stamp_update_channel "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY" "${RECALL_VERIFICATION_ONLY-0}"
 stamp_update_feed "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY"
 if shipping_build; then
+    if [[ "$RECALL_FEED_PUBLIC_KEY" != "$RELEASE_FEED_PUBLIC_KEY" || -n "${RECALL_FEED_URL+x}" ]]; then
+        echo "==> PRACTICE: this build doesn't use the release's update key and address"
+    fi
     echo "==> Shipping build $VERSION for macOS $RELEASE_MINIMUM_MACOS or newer, Google Drive $RELEASE_GOOGLE_DRIVE"
     echo "==> Updates come from ${RECALL_FEED_URL-$RECALL_DEFAULT_FEED_URL}, update key $RECALL_FEED_PUBLIC_KEY"
 fi
