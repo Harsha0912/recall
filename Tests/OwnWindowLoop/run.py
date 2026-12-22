@@ -241,9 +241,10 @@ def scene(name, how, script):
             drive("move", *pointer)
         time.sleep(dwell * 0.5)
         shown = f"{len(this['steps'])} {what}"
+        own = [[w["layer"], w["frame"]] for w in drive("screen") or [] if w["pid"] == recall.pid]
         picture = snap(prefix + shown.replace(" ", "-"))
         bare = snap(prefix + shown.replace(" ", "-") + "-bare", False) if both and pointer else None
-        this["steps"].append(dict(more, name=shown, kind=kind, began=start, ended=time.time(), panel=area, pointer=pointer, cursorPicture=picture, plainPicture=bare))
+        this["steps"].append(dict(more, name=shown, kind=kind, began=start, ended=time.time(), panel=area, pointer=pointer, own=own, cursorPicture=picture, plainPicture=bare))
 
     step("behind", lambda: None, 1, kind="behind")
     mark(True)
@@ -260,6 +261,10 @@ def scene(name, how, script):
     this["status"] = (status().get("sources") or [])[:30]
     time.sleep(14)
     this["ended"] = time.time()
+    changes = [json.loads(x) for x in (work / "filter-log.jsonl").read_text().splitlines()] if (work / "filter-log.jsonl").exists() else []
+    for s in this["steps"]:
+        if s["kind"] != "behind":
+            say("OWN", s["name"], "windows", s["own"], "filter changes at", [round(x["asked"] - s["began"], 1) for x in changes if s["began"] <= x.get("asked", 0) < s["ended"]])
     say("SCENE", name, how, "steps", len(this["steps"]), "seconds", round(this["ended"] - this["began"]))
 
 
