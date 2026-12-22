@@ -125,6 +125,38 @@ final class AudioStreamLifecycle<Driver: AudioStreamDriver, Content>: @unchecked
         await cleanup?.value
     }
 
+    func close(driver: Driver) async {
+        await withLock { retire(&$0, driver: driver) }?.value
+    }
+
+    func switchTo(
+        _ spare: AudioStreamLifecycle,
+        session: Int,
+        driver: Driver
+    ) -> Task<Void, Never>? {
+        withLock { state in
+            guard (try? state.listings.check(session: session)) != nil,
+                state.callbacks.stream != nil, state.pending == nil,
+                let (callbacks, leftOut) = spare.handOver()
+            else { return nil }
+            let closing = retire(&state, driver: driver)
+            state.callbacks = callbacks
+            state.leftOut = leftOut
+            return closing
+        }
+    }
+
+    private func handOver() -> (AudioStreamCallbacks<Stream>, [Int32: String])? {
+        withLock { state in
+            guard state.callbacks.stream != nil, state.pending == nil else { return nil }
+            defer {
+                state.callbacks = AudioStreamCallbacks()
+                state.leftOut = [:]
+            }
+            return (state.callbacks, state.leftOut)
+        }
+    }
+
     private func retire(_ state: inout State, driver: Driver) -> Task<Void, Never>? {
         guard let stream = state.callbacks.stream else { return nil }
         let target = state.pending ?? PendingStart(stream)

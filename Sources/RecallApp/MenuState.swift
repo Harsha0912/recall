@@ -53,6 +53,7 @@ struct MenuState: Equatable {
     var contextHotKey: HotKeyCombo?
     var contextRange: ContextRangeMenu = .off
     var meeting = MeetingStatus()
+    var meetingNeedsLock = false
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false
@@ -80,7 +81,7 @@ struct MenuState: Equatable {
     }
 
     var systemAudioWarning: String? {
-        audioIssue.map { $0.rawValue + " Check Settings → Diagnostics." }
+        audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
 
     var audioIssue: AudioIssue? {

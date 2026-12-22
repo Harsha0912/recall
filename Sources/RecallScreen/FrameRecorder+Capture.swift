@@ -66,6 +66,8 @@ extension FrameRecorder {
         let frontWindow = self.frontWindow
         let isAway = self.isAway
         settings.arrival = ArrivalBlock(isBlocked: isAway)
+        missed = trial.steadySampling ? nil : MissedPictures()
+        settings.missed = missed
         ledger.watching()
         do {
             try await source.start(

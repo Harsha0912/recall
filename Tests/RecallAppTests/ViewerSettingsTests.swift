@@ -35,7 +35,7 @@ struct ViewerSettingsTests {
         let page = settings(
             in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         )
-        page.present(.advanced, state: MenuState())
+        page.present(.shortcuts, state: MenuState())
         let host = NSHostingView(rootView: SettingsView(model: page))
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
@@ -50,7 +50,7 @@ struct ViewerSettingsTests {
         var steady = 0
         func table(in view: NSView) -> NSTableView? {
             if let table = view as? NSTableView,
-                table.numberOfRows == SettingsSection.allCases.count
+                table.numberOfRows >= SettingsSection.allCases.count
             {
                 return table
             }
@@ -66,7 +66,8 @@ struct ViewerSettingsTests {
                 steady = heights == last ? steady + 1 : 0
                 last = heights
                 if steady == 10 {
-                    #expect(heights.allSatisfy { abs($0 - heights[0]) < 0.5 }, "\(heights)")
+                    let same = Dictionary(grouping: heights) { ($0 * 2).rounded() }.values
+                    #expect(same.map(\.count).max() == SettingsSection.allCases.count, "\(heights)")
                     return
                 }
             }
@@ -91,12 +92,12 @@ struct ViewerSettingsTests {
         panel.toggleKeepOpen()
         let small = NSSize(width: 620, height: 360)
         window.setContentSize(small)
-        page.present(.advanced, state: state)
+        page.present(.shortcuts, state: state)
         panel.show(search: nil, state: state, settings: page) { _ in false }
         let resign = Notification(name: NSWindow.didResignKeyNotification, object: window)
         panel.windowDidResignKey(resign)
         #expect(panel.window === window && window.frame.size == small)
-        #expect(model.settings?.section == .advanced && panel.keepOpen.on)
+        #expect(model.settings?.section == .shortcuts && panel.keepOpen.on)
         #expect(!page.firstSearchExpanded)
         panel.show(search: nil, state: state) { _ in false }
         #expect(panel.model === model && model.searchStarted && model.settings == nil)
@@ -122,7 +123,7 @@ struct ViewerSettingsTests {
         let page = settings(
             in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         )
-        page.present(.advanced, state: state)
+        page.present(.shortcuts, state: state)
         panel.show(search: nil, state: state, settings: page) { _ in false }
         let window = try #require(panel.window)
         let setup = NSWindow(
@@ -154,7 +155,7 @@ struct ViewerSettingsTests {
         let page = settings(
             in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         )
-        page.present(.advanced, state: state)
+        page.present(.shortcuts, state: state)
         panel.show(search: nil, state: state, settings: page) { _ in false }
         window.setContentSize(NSSize(width: 620, height: 360))
         func pin(in view: NSView) -> KeepOpenToggle.Toggle? {
@@ -184,7 +185,7 @@ struct ViewerSettingsTests {
         var state = MenuState()
         state.isDatabaseOpen = true
         let page = settings(in: fixture.context.dataDirectory)
-        page.present(.advanced, state: state)
+        page.present(.shortcuts, state: state)
         let shortcut = QuickSearchShortcut(
             configured: HotKeyCombo(parsing: "control+option+f"),
             saved: nil,
@@ -261,7 +262,7 @@ struct ViewerSettingsTests {
         let offset = stage.offset
         try #require(offset > 0)
         let page = settings(in: stage.fixture.context.dataDirectory)
-        page.present(.advanced, state: MenuState())
+        page.present(.shortcuts, state: MenuState())
         stage.model.showSettings(page, starting: false)
         stage.window.contentView?.layoutSubtreeIfNeeded()
         try await stage.settle()
@@ -288,7 +289,7 @@ extension ViewerSettingsTests {
         let page = settings(
             in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         )
-        page.present(.advanced, state: state)
+        page.present(.shortcuts, state: state)
         let keys: [(UInt16, String)] = [
             (24, "="), (24, "+"), (69, "+"), (27, "-"), (78, "-"), (29, "0"), (82, "0"),
         ]

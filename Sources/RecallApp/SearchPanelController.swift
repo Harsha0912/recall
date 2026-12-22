@@ -99,6 +99,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     var frontmost: @MainActor () -> NSRunningApplication? = {
         NSWorkspace.shared.frontmostApplication
     }
+    var isTyping: @MainActor (NSWindow?) -> Bool = {
+        ($0?.firstResponder as? NSTextView)?.isFieldEditor == true
+    }
     var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
     var present: @MainActor (NSWindow) -> Void = { window in
         NSApp.activate()
@@ -429,8 +432,33 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         return (focus as? NSTextView)?.isFieldEditor != true
     }
 
+    private func findSetting(
+        _ code: UInt16,
+        _ flags: NSEvent.ModifierFlags,
+        in settings: SettingsModel
+    ) -> Bool {
+        if code == 3, flags == .command {
+            settings.focusSearch()
+            return true
+        }
+        guard settings.isSearching, flags.isEmpty, isTyping(window) else { return false }
+        switch code {
+        case 125: settings.moveMatch(1)
+        case 126: settings.moveMatch(-1)
+        case 36, 76: settings.openMatch()
+        default: return false
+        }
+        return true
+    }
+
     func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let model else { return false }
+        if let settings = model.settings, settings.page != nil, !settings.cleaningUp,
+            code == 53, flags.isEmpty, !settings.query.isEmpty
+        {
+            settings.query = ""
+            return true
+        }
         if let settings = model.settings, settings.page != nil, !settings.cleaningUp,
             code == 13 && flags == .command || code == 53 && flags.isEmpty
         {
@@ -441,12 +469,19 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             dismiss(restore: true)
             return true
         }
+        if let settings = model.settings, !settings.cleaningUp,
+            findSetting(code, flags, in: settings)
+        {
+            return true
+        }
         if model.settings != nil {
             guard code == 53, flags.isEmpty else { return false }
             if model.settings?.cleaningUp == true {
                 dismiss(restore: true)
             } else if let shortcut = model.settings?.quickSearchShortcut, shortcut.listening {
                 shortcut.cancel()
+            } else if let settings = model.settings, !settings.query.isEmpty {
+                settings.query = ""
             } else {
                 model.returnToSearch()
             }
@@ -494,7 +529,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         }
         let marks = model.marks
         guard flags.isEmpty else {
-            guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
+            guard model.detail == nil, !model.searching, !model.items.isEmpty else { return false }
             switch (code, flags) {
             case (125, .shift), (126, .shift):
                 guard marks.phase == .idle else { return true }
@@ -514,7 +549,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 player.cancelSound()
             } else if model.detail != nil {
                 model.back()
-            } else if model.loading || !marks.escape() {
+            } else if model.searching || !marks.escape() {
                 dismiss(restore: true)
             }
         case 125, 126:
@@ -567,6 +602,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         closing?.settings?.closePage()
         closing?.closeTimeline()
         closing?.pictures?.clear()
+        closing?.stopSearching()
         canAccess = nil
         defer { windowChanged() }
         keepOpen.on = false
@@ -649,7 +685,7 @@ final class SearchWindow: NSPanel {
 
     private func captureShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isKeyWindow, let model = model?.settings,
-            model.section == .advanced,
+            model.section == .shortcuts,
             let shortcut = model.quickSearchShortcut, shortcut.listening
         else { return false }
         if event.modifierFlags.intersection([.control, .command, .option, .shift]) == .command,
@@ -671,6 +707,13 @@ final class SearchWindow: NSPanel {
             model?.timeline?.player.opening?.cancel()
         }
         if captureShortcut(event) { return true }
+        if event.type == .keyDown, flags == .command, model?.settings != nil,
+            event.charactersIgnoringModifiers?.lowercased() == "c",
+            let editor = Self.selection(in: firstResponder)
+        {
+            editor.copy(nil)
+            return true
+        }
         if event.type == .keyDown, flags == .command,
             event.charactersIgnoringModifiers?.lowercased() == "c",
             model?.settings?.page == .remoteMCP, let remote = model?.settings?.remote,
@@ -689,6 +732,7 @@ final class SearchWindow: NSPanel {
             if key == "r", model?.settings == nil { return keys?(15, .command) ?? false }
             if key == "w" { return event.isARepeat || keys?(13, .command) ?? false }
             if key == "," { return keys?(43, .command) ?? false }
+            if key == "f", model?.settings != nil { return keys?(3, .command) ?? false }
             if key == "c", model?.settings != nil {
                 return firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil) ?? false
             }
@@ -711,6 +755,13 @@ final class SearchWindow: NSPanel {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    static func selection(in responder: NSResponder?) -> NSTextView? {
+        guard let editor = responder as? NSTextView, editor.isFieldEditor,
+            editor.selectedRange().length > 0
+        else { return nil }
+        return editor
     }
 
     static func blocksRepeat(_ code: UInt16, additional: ((UInt16) -> Bool)?) -> Bool {

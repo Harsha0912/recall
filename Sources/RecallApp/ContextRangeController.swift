@@ -303,6 +303,7 @@ final class ContextRangeMacInput: ContextRangeInput {
 
 struct ContextRangeSettings: View {
     @Bindable var controller: ContextRangeController
+    var mark: SettingsMark?
 
     var body: some View {
         Section("Context time marker") {
@@ -313,6 +314,7 @@ struct ContextRangeSettings: View {
                     set: { controller.setEnabled($0) }
                 )
             )
+            .marked(.timeMarker, mark)
             Picker(
                 "Fn gesture",
                 selection: Binding(

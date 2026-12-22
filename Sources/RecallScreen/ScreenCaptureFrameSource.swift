@@ -44,6 +44,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
+    private var arrival = ArrivalBlock()
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -140,14 +141,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
             exclusions: exclusions,
-            ledger: settings.ledger
+            ledger: settings.ledger,
+            missed: settings.missed
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
             flow,
             plan: plan,
             displays: content.displays.map(\.displayID),
-            startedAt: startedAt
+            startedAt: startedAt,
+            arrival: settings.arrival
         )
         Self.log(plan)
         do {
@@ -204,9 +207,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
         _ flow: FrameFlow,
         plan: CaptureFilterPlan,
         displays: [UInt32],
-        startedAt: ContinuousClock.Instant = .now
+        startedAt: ContinuousClock.Instant = .now,
+        arrival: ArrivalBlock = ArrivalBlock()
     ) async {
         self.flow = flow
+        self.arrival = arrival
         lastSurveyAt = startedAt
         await flow.started(plan: plan, displays: displays)
     }
@@ -320,7 +325,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
         if due { await refresh(for: flow) }
         guard self.flow === flow, !Task.isCancelled else { return }
-        for stream in streams where flow.gate.owesPicture(on: stream.displayID) {
+        guard !arrival.isBlocked() else { return }
+        for stream in streams
+        where flow.gate.owesPicture(on: stream.displayID)
+            || flow.takeMissedPicture(on: stream.displayID)
+        {
             stream.picture(ownWindow: false)
         }
     }

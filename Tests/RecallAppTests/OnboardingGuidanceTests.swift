@@ -9,6 +9,12 @@ import UniformTypeIdentifiers
 
 @testable import RecallApp
 
+private let allGranted = PermissionReport(
+    accessibility: .granted,
+    screenRecording: .granted,
+    microphone: .granted
+)
+
 private let allAllowed = OnboardingAccess(
     report: PermissionReport(
         accessibility: .granted,
@@ -255,7 +261,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("Recording requested"))
         #expect(done.contains("without AI"))
         #expect(done.contains("compare its answer with a local result"))
-        #expect(done.contains("Settings → Diagnostics"))
+        #expect(done.contains("Settings → Status"))
         try press(FirstSearchCheck.title, in: window)
         for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(actions == [.settings(.aiApps)])
@@ -276,6 +282,43 @@ struct OnboardingGuidanceTests {
         #expect(!settings.firstSearchExpanded)
     }
 
+    private func labels(in window: NSWindow) -> [String] {
+        elements(in: window).compactMap { element in
+            let label: (() -> String?)? = element.accessibilityLabel
+            return label?()
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func theReopenedWindowOffersToStartOnlyWhenSetupIsUnfinished(wasSetUp: Bool) throws {
+        var closed = 0
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { allGranted },
+            endGuide: {},
+            isPaused: { true }
+        )
+        model.isReturning = true
+        model.wasSetUp = wasSetUp
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: nil,
+                runConnect: { _ in .failed(127) },
+                onSkip: { closed += 1 },
+                onFinish: { Issue.record("Nothing may start recording here") }
+            )
+        )
+        let shown = labels(in: window)
+        #expect(shown.contains("Start recording") == !wasSetUp)
+        #expect(shown.contains("Skip for now") == !wasSetUp)
+        #expect(shown.contains("Done") == wasSetUp)
+        let words = text(in: window) + shown.joined(separator: "\n")
+        #expect(words.contains("Recall is paused.") == wasSetUp)
+        try press(wasSetUp ? "Done" : "Skip for now", in: window)
+        #expect(closed == 1)
+    }
+
     @Test func theFinishScreenSaysWhenNothingCanBeRecorded() async throws {
         var actions: [MenuAction] = []
         let window = host(
@@ -291,7 +334,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("Recall can’t record yet"))
         #expect(!done.contains("Recording requested"))
         #expect(done.contains(OnboardingAccess.reopenNote))
-        #expect(!done.contains("Settings → Diagnostics"))
+        #expect(!done.contains("Settings → Status"))
         for permission in Permission.allCases {
             #expect(done.contains(OnboardingAccess.line(for: permission)))
             #expect(OnboardingAccess.line(for: permission).hasPrefix(permission.title))
@@ -320,10 +363,10 @@ struct OnboardingGuidanceTests {
         #expect(partly.contains(OnboardingAccess.line(for: .accessibility)))
         #expect(!partly.contains(OnboardingAccess.line(for: .microphone)))
         #expect(!partly.contains(OnboardingAccess.reopenNote))
-        #expect(!partly.contains("Settings → Diagnostics"))
+        #expect(!partly.contains("Settings → Status"))
         let noScreen = shown(access(.granted, .denied, .granted))
         #expect(noScreen.contains(OnboardingAccess.reopenNote))
-        #expect(noScreen.contains("Settings → Diagnostics"))
+        #expect(noScreen.contains("Settings → Status"))
         #expect(!shown(allAllowed).contains("Access needed"))
         let noMicrophone = access(
             .granted,

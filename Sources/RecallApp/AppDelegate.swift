@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     lazy var remoteAccess: RemoteAccess = {
         let access = RemoteAccess(directory: dataDirectory)
-        access.openPage = { [weak self] in self?.showSettings(.aiApps, page: .remoteMCP) }
+        access.openPage = { [weak self] in self?.showSettings(.cloudApps, page: .remoteMCP) }
         return access
     }()
     let awayGate = AwayGate()
@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         allowSessionsAfterQuit()
         watchControlFile()
         watchUpdateRequests()
-        searchPanel.openSettings = { [weak self] in self?.handle(.settings(.general)) }
+        searchPanel.openSettings = { [weak self] in self?.handle(.settings(.first)) }
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
         wireRecentReplay()
@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
+        statusItem.meetingNeedsLock = { [weak self] in self?.meetingNeedsLock == true }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted

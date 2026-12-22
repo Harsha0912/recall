@@ -32,7 +32,7 @@ Your history stays on the Mac by default. Recall encrypts the database and media
 | Private browser windows | Recall checks window titles. It can miss a private window. Only Chrome Incognito was checked on a real Mac |
 | Browser page whose address Recall cannot read | Skipped, because it cannot be checked against blocked sites |
 | Password fields | Recall tries to exclude them. Visible text in a video frame can still reveal private information |
-| Recall’s own windows | Left out unless you choose While Marking or Always in **Settings… > Recording**. Menus, dialogs, approvals and Remote MCP are always left out |
+| Recall’s own windows | Left out unless you choose While Marking or Always in **Settings… > Recording**. Menus, dialogs, approvals, Cloud AI Apps and Remote MCP are always left out |
 | Card numbers, PINs, API keys, private keys, passwords in text | Recognized patterns are masked as `[REDACTED:...]` in screen text and transcripts |
 | Local server | Off. When on, it listens on `127.0.0.1` only and needs a token |
 | Screen lock, screensaver, another user | Capture stops. Display sleep alone can leave the microphone recording |
@@ -55,8 +55,8 @@ Limits you should know before you rely on it:
 | System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
-- Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Recording**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Recording**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
+- Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Calls & Sound**. Locking the screen turns it off.
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
@@ -69,7 +69,7 @@ recall status
 
 Expected: the data folder, the moment count and what the app is doing. A missing permission is named, for example "Visual record: needs Screen Recording permission".
 
-If you see **Recording Limited**, open **Settings → Diagnostics**. After ten seconds without microphone buffers or usable samples, the next status check can flag missing input. Check **System Settings → Sound → Input** on your Mac. Silent samples still count as input. A missing transcript alone does not mean the microphone stopped.
+If you see **Recording Limited**, open **Settings → Status**. After ten seconds without microphone buffers or usable samples, the next status check can flag missing input. Check **System Settings → Sound → Input** on your Mac. Silent samples still count as input. A missing transcript alone does not mean the microphone stopped.
 
 ### Screen video options
 
@@ -103,7 +103,7 @@ All of these work with the local server off, except the search page.
 
 | Way | Start it | Good for |
 | --- | --- | --- |
-| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment, copying its text (Command-C) or showing it in its Timeline (Command-R) |
+| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Shortcuts** | Typing words you saw or heard, then opening the moment, copying its text (Command-C) or showing it in its Timeline (Command-R) |
 | Replay | **Replay Last 30 Seconds** or Option-Command-R inside Search | The last 30 seconds, 5 minutes or hour |
 | Terminal | `recall search` | Filters, scripts and JSON |
 | Still image | `recall frame --at "<time>" --out frame.png` | The screen at a search hit's time |
@@ -143,12 +143,12 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 | Client | Connect |
 | --- | --- |
 | Claude Code | **Connect** in the welcome window, or `recall connect` |
-| Claude Desktop and Codex | **Settings… > AI Apps > Manage Codex and Claude Desktop…** |
+| Claude Desktop and Codex | **Settings… > AI Apps on This Mac > Manage Codex and Claude Desktop…** |
 | Codex from Terminal | `~/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
-- **Settings… > AI Apps > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
-- **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues. **Settings → Hidden Apps → Add App…** does the same for any other app.
+- **Settings… > AI Apps on This Mac > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
+- **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues. **Settings → Hidden from AI → Add App…** does the same for any other app.
 - Screen images are **opt-in**. Use a signed build of Recall and a supported signed launcher. Ad hoc builds cannot share images. Start with the [visual setup](../README.md#request-a-still-or-close-up-from-codex). Existing setups keep per-request review without a pairing code.
 - **Allow Full Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Other launchers cannot use the same setup while that grant is active. **Ask Before Sharing** returns to per-request review and keeps the setup. **Turn Off Images** removes the setup and its grant, so images need a new setup. Ending one session leaves other sessions and the saved grant alone.
 - An app with full access can ask to check Recall image access. It gets a generated test card with no recording on it and confirms the digits it reads. The row shows the result. The status itself is checked on the Mac and sends nothing.
@@ -164,9 +164,9 @@ Expected: the assistant that last started `recall mcp`, when, and today's count 
 
 ### Review a test with your coding agent
 
-**Optional prototype.** In **Settings → Advanced → Context time marker**, enable the marker for this launch. Choose **Single Tap** or **Double Tap** (the default). Use the selected Fn gesture before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. With image sharing and a video trial on, it can save an overlapping video segment early, including frames before and after the marked interval. Pausing leaves saved segments intact. Quitting turns the marker off and keeps your gesture choice.
+**Optional prototype.** In **Settings → Shortcuts → Context time marker**, enable the marker for this launch. Choose **Single Tap** or **Double Tap** (the default). Use the selected Fn gesture before and after a test, then paste into a connected chat with Command-V. Only the command and its UTC bounds are copied. The menu also provides manual marking controls. The marker never starts recording. With image sharing and a video trial on, it can save an overlapping video segment early, including frames before and after the marked interval. Pausing leaves saved segments intact. Quitting turns the marker off and keeps your gesture choice.
 
-If marking is unavailable, check the message in **Settings → Advanced**. A recording can be active while macOS has yet to confirm that the session is unlocked. If Recall asks for that check, leave it open through the next normal lock and unlock. When keyboard monitoring fails, retry the selected gesture in Settings or use **Start Marking** and **Stop and Copy**. [Try a first mark](first-run.md#try-a-time-marker-optional).
+If marking is unavailable, check the message in **Settings → Shortcuts**. A recording can be active while macOS has yet to confirm that the session is unlocked. If Recall asks for that check, leave it open through the next normal lock and unlock. When keyboard monitoring fails, retry the selected gesture in Settings or use **Start Marking** and **Stop and Copy**. [Try a first mark](first-run.md#try-a-time-marker-optional).
 
 Try a change while Recall is recording. Use a harmless example, such as changing the paper finish in a test order. With everyone’s permission, say which parts worked and what you expected. Recall needs Accessibility for window text and microphone access for your own speech.
 
@@ -178,7 +178,7 @@ After a fix, repeat the test. Wait for the new transcript and ask “**Recall co
 
 ## Local server
 
-**Opt-in.** **Settings… > Advanced > Local Server** or `recall server on`. It serves a REST API and MCP over HTTP on `127.0.0.1:3939`, with a bearer token. Requests from web pages are refused, except Recall's own search page and origins you add to `server.allowedOrigins`. The only write is `POST /v1/control`, which can pause or turn call mode on or off.
+**Opt-in.** **Settings… > Developer > Local Server** or `recall server on`. It serves a REST API and MCP over HTTP on `127.0.0.1:3939`, with a bearer token. Requests from web pages are refused, except Recall's own search page and origins you add to `server.allowedOrigins`. The only write is `POST /v1/control`, which can pause or turn call mode on or off.
 
 ## Storage
 
@@ -210,7 +210,7 @@ There is no live update feed. Build an update from a new extracted archive or an
 
 ### Background updates
 
-Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > General**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart. There is no public channel for this source candidate.
+Only builds configured with a signed feed have background updates. The user can choose manual checks, daily checks that ask before installing, or automatic installation under **Settings… > Startup & Updates**. Automatic checks and installs start off. A pending restart waits for work such as a call or an active client request. Screen image sessions need to reconnect after restart. There is no public channel for this source candidate.
 
 On a Developer ID signed copy with that feed, **Update Now** in the menu checks, downloads and installs the newest release in one step. Recall waits for the same safe moment, shows **Restarting** for 10 seconds, then restarts. **Cancel Update** stops it until then. **Check for Updates…** still opens the standard update window with release notes. An agent can run `recall update-now` when you ask it to. That request also waits until you take a short break from the keyboard and mouse. Other builds show the next step instead. See [the decision](decisions/2026-12-21-update-in-one-click.md).
 

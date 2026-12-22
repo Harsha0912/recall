@@ -323,6 +323,12 @@ final class CaptureGate: @unchecked Sendable {
         return .allowed(admitted)
     }
 
+    func allowsPicture(on displayID: UInt32) -> Bool {
+        guard let frame = lock.withLock({ displayFrames[displayID] }) else { return false }
+        return ticket(onDisplay: displayID, at: frame, requestedAt: now())
+            .map { $0.ownWindow == nil } ?? false
+    }
+
     func ticket(
         onDisplay displayID: UInt32,
         at displayFrame: CGRect,

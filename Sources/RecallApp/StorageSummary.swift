@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StorageSummary: View {
     let measure: @Sendable () async throws -> StorageSnapshot
+    var mark: SettingsMark?
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
@@ -20,6 +21,7 @@ struct StorageSummary: View {
                 }
                 .disabled(loading)
             }
+            .marked(.storageSizes, mark)
             if let snapshot {
                 LabeledContent("Database and backups", value: size(snapshot.database))
                 LabeledContent("Video", value: size(snapshot.video))

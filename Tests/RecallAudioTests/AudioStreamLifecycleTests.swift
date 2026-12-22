@@ -345,4 +345,165 @@ struct AudioStreamLifecycleTests {
         await driver.stop(2)
         replacement.check(stops: 1)
     }
+
+    @Test func switchingMovesTheSpareAndStopsTheOldStream() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture())
+        try await driver.start(old)
+        try await spare.start(new)
+
+        let closing = driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver)
+        await closing?.value
+
+        #expect(closing != nil)
+        #expect(spare.cleared)
+        #expect(driver.active(new, session: 0))
+        old.check(stops: 1)
+        new.check(removed: [])
+        spare.fail(new)
+        driver.fail(old)
+        old.check(stops: 1)
+        driver.fail(new)
+        new.check(reports: ["failed"])
+    }
+
+    @Test func aSpareThatIsStillOpeningIsNotTaken() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture(paused: true))
+        try await driver.start(old)
+        let work = Task { try await spare.start(new) }
+        await new.entered.wait()
+
+        #expect(driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver) == nil)
+        #expect(driver.active(old, session: 0))
+
+        await spare.lifecycle.close(driver: spare)
+        #expect(spare.cleared)
+        new.resume.open()
+        await #expect(throws: CancellationError.self) { try await work.value }
+        old.check(removed: [])
+        await driver.stop(1)
+    }
+
+    @Test func aStoppedSessionTakesNoSpare() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture())
+        try await driver.start(old)
+        try await spare.start(new)
+        await driver.stop(1)
+
+        #expect(driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver) == nil)
+        #expect(driver.cleared)
+
+        await spare.lifecycle.close(driver: spare)
+        new.check(stops: 1)
+    }
+
+    @Test(arguments: [true, false])
+    func stoppingTheInputStopsASpareInTheRealLifecycle(whileOpening: Bool) async throws {
+        let source = LifecycleSource(spare: Capture(paused: whileOpening, stopReleasesStart: true))
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let watch = FakeOutputWatch([
+            AudioProcess(
+                objectID: 1,
+                processID: 10,
+                bundleID: "com.example.call",
+                isRunningOutput: true
+            )
+        ])
+        let input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: source,
+            runningApps: { [] },
+            now: { clock.instant },
+            refreshInterval: nil,
+            outputWatch: watch,
+            ledger: AudioHoldLedger(write: { _ in }),
+            ownApp: nil
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        for second in stride(from: 0.0, to: 8, by: 2) {
+            source.hearZeros(from: clock.wall(at: second), heardAt: clock.instant)
+            clock.set(clock.wall(at: second + 2))
+            await input.refreshFilter()
+        }
+        await source.spareStream.entered.wait()
+        #expect(source.spareStream.registered)
+
+        await input.stop()
+
+        #expect(source.spareStream.sawStop)
+        #expect(source.spare.cleared)
+        #expect(source.main.cleared)
+        #expect(!input.isStillClosing)
+    }
+}
+
+private final class LifecycleSource: SystemAudioSource, @unchecked Sendable {
+    let main = Driver()
+    let spare = Driver()
+    let spareStream: Capture
+
+    init(spare: Capture) { spareStream = spare }
+
+    func hearZeros(from start: Date, heardAt: ContinuousClock.Instant) {
+        let send = main.lifecycle.withLock { $0.callbacks.onSamples }
+        send?(
+            AudioSamples(
+                samples: Array(repeating: 0, count: 2 * AudioChunk.transcriptionSampleRate),
+                startedAt: start,
+                heardAt: heardAt
+            )
+        )
+    }
+
+    func permission() -> AudioPermission { .granted }
+
+    func listedApps(session: Int) async throws -> [ListedApp] { [] }
+
+    func start(
+        session: Int,
+        filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try await main.lifecycle.start(
+            Capture(),
+            driver: main,
+            session: session,
+            excluded: [:],
+            authorized: authorized,
+            onSamples: onSamples,
+            onStop: onStop
+        )
+    }
+
+    func openSpare(
+        session: Int,
+        filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        try await spare.lifecycle.start(
+            spareStream,
+            driver: spare,
+            session: 0,
+            excluded: [:],
+            authorized: authorized,
+            onSamples: onSamples,
+            onStop: onStop
+        )
+    }
+
+    func switchToSpare(session: Int) -> Task<Void, Never>? {
+        main.lifecycle.switchTo(spare.lifecycle, session: session, driver: main)
+    }
+
+    func closeSpare() async { await spare.lifecycle.close(driver: spare) }
+
+    func update(session: Int, filter: SystemAudioFilter) async throws {}
+
+    func stop(session: Int) async { await main.stop(session) }
 }

@@ -510,6 +510,95 @@ private final class DragStage {
         #expect(stage.offset == 0)
     }
 
+    @Test func accessibilityActionsReachTheMomentThatWasRead() throws {
+        let stage = DragStage(count: 6)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        let read = children[2]
+        let label = read.accessibilityLabel()
+        let actions = try #require(read.accessibilityCustomActions())
+        let gone = children[4]
+        let lost = try #require(gone.accessibilityCustomActions())
+        let old = stage.items
+        stage.marks.sync(
+            items: [old[5], old[0], old[1], old[3], old[2]],
+            scope: SearchRequest(query: "next")
+        )
+
+        #expect(read.accessibilityLabel() == label)
+        #expect(actions[0].handler?() == true)
+        #expect(markedRows(stage.marks) == [4])
+        #expect(read.isAccessibilitySelected())
+        read.setAccessibilitySelected(false)
+        #expect(markedRows(stage.marks).isEmpty)
+        #expect(read.accessibilityPerformPress())
+        #expect(stage.opened == [4])
+
+        #expect(gone.accessibilityLabel() == nil)
+        #expect(!gone.accessibilityPerformPress())
+        for action in lost { #expect(action.handler?() == false) }
+        gone.setAccessibilitySelected(true)
+        #expect(markedRows(stage.marks).isEmpty)
+        #expect(stage.opened == [4])
+        let now = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        #expect(now.map(\.index) == [0, 1, 2, 3, 4])
+        #expect(now[4] === read)
+    }
+
+    @Test func newSpeechWithAReusedNumberIsNotTheSpeechThatWasRead() throws {
+        let stage = DragStage(count: 5)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        let read = children[4]
+        let actions = try #require(read.accessibilityCustomActions())
+        guard case .audio(var line) = stage.items[4].source else { return }
+        line.startedAt += 600
+        line.endedAt += 600
+        line.text = "New speech"
+        var next = stage.items
+        next[4] = SearchItem(source: .audio(line), snippet: line.text, score: 0, foundBy: [])
+        stage.marks.sync(items: next, scope: selectionScope)
+
+        #expect(read.accessibilityLabel() == nil)
+        #expect(!read.accessibilityPerformPress())
+        for action in actions { #expect(action.handler?() == false) }
+        #expect(markedRows(stage.marks).isEmpty && stage.opened.isEmpty)
+        let now = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        #expect(now[4] !== read && now[3] === children[3])
+        #expect(now[4].accessibilityLabel()?.hasSuffix("New speech") == true)
+    }
+
+    @Test func removingFromAClearedSelectionNeverAdds() throws {
+        let stage = DragStage(count: 6)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        stage.marks.toggle(at: 2)
+        let action = try #require(children[2].accessibilityCustomActions()?.first)
+        #expect(action.name == "Remove from selection")
+        stage.marks.clear()
+        #expect(action.handler?() == true)
+        #expect(markedRows(stage.marks).isEmpty)
+    }
+
+    @Test func aNewListStartsAtTheTopOrAtThePickedRowAndAsksForMoreAgain() async throws {
+        let stage = DragStage(count: 40)
+        defer { stage.close() }
+        let early = SearchRequest(query: "plan", mode: .keyword, limit: 40)
+        let full = SearchRequest(query: "plan", mode: .hybrid, limit: 40)
+        stage.rows.update(query: "plan", cursor: 0, completed: early)
+        try await stage.settle()
+        let reached = stage.reached.count
+
+        stage.rows.update(query: "plan", cursor: 0, completed: full)
+        #expect(stage.offset == 0)
+        try await stage.settle()
+        #expect(stage.reached.count == reached + 1)
+
+        stage.rows.update(query: "plan b", cursor: 30, completed: SearchRequest(query: "plan b"))
+        #expect(stage.offset > 0)
+        #expect(stage.lastVisibleRow >= 30)
+    }
+
     @Test func rowsAreExposedToAccessibilityWithSelectionAndActions() throws {
         let stage = DragStage(count: 30)
         defer { stage.close() }

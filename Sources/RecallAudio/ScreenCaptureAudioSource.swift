@@ -5,6 +5,7 @@ import ScreenCaptureKit
 final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.system-audio")
     private let lifecycle = AudioStreamLifecycle<ScreenCaptureAudioSource, SCShareableContent>()
+    private let spare = AudioStreamLifecycle<ScreenCaptureAudioSource, SCShareableContent>()
     private let reportsDelivery: Bool
 
     init(reportsDelivery: Bool = false) {
@@ -58,6 +59,38 @@ final class ScreenCaptureAudioSource: NSObject, SystemAudioSource, @unchecked Se
             onSamples: onSamples,
             onStop: onStop
         )
+    }
+
+    func openSpare(
+        session: Int,
+        filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        let (contentFilter, excluded) = try contentFilter(for: filter, session: session)
+        let stream = SCStream(
+            filter: contentFilter,
+            configuration: Self.configuration,
+            delegate: self
+        )
+        try await spare.start(
+            stream,
+            driver: self,
+            session: 0,
+            excluded: excluded,
+            authorized: authorized,
+            onSamples: onSamples,
+            onStop: onStop
+        )
+    }
+
+    func switchToSpare(session: Int) -> Task<Void, Never>? {
+        lifecycle.switchTo(spare, session: session, driver: self)
+    }
+
+    func closeSpare() async {
+        await spare.close(driver: self)
     }
 
     func update(session: Int, filter: SystemAudioFilter) async throws {
@@ -239,9 +272,12 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         let duration = Double(buffer.frameLength) / buffer.format.sampleRate
         input = duration
         guard
-            let (resampler, onSamples) = lifecycle.withLock({
+            let (resampler, onSamples) = spare.withLock({
                 $0.callbacks.output(for: stream, format: buffer.format)
             })
+                ?? lifecycle.withLock({
+                    $0.callbacks.output(for: stream, format: buffer.format)
+                })
         else { return }
         guard let samples = resampler.convertedSamples(buffer) else { return }
         output = samples.count
@@ -257,11 +293,9 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        lifecycle.didStop(
-            stream,
-            driver: self,
-            reason: "system audio stopped: \(error.localizedDescription)"
-        )
+        let reason = "system audio stopped: \(error.localizedDescription)"
+        spare.didStop(stream, driver: self, reason: reason)
+        lifecycle.didStop(stream, driver: self, reason: reason)
     }
 }
 

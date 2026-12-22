@@ -260,7 +260,7 @@ struct MeetingControllerTests {
         state.isDatabaseOpen = true
         state.lastTick = .recording
         state.meeting = controller.status
-        let action = MenuButton(title: notice.menuTitle, action: .settings(.recording))
+        let action = MenuButton(title: notice.menuTitle, action: .settings(.sound))
         #expect(MenuModel.entries(for: state).contains(.button(action)))
     }
 

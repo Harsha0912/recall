@@ -25,6 +25,11 @@ struct OutputHistory: Sendable {
 
     var available: Bool { watching && readable }
 
+    var playing: [AudioProcess] {
+        guard available else { return [] }
+        return live.compactMap { known[$0] }.filter(\.isRunningOutput)
+    }
+
     mutating func record(
         _ processes: [AudioProcess]?,
         startedAt start: ContinuousClock.Instant,
