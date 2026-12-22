@@ -34,7 +34,7 @@ struct RecallCopy: Equatable {
     }
 
     func isNewer(than other: RecallCopy) -> Bool {
-        if let schema, let theirs = other.schema, schema != theirs { return schema > theirs }
+        if let schema, let theirs = other.schema, schema > theirs { return true }
         return order(against: other) == .orderedDescending
     }
 
@@ -103,22 +103,32 @@ enum DownloadAdvice: Equatable {
         running: [URL],
         isSameRelease: (URL) -> Bool = SignedUpdateIdentity.satisfiesDeveloperID
     ) -> Self {
-        let running = running.map { $0.resolvingSymlinksInPath() }
+        let running = running.map(plain)
         var bundles: [URL] = []
         for folder in folders {
-            let bundle = folder.appending(path: "Recall.app").resolvingSymlinksInPath()
+            let bundle = plain(folder.appending(path: "Recall.app"))
             guard FileManager.default.fileExists(atPath: bundle.path), !bundles.contains(bundle)
             else { continue }
             bundles.append(bundle)
         }
         if bundles.isEmpty { bundles = Array(running.prefix(1)) }
+        let copy = RecallCopy(at: download)
+        if isRelease, let copy,
+            let newer = running.first(where: { RecallCopy(at: $0)?.isNewer(than: copy) == true })
+        {
+            return .keepNewer(newer)
+        }
         return choose(
-            download: RecallCopy(at: download),
+            download: copy,
             isRelease: isRelease,
             found: bundles.map { Found(bundle: $0, copy: RecallCopy(at: $0)) },
             running: running.first(where: bundles.contains),
             isSameRelease: isSameRelease
         )
+    }
+
+    private static func plain(_ bundle: URL) -> URL {
+        URL(filePath: bundle.resolvingSymlinksInPath().path, directoryHint: .notDirectory)
     }
 
     @MainActor
@@ -171,8 +181,8 @@ enum DownloadAdvice: Equatable {
         case .chooseCopy:
             return "This is the downloaded copy. You already have more than one Recall: look in "
                 + "Applications and in the Applications folder in your home folder.\n\n"
-                + "Close this copy and quit Recall if it’s open. Then drag the downloaded "
-                + "Recall into the folder of the one you use, and choose Replace."
+                + "Close this copy and open the Recall you normally use. Then open this download "
+                + "again, and it can say what to do with that one."
         case .keep(let bundle?):
             return "This is the downloaded copy. Close it and open the Recall you already have in "
                 + "\(place). Don’t replace it with this one."
@@ -185,12 +195,13 @@ enum DownloadAdvice: Equatable {
                 + "If you already have Recall, open that one and don’t replace it with this "
                 + "download. If you don’t, drag Recall into Applications and open it there."
         case .keepNewer:
-            return "This is the downloaded copy, and it’s older than the Recall you already have "
-                + "in \(place). Close it and keep using that one."
+            return "This is the downloaded copy. The Recall you already have in \(place) is newer. "
+                + "Close this one and keep using yours."
         case .unreadable:
             return "This is the downloaded copy. There’s already a Recall in \(place), but its "
                 + "version can’t be read.\n\nClose this copy and try opening that one. If it "
-                + "doesn’t open, drag the downloaded Recall into that folder and choose Replace."
+                + "doesn’t open, drag the downloaded Recall into that folder and choose Replace. "
+                + "Wait for the copy to finish, then open Recall from there."
         }
     }
 

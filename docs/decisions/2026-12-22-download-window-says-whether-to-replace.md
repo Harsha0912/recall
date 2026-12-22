@@ -10,7 +10,7 @@ The message now looks at the copies in both Applications folders. If there's non
 - **Same version, other revision:** the order isn't known. It says to replace, and to keep a copy you built yourself after the download came out.
 - **The same release:** keep the installed one.
 - **A download without a Developer ID signature:** never replace anything.
-- **Two copies and neither is running:** it says so and leaves the choice to the person.
+- **Two copies and neither is running:** it asks the person to open the one they use and then the download again. The running one counts.
 - **A copy it can't read:** try that one first.
 
 A button shows the installed copy in Finder. Recall doesn't replace anything itself.

@@ -28,7 +28,7 @@ private struct Mac {
         info["RecallSchemaVersion"] = schema
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appending(path: "Info.plist"))
-        return bundle.resolvingSymlinksInPath()
+        return URL(filePath: bundle.path, directoryHint: .notDirectory)
     }
 
     func advice(
@@ -48,7 +48,7 @@ private struct Mac {
             download: download,
             isRelease: isRelease,
             folders: [main, personal],
-            running: running,
+            running: running.map { URL(filePath: $0.path, directoryHint: .isDirectory) },
             isSameRelease: { _ in sameRelease }
         )
     }
@@ -81,7 +81,9 @@ struct DownloadAdviceTests {
             #expect(text.contains("choose Replace"))
             #expect(text.contains("Built Recall yourself"))
             #expect(!text.contains("on’t replace"))
+            #expect(text.contains("Quit & Close AI Connections"))
         }
+        #expect(advice.text(for: .diskImage, home: mac.home).contains("Eject"))
     }
 
     @Test func anOlderVersionIsReplacedWithoutTheWarningAboutOwnBuilds() throws {
@@ -112,6 +114,29 @@ struct DownloadAdviceTests {
         let newer = try mac.put(mac.main, schema: 11)
         #expect(try mac.advice() == .keepNewer(newer))
         #expect(try mac.advice(version: "1.0.1") == .keepNewer(newer))
+    }
+
+    @Test func aHigherVersionIsKeptEvenWithAnOlderHistoryFormat() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let newer = try mac.put(mac.main, version: "1.0.1", schema: 9)
+        #expect(try mac.advice() == .keepNewer(newer))
+    }
+
+    @Test func aNewerCopyRunningElsewhereStopsTheReplacement() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        try mac.put(mac.main)
+        let newer = try mac.put(mac.root.appending(path: "build"), schema: 11)
+        #expect(try mac.advice(running: [newer]) == .keepNewer(newer))
+        #expect(try mac.advice(isRelease: false, running: [newer]) != .keepNewer(newer))
+    }
+
+    @Test func anotherRevisionOfTheSameVersionIsReplaced() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let old = try mac.put(mac.main)
+        #expect(try mac.advice(sameRelease: true) == .replace(old, orderKnown: false))
     }
 
     @Test func previewsAreOrderedByNumber() {
@@ -153,6 +178,8 @@ struct DownloadAdviceTests {
         try mac.put(mac.main)
         let personal = try mac.put(mac.personal)
         #expect(try mac.advice() == .chooseCopy)
+        #expect(says(.chooseCopy).allSatisfy { !$0.contains("Replace") })
+        #expect(says(.chooseCopy).allSatisfy { $0.contains("open this download again") })
         #expect(try mac.advice(running: [personal]) == .replace(personal, orderKnown: false))
         let build = try mac.put(mac.root.appending(path: "build"))
         #expect(try mac.advice(running: [build]) == .chooseCopy)
