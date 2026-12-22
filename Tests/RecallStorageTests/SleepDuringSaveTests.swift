@@ -261,7 +261,8 @@ private struct SleepRig {
             switch cleanup {
             case .none: break
             case .removesTheNewFile:
-                #expect(try UnsavedMedia.removeIfLoose(url) { true })
+                let removed = try UnsavedMedia.removeIfLoose(url) { true }
+                #expect(removed)
             case .isHoldingTheNewFile:
                 held = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
                 #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
@@ -271,7 +272,8 @@ private struct SleepRig {
         #expect(made.count == (cleanup == .none ? 1 : 2))
         #expect(url == made.last)
         if held >= 0 { #expect(Darwin.unlink(made[0].path) == 0) }
-        #expect(try !UnsavedMedia.removeIfLoose(url) { true })
+        let removedAfterLocking = try UnsavedMedia.removeIfLoose(url) { true }
+        #expect(!removedAfterLocking)
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
@@ -281,11 +283,15 @@ private struct SleepRig {
         var tries = 0
         let (url, output) = try UnsavedMedia.createLocked(in: folder) { url in
             tries += 1
-            if tries < 5 { #expect(try UnsavedMedia.removeIfLoose(url) { true }) }
+            if tries < 5 {
+                let removed = try UnsavedMedia.removeIfLoose(url) { true }
+                #expect(removed)
+            }
         }
         defer { try? output.close() }
         #expect(tries == 5)
-        #expect(try !UnsavedMedia.removeIfLoose(url) { true })
+        let removedAfterLocking = try UnsavedMedia.removeIfLoose(url) { true }
+        #expect(!removedAfterLocking)
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
