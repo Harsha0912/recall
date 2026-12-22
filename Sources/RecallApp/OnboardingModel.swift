@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import RecallCore
 import RecallKit
 
 @MainActor
@@ -9,6 +10,8 @@ final class OnboardingModel {
     private(set) var startsAtLogin: Bool
     private(set) var loginItemMessage: String?
     private(set) var menuBarIconHidden = false
+    private(set) var startError: String?
+    var maxHeight = CGFloat.infinity
 
     @ObservationIgnored private let permissions: [Permission]
     @ObservationIgnored private let check: () -> PermissionReport
@@ -46,6 +49,22 @@ final class OnboardingModel {
         let hidden = menuBarItemShown() == false
         if hidden != menuBarIconHidden {
             menuBarIconHidden = hidden
+        }
+    }
+
+    static let startFailed =
+        "Recall couldn’t save your choice. Check that this Mac has free disk space and that "
+        + "Recall can write to its data folder. Then choose Start recording again."
+
+    func startRecording(in dataDirectory: URL) -> Bool {
+        do {
+            try OnboardingRecord(skipped: missing).save(in: dataDirectory)
+            _ = try RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
+            startError = nil
+            return true
+        } catch {
+            startError = Self.startFailed
+            return false
         }
     }
 

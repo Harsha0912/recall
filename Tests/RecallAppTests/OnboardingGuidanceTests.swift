@@ -32,7 +32,18 @@ struct OnboardingGuidanceTests {
     }
 
     private func elements(in window: NSWindow) -> [AnyObject] {
-        (window.contentView?.accessibilityChildrenInNavigationOrder() ?? []).map { $0 as AnyObject }
+        guard let view = window.contentView else { return [] }
+        return elements(below: view, depth: 0)
+    }
+
+    private func elements(below parent: AnyObject, depth: Int) -> [AnyObject] {
+        guard depth < 12 else { return [] }
+        let ordered: (() -> [any NSAccessibilityElementProtocol]?)? =
+            parent.accessibilityChildrenInNavigationOrder
+        let direct: (() -> [Any]?)? = parent.accessibilityChildren
+        let inOrder = (ordered?() ?? []).map { $0 as AnyObject }
+        let children = inOrder.isEmpty ? (direct?() ?? []).map { $0 as AnyObject } : inOrder
+        return children.flatMap { [$0] + elements(below: $0, depth: depth + 1) }
     }
 
     private func text(in window: NSWindow) -> String {
