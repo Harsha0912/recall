@@ -99,6 +99,8 @@ final class ManualDeadline: @unchecked Sendable {
     private var cancelled: Set<UUID> = []
     private var arrivals: [CheckedContinuation<Void, Never>] = []
 
+    var pending: [TimeInterval] { lock.withLock { waiters.values.map(\.seconds).sorted() } }
+
     func wait(_ seconds: TimeInterval) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {

@@ -44,7 +44,12 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public func start() async throws {
-        momentCount = try pipeline.momentCount()
+        do {
+            momentCount = try pipeline.momentCount()
+        } catch {
+            onReport(.failed("\(error)"))
+            throw error
+        }
         task?.cancel()
         task = Task { await self.runLoop() }
     }
