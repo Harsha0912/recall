@@ -181,7 +181,8 @@ struct MeetingCoverageTests {
         try fixture.see(.none)
         if loss == .afterTheEnd { lose(2, 4) }
         fixture.reports[0](true)
-        #expect(try await fixture.settles(loss == .during || loss == .afterTheEnd))
+        await Task { @MainActor in }.value
+        #expect(try fixture.incomplete() == (loss == .during || loss == .afterTheEnd))
         if loss == .afterTheReport { lose(2, 4) }
         #expect(try fixture.incomplete() == (loss != .before))
         controller.suspend(forget: true)
