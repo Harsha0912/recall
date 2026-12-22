@@ -1,0 +1,132 @@
+import Foundation
+
+struct PlainProblem: Equatable {
+    let what: String
+    let help: String
+
+    var sentence: String { "\(what) \(help)" }
+
+    static let unknown = PlainProblem(
+        what: "something went wrong.",
+        help: "Check Settings → Status."
+    )
+
+    static func known(_ error: String, canRetry: Bool) -> PlainProblem? {
+        let retry = canRetry ? ", then choose Retry in the Recall menu." : "."
+        func has(_ parts: String...) -> Bool { parts.contains { error.contains($0) } }
+        let database = sqlite(error).map { $0 & 0xff }
+
+        if database == 13 || system(error, "NSCocoaErrorDomain", [640])
+            || system(error, "NSPOSIXErrorDomain", [28, 69])
+            || has("No space left on device", "Disc quota exceeded")
+        {
+            return PlainProblem(
+                what: "your disk is full.",
+                help: canRetry
+                    ? "Free up space on this disk" + retry
+                    : "Free up space on this disk to keep recording."
+            )
+        }
+        if error.hasPrefix("Cannot use "), has("config.json") {
+            return PlainProblem(
+                what: "there is a problem in config.json.",
+                help: "Don’t delete it, because it holds your hidden apps and other privacy "
+                    + "settings. Settings → Status says what to fix."
+            )
+        }
+        if error.hasPrefix("Cannot read "), has("control.json") {
+            return PlainProblem(
+                what: "it couldn’t read control.json in its data folder.",
+                help: "Don’t delete it, because it holds your recording switches. "
+                    + "Settings → Status says how to fix it."
+            )
+        }
+        if has("made by a newer Recall") {
+            return PlainProblem(what: "a newer Recall saved this history.", help: "Update Recall.")
+        }
+        if has(
+            "does not open this database",
+            "the Keychain has no \"Recall",
+            "The database key is ",
+            "did not accept the 32-byte database key",
+            "in the Keychain but could not read it back"
+        ) {
+            return PlainProblem(
+                what: "it couldn’t find the right key for your history in Keychain.",
+                help: "Don’t delete anything. Check Settings → Status."
+            )
+        }
+        if has("Keychain error ") {
+            return PlainProblem(
+                what: "macOS didn’t let it use its key in Keychain.",
+                help: "Unlock your Mac and allow Recall if macOS asks" + retry
+            )
+        }
+        if database == 5 || database == 6
+            || has("another Recall process still", "another process still has it open")
+        {
+            return PlainProblem(
+                what: "another copy of Recall or a connected app is using your history.",
+                help: "Quit it" + retry
+            )
+        }
+        if database == 3 || database == 8 || database == 14
+            || system(error, "NSCocoaErrorDomain", [257, 513, 642])
+            || system(error, "NSPOSIXErrorDomain", [1, 13, 30])
+            || has("Permission denied", "Operation not permitted", "Read-only file system")
+        {
+            return PlainProblem(
+                what: "macOS didn’t let it use a file it needs.",
+                help: "Check the permissions on Recall’s data folder" + retry
+            )
+        }
+        if has("needs to upgrade its database and copies it") {
+            return PlainProblem(
+                what: "it couldn’t copy your history before an upgrade. Nothing was changed.",
+                help: "Free up space on this disk" + retry
+            )
+        }
+        if database == 10 {
+            return PlainProblem(
+                what: "it couldn’t read or save your history on this disk.",
+                help: "Check that the disk is connected and has free space" + retry
+            )
+        }
+        if database == 11 || database == 26 || has("A saved moment could not be read back") {
+            return PlainProblem(
+                what: "it couldn’t read your saved history.",
+                help: "Don’t delete anything. Check Settings → Status."
+            )
+        }
+        return nil
+    }
+
+    private static func sqlite(_ error: String) -> Int32? {
+        error.firstMatch(of: /SQLite error (\d+)/).flatMap { Int32($0.1) }
+    }
+
+    private static func system(_ error: String, _ domain: String, _ codes: Set<Int>) -> Bool {
+        error.matches(of: /Domain=(\w+) Code=(\d+)/).contains {
+            $0.1 == domain && Int($0.2).map(codes.contains) == true
+        }
+    }
+}
+
+extension MenuState {
+    func plainError(_ error: String) -> String {
+        guard !isPlain(error) else { return error }
+        return (PlainProblem.known(error, canRetry: canRetryStartup) ?? .unknown).sentence
+    }
+
+    func detailedError(_ error: String) -> String {
+        guard !isPlain(error),
+            let problem = PlainProblem.known(error, canRetry: canRetryStartup)
+        else { return error }
+        return "\(problem.sentence) Details: \(error)"
+    }
+
+    private func isPlain(_ error: String) -> Bool {
+        quitCleanupPending || databaseLost || initialPauseUnconfirmed
+            || error == Self.databaseChanged
+    }
+}

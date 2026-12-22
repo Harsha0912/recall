@@ -23,7 +23,9 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(Set(icons.map(\.glyph)).count == icons.count)
     #expect(icons[1].glyph == .recording)
     #expect(icons[2].glyph == .paused)
-    #expect(icons[5].tooltip == "Recall stopped: disk full")
+    #expect(
+        icons[5].tooltip == "Recall stopped: something went wrong. Check Settings → Status."
+    )
 }
 
 @Test(arguments: [
