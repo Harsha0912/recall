@@ -34,6 +34,7 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
+    private var followsSharing = false
     private let sharing = ClaudeSharing()
     let frameCache = DecryptedSegmentCache()
 
@@ -56,14 +57,16 @@ public struct RecallQueries: Sendable {
     package func refreshingClaudeFilter(using session: ClaudeSharing? = nil) throws -> RecallQueries
     {
         do {
+            var current = self
+            current.followsSharing = true
             let filter = try (session ?? sharing).current(in: dataDirectory) {
                 database.isInPlace
             }
-            if let filter { return hiding(filter) }
+            if let filter { return current.hiding(filter) }
             var launched = database.sharingRules
-            guard launched.windowCopies != nil else { return self }
+            guard launched.windowCopies != nil else { return current }
             launched.windowCopies = nil
-            return hiding(launched)
+            return current.hiding(launched)
         } catch {
             throw APIError(
                 status: 500,
@@ -134,7 +137,19 @@ public struct RecallQueries: Sendable {
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
         request.groupsRepeatedSpeech = groupsRepeatedSpeech
-        return try await searcher.search(request)
+        guard followsSharing else { return try await searcher.search(request) }
+        var current = self
+        for _ in 1...SearchService.maximumReads {
+            let reply = try await current.searcher.search(request)
+            let fresh = try current.refreshingClaudeFilter()
+            if fresh.database.sharingRules == current.database.sharingRules { return reply }
+            current = fresh
+        }
+        throw APIError(
+            status: 503,
+            code: "config",
+            message: SharingRulesChanging().description
+        )
     }
 
     public func timeline(_ parameters: QueryParameters) throws -> TimelinePage {

@@ -51,6 +51,8 @@ public struct SearchRequest: Equatable, Sendable {
         self.titleOrURLContains = titleOrURLContains
     }
 
+    var hasWords: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var searchesScreen: Bool { kind == .screen || (kind == .all && (speaker == nil || app != nil)) }
     var searchesAudio: Bool {
         titleOrURLContains.isEmpty

@@ -60,6 +60,13 @@ enum AskTool {
             }
         }
 
+        var searchSource: SearchItem.Source {
+            switch self {
+            case .screen(let moment): .screen(moment)
+            case .audio(let record): .audio(record)
+            }
+        }
+
         var body: String {
             switch self {
             case .screen(let moment): moment.text
@@ -752,6 +759,10 @@ enum AskTool {
             fresh.record = current
             verified.append(fresh)
         }
+        let present = try database.present(verified.map(\.record.searchSource))
+        let count = verified.count
+        verified.removeAll { !present.has($0.record.searchSource) }
+        answer.dropped += count - verified.count
         let scored = score(verified, answer.question, words: answer.words)
         answer.shown = Array(runs(scored, answer.question).prefix(limit))
         let seen = Set(scored.flatMap(\.matched))

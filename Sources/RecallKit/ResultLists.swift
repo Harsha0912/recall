@@ -6,6 +6,8 @@ struct ResultLists {
 
     var hasKeywordMatches: Bool { items.values.contains { $0.foundBy.contains(.keyword) } }
 
+    var sources: [SearchItem.Source] { items.values.map(\.source) }
+
     mutating func markWeak(_ source: SearchItem.Source) {
         weakMatches.insert(Self.key(for: source))
     }
