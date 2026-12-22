@@ -52,8 +52,10 @@ enum WriteRuns {
     }
 
     static func reload() async throws {
-        let engine = try TextRuns.workerEngine()
+        let worker = try TextRuns.workerEngine()
+        let engine: any EmbeddingEngine = worker
         try await engine.prepare()
+        var pids: Set<Int32> = []
         var cold: [Double] = []
         var warm: [Double] = []
         for _ in 0..<12 {
@@ -61,11 +63,12 @@ enum WriteRuns {
             var start = Date()
             _ = try await engine.embed(["where is the budget plan"], as: .query)
             cold.append(Date().timeIntervalSince(start) * 1_000)
+            pids.insert(await worker.workerProcessIdentifier ?? 0)
             start = Date()
             _ = try await engine.embed(["the late invoice from the vendor"], as: .query)
             warm.append(Date().timeIntervalSince(start) * 1_000)
         }
-        say("reload \(engine.modelID.prefix(28)): cold_ms \(spread(cold, 0)) warm_ms \(spread(warm, 1))")
+        say("reload \(engine.modelID.prefix(28)): starts \(pids.count) cold_ms \(spread(cold, 0)) warm_ms \(spread(warm, 1))")
         await engine.stop()
     }
 }
