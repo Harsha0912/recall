@@ -40,15 +40,8 @@ struct OnboardingView: View {
             }
             HStack {
                 Spacer()
-<<<<<<< 4a5082042e3ec2faf9b4c68c7701a323ad2111b7
                 Button(model.stillWanted.isEmpty ? "Done" : "Later", action: onSkip)
                     .keyboardShortcut(model.stillWanted.isEmpty ? .defaultAction : .cancelAction)
-=======
-                Button("Skip for now", action: onSkip)
-                Button("Start recording", action: onFinish)
-                    .buttonStyle(.borderedProminent)
-                    .tint(RecallPalette.button)
->>>>>>> 35774730d6b05158f8de0e39fe9be44c4b3c3850
             }
         }
         .padding(24)
@@ -164,6 +157,7 @@ struct OnboardingView: View {
             Button("Skip for now", action: onSkip)
             Button("Start recording", action: onFinish)
                 .buttonStyle(.borderedProminent)
+                .tint(RecallPalette.button)
         }
     }
 
