@@ -42,10 +42,13 @@ final class WindowWorld: @unchecked Sendable {
         return list
     }()
 
+    let browser: String
     private let lock = NSLock()
     private var open: [UInt32: Window] = [:]
     private var pages = 0
     private var instant = ContinuousClock.now
+
+    init(browser: String = "test.browser") { self.browser = browser }
 
     var time: ContinuousClock.Instant { lock.withLock { instant } }
 
@@ -130,7 +133,7 @@ final class WindowWorld: @unchecked Sendable {
 
     func survey(missing: Set<Int32> = [], running: Set<Int32> = [10, 11, 20, 21, 30]) -> Survey {
         let names: [Int32: String] = [
-            10: "test.notes", 11: "test.mail", 20: "test.browser", 21: "test.second",
+            10: "test.notes", 11: "test.mail", 20: browser, 21: "test.second",
             30: "test.excluded",
         ]
         let present = running.subtracting(missing).sorted()
