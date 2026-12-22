@@ -85,9 +85,6 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web = f"http://127.0.0.1:{server.server_address[1]}"
 safari = browser == "safari"
-if safari:
-    for name in ("IncludeDevelopMenu", "WebKitDeveloperExtrasEnabledPreferenceKey"):
-        subprocess.run(["/usr/bin/defaults", "write", "com.apple.Safari", name, "-bool", "true"], capture_output=True)
 result = {"browser": browser, "states": {}, "start": [], "notes": {}}
 profile = work / "profile"
 running = []
@@ -162,6 +159,15 @@ try:
         look("reader", 2.5)
         tool("key", 15, "cs")
         go("/plain")
+        tool("key", 43, "c")
+        time.sleep(2)
+        result["notes"]["advanced"] = tool("press", "Advanced")
+        time.sleep(1.5)
+        look("settings", 0)
+        result["notes"]["developer setting"] = tool("press", "Show features for web developers")
+        time.sleep(1)
+        tool("key", 13, "c")
+        time.sleep(1)
         tool("key", 34, "co")
         look("developer tools", 4)
         tool("key", 34, "co")

@@ -96,7 +96,7 @@ case "press":
     var index = 0
     while index < queue.count, index < 3000 {
         let item = queue[index]
-        if words(item, "AXRole") == "AXButton", words(item, "AXTitle") == args[3] || words(item, "AXDescription") == args[3] {
+        if ["AXButton", "AXCheckBox"].contains(words(item, "AXRole") ?? ""), words(item, "AXTitle") == args[3] || words(item, "AXDescription") == args[3] {
             print(AXUIElementPerformAction(item, "AXPress" as CFString) == .success)
             exit(0)
         }
