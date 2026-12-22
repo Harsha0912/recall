@@ -84,7 +84,7 @@ struct SearchPanelView: View {
                 MomentDetail(
                     item: item,
                     context: context,
-                    request: model.completed,
+                    request: model.opened ?? model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
                     onTimeline: { model.openTimeline() },
@@ -390,6 +390,10 @@ struct SearchPanelView: View {
             }
         } else {
             results
+                .opacity(model.isCleared ? 0 : 1)
+                .disabled(model.isCleared)
+                .allowsHitTesting(!model.isCleared)
+                .accessibilityHidden(model.isCleared)
         }
     }
 
@@ -426,14 +430,14 @@ struct SearchPanelView: View {
                     completed: model.completed,
                     canInteract: { [weak model] in
                         guard let model else { return false }
-                        return !model.listCovered && !model.loading
+                        return !model.listCovered && !model.searching
                     },
                     open: { index in
                         guard model.detail == nil, model.timeline == nil else { return }
-                        model.selection = index
+                        model.pick(index)
                         model.open()
                     },
-                    focus: { model.selection = $0 },
+                    focus: { model.pick($0) },
                     reachedRow: { index in
                         model.reachedRow(index)
                         actions.reachedRow(index)
@@ -441,14 +445,16 @@ struct SearchPanelView: View {
                     pictures: model.search.map { search in
                         model.showPictures(from: search.context)
                     },
+                    loadsPictures: !model.loading || model.held != nil,
+                    concealed: model.isCleared,
                     commands: SearchRowCommands(
                         showInTimeline: { model.openTimeline(at: $0) },
                         copy: { model.copyText(at: $0) }
                     ),
-                    trailer: model.hasMore ? AnyView(more) : nil,
+                    trailer: model.showsMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
-                .opacity(slow ? 0.45 : 1)
+                .opacity(slow && model.searching ? 0.45 : 1)
             }
             if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
@@ -506,12 +512,12 @@ struct SearchPanelView: View {
                 Label(issue, systemImage: "keyboard.badge.exclamationmark")
                     .lineLimit(1).help(issue)
             }
-            if let note = model.note, !model.loading, !model.items.isEmpty, !model.onlyNearest {
+            if let note = model.note, !model.searching, !model.items.isEmpty, !model.onlyNearest {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
-            let marking = !marks.selection.isEmpty && !model.loading
-            if !model.items.isEmpty && !model.loading {
+            let marking = !marks.selection.isEmpty && !model.searching
+            if !model.items.isEmpty && !model.searching {
                 ViewThatFits(in: .horizontal) {
                     hints(extend: true)
                     hints(extend: false)

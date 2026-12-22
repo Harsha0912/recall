@@ -65,6 +65,30 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+@Test func resultsForEarlierWordsAreNamedWhileTheyStayOnScreen() throws {
+    let model = SearchPanelModel()
+    model.request.query = "ledg"
+    model.accept(
+        SearchResponse(
+            items: [screen("first", at: 1_000), speech("said", at: 2_000)],
+            mode: .keyword
+        ),
+        for: model.request
+    )
+    model.request.query = "ledger"
+    #expect(model.loading && !model.searching)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
+    #expect(view.moments.count == 1 && view.transcripts.count == 1)
+    #expect(view.text.contains("first") && view.text.contains("said"))
+
+    model.request.query = "orange"
+    #expect(model.searching)
+    #expect(model.listTitle.contains("ledg"))
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    #expect(OwnWindowScene.waits(for: model))
+}
+
+@MainActor
 @Test func anOpenedMemoryNamesItsNeighboursAndThePictureOnScreen() throws {
     let model = SearchPanelModel()
     let opened = screen("opened", at: 1_000)

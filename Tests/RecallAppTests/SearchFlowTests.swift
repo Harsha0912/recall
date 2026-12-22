@@ -197,7 +197,7 @@ struct SearchFlowTests {
 
     @Test func downAndReturnPressedWhileSearchingOpenTheRowYouMeant() {
         let model = searched(rows)
-        model.request.query = "plan b"
+        model.request.query = "other"
         model.move(1)
         model.move(1)
         model.move(-1)
@@ -209,12 +209,62 @@ struct SearchFlowTests {
 
     @Test func aNewSearchForgetsKeysPressedForTheOldOne() {
         let model = searched(rows)
-        model.request.query = "plan b"
+        model.request.query = "other"
         model.move(2)
         model.openTimeline()
-        model.request.query = "plan bc"
+        model.request.query = "others"
         model.accept(SearchResponse(items: rows, mode: .keyword), for: model.request)
         #expect(model.selection == 0 && model.detail == nil && model.timeline == nil)
+    }
+
+    @Test func rowsForEarlierLettersWorkWhileTheNextSearchRuns() {
+        let model = searched(rows)
+        model.request.query = "plan b"
+        #expect(model.loading && !model.searching && !model.showsOlderResults)
+        #expect(model.listTitle == "Top matches for “plan”")
+        model.move(1)
+        model.open()
+        #expect(model.detail == rows[1])
+        model.step(1)
+        #expect(model.detail == rows[2])
+        model.back()
+        model.openTimeline(at: 0)
+        #expect(model.timeline?.player.around == rows[0])
+        model.closeTimeline()
+        #expect(model.selection == 0)
+    }
+
+    @Test func otherWordsKeepTheOldRowsNamedAndOutOfReach() {
+        let model = searched(rows)
+        model.request.query = "other"
+        #expect(model.searching && model.showsOlderResults && !model.isCleared)
+        #expect(model.listTitle == "Top matches for “plan”")
+        model.open()
+        #expect(model.detail == nil)
+    }
+
+    @Test func clearingTheFieldHidesTheOldRowsUntilNewOnesArrive() {
+        let model = searched(rows)
+        model.request.query = ""
+        #expect(model.isCleared)
+        model.request.query = "plane"
+        #expect(model.isCleared)
+        model.accept(SearchResponse(items: rows, mode: .keyword), for: model.request)
+        #expect(!model.isCleared)
+        model.request.query = ""
+        model.accept(SearchResponse(items: rows, mode: .keyword), for: model.request)
+        model.request.query = "o"
+        #expect(!model.isCleared && model.searching)
+        #expect(model.listTitle == "Latest moments")
+    }
+
+    @Test func clearingAPhraseHidesTheOldRowsToo() {
+        let model = SearchPanelModel()
+        model.request.phrase = true
+        model.request.query = "plan"
+        model.accept(SearchResponse(items: rows, mode: .keyword), for: model.request)
+        model.request.query = ""
+        #expect(model.isCleared)
     }
 
     @Test func aLateAnswerNeverReplacesTheCurrentSearch() {
@@ -266,6 +316,24 @@ struct SearchFlowTests {
         model.retry()
         #expect(model.error == nil && model.loading && model.attempt == attempt + 1)
         #expect(model.request.query == "plan")
+    }
+
+    @Test func tryingAgainListensToTheKeysThoughTheFailureLostThePickedRow() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let model = SearchPanelModel()
+        model.request.mode = .meaning
+        model.request.query = "plan"
+        model.accept(SearchResponse(items: rows, mode: .meaning), for: model.request)
+        model.move(1)
+        model.request.query = "plan b"
+        await model.refresh(model.request, using: fixture.search)
+        try #require(model.error != nil)
+        model.retry()
+        model.move(1)
+        model.open()
+        model.accept(SearchResponse(items: rows, mode: .meaning), for: model.request)
+        #expect(model.detail == rows[1])
     }
 
     @Test func typingAfterAFailedSearchClearsTheOldError() async throws {
@@ -414,6 +482,51 @@ struct SearchAimTests {
         #expect(list.aimedRow(at: stride + 10) == .gone)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: stride * 4))
         #expect(list.aimedRow(at: stride * 4 + 10) == .row(4))
+    }
+
+    @Test func aClickAsAnEarlyListLandsHitsTheRowYouAimedAtThoughItScrolledToThePickedOne() {
+        let old = (0..<30).map { row("Old \($0)", 100 - Double($0)) }
+        let (marks, list) = list(old)
+        list.clock = { 50 }
+        let stride = list.layout.stride
+        let replaced = SearchRequest(query: "x")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        scroll.documentView = list
+        list.update(query: "", cursor: 0, completed: SearchRequest(query: ""))
+        let fresh = (0..<20).map { row("New \($0)", 300 - Double($0)) }
+        marks.sync(items: [fresh[0], old[1], old[0]] + fresh[1...], scope: replaced)
+        list.update(query: "x", cursor: 12, completed: replaced)
+        let top = list.visibleRect.minY
+        #expect(top > stride * 3)
+        #expect(list.aimedRow(at: top + 10) == .row(2))
+        #expect(list.aimedRow(at: top + stride + 10) == .row(1))
+    }
+
+    @Test func aClickOnTheFirstListAfterClearingHitsTheRowUnderThePointer() {
+        let old = [row("B", 20), row("A", 10)]
+        let (marks, list) = list(old)
+        list.clock = { 50 }
+        list.concealed = true
+        marks.sync(items: [row("C", 30)] + old, scope: SearchRequest(query: "x"))
+        #expect(list.aimedRow(at: 10) == .row(0))
+        #expect(list.aimedRow(at: list.layout.stride + 10) == .row(1))
+    }
+
+    @Test func onlyAFinishedListLoadsItsPictures() async throws {
+        let rows = (0..<3).map { row("Row \($0)", 100 - Double($0)) }
+        let (_, list) = list(rows)
+        let pictures = SearchPictures(load: { _ in nil }, allowed: { true })
+        defer { pictures.clear() }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        scroll.documentView = list
+        list.loadsPictures = false
+        list.pictures = pictures
+        list.update(query: "", cursor: 0, completed: SearchRequest(query: ""))
+        #expect(!pictures.isLoading)
+        list.loadsPictures = true
+        list.update(query: "", cursor: 0, completed: SearchRequest(query: ""))
+        #expect(pictures.isLoading)
+        await pictures.settled()
     }
 
     @Test func aClickAfterYouScrollALongerListHitsTheRowUnderThePointer() {
