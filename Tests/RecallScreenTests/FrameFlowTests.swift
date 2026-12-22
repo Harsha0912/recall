@@ -200,6 +200,7 @@ private func plan(apps: Set<Int32>, leavingOut windows: Set<UInt32> = [7]) -> Ca
             startedAt: lines.now,
             plan: target,
             displays: displays,
+            listed: [:],
             makeFilter: { id in
                 (id == 1 ? first : second).add()
                 return SCContentFilter()
