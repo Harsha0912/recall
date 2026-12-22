@@ -141,6 +141,7 @@ final class PermissionGuide {
 
     func dragEnded(accepted: Bool, at point: NSPoint) {
         model?.dragEnded(accepted: accepted, overSettings: lastSettings?.contains(point) == true)
+        waitingSince = nil
         update()
     }
 
