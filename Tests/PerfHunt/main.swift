@@ -41,8 +41,6 @@ case "reload":
     try await WriteRuns.reload()
 case "release":
     try await ReleaseRuns.run(Array(words.dropFirst()))
-case "graph":
-    if #available(macOS 26, *) { try await GraphRuns.run(words[1]) }
 case "helper":
     try await HelperRuns.run()
 case "keep":

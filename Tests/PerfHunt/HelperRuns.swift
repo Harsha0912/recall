@@ -166,6 +166,7 @@ enum HelperRuns {
             )
         }
         let worst = zip(old, new).flatMap { zip($0, $1).map { abs($0 - $1) } }.max() ?? 9
-        say("same worst_difference \(worst) sizes \(old.count) \(new.count)")
+        let identical = zip(old, new).count { $0 == $1 }
+        say("same identical_vectors \(identical) worst_difference \(worst) sizes \(old.count) \(new.count)")
     }
 }
