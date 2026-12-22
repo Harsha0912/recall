@@ -139,6 +139,73 @@ import Testing
     #expect(try await offsets([spoken]) == [[]])
 }
 
+@Test(arguments: [UInt32(1), 2])
+func selectedTimelineFollowsTheDisplayAcrossTouchingMoments(firstDisplay: UInt32) async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let notes = try fixture.moment(10, updated: 20, app: "Notes")
+    let slides = try fixture.moment(20, updated: 30, app: "Slides")
+    let secondDisplay = 3 - firstDisplay
+    try fixture.frameRows([11, 14], display: firstDisplay)
+    try fixture.frameRows([21, 24], display: secondDisplay)
+
+    let evidence = try await TimelineEvidence.load(
+        items: [slides, notes],
+        context: fixture.context
+    )
+    #expect(evidence.selection.stretches.count == 1)
+    for offset: TimeInterval in [4, 10, 14, 4] {
+        let place = try #require(evidence.selection.place(at: offset))
+        let frame = evidence.frame(at: place)
+        let source = try timelineSource(offset < 10 ? notes : slides)
+        #expect(evidence.line(at: place) == source)
+        #expect(frame.map { TimelineSource.screen($0.momentID) } == source)
+        #expect(frame?.record.displayID == (offset < 10 ? firstDisplay : secondDisplay))
+    }
+}
+
+@Test(arguments: [19.0, 21.0, 30.5])
+func selectedTimelineDoesNotBorrowTheNextMomentsFirstFrame(first: TimeInterval) async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let notes = try fixture.moment(10, updated: 20, app: "Notes")
+    let slides = try fixture.moment(20, updated: 30, app: "Slides")
+    try fixture.frameRows([first])
+
+    let evidence = try await TimelineEvidence.load(
+        items: [notes, slides],
+        context: fixture.context
+    )
+    let before = try #require(evidence.selection.place(at: 9))
+    let after = try #require(evidence.selection.place(at: 10))
+    let end = try #require(evidence.selection.place(at: evidence.selection.length))
+    #expect(evidence.frame(at: before) == nil)
+    #expect(evidence.frame(at: after)?.record.capturedAt == fixture.start.addingTimeInterval(first))
+    #expect(evidence.frame(at: end) == evidence.frame(at: after))
+}
+
+@Test func selectedTimelineWaitsForTheNextScreenWhileSpeechContinues() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    let speech = try fixture.speech(5, length: 20)
+    let notes = try fixture.moment(10, updated: 15, app: "Notes")
+    let slides = try fixture.moment(20, updated: 30, app: "Slides")
+    try fixture.frameRows([11, 12], display: 1)
+    try fixture.frameRows([19, 24], display: 2)
+    let evidence = try await TimelineEvidence.load(
+        items: [speech, notes, slides],
+        context: fixture.context
+    )
+    func frameTime(_ offset: TimeInterval) -> TimeInterval? {
+        evidence.selection.place(at: offset).flatMap { evidence.frame(at: $0) }.map {
+            $0.record.capturedAt.timeIntervalSince(fixture.start)
+        }
+    }
+    #expect(frameTime(0) == nil)
+    #expect(frameTime(14) == 12)
+    #expect(frameTime(15) == 19)
+}
+
 @Test func timelineSpeechSelectionShowsOnlyFramesSavedDuringItsSpeech() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }
