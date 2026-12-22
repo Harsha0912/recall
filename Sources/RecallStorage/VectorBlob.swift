@@ -33,21 +33,39 @@ enum VectorBlob {
     }
 }
 
-final class VectorScratch {
+struct VectorPage {
     private var halves: [Float16] = []
-    private(set) var values: [Float] = []
+    private var counts: [Int] = []
+    private var floats: [Float] = []
 
-    func load(_ statement: Statement, at column: Int32) {
+    mutating func removeAll() {
+        halves.removeAll(keepingCapacity: true)
+        counts.removeAll(keepingCapacity: true)
+    }
+
+    mutating func append(_ statement: Statement, at column: Int32) {
         statement.withBytes(at: column) { bytes in
             let count = bytes.count / MemoryLayout<Float16>.size
-            if count != values.count {
-                halves = [Float16](repeating: 0, count: count)
-                values = [Float](repeating: 0, count: count)
-            }
+            let start = halves.count
+            halves.append(contentsOf: repeatElement(0, count: count))
+            counts.append(count)
             halves.withUnsafeMutableBytes { copy in
-                copy.copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes.prefix(copy.count)))
+                let size = MemoryLayout<Float16>.size
+                UnsafeMutableRawBufferPointer(rebasing: copy[(start * size)...])
+                    .copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes[..<(count * size)]))
             }
-            halves.withUnsafeBytes { VectorBlob.convert($0, into: &values) }
+        }
+    }
+
+    mutating func forEach(_ body: ([Float]) -> Void) {
+        var start = 0
+        for count in counts {
+            if floats.count != count { floats = [Float](repeating: 0, count: count) }
+            halves[start..<(start + count)].withUnsafeBytes {
+                VectorBlob.convert($0, into: &floats)
+            }
+            body(floats)
+            start += count
         }
     }
 }

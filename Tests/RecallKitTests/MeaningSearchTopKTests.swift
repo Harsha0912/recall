@@ -139,9 +139,9 @@ struct MeaningSearchTopKTests {
                 SELECT rowid, ?2, ?3, coalesce(?4, zeroblob(0)), ?5 FROM moments ORDER BY rowid LIMIT 1 OFFSET ?1
                 """
             )
-            for id in 1...900 where id % 7 != 0 {
+            for id in 1...6_000 where id % 7 != 0 {
                 let size = id % 11 == 0 ? 2 : 1
-                let score = Float(Int.random(in: -4...4, using: &random))
+                let score = id % 17 == 0 ? .nan : Float(Int.random(in: -4...4, using: &random))
                 try shared.reset()
                 try shared.bind(id * 3, at: 1)
                 try shared.bind(VectorBlob.encode(Array(repeating: score, count: size)), at: 2)
@@ -169,6 +169,84 @@ struct MeaningSearchTopKTests {
             let filtered = try search.nearestMoments(to: [1], filter: everything, limit: limit)
             #expect(straight == filtered)
             #expect(straight.count == min(limit, 60))
+        }
+    }
+
+    @Test func aVectorIDReusedDuringAScanNeverLendsItsOldScore() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        func link(_ score: Float, to row: Int, chunk: Int) throws -> Int64 {
+            let vector = try database.database.prepare(
+                "INSERT INTO embedding_vectors (chunk_key, vector) VALUES (randomblob(16), ?)"
+            )
+            try vector.bind(VectorBlob.encode([score]), at: 1)
+            _ = try vector.step()
+            let id = database.database.lastInsertRowID
+            let link = try database.database.prepare(
+                """
+                INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector, vector_id)
+                VALUES (?, ?, ?, zeroblob(0), ?)
+                """
+            )
+            try link.bind(row, at: 1)
+            try link.bind(model, at: 2)
+            try link.bind(chunk, at: 3)
+            try link.bind(id, at: 4)
+            _ = try link.step()
+            return id
+        }
+        _ = try link(1, to: 1, chunk: 0)
+        _ = try link(2, to: 2, chunk: 0)
+        let old = try link(9, to: 3, chunk: 0)
+        let search = MeaningSearch(store: database.embeddings, model: model)
+
+        let found = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 5) {
+            _ = try database.moments.delete(
+                from: MeaningFixture.start.addingTimeInterval(120),
+                to: .distantFuture
+            )
+            #expect(try link(-5, to: 1, chunk: 1) == old)
+        }
+
+        #expect(
+            found == [
+                .init(ownerID: 2, chunk: 0, similarity: 2),
+                .init(ownerID: 1, chunk: 0, similarity: 1),
+            ]
+        )
+    }
+
+    @Test func aStraightSpeechScanRanksExactlyLikeAFilteredOne() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let owners = try (0..<40).map {
+            try #require(try fixture.addTranscript("row \($0)", minutes: Double($0)).id)
+        }
+        var random = SeededGenerator(seed: 0xBEEF)
+        let rows = (0..<1_500).map { index in
+            let score = index % 17 == 0 ? .nan : Float(Int.random(in: -4...4, using: &random))
+            return StoredVector(
+                ownerID: owners[Int.random(in: 0..<owners.count, using: &random)],
+                chunk: index,
+                vector: Array(repeating: score, count: index % 11 == 0 ? 2 : 1)
+            )
+        }
+        try insert(rows[...], into: fixture.database)
+        let search = MeaningSearch(store: fixture.database.embeddings, model: model)
+        for limit in [1, 7, 39, 40, 200] {
+            let straight = try search.nearestTranscripts(
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
+            let filtered = try search.nearestTranscripts(
+                to: [1],
+                filter: VectorFilter(since: .distantPast),
+                limit: limit
+            )
+            #expect(straight == filtered)
         }
     }
 }
