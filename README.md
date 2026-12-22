@@ -90,7 +90,7 @@ macOS uses Recall's code signature when deciding whether to allow access to the 
 
 If the build script cannot find an Apple Development certificate, it signs ad hoc. The installer warns before installing an ad hoc or unsigned build. If the installed app has a certificate signature, the installer stops before quitting or replacing it, even with `--force`. Rebuild with the same identity or explicitly accept the risk with `--allow-signature-downgrade`.
 
-To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its name or hash before building.
+To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its SHA-1 before building.
 
 ### Build without installing
 

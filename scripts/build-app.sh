@@ -129,8 +129,7 @@ fi
 echo "==> Choosing a signing identity"
 IDENTITY="${RECALL_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
-    IDENTITY="$(security find-identity -v -p codesigning |
-        awk '/"Apple Development/ { print $2; exit }')"
+    IDENTITY="$(development_identity)"
 fi
 
 if [[ -z "$IDENTITY" || "$IDENTITY" == "-" ]]; then
@@ -144,7 +143,7 @@ if [[ -z "$IDENTITY" || "$IDENTITY" == "-" ]]; then
     echo "!!! > + > Apple Development. Then run this script again."
     echo ""
 else
-    echo "Signing with identity $IDENTITY"
+    echo "Signing with the chosen identity"
 fi
 
 stamp_update_channel "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY" "${RECALL_VERIFICATION_ONLY-0}"
