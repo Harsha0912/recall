@@ -193,8 +193,8 @@ func run(_ variant: String, _ anySpace: Bool) throws {
     var least = start
     loop { least = min(least, freeBytes(dir.path)) }
     loop { probe.note("save") { let m = live(); try db.moments.insert(m); try log.write(contentsOf: Data("\(m.id.uuidString)\n".utf8)) } }
-    loop { probe.note("read") { _ = try db.moments.recentMoments(limit: 5) } }
-    loop { probe.note("otherRead") { _ = try other.moments.recentMoments(limit: 5) } }
+    loop { probe.note("read") { _ = try db.moments.newestMoments(since: Date() - 60, limit: 5) } }
+    loop { probe.note("otherRead") { _ = try other.moments.newestMoments(since: Date() - 60, limit: 5) } }
     loop { probe.note("otherSave") { let m = live(); try other.moments.insert(m); try log.write(contentsOf: Data("\(m.id.uuidString)\n".utf8)) } }
     usleep(500_000)
     let before = footprint(), swap = swapUsed(), t = Date()
