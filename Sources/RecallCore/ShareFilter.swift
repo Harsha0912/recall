@@ -4,6 +4,7 @@ public struct ShareFilter: Equatable, Codable, Sendable {
     public var bundleIDs: [String]
     public var hosts: [String]
     public var intervals: [AppHideInterval]
+    public var windowCopiesHiddenThrough: Date?
 
     public init(bundleIDs: [String] = [], hosts: [String] = [], intervals: [AppHideInterval] = []) {
         self.intervals = intervals
@@ -20,6 +21,10 @@ public struct ShareFilter: Equatable, Codable, Sendable {
     }
 
     public func hides(bundleID: String, url: String?, at: Date, through: Date? = nil) -> Bool {
+        if !isEmpty, OwnApp.isRecall(bundleID) {
+            guard let changed = windowCopiesHiddenThrough else { return true }
+            if at <= changed { return true }
+        }
         let wanted = bundleID.lowercased()
         func matches(_ hidden: String) -> Bool {
             let lowered = hidden.lowercased()

@@ -17,7 +17,9 @@ public enum ConfigFile {
         let fileURL = url(in: dataDirectory)
         do {
             guard let data = try read(fileURL) else { return defaults }
-            return try UserSettings.decode(from: data).applied(to: defaults)
+            var config = try UserSettings.decode(from: data).applied(to: defaults)
+            config.claudeHidden = dated(config.claudeHidden, in: dataDirectory)
+            return config
         } catch let error as UserSettingsError {
             throw ConfigFileError(path: fileURL.path, reason: error.description)
         } catch {
@@ -28,7 +30,21 @@ public enum ConfigFile {
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
         let defaults = RecallConfig(dataDirectory: directory)
-        return try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
+        let filter = try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
+        return dated(filter, in: directory)
+    }
+
+    package static func changedAt(in directory: URL) -> Date? {
+        let path = url(in: directory).path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return attributes?[.modificationDate] as? Date
+    }
+
+    private static func dated(_ filter: ShareFilter, in directory: URL) -> ShareFilter {
+        guard !filter.isEmpty else { return filter }
+        var dated = filter
+        dated.windowCopiesHiddenThrough = changedAt(in: directory)
+        return dated
     }
 
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {

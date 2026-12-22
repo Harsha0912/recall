@@ -175,6 +175,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         flow = nil
         deliver = nil
         for stream in closing { stream.retire() }
+        if previous != nil { OwnWindows.shared.onChange(nil) }
         refreshTask?.cancel()
         refreshTask = nil
         retryTask?.cancel()
@@ -386,6 +387,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         windowEvents = events
         events.start { [weak self] in
             flow.windowAppeared(at: ContinuousClock.now)
+            Task { await self?.refresh(for: flow) }
+        }
+        OwnWindows.shared.onChange { [weak self] in
             Task { await self?.refresh(for: flow) }
         }
         observers.append(

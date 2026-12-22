@@ -12,8 +12,10 @@ extension VideoStore {
     func shownSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.", alsoAt: "frames.captured_at")
+        let copy = try HiddenFunction.shownSQL(hidden, table: "copy.")
         return "EXISTS (SELECT 1 FROM moments AS m "
-            + "WHERE m.rowid = frames.moment_rowid AND \(shown))"
+            + "WHERE m.rowid = frames.moment_rowid AND \(shown)) AND NOT "
+            + MomentStore.hiddenCopySQL(at: "frames.captured_at", shown: copy)
     }
 }
 

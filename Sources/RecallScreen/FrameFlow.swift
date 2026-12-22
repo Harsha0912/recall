@@ -24,9 +24,14 @@ actor FrameFlow {
         exclusions: ExclusionList,
         ledger: FrameLedger,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        ownWindows: OwnWindows = .shared
     ) {
-        gate = CaptureGate(exclusions: exclusions, listWindows: listWindows)
+        gate = CaptureGate(
+            exclusions: exclusions,
+            listWindows: listWindows,
+            ownWindows: ownWindows
+        )
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
@@ -104,13 +109,21 @@ actor FrameFlow {
                 witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
             }
             stamped.arrivedFront = FrontWindowStamp(front)
-            stamped.front = front.map {
-                FrameFront(
-                    windowID: $0.windowID,
-                    place: WindowPlace(processID: $0.processID, frame: $0.frame, title: $0.title),
-                    display: displayFrame
-                )
-            }
+            stamped.ownWindow = admitted.ownWindow
+            stamped.front =
+                admitted.ownWindow != nil
+                ? nil
+                : front.map {
+                    FrameFront(
+                        windowID: $0.windowID,
+                        place: WindowPlace(
+                            processID: $0.processID,
+                            frame: $0.frame,
+                            title: $0.title
+                        ),
+                        display: displayFrame
+                    )
+                }
             held.add(stamped)
             return false
         case .filterChanging:

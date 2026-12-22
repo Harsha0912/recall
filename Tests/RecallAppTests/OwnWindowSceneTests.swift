@@ -1,0 +1,175 @@
+import AppKit
+import Foundation
+import RecallCore
+import RecallKit
+import RecallScreen
+import RecallStorage
+import Testing
+
+@testable import RecallApp
+
+private func screen(_ text: String, at time: TimeInterval, app: String = "Notes") -> SearchItem {
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: time),
+        appName: app,
+        bundleID: "com.example.\(app)",
+        windowTitle: "\(app) window",
+        text: text,
+        source: .accessibility,
+        updatedAt: Date(timeIntervalSince1970: time + 5)
+    )
+    return SearchItem(source: .screen(moment), snippet: text, score: 1, foundBy: [.keyword])
+}
+
+private func speech(_ text: String, at time: TimeInterval) -> SearchItem {
+    let record = TranscriptRecord(
+        id: 4,
+        audioSegmentID: 2,
+        stream: .mic,
+        startedAt: Date(timeIntervalSince1970: time),
+        endedAt: Date(timeIntervalSince1970: time + 200),
+        text: text
+    )
+    return SearchItem(source: .audio(record), snippet: text, score: 1, foundBy: [.keyword])
+}
+
+@MainActor
+private func settings(_ section: SettingsSection) -> SettingsModel {
+    let model = SettingsModel(
+        dataDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString),
+        usage: { nil },
+        handle: { _ in }
+    )
+    model.present(section, state: MenuState())
+    return model
+}
+
+@MainActor
+@Test func searchResultsNameEveryMomentTheyShow() throws {
+    let model = SearchPanelModel()
+    model.request.query = "ledger"
+    #expect(OwnWindowScene.view(of: model, windowID: 9)?.moments.isEmpty == true)
+    model.accept(
+        SearchResponse(
+            items: [screen("first", at: 1_000), speech("said", at: 2_000)],
+            mode: .keyword
+        ),
+        for: model.request
+    )
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
+    #expect(view.title == "Quick Search")
+    #expect(view.moments.count == 1 && view.transcripts.count == 1)
+    #expect(view.text.contains("Search: ledger"))
+    #expect(view.text.contains("first") && view.text.contains("said"))
+}
+
+@MainActor
+@Test func anOpenedMemoryCoversEverythingAroundIt() throws {
+    let model = SearchPanelModel()
+    model.detail = screen("opened", at: 1_000)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
+    #expect(view.title == "Opened memory")
+    let span = try #require(view.spans.first)
+    #expect(span.lowerBound <= Date(timeIntervalSince1970: 880))
+    #expect(span.upperBound >= Date(timeIntervalSince1970: 1_120))
+    model.detail = speech("spoken", at: 1_000)
+    let spoken = try #require(OwnWindowScene.view(of: model, windowID: 9)?.spans.first)
+    #expect(spoken.upperBound >= Date(timeIntervalSince1970: 1_204))
+}
+
+@MainActor
+@Test func aTimelineCoversItsWholeSelectionAndReplayIsLeftOut() throws {
+    let model = SearchPanelModel()
+    model.showTimeline([screen("one", at: 1_000), screen("two", at: 5_000)])
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
+    #expect(view.title == "Timeline")
+    #expect(view.moments.count == 2 && view.spans.count == 2)
+    let player = TimelinePlayerModel()
+    player.configureRecent(seconds: 30)
+    model.timeline = TimelineSession(items: [], canAccess: { true }, player: player)
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+}
+
+@MainActor
+@Test func onlyCheckedSettingsPagesAreRecorded() throws {
+    let model = SearchPanelModel()
+    for section in SettingsSection.allCases {
+        model.showSettings(settings(section), starting: false)
+        let view = OwnWindowScene.view(of: model, windowID: 9)
+        let expected = ![.hiddenApps, .diagnostics].contains(section)
+        #expect((view != nil) == expected, "\(section.rawValue)")
+        #expect(view?.moments.isEmpty != false && view?.spans.isEmpty != false)
+    }
+}
+
+@MainActor
+@Test func theChoiceStartsOffAndSavesOnlyItself() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-own-window-choice-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let controller = AppController(control: RecordingControl(dataDirectory: folder))
+    #expect(controller.state.control.ownWindows == .off)
+    try controller.perform(.recordOwnWindows(.whileMarking))
+    var expected = RecordingState()
+    expected.ownWindows = .whileMarking
+    #expect(try controller.control.read() == expected)
+    #expect(controller.state.control.ownWindows == .whileMarking)
+    try controller.perform(.recordOwnWindows(.off))
+    #expect(try controller.control.read() == RecordingState())
+    #expect(OwnWindowRecording.allCases.map(\.title) == ["Off", "While Marking", "Always"])
+}
+
+@MainActor
+@Test func theSceneFollowsTheWindowAndItsContentThroughTheRecorder() async throws {
+    _ = NSApplication.shared
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let windows = OwnWindows()
+    let recorder = OwnWindowRecorder(
+        context: fixture.context,
+        windows: windows,
+        timing: OwnWindowRecorder.Timing(settle: 0.02, tick: 0.05, afterwards: 0.05)
+    )
+    try await recorder.start()
+    var control = RecordingState()
+    control.ownWindows = .whileMarking
+    await recorder.apply(control)
+    let panel = SearchPanelController()
+    panel.present = { _ in }
+    panel.frontmost = { nil }
+    let scene = OwnWindowScene()
+    var focused = true
+    scene.isFocused = { _ in focused }
+    scene.attach(to: panel)
+    scene.recorder = recorder
+    panel.show(search: nil, state: MenuState(), settings: settings(.recording)) { _ in true }
+    defer { panel.dismiss() }
+    let window = try #require(panel.window)
+    let id = UInt32(window.windowNumber)
+    func becomes(_ wanted: Bool) async throws -> Bool {
+        for _ in 0..<400 {
+            if windows.isApproved(id) == wanted { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(!windows.isApproved(id))
+    scene.setMarking(true)
+    #expect(try await becomes(true))
+    panel.model?.settings?.section = .hiddenApps
+    #expect(!windows.isApproved(id))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(!windows.isApproved(id))
+    panel.model?.settings?.section = .general
+    #expect(try await becomes(true))
+    focused = false
+    scene.refresh()
+    #expect(!windows.isApproved(id))
+    focused = true
+    scene.refresh()
+    #expect(try await becomes(true))
+    scene.setMarking(false)
+    #expect(!windows.isApproved(id))
+}

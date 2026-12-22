@@ -1,0 +1,120 @@
+import Foundation
+
+public final class OwnWindows: @unchecked Sendable {
+    public static let shared = OwnWindows()
+    static let longestWait: Duration = .seconds(4)
+
+    private struct Shown {
+        var windowID: UInt32
+        var token: UUID
+        var since: ContinuousClock.Instant
+        var approved = false
+        var streams = false
+    }
+
+    private let lock = NSLock()
+    private var shown: Shown?
+    private var changed: (@Sendable () -> Void)?
+    private var stands: (@Sendable (UUID) -> Bool)?
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    public init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+    }
+
+    public func check(_ stands: (@Sendable (UUID) -> Bool)?) {
+        lock.withLock { self.stands = stands }
+    }
+
+    public func show(_ windowID: UInt32, as token: UUID) {
+        lock.withLock {
+            let streams = shown.map { $0.windowID == windowID && $0.streams } ?? false
+            shown = Shown(windowID: windowID, token: token, since: now(), streams: streams)
+        }
+    }
+
+    @discardableResult
+    public func approve(_ token: UUID) -> Bool {
+        let tell: (@Sendable () -> Void)?? = lock.withLock {
+            guard shown?.token == token else { return .none }
+            shown?.approved = true
+            shown?.streams = true
+            return .some(changed)
+        }
+        guard let tell else { return false }
+        tell?()
+        return true
+    }
+
+    public func hold(_ token: UUID) {
+        lock.withLock {
+            guard shown?.token == token else { return }
+            shown?.approved = false
+            shown?.since = now()
+        }
+    }
+
+    public func resume(_ token: UUID) {
+        lock.withLock {
+            guard shown?.token == token, shown?.streams == true else { return }
+            shown?.approved = true
+        }
+    }
+
+    public func leaveOut(_ token: UUID) {
+        let tell: (@Sendable () -> Void)? = lock.withLock {
+            guard shown?.token == token else { return nil }
+            let streamed = shown?.streams == true
+            shown = nil
+            return streamed ? changed : nil
+        }
+        tell?()
+    }
+
+    public func clear() {
+        let tell: (@Sendable () -> Void)? = lock.withLock {
+            let streamed = shown?.streams == true
+            shown = nil
+            return streamed ? changed : nil
+        }
+        tell?()
+    }
+
+    func onChange(_ changed: (@Sendable () -> Void)?) {
+        lock.withLock { self.changed = changed }
+    }
+
+    package func isApproved(_ windowID: UInt32) -> Bool { admitted(windowID) != nil }
+
+    package func approvedToken(_ windowID: UInt32) -> UUID? { admitted(windowID) }
+
+    package func keeps(_ token: UUID) -> Bool { stillStands(token) }
+
+    func admitted(_ windowID: UInt32) -> UUID? {
+        lock.withLock {
+            guard let shown, shown.windowID == windowID, shown.approved else { return nil }
+            return shown.token
+        }
+    }
+
+    func streamed(among windows: [ScreenWindow], ownProcessID: Int32) -> [UInt32: UUID] {
+        let current: Shown? = lock.withLock {
+            guard let shown, shown.streams,
+                shown.approved || now() - shown.since < Self.longestWait
+            else { return nil }
+            return shown
+        }
+        guard let current else { return [:] }
+        let own = windows.filter { $0.processID == ownProcessID && $0.isOnScreen }
+        guard let window = own.first(where: { $0.windowID == current.windowID }),
+            !own.contains(where: {
+                $0.windowID != window.windowID && $0.frame.intersects(window.frame)
+            })
+        else { return [:] }
+        return [current.windowID: current.token]
+    }
+
+    func stillStands(_ token: UUID) -> Bool {
+        lock.withLock { stands }?(token) ?? false
+    }
+}

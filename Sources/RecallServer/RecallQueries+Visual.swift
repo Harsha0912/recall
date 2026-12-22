@@ -73,8 +73,10 @@ struct VisualPolicy: Sendable {
     let exclusions: ExclusionList
     let hidden: ShareFilter
     let visualRecordOff: Bool
+    let settingsChangedAt: Date?
 
-    init(config: RecallConfig) {
+    init(config: RecallConfig, settingsChangedAt: Date? = nil) {
+        self.settingsChangedAt = settingsChangedAt
         var protected = config.exclusions
         protected.recordsPrivateWindows = false
         exclusions = protected
@@ -116,6 +118,9 @@ struct VisualEvidence: Sendable {
         else { throw VisualWithheld.unprovenOrigin }
         for app in apps {
             guard !app.isEmpty else { throw VisualWithheld.unprovenOrigin }
+            if OwnApp.isRecall(app), let changed = policy.settingsChangedAt, captured <= changed {
+                throw VisualWithheld.hidden
+            }
             if policy.exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) != nil {
                 throw VisualWithheld.protected
             }
@@ -231,7 +236,10 @@ extension RecallQueries {
             return VisualEvidence(
                 raw: database.hiding(ShareFilter()),
                 shared: current.database,
-                policy: VisualPolicy(config: config),
+                policy: VisualPolicy(
+                    config: config,
+                    settingsChangedAt: ConfigFile.changedAt(in: dataDirectory)
+                ),
                 origin: origin,
                 files: mediaFiles
             )

@@ -36,6 +36,7 @@ public struct RetentionJob: Sendable {
         let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
+        var copyFiles: [String] = []
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
@@ -66,10 +67,10 @@ public struct RetentionJob: Sendable {
                 report.frames = framesBefore - (try database.video.frameCount())
             }
             if let textCutoff {
-                report.textRecords =
-                    try database.moments.delete(from: .distantPast, to: textCutoff)
-                    + database.transcripts.delete(from: .distantPast, to: textCutoff)
-                try database.pins.delete(from: .distantPast, to: textCutoff)
+                let expired = try database.deleteTextWithCopies(before: textCutoff)
+                report.textRecords = expired.records
+                report.videoSegments += expired.videoSegments
+                copyFiles = expired.videoSegments.map(\.file)
             }
             return report
         }
@@ -93,6 +94,11 @@ public struct RetentionJob: Sendable {
             database.markPurgePending()
         }
         deleteFiles(of: &report)
+        do {
+            try DriveForgetList.addIfEnabled(copyFiles, in: directory)
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
+        }
         sweepLeftovers(into: &report)
         for name in report.backups {
             do {

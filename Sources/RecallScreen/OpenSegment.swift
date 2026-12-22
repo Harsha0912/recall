@@ -6,6 +6,8 @@ final class OpenSegment: @unchecked Sendable {
     let startedAt: Date
     let localOnly: Bool
     let session: CaptureSessionID?
+    let ownWindow: UUID?
+    private let ownWindows: OwnWindows
     private let coverage: CaptureCoverage?
     private let pendingKey = UUID()
     private let encoder: any VideoSegmentEncoder
@@ -30,10 +32,13 @@ final class OpenSegment: @unchecked Sendable {
         localOnly: Bool = false,
         session: CaptureSessionID? = nil,
         coverage: CaptureCoverage? = nil,
+        ownWindows: OwnWindows = .shared,
         makeEncoder: MakeVideoEncoder = makeHEVCEncoder
     ) throws {
         displayID = frame.displayID
         startedAt = frame.capturedAt
+        ownWindow = frame.ownWindow
+        self.ownWindows = ownWindows
         self.localOnly = localOnly
         self.session = session
         self.coverage = session == nil ? nil : coverage
@@ -47,7 +52,7 @@ final class OpenSegment: @unchecked Sendable {
     func accepts(_ frame: ScreenFrame, maxDuration: TimeInterval) -> Bool {
         let offset = frame.capturedAt.timeIntervalSince(startedAt)
         return frame.width == encoder.width && frame.height == encoder.height
-            && offset >= 0 && offset < maxDuration
+            && offset >= 0 && offset < maxDuration && frame.ownWindow == ownWindow
     }
 
     func holdsFrames(in ranges: [ClosedRange<Date>]) -> Bool {
@@ -113,6 +118,7 @@ final class OpenSegment: @unchecked Sendable {
             encoderDone = true
             if cancelRequested { throw CancellationError() }
         }
+        if let ownWindow, !ownWindows.stillStands(ownWindow) { throw CancellationError() }
         return ClosedSegment(
             displayID: displayID,
             startedAt: startedAt,

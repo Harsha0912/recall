@@ -15,13 +15,16 @@ final class CaptureGate: @unchecked Sendable {
     private var changes = 0
     let identity = UUID()
     private let listWindows: @Sendable () -> [OnScreenWindow]
+    private let ownWindows: OwnWindows
 
     init(
         exclusions: ExclusionList,
-        listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all
+        listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
+        ownWindows: OwnWindows = .shared
     ) {
         self.exclusions = exclusions
         self.listWindows = listWindows
+        self.ownWindows = ownWindows
     }
 
     func filterChanging() {
@@ -91,6 +94,7 @@ final class CaptureGate: @unchecked Sendable {
         var bundleIDs: [Int32: String]
         var browserProcessIDs: Set<Int32> = []
         var outsidePlan: Set<Int32> = []
+        var ownWindow: UUID?
     }
 
     enum Admission: Equatable, Sendable {
@@ -200,7 +204,24 @@ final class CaptureGate: @unchecked Sendable {
         }
         var judged: [OnScreenWindow] = []
         var localOnly: Set<UInt32> = []
+        var ownWindow: UUID?
+        let own = windows.filter { $0.processID == plan.ownProcessID }
+        for windowID in plan.ownWindows.keys {
+            guard let window = own.first(where: { $0.windowID == windowID }),
+                let token = ownWindows.admitted(windowID)
+            else { return .filterChanging }
+            guard
+                !own.contains(where: {
+                    $0.windowID != windowID && $0.frame.intersects(window.frame)
+                })
+            else { return .unjudgedWindow }
+            ownWindow = token
+        }
         for window in windows where window.frame.intersects(displayFrame) {
+            if plan.ownWindows[window.windowID] != nil {
+                judged.append(window)
+                continue
+            }
             guard plan.includedProcessIDs.contains(window.processID),
                 !plan.exceptedWindowIDs.contains(window.windowID)
             else { continue }
@@ -235,7 +256,8 @@ final class CaptureGate: @unchecked Sendable {
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
-                outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs)
+                outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
+                ownWindow: ownWindow
             )
         )
     }
