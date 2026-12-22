@@ -75,6 +75,19 @@ private struct EndingCall {
         )
     }
 
+    private var acceptsSound: Bool {
+        input.lock.withLock {
+            input.appliedFilter == .only(app) && input.filterTask == nil
+        }
+    }
+
+    func startsRecording() async -> Bool {
+        await eventually(within: 10) {
+            guard acceptsSound else { return false }
+            return await recorder.statusLine().hasPrefix("system recording")
+        }
+    }
+
     func talk(
         _ seconds: Double = 3.7,
         from start: Double = 10,
@@ -85,7 +98,7 @@ private struct EndingCall {
         input.meeting.useManual(false)
         confirm(at: 0, continuing: false)
         try await recorder.start()
-        try #require(await eventually(within: 10) { source.isRunning })
+        try #require(await startsRecording())
         for second in 1...14 {
             confirm(at: second)
             if second == Int(start) {
@@ -396,7 +409,7 @@ struct MeetingEndTests {
         #expect(try call.saved().isEmpty)
         call.survey.stopHanging()
         call.confirm(at: 20, continuing: false)
-        try #require(await eventually(within: 10) { call.source.isRunning })
+        try #require(await call.startsRecording())
         call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
         call.confirm(at: 22)
         call.hangUp()
