@@ -3,128 +3,206 @@ import Testing
 
 @testable import RecallApp
 
-struct DownloadAdviceTests {
-    private static let main = "/Applications/Recall.app"
-    private static let personal = "/Users/example/Applications/Recall.app"
+private struct Mac {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appending(path: "recall-advice-\(UUID().uuidString)", directoryHint: .isDirectory)
+    var main: URL { root.appending(path: "Applications", directoryHint: .isDirectory) }
+    var personal: URL { root.appending(path: "home/Applications", directoryHint: .isDirectory) }
+    var home: String { root.appending(path: "home").path }
 
-    private func copy(
-        _ path: String,
-        _ version: String = "1.0.0",
+    @discardableResult
+    func put(
+        _ folder: URL,
+        version: String = "1.0.0",
         revision: String? = "old",
-        signed: Bool = false
-    ) -> RecallCopy {
-        RecallCopy(
-            bundle: URL(filePath: path, directoryHint: .isDirectory),
-            version: version,
-            revision: revision,
-            isDeveloperID: signed
-        )
-    }
-
-    private func advice(
-        _ installed: [RecallCopy],
-        download version: String = "1.0.0",
-        signed: Bool = true,
-        running: String? = nil
-    ) -> DownloadAdvice {
-        DownloadAdvice.choose(
-            download: copy(
-                "/Volumes/Recall 1.0.0/Recall.app",
-                version,
-                revision: "new",
-                signed: signed
-            ),
-            installed: installed,
-            running: running.map { URL(filePath: $0, directoryHint: .isDirectory) }
-        )
-    }
-
-    @Test func aFirstInstallIsToldToDragItIn() {
-        #expect(advice([]) == .install)
-    }
-
-    @Test func movingFromACopyWithAnotherSignerSaysReplaceAndNamesItsFolder() {
-        let old = copy(Self.personal)
-        #expect(advice([old]) == .replace(old.bundle))
-        let text = advice([old]).text(home: "/Users/example")
-        #expect(text.contains("the Applications folder in your home folder"))
-        #expect(text.contains("choose Replace"))
-        #expect(!text.contains("Don’t replace"))
-    }
-
-    @Test func aPreviewIsReplacedByItsRelease() {
-        let old = copy(Self.main, "1.0.0-rc.4")
-        #expect(advice([old]) == .replace(old.bundle))
-    }
-
-    @Test func aNewerInstalledCopyIsNeverReplaced() {
-        for version in ["1.0.1", "1.0.10", "2.0.0"] {
-            let newer = copy(Self.main, version)
-            #expect(advice([newer]) == .keepNewer(newer.bundle))
-            #expect(!advice([newer]).text().contains("choose Replace"))
-        }
-        let release = copy(Self.main, "1.0.0")
-        #expect(advice([release], download: "1.0.0-rc.4") == .keepNewer(release.bundle))
-        let preview = copy(Self.main, "1.0.0-rc.10")
-        #expect(advice([preview], download: "1.0.0-rc.9") == .keepNewer(preview.bundle))
-    }
-
-    @Test func aDownloadWithoutADeveloperIDSignatureNeverReplacesACopy() {
-        let old = copy(Self.main, "0.9.0")
-        #expect(advice([old], signed: false) == .keep(old.bundle))
-    }
-
-    @Test func theSameSignedCopyIsKeptButTheSameCodeFromAnotherSignerIsReplaced() {
-        let same = copy(Self.main, revision: "new", signed: true)
-        #expect(advice([same]) == .keep(same.bundle))
-        let local = copy(Self.main, revision: "new")
-        #expect(advice([local]) == .replace(local.bundle))
-    }
-
-    @Test func withTwoCopiesTheRunningOneCounts() {
-        let both = [copy(Self.main), copy(Self.personal)]
-        #expect(advice(both) == .chooseCopy)
-        #expect(advice(both, running: Self.personal) == .replace(both[1].bundle))
-    }
-
-    @Test func aCopyInAnotherFolderIsNamedByItsPath() {
-        let other = copy("/Users/example/Tools/Recall.app")
-        #expect(advice([other]).text(home: "/Users/example").contains("/Users/example/Tools"))
-    }
-
-    @Test func readsACopyFromDiskAndIgnoresOtherApps() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = root.appending(path: "Recall.app", directoryHint: .isDirectory)
-        #expect(RecallCopy(at: bundle) == nil)
+        schema: Int? = 10,
+        identifier: String = RecallCopy.identifier
+    ) throws -> URL {
+        let bundle = folder.appending(path: "Recall.app")
         let contents = bundle.appending(path: "Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        for identifier in [RecallCopy.identifier, "com.example.other"] {
-            let info = [
-                "CFBundleIdentifier": identifier, "CFBundleShortVersionString": "1.2.3",
-                "RecallRevision": "abc",
-            ]
-            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-                .write(to: contents.appending(path: "Info.plist"))
-            let read = RecallCopy(at: bundle) { _ in true }
-            guard identifier == RecallCopy.identifier else {
-                #expect(read == nil)
-                continue
-            }
-            #expect(read?.version == "1.2.3")
-            #expect(read?.revision == "abc")
-            #expect(read?.isDeveloperID == true)
+        var info: [String: Any] = [
+            "CFBundleIdentifier": identifier, "CFBundleShortVersionString": version,
+        ]
+        info["RecallRevision"] = revision
+        info["RecallSchemaVersion"] = schema
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appending(path: "Info.plist"))
+        return bundle.resolvingSymlinksInPath()
+    }
+
+    func advice(
+        version: String = "1.0.0",
+        schema: Int? = 10,
+        isRelease: Bool = true,
+        running: [URL] = [],
+        sameRelease: Bool = false
+    ) throws -> DownloadAdvice {
+        let download = try put(
+            root.appending(path: "download"),
+            version: version,
+            revision: "new",
+            schema: schema
+        )
+        return DownloadAdvice.look(
+            download: download,
+            isRelease: isRelease,
+            folders: [main, personal],
+            running: running,
+            isSameRelease: { _ in sameRelease }
+        )
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
+private func says(_ advice: DownloadAdvice, home: String = "/Users/example") -> [String] {
+    [DownloadLaunch.diskImage, .translocated].map { advice.text(for: $0, home: home) }
+}
+
+struct DownloadAdviceTests {
+    @Test func aFirstInstallIsToldToDragItInAndHowToAvoidASecondCopy() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        #expect(try mac.advice() == .install)
+        #expect(says(.install).allSatisfy { $0.contains("in another folder") })
+        #expect(DownloadAdvice.install.text(for: .diskImage).contains("Eject"))
+        #expect(!DownloadAdvice.install.text(for: .translocated).contains("Eject"))
+    }
+
+    @Test func movingFromACopyWithAnotherSignerSaysReplaceAndNamesItsFolder() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let old = try mac.put(mac.personal)
+        let advice = try mac.advice()
+        #expect(advice == .replace(old, orderKnown: false))
+        for text in says(advice, home: mac.home) {
+            #expect(text.contains("the Applications folder in your home folder"))
+            #expect(text.contains("choose Replace"))
+            #expect(text.contains("Built Recall yourself"))
+            #expect(!text.contains("on’t replace"))
         }
-        #expect(RecallCopy(at: bundle) == nil)
+    }
+
+    @Test func anOlderVersionIsReplacedWithoutTheWarningAboutOwnBuilds() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        for version in ["0.9.0", "1.0.0-rc.4"] {
+            let old = try mac.put(mac.main, version: version)
+            let advice = try mac.advice()
+            #expect(advice == .replace(old, orderKnown: true))
+            #expect(says(advice).allSatisfy { !$0.contains("Built Recall yourself") })
+        }
+    }
+
+    @Test(arguments: ["1.0.1", "1.0.10", "2.0.0"])
+    func aNewerInstalledCopyIsNeverReplaced(version: String) throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let newer = try mac.put(mac.main, version: version)
+        #expect(try mac.advice() == .keepNewer(newer))
+        #expect(says(.keepNewer(newer)).allSatisfy { !$0.contains("choose Replace") })
+        try mac.put(mac.personal)
+        #expect(try mac.advice() == .keepNewer(newer))
+    }
+
+    @Test func aCopyThatWritesANewerHistoryIsNeverReplaced() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let newer = try mac.put(mac.main, schema: 11)
+        #expect(try mac.advice() == .keepNewer(newer))
+        #expect(try mac.advice(version: "1.0.1") == .keepNewer(newer))
+    }
+
+    @Test func previewsAreOrderedByNumber() {
+        func copy(_ version: String) -> RecallCopy {
+            RecallCopy(bundle: URL(filePath: "/x/Recall.app"), version: version)
+        }
+        #expect(copy("1.0.0").isNewer(than: copy("1.0.0-rc.4")))
+        #expect(!copy("1.0.0-rc.4").isNewer(than: copy("1.0.0")))
+        #expect(copy("1.0.0-rc.10").isNewer(than: copy("1.0.0-rc.9")))
+        #expect(!copy("1.0.0").isNewer(than: copy("1.0.0")))
+    }
+
+    @Test func aDownloadThatIsNotAReleaseNeverReplacesAnything() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        #expect(try mac.advice(isRelease: false) == .keep(nil))
+        let old = try mac.put(mac.main, version: "0.9.0")
+        #expect(try mac.advice(isRelease: false) == .keep(old))
+        try mac.put(mac.personal, version: "0.9.0")
+        #expect(try mac.advice(isRelease: false) == .keep(nil))
+        for text in says(.keep(nil)) + says(.keep(old)) {
+            #expect(!text.contains("choose Replace"))
+            #expect(text.contains("on’t replace it"))
+        }
+    }
+
+    @Test func onlyTheSameReleaseIsKept() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let same = try mac.put(mac.main, revision: "new")
+        #expect(try mac.advice(sameRelease: true) == .keep(same))
+        #expect(try mac.advice(sameRelease: false) == .replace(same, orderKnown: false))
+        #expect(DownloadAdvice.keep(same).text(for: .translocated).contains("and back in"))
+    }
+
+    @Test func withTwoCopiesTheRunningOneCounts() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        try mac.put(mac.main)
+        let personal = try mac.put(mac.personal)
+        #expect(try mac.advice() == .chooseCopy)
+        #expect(try mac.advice(running: [personal]) == .replace(personal, orderKnown: false))
+        let build = try mac.put(mac.root.appending(path: "build"))
+        #expect(try mac.advice(running: [build]) == .chooseCopy)
+        #expect(
+            try mac.advice(running: [build, personal]) == .replace(personal, orderKnown: false)
+        )
+    }
+
+    @Test func aRunningCopyElsewhereCountsOnlyWhenApplicationsHasNone() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let tools = try mac.put(mac.root.appending(path: "Tools"))
+        let advice = try mac.advice(running: [tools])
+        #expect(advice == .replace(tools, orderKnown: false))
+        #expect(says(advice).allSatisfy { $0.contains("/Tools") })
+        let main = try mac.put(mac.main)
+        #expect(try mac.advice(running: [tools]) == .replace(main, orderKnown: false))
+    }
+
+    @Test func aCopyThatCannotBeReadIsNotAFirstInstall() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let odd = try mac.put(mac.main, identifier: "com.example.other")
+        #expect(try mac.advice() == .unreadable(odd))
+        try Data("broken".utf8).write(to: odd.appending(path: "Contents/Info.plist"))
+        #expect(try mac.advice() == .unreadable(odd))
+        #expect(says(.unreadable(odd)).allSatisfy { $0.contains("try opening that one") })
+    }
+
+    @Test func aLinkToTheOtherFolderIsNotASecondCopy() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let real = try mac.put(mac.main)
+        try FileManager.default.createDirectory(
+            at: mac.personal,
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(
+            at: mac.personal.appending(path: "Recall.app"),
+            withDestinationURL: real
+        )
+        #expect(try mac.advice() == .replace(real, orderKnown: false))
     }
 
     @Test func aRunningDownloadIsNotAnInstalledCopy() {
-        for path in [
-            "/Volumes/Recall 1.0.0/Recall.app",
-            "/private/var/folders/x/y/T/AppTranslocation/z/d/Recall.app",
-        ] {
-            #expect(!DownloadLaunch.isInstalled(URL(filePath: path)))
-        }
-        #expect(DownloadLaunch.isInstalled(URL(filePath: Self.main)))
+        let translocated = URL(filePath: "/private/var/folders/x/T/AppTranslocation/z/d/Recall.app")
+        #expect(!DownloadLaunch.isInstalled(translocated) { _ in false })
+        let image = URL(filePath: "/Volumes/Recall 1.0.0/Recall.app")
+        #expect(!DownloadLaunch.isInstalled(image) { _ in true })
+        let backup = URL(filePath: "/Volumes/Recall Backup/Recall.app")
+        #expect(DownloadLaunch.isInstalled(backup) { _ in false })
     }
 }

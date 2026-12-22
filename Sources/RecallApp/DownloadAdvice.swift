@@ -7,43 +7,47 @@ struct RecallCopy: Equatable {
     var bundle: URL
     var version: String
     var revision: String?
-    var isDeveloperID: Bool
+    var schema: Int?
 
-    init(bundle: URL, version: String, revision: String?, isDeveloperID: Bool) {
+    init(bundle: URL, version: String, revision: String? = nil, schema: Int? = nil) {
         self.bundle = bundle
         self.version = version
         self.revision = revision
-        self.isDeveloperID = isDeveloperID
+        self.schema = schema
     }
 
-    init?(
-        at bundle: URL,
-        isDeveloperID: (URL) -> Bool = SignedUpdateIdentity.satisfiesDeveloperID
-    ) {
+    init?(at bundle: URL) {
         let plist = bundle.appending(path: "Contents/Info.plist")
         guard let data = try? Data(contentsOf: plist),
             let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
                 as? [String: Any],
-            info["CFBundleIdentifier"] as? String == Self.identifier
+            info["CFBundleIdentifier"] as? String == Self.identifier,
+            let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty
         else { return nil }
+        let schema = info["RecallSchemaVersion"]
         self.init(
             bundle: bundle,
-            version: info["CFBundleShortVersionString"] as? String ?? "",
+            version: version,
             revision: info["RecallRevision"] as? String,
-            isDeveloperID: isDeveloperID(bundle)
+            schema: schema as? Int ?? (schema as? String).flatMap(Int.init)
         )
     }
 
     func isNewer(than other: RecallCopy) -> Bool {
+        if let schema, let theirs = other.schema, schema != theirs { return schema > theirs }
+        return order(against: other) == .orderedDescending
+    }
+
+    func order(against other: RecallCopy) -> ComparisonResult {
         let (mine, theirs) = (Self.parts(version), Self.parts(other.version))
-        switch mine.number.compare(theirs.number, options: .numeric) {
-        case .orderedDescending: return true
-        case .orderedAscending: return false
-        case .orderedSame: break
+        let numbers = mine.number.compare(theirs.number, options: .numeric)
+        guard numbers == .orderedSame else { return numbers }
+        return switch (mine.preview, theirs.preview) {
+        case (nil, nil): .orderedSame
+        case (nil, _?): .orderedDescending
+        case (_?, nil): .orderedAscending
+        case (let mine?, let theirs?): mine.compare(theirs, options: .numeric)
         }
-        guard let preview = mine.preview else { return theirs.preview != nil }
-        guard let otherPreview = theirs.preview else { return false }
-        return preview.compare(otherPreview, options: .numeric) == .orderedDescending
     }
 
     private static func parts(_ version: String) -> (number: String, preview: String?) {
@@ -54,58 +58,139 @@ struct RecallCopy: Equatable {
 
 enum DownloadAdvice: Equatable {
     case install
-    case replace(URL)
+    case replace(URL, orderKnown: Bool)
     case chooseCopy
-    case keep(URL)
+    case keep(URL?)
     case keepNewer(URL)
+    case unreadable(URL)
+
+    struct Found: Equatable {
+        var bundle: URL
+        var copy: RecallCopy?
+    }
 
     static func choose(
-        download: RecallCopy,
-        installed: [RecallCopy],
-        running: URL?
+        download: RecallCopy?,
+        isRelease: Bool,
+        found: [Found],
+        running: URL?,
+        isSameRelease: (URL) -> Bool
     ) -> Self {
-        let used = installed.first { $0.bundle.path == running?.path }
-        guard let copy = used ?? (installed.count == 1 ? installed.first : nil) else {
-            return installed.isEmpty ? .install : .chooseCopy
+        guard isRelease, let download else {
+            return .keep(found.count == 1 ? found.first?.bundle : nil)
         }
-        if copy.isNewer(than: download) { return .keepNewer(copy.bundle) }
-        if !download.isDeveloperID { return .keep(copy.bundle) }
-        let isSame =
-            copy.isDeveloperID && copy.version == download.version
-            && copy.revision != nil && copy.revision == download.revision
-        return isSame ? .keep(copy.bundle) : .replace(copy.bundle)
+        if let newer = found.first(where: { $0.copy?.isNewer(than: download) == true }) {
+            return .keepNewer(newer.bundle)
+        }
+        guard let used = found.first(where: { $0.bundle == running }) ?? found.first else {
+            return .install
+        }
+        if found.count > 1, used.bundle != running { return .chooseCopy }
+        guard let copy = used.copy else { return .unreadable(used.bundle) }
+        let sameVersion = copy.order(against: download) == .orderedSame
+        if sameVersion, copy.revision != nil, copy.revision == download.revision,
+            isSameRelease(copy.bundle)
+        {
+            return .keep(copy.bundle)
+        }
+        return .replace(copy.bundle, orderKnown: !sameVersion)
+    }
+
+    static func look(
+        download: URL,
+        isRelease: Bool,
+        folders: [URL],
+        running: [URL],
+        isSameRelease: (URL) -> Bool = SignedUpdateIdentity.satisfiesDeveloperID
+    ) -> Self {
+        let running = running.map { $0.resolvingSymlinksInPath() }
+        var bundles: [URL] = []
+        for folder in folders {
+            let bundle = folder.appending(path: "Recall.app").resolvingSymlinksInPath()
+            guard FileManager.default.fileExists(atPath: bundle.path), !bundles.contains(bundle)
+            else { continue }
+            bundles.append(bundle)
+        }
+        if bundles.isEmpty { bundles = Array(running.prefix(1)) }
+        return choose(
+            download: RecallCopy(at: download),
+            isRelease: isRelease,
+            found: bundles.map { Found(bundle: $0, copy: RecallCopy(at: $0)) },
+            running: running.first(where: bundles.contains),
+            isSameRelease: isSameRelease
+        )
+    }
+
+    @MainActor
+    static func current() -> Self {
+        let home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+        return look(
+            download: Bundle.main.bundleURL,
+            isRelease: SignedUpdateIdentity.isRelease,
+            folders: [
+                URL(filePath: "/Applications", directoryHint: .isDirectory),
+                home.appending(path: "Applications", directoryHint: .isDirectory),
+            ],
+            running: NSRunningApplication.runningApplications(
+                withBundleIdentifier: RecallCopy.identifier
+            )
+            .filter { $0.processIdentifier != getpid() }
+            .compactMap(\.bundleURL)
+            .filter { DownloadLaunch.isInstalled($0) }
+        )
     }
 
     var existing: URL? {
         switch self {
         case .install, .chooseCopy: nil
-        case .replace(let bundle), .keep(let bundle), .keepNewer(let bundle): bundle
+        case .keep(let bundle): bundle
+        case .replace(let bundle, _), .keepNewer(let bundle), .unreadable(let bundle): bundle
         }
     }
 
-    func text(home: String = NSHomeDirectory()) -> String {
+    func text(for launch: DownloadLaunch, home: String = NSHomeDirectory()) -> String {
+        let place = existing.map { Self.folder(of: $0, home: home) } ?? ""
+        let eject = launch == .diskImage ? " Eject the Recall disk," : ""
+        let open = launch == .diskImage ? "then open" : "Open"
         switch self {
         case .install:
-            "This is the downloaded copy. Close it and drag Recall into Applications. "
-                + "When it has finished copying, open Recall from there."
-        case .replace(let bundle):
-            "This is the downloaded copy. Your own Recall is in "
-                + "\(Self.folder(of: bundle, home: home)).\n\n"
-                + "1. Close this copy, and quit Recall if it’s open.\n"
+            return "This is the downloaded copy. Close it and drag Recall into Applications. "
+                + "Wait for the copy to finish.\(eject) \(open) Recall from there.\n\n"
+                + "Already have Recall in another folder? Drag this one into that folder and "
+                + "choose Replace, so you don’t end up with two."
+        case .replace(_, let orderKnown):
+            return "This is the downloaded copy. Your own Recall is in \(place).\n\n"
+                + "1. Close this copy. Quit Recall if it’s open, with Quit & Close AI "
+                + "Connections if you use it with AI apps.\n"
                 + "2. Drag the downloaded Recall into that folder and choose Replace.\n"
-                + "3. Open Recall from that folder.\n\n"
+                + "3. Wait for the copy to finish.\(eject) \(open) Recall from that folder.\n\n"
                 + "Your history stays on this Mac."
+                + (orderKnown
+                    ? ""
+                    : "\n\nBuilt Recall yourself after this download came out? Keep yours.")
         case .chooseCopy:
-            "This is the downloaded copy. You already have more than one Recall: look in "
+            return "This is the downloaded copy. You already have more than one Recall: look in "
                 + "Applications and in the Applications folder in your home folder.\n\n"
                 + "Close this copy and quit Recall if it’s open. Then drag the downloaded "
                 + "Recall into the folder of the one you use, and choose Replace."
-        case .keep(let bundle):
-            "This is the downloaded copy. Close it and open the Recall you already have in "
-                + "\(Self.folder(of: bundle, home: home)). You don’t need to replace it."
-        case .keepNewer(let bundle):
-            "This is the downloaded copy, and it’s older than the Recall you already have in "
-                + "\(Self.folder(of: bundle, home: home)). Close it and keep using that one."
+        case .keep(let bundle?):
+            return "This is the downloaded copy. Close it and open the Recall you already have in "
+                + "\(place). Don’t replace it with this one."
+                + (launch == .translocated && bundle.lastPathComponent == "Recall.app"
+                    ? "\n\nIf you see this message again, drag Recall out of that folder in "
+                        + "Finder and back in, then open it."
+                    : "")
+        case .keep(nil):
+            return "This is the downloaded copy. Close it.\n\n"
+                + "If you already have Recall, open that one and don’t replace it with this "
+                + "download. If you don’t, drag Recall into Applications and open it there."
+        case .keepNewer:
+            return "This is the downloaded copy, and it’s older than the Recall you already have "
+                + "in \(place). Close it and keep using that one."
+        case .unreadable:
+            return "This is the downloaded copy. There’s already a Recall in \(place), but its "
+                + "version can’t be read.\n\nClose this copy and try opening that one. If it "
+                + "doesn’t open, drag the downloaded Recall into that folder and choose Replace."
         }
     }
 
@@ -119,33 +204,11 @@ enum DownloadAdvice: Equatable {
     }
 
     @MainActor
-    static func current() -> Self {
-        let folders = ["/Applications", NSHomeDirectory() + "/Applications"]
-        let main = Bundle.main.bundleURL
-        let running = NSRunningApplication.runningApplications(
-            withBundleIdentifier: RecallCopy.identifier
-        )
-        .filter { $0.processIdentifier != getpid() }
-        .compactMap(\.bundleURL)
-        .first { DownloadLaunch.isInstalled($0) }
-        var places = folders.map { URL(filePath: "\($0)/Recall.app", directoryHint: .isDirectory) }
-        if let running, !places.contains(where: { $0.path == running.path }) {
-            places.append(running)
-        }
-        guard let download = RecallCopy(at: main) else { return .install }
-        return choose(
-            download: download,
-            installed: places.compactMap { RecallCopy(at: $0) },
-            running: running
-        )
-    }
-
-    @MainActor
-    func show() {
+    func show(for launch: DownloadLaunch) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Open Recall from Applications"
-        alert.informativeText = text()
+        alert.informativeText = text(for: launch)
         alert.addButton(withTitle: "Close This Copy")
         if existing != nil { alert.addButton(withTitle: "Close and Show My Recall") }
         NSApp.activate()

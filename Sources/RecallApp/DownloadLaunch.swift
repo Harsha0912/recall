@@ -37,7 +37,12 @@ enum DownloadLaunch: Equatable {
         return .diskImage
     }
 
-    static func isInstalled(_ bundle: URL) -> Bool {
-        !bundle.path.hasPrefix("/Volumes/Recall") && !bundle.path.contains("/AppTranslocation/")
+    static func isInstalled(
+        _ bundle: URL,
+        isReadOnly: (URL) -> Bool = {
+            (try? $0.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
+        }
+    ) -> Bool {
+        !bundle.path.contains("/AppTranslocation/") && !isReadOnly(bundle)
     }
 }
