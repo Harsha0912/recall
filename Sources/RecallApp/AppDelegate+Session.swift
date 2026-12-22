@@ -79,7 +79,7 @@ extension AppDelegate {
         } catch {
             logger.error("timed resume failed: \(String(describing: error), privacy: .public)")
         }
-        if context == nil {
+        if context == nil || controller.state.shownQuietStop != nil {
             statusWriter.refreshStartupIfDue(controller.state)
         }
         runRetentionIfDue()
@@ -204,6 +204,7 @@ extension AppDelegate {
         remoteAccess.unconfigure()
         stopScreenImages()
         context = nil
+        quietWatch.use(limits: .init(), pictures: nil)
         todayReadAt = nil
         controller.update { $0.markDatabaseLost() }
     }
