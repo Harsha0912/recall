@@ -14,6 +14,8 @@ public protocol CaptureSource: StatusSource {
     func saveSpeechAtNextPause(heardBy cutoff: Date) async -> Bool
 
     func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer
+
+    func mayStartAgain(_ state: RecordingState) async -> Bool
 }
 
 public struct EarlySaveRetry: Equatable, Sendable {
@@ -49,5 +51,9 @@ extension CaptureSource {
 
     public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
         EarlySaveAnswer(save: await saveBuffered(capturedIn: ranges))
+    }
+
+    public func mayStartAgain(_ state: RecordingState) async -> Bool {
+        !state.isStopped
     }
 }
