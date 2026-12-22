@@ -111,6 +111,14 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .executableTarget(
+            name: "CleanupHunt",
+            dependencies: ["RecallCore", "RecallKit", "RecallScreen", "RecallStorage"],
+            path: "Tests/CleanupHunt",
+            exclude: ["run.sh"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+
         .target(
             name: "RecallTestSupport",
             dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
