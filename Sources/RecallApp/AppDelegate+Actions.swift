@@ -124,7 +124,11 @@ extension AppDelegate {
         }
     }
 
-    func showSettings(_ section: SettingsSection, page: SettingsPage? = nil) {
+    func showSettings(
+        _ section: SettingsSection,
+        page: SettingsPage? = nil,
+        asked: Bool = true
+    ) {
         let settings =
             searchPanel.model?.settings
             ?? SettingsModel(
@@ -145,8 +149,12 @@ extension AppDelegate {
             settings.present(section, state: controller.state)
         }
         if page == .remoteMCP { settings.openRemote() }
-        searchPanel.show(search: panelSearch, state: controller.state, settings: settings) {
-            [weak self] context in
+        searchPanel.show(
+            search: panelSearch,
+            state: controller.state,
+            settings: settings,
+            asked: asked
+        ) { [weak self] context in
             self?.canAccess(context) == true
         }
     }
@@ -168,11 +176,13 @@ extension AppDelegate {
             logger.log("switches: \(String(describing: change), privacy: .public)")
         } catch {
             logger.error("could not save switches: \(String(describing: error), privacy: .public)")
-            if (error as? RecordingControlError)?.isPausedAnyway == true {
-                NSApp.activate()
-                UnsavedPause.alert(until: controller.state.pausedUntil).runModal()
-            } else {
-                DeleteDialogs.showControlProblem(error)
+            AskedWindow.asking {
+                if (error as? RecordingControlError)?.isPausedAnyway == true {
+                    NSApp.activate()
+                    UnsavedPause.alert(until: controller.state.pausedUntil).runModal()
+                } else {
+                    DeleteDialogs.showControlProblem(error)
+                }
             }
         }
     }

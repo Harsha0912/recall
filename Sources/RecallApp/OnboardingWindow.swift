@@ -57,7 +57,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        Self.bringForward(window)
+        AskedWindow.show(window)
+        window.orderFrontRegardless()
         return true
     }
 
