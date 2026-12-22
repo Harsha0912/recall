@@ -93,6 +93,20 @@ private func expectSameAnswers(
     #expect(found.contains { $0.id == long.id })
 }
 
+@Test func aLongerMomentSavedJustBeforeTheReadIsStillFound() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try fill(database, count: 60, longest: 40)
+    _ = try database.moments.appNames(limit: 10)
+    let other = try temp.openDatabase()
+    let long = moment(909, app: "Between", at: 10, lasting: 1_600)
+    let near = Date(timeIntervalSince1970: start + 1_600)
+    let found = try database.moments.moments(from: near, to: near.addingTimeInterval(5)) {
+        try other.moments.insert(long)
+    }
+    #expect(found.contains { $0.id == long.id })
+}
+
 @Test func aLongerMomentSavedWhileTheListsLoadIsStillFound() throws {
     let temp = try TempDatabase()
     let database = try temp.openDatabase()

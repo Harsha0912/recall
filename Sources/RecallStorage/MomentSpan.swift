@@ -38,8 +38,8 @@ extension Database {
         return statement.int64(at: 0)
     }
 
-    func earliestStart(ofMomentsReaching start: Date) throws -> Double {
-        guard let longest = try momentSpan.longest(version: otherConnectionsVersion()) else {
+    func earliestStart(ofMomentsReaching start: Date, version: Int64) -> Double {
+        guard let longest = momentSpan.longest(version: version) else {
             return -.greatestFiniteMagnitude
         }
         return start.timeIntervalSince1970 - longest - 1

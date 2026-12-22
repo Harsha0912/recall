@@ -9,6 +9,52 @@ extension MomentStore {
         newestFirst: Bool = false,
         withText: Bool = true
     ) throws -> [Moment] {
+        try moments(
+            from: start,
+            to: end,
+            limit: limit,
+            newestFirst: newestFirst,
+            withText: withText,
+            beforeReading: {}
+        )
+    }
+
+    func moments(
+        from start: Date,
+        to end: Date,
+        limit: Int? = nil,
+        newestFirst: Bool = false,
+        withText: Bool = true,
+        beforeReading: () throws -> Void
+    ) throws -> [Moment] {
+        try database.locked {
+            let version = try database.otherConnectionsVersion()
+            let earliest = database.earliestStart(ofMomentsReaching: start, version: version)
+            try beforeReading()
+            func read(startingAt earliest: Double) throws -> [Moment] {
+                try moments(
+                    from: start,
+                    to: end,
+                    startingAt: earliest,
+                    limit: limit,
+                    newestFirst: newestFirst,
+                    withText: withText
+                )
+            }
+            let found = try read(startingAt: earliest)
+            guard try database.otherConnectionsVersion() != version else { return found }
+            return try read(startingAt: -.greatestFiniteMagnitude)
+        }
+    }
+
+    private func moments(
+        from start: Date,
+        to end: Date,
+        startingAt earliest: Double,
+        limit: Int?,
+        newestFirst: Bool,
+        withText: Bool
+    ) throws -> [Moment] {
         try database.locked {
             let shown = try shownSQL("m.")
             let order = newestFirst ? "timestamp DESC" : "timestamp"
@@ -22,7 +68,7 @@ extension MomentStore {
             )
             try TimeRange.bind(start, end, to: statement)
             try statement.bind(limit ?? -1, at: 3)
-            try statement.bind(database.earliestStart(ofMomentsReaching: start), at: 4)
+            try statement.bind(earliest, at: 4)
             var moments: [Moment] = []
             while try statement.step() {
                 moments.append(try Self.moment(from: statement))
