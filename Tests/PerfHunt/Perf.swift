@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import RecallCore
-import RecallKit
+@testable import RecallKit
 import RecallServer
 import SQLCipher
 
@@ -207,6 +207,25 @@ struct Ops {
                 )
                 return "\(items.count)+\(found.frames.joined().count)"
             }
+        }
+        let names = PerfHistory.apps
+        add("app lines: read") {
+            var count = 0
+            for name in names {
+                count += try database.moments.recentMoments(
+                    from: .distantPast, to: .distantFuture, app: name, limit: 200
+                ).count
+            }
+            return "\(count)"
+        }
+        add("app lines: read and detect") {
+            let shown = try names.compactMap {
+                try database.moments.recentMoments(
+                    from: .distantPast, to: .distantFuture, app: $0, limit: 1
+                ).first
+            }
+            let found = try EmbeddingIndexer.chromeByApp(for: shown, moments: database.moments)
+            return "\(found.count) \(found.values.map(\.count).reduce(0, +))"
         }
         add("moments, last 10 minutes") {
             "\(try database.moments.moments(from: now.addingTimeInterval(-600), to: now).count)"
