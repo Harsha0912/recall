@@ -95,6 +95,7 @@ class Meter:
                 self.extra[key] += getattr(info, field) - (getattr(old, field) if old else 0)
             self.extra["precise"] += ((info.ri_user_time + info.ri_system_time) - ((old.ri_user_time + old.ri_system_time) if old else 0)) * TICKS_TO_SECONDS
             self.use[pid] = info
+            self.peak["max:" + name] = max(self.peak["max:" + name], info.ri_lifetime_max_phys_footprint / 1048576)
             size = info.ri_phys_footprint / 1048576
             held += size
             self.memory[name] = size
@@ -201,6 +202,10 @@ class Recall:
         self.home = work / f"{index}-{arm}"
         for name in ("data",):
             (self.home / name).mkdir(parents=True)
+        if arm == "owner":
+            config = self.home / "data/config.json"
+            config.write_text(json.dumps({"claudeHiddenBundleIDs": ["com.apple.Terminal"], "claudeHiddenHosts": ["example.com"]}))
+            config.chmod(0o600)
         self.arm = arm
         self.env = dict(os.environ, RECALL_DATA_DIR=str(self.home / "data"), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"hourtest.{os.getpid()}.{index}")
         self.process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=self.env, stdin=subprocess.DEVNULL, stdout=open(self.home / "app.log", "w"), stderr=subprocess.STDOUT)
@@ -213,10 +218,10 @@ class Recall:
             say(" ", self.command("call-mode", "on"))
         if arm == "paused":
             say(" ", self.command("pause"))
-        if arm in ("steady", "text"):
+        if arm in ("steady", "text", "owner"):
             file = self.home / "data/control.json"
             state = json.loads(file.read_text())
-            if arm == "steady":
+            if arm != "text":
                 state["visualTrial"] = {"steadySampling": True, "keepUnreadAddressLocally": False}
             else:
                 state["visualRecordEnabled"] = False
@@ -321,6 +326,9 @@ whole = lambda block, weight: weight * 60
 smoke = lambda block, weight: 60 if block == "nobody" else 25
 talk = lambda block, weight: {"call": 300, "nobody": 160}.get(block, 90)
 PLANS = {
+    "launch": [(arm, whole) for arm in ("none", "default", "owner")],
+    "launch-r": [(arm, whole) for arm in ("owner", "default", "none")],
+    "launch-smoke": [("owner", smoke), ("default", smoke)],
     "pair": [(arm, short) for arm in ("before", "after", "after", "before")],
     "pair-r": [(arm, short) for arm in ("after", "before", "before", "after")],
     "count": [("after", whole)],
