@@ -169,6 +169,8 @@ struct MenuState: Equatable {
         return Self.preserveHistory
     }
 
+    var keychainBlocked: Bool { openFailure?.hasPrefix("Keychain error") == true }
+
     var isSetupPending: Bool {
         !isDatabaseOpen && openFailure == nil && lastTick == nil
     }

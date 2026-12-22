@@ -24,13 +24,18 @@ The guard never opens the library or reads the Keychain. Signed releases are all
 
 The guard also watches the old version after putting it back. If that one doesn’t work either, it shows a message that nothing is being recorded. Every message about a failed way back says so too.
 
-The app gives the guard the signature hash it expects, so a changed copy or record is refused. There is only ever one copy, and it is deleted once the update works.
+The guard only puts back the exact app it runs from itself, so another program can’t use it to install something else. There is only ever one copy, and it is deleted once the update works.
 
 ## Limits
 
 - If the Mac loses power or the person logs out before the guard finishes, nothing watches the next start.
 - An update that installs when Recall quits, without a restart, isn't watched.
-- A slow start, such as one waiting for a Keychain answer, is never interrupted.
+- A slow start is never interrupted. That includes waiting for a Keychain answer, and a Keychain that is locked or was denied. After 30 minutes the guard stops watching without a message, and Recall's own menu shows the state.
+- Quitting Recall on purpose ends the watch, unless its library failed to open.
+- If the new app was moved, renamed or deleted during the watch, nothing is put back.
+- If the guard can't start, the update goes ahead without it and the log says so.
+- Other settings files aren't checked, only `config.json` and `control.json`.
+- Recall has no check for a second running copy. The guard looks for one right before it swaps.
 - With `RECALL_DATA_DIR` set, no copy is kept and nothing is watched, because the app restarts without that setting.
 - Someone whose account can't change the Applications folder gets the message instead of the old version.
 - Only a Developer ID build can prove that macOS lets the guard replace the app without asking.

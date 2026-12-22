@@ -5,9 +5,11 @@ package struct UpdateWayBackGuard {
     struct Platform {
         var uptime: () -> TimeInterval
         var pause: () -> Void
-        var alive: (Int32) -> Bool
+        var ownCode: () throws -> Data
+        var alive: (Int32, Date) -> Bool
         var running: (String) -> (pid: Int32, start: Date)?
-        var installing: () -> Bool
+        var runningAnywhere: () -> Bool
+        var installing: (String) -> Bool
         var status: () -> AppStatus?
         var open: (String) -> Void
         var stop: (Int32, String) -> Bool
@@ -43,32 +45,41 @@ package struct UpdateWayBackGuard {
     @discardableResult
     package func run(expecting code: Data) throws -> UpdateWayBack.Result? {
         let record = try store.record()
-        guard record.code == code else { throw UpdateWayBack.Failure.changed }
-        switch follow(record, while: { (try? store.record()) == record }) {
-        case .dismissed:
-            if (try? store.record()) == nil { try? store.forgetCopy() }
-            return nil
-        case .working:
-            try? store.forgetCopy()
-            return nil
-        case .left(let sight):
-            try? store.forgetCopy()
-            warn(sight)
-            return nil
-        case .goBack(let pid): return goBack(record, stopping: pid)
+        guard record.code == code, try platform.ownCode() == code else {
+            throw UpdateWayBack.Failure.changed
+        }
+        var watch = watch(record)
+        while true {
+            switch follow(record, &watch) {
+            case .dismissed:
+                if (try? store.record()) == nil { try? store.forgetCopy() }
+                return nil
+            case .working:
+                try? store.forgetCopy()
+                return nil
+            case .left(let sight):
+                try? store.forgetCopy()
+                warn(sight)
+                return nil
+            case .goBack(let pid):
+                if let result = goBack(record, watch, stopping: pid) { return result }
+            }
         }
     }
 
-    private func follow(
-        _ record: UpdateWayBack.Record,
-        while watching: () -> Bool
-    ) -> Ending {
-        var watch = UpdateWayBackWatch(
+    private func watch(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch {
+        UpdateWayBackWatch(
             version: record.version,
             hadLibrary: record.hadLibrary,
             at: platform.uptime()
         )
-        while watching() {
+    }
+
+    private func follow(
+        _ record: UpdateWayBack.Record,
+        _ watch: inout UpdateWayBackWatch
+    ) -> Ending {
+        while (try? store.record()) == record {
             let sight = sight(record)
             switch watch.next(sight, at: platform.uptime()) {
             case .wait: platform.pause()
@@ -82,64 +93,89 @@ package struct UpdateWayBackGuard {
     }
 
     private func warn(_ sight: UpdateWayBackWatch.Sight) {
-        guard !sight.ownerAlive, sight.running == nil || sight.health != .starting else { return }
+        guard !sight.ownerAlive, sight.running == nil || sight.health != .starting,
+            sight.running != nil || !platform.runningAnywhere()
+        else { return }
         platform.tell(Self.notRecording)
     }
 
     func sight(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch.Sight {
         var sight = UpdateWayBackWatch.Sight()
-        sight.ownerAlive = platform.alive(record.owner)
+        sight.ownerAlive = platform.alive(record.owner, record.savedAt)
         guard !sight.ownerAlive else { return sight }
-        sight.installing = platform.installing()
+        sight.installing = platform.installing(record.app)
+        sight.missing = !UpdateWayBack.exists(URL(fileURLWithPath: record.app))
         sight.installed = try? UpdateWayBack.facts(of: URL(fileURLWithPath: record.app)).version
         guard let process = platform.running(record.app) else { return sight }
         sight.running = process.pid
         if let status = platform.status(), status.pid == process.pid,
             status.writtenAt >= process.start.addingTimeInterval(-1)
         {
+            let failed = status.state == .error && status.keychainBlocked != true
             sight.health =
-                status.databaseOpen == true
-                ? .working : status.state == .error ? .noLibrary : .starting
+                status.databaseOpen == true ? .working : failed ? .noLibrary : .starting
         }
         return sight
     }
 
     private func goBack(
         _ record: UpdateWayBack.Record,
+        _ watch: UpdateWayBackWatch,
         stopping pid: Int32?
-    ) -> UpdateWayBack.Result {
-        let failed =
-            (try? UpdateWayBack.facts(of: URL(fileURLWithPath: record.app)).version) ?? "the update"
-        var outcome = UpdateWayBack.Result.Outcome.wentBack
+    ) -> UpdateWayBack.Result? {
+        let sawUpdate = watch.updatedTo != nil
+        func result(_ outcome: UpdateWayBack.Result.Outcome) -> UpdateWayBack.Result {
+            UpdateWayBack.Result(
+                outcome: outcome,
+                failed: watch.updatedTo ?? "the update",
+                version: record.version,
+                at: platform.now()
+            )
+        }
+        var ending = result(.wentBack)
         do {
-            try store.mayGoBack(record)
+            try store.mayGoBack(record, sawUpdate: sawUpdate)
             try store.settingsAreReadable(record)
+            try store.finish(ending)
             if let pid, !platform.stop(pid, record.app) {
                 throw UpdateWayBack.Failure.unavailable
             }
-            try store.goBack(record)
+            try store.goBack(record, sawUpdate: sawUpdate) {
+                guard platform.running(record.app) == nil, !platform.installing(record.app) else {
+                    throw UpdateWayBack.Failure.inUse
+                }
+            }
+        } catch UpdateWayBack.Failure.inUse {
+            store.forgetResult()
+            return nil
         } catch UpdateWayBack.Failure.historyChanged {
-            outcome = .historyChanged
+            ending = result(.historyChanged)
         } catch UpdateWayBack.Failure.settingsChanged {
-            outcome = .settingsChanged
+            ending = result(.settingsChanged)
         } catch {
-            outcome = .couldNotGoBack
+            ending = result(.couldNotGoBack)
         }
-        let result = UpdateWayBack.Result(
-            outcome: outcome,
-            failed: failed,
-            version: record.version,
-            at: platform.now()
-        )
-        try? store.finish(result)
-        if outcome == .wentBack {
-            platform.open(record.app)
+        guard ending.outcome == .wentBack else {
+            store.forgetResult()
+            try? store.finish(ending)
+            platform.tell(ending.line)
+            return ending
+        }
+        platform.open(record.app)
+        var after = self.watch(record)
+        switch follow(record, &after) {
+        case .left(let sight):
             try? store.forgetCopy()
-            if case .left(let sight) = follow(record, while: { true }) { warn(sight) }
-        } else {
-            platform.tell(result.line)
+            warn(sight)
+        case .dismissed, .working, .goBack: try? store.forgetCopy()
         }
-        return result
+        return ending
+    }
+
+    static func isInstaller(_ path: String, for app: String) -> Bool {
+        path.hasSuffix("/Autoupdate")
+            && (path.hasPrefix(app + "/Contents/Frameworks/Sparkle.framework/")
+                || path.contains("/io.github.harsha0912.recall/org.sparkle-project.Sparkle/"))
     }
 }
 
@@ -148,7 +184,21 @@ extension UpdateWayBackGuard.Platform {
         Self(
             uptime: { TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000 },
             pause: { Thread.sleep(forTimeInterval: 1) },
-            alive: { UpdateProcessProbe.inspect($0) != .gone },
+            ownCode: {
+                guard let path = path(of: getpid()) else {
+                    throw UpdateWayBack.Failure.unavailable
+                }
+                let bundle = URL(fileURLWithPath: path).deletingLastPathComponent()
+                    .deletingLastPathComponent().deletingLastPathComponent()
+                return try UpdateWayBack.codeHash(of: bundle)
+            },
+            alive: { pid, savedAt in
+                switch UpdateProcessProbe.inspect(pid) {
+                case .gone: false
+                case .running(_, let start): start <= savedAt
+                case .unknown: false
+                }
+            },
             running: { app in
                 let path = app + "/Contents/MacOS/RecallApp"
                 for pid in processes() {
@@ -158,21 +208,22 @@ extension UpdateWayBackGuard.Platform {
                 }
                 return nil
             },
-            installing: {
+            runningAnywhere: {
+                processes().contains {
+                    path(of: $0)?.hasSuffix(".app/Contents/MacOS/RecallApp") == true
+                }
+            },
+            installing: { app in
                 processes().contains { pid in
-                    guard case .running(let path, _) = UpdateProcessProbe.inspect(pid) else {
-                        return false
-                    }
-                    return path.hasSuffix("/Autoupdate")
-                        && path.contains("io.github.harsha0912.recall")
+                    path(of: pid).map { UpdateWayBackGuard.isInstaller($0, for: app) } == true
                 }
             },
             status: { try? AppStatusFile.read(in: dataDirectory) },
             open: { app in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                process.arguments = ["-n", "-g", app]
-                try? process.run()
+                process.arguments = ["-g", app]
+                guard (try? process.run()) != nil else { return }
                 process.waitUntilExit()
             },
             stop: { pid, app in
@@ -200,6 +251,12 @@ extension UpdateWayBackGuard.Platform {
             },
             now: Date.init
         )
+    }
+
+    private static func path(of pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     private static func processes() -> [Int32] {

@@ -83,7 +83,7 @@ extension AppDelegate {
         }
         let store = UpdateWayBack(dataDirectory: dataDirectory)
         if let result = store.result() {
-            if [result.version, result.failed].contains(UpdateWayBackKeeper.runningVersion) {
+            if result.version == UpdateWayBackKeeper.runningVersion {
                 updater.returned(result)
             } else {
                 store.forgetResult()
@@ -94,7 +94,9 @@ extension AppDelegate {
         updater.wayBack = { [unowned self] in keeper.wait(hadLibrary: context != nil) }
         updater.watchRelaunch = { [logger] in
             do {
-                guard let code = keeper.code else { throw UpdateWayBack.Failure.unavailable }
+                guard let code = keeper.code, store.holds(code) else {
+                    throw UpdateWayBack.Failure.unavailable
+                }
                 try UpdateGuardLaunch.start(command: store.command, code: code)
             } catch {
                 logger.error("the update guard did not start")
@@ -106,7 +108,12 @@ extension AppDelegate {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard self?.context != nil else { return }
+                guard let state = self?.controller.state,
+                    UpdateWayBack.quitEndsWatch(
+                        openFailure: state.openFailure,
+                        keychainBlocked: state.keychainBlocked
+                    )
+                else { return }
                 store.dismiss(pid: getpid())
             }
         }

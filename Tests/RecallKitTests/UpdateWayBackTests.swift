@@ -80,6 +80,14 @@ private final class Rig: @unchecked Sendable {
         return try store.record()
     }
 
+    func goBack(
+        _ record: UpdateWayBack.Record,
+        sawUpdate: Bool = true,
+        beforeSwap: () throws -> Void = {}
+    ) throws {
+        try store.goBack(record, sawUpdate: sawUpdate, beforeSwap: beforeSwap)
+    }
+
     var installed: String? { try? UpdateWayBack.facts(of: app).version }
 
     var program: String? {
@@ -104,7 +112,7 @@ private final class Rig: @unchecked Sendable {
         let record = try rig.prepare()
         try rig.install(version: "1.1.0")
 
-        try rig.store.goBack(record)
+        try rig.goBack(record)
 
         #expect(rig.installed == "1.0.0")
         #expect(rig.program == "program 1.0.0")
@@ -116,7 +124,7 @@ private final class Rig: @unchecked Sendable {
         let record = try rig.prepare()
         try rig.install(version: "1.1.0", schema: 11)
 
-        #expect(throws: UpdateWayBack.Failure.historyChanged) { try rig.store.goBack(record) }
+        #expect(throws: UpdateWayBack.Failure.historyChanged) { try rig.goBack(record) }
         #expect(rig.installed == "1.1.0")
         #expect(rig.history == "history")
     }
@@ -126,7 +134,7 @@ private final class Rig: @unchecked Sendable {
         let record = try rig.prepare()
         try Data("broken".utf8).write(to: rig.app.appendingPathComponent("Contents/Info.plist"))
 
-        #expect(throws: UpdateWayBack.Failure.historyChanged) { try rig.store.goBack(record) }
+        #expect(throws: UpdateWayBack.Failure.historyChanged) { try rig.goBack(record) }
     }
 
     @Test func refusesACopyThatChangedAfterItWasSaved() throws {
@@ -137,7 +145,7 @@ private final class Rig: @unchecked Sendable {
         )
         try rig.install(version: "1.1.0")
 
-        #expect(throws: UpdateWayBack.Failure.changed) { try rig.store.goBack(record) }
+        #expect(throws: UpdateWayBack.Failure.changed) { try rig.goBack(record) }
         #expect(rig.program == "program 1.1.0")
     }
 
@@ -146,7 +154,9 @@ private final class Rig: @unchecked Sendable {
         let record = try rig.prepare()
         try FileManager.default.removeItem(at: rig.app)
 
-        try rig.store.goBack(record)
+        #expect(throws: UpdateWayBack.Failure.historyChanged) { try rig.goBack(record) }
+        #expect(rig.installed == nil)
+        try rig.goBack(record, sawUpdate: false)
 
         #expect(rig.program == "program 1.0.0")
     }
@@ -169,10 +179,10 @@ private final class Rig: @unchecked Sendable {
         try rig.install(version: "1.1.0")
         rig.failingClone.withLock { $0 = 2 }
 
-        #expect(throws: NoSpace.self) { try rig.store.goBack(record) }
+        #expect(throws: NoSpace.self) { try rig.goBack(record) }
         #expect(rig.program == "program 1.1.0")
 
-        try rig.store.goBack(record)
+        try rig.goBack(record)
         #expect(rig.program == "program 1.0.0")
     }
 
@@ -222,6 +232,61 @@ private final class Rig: @unchecked Sendable {
         #expect(try store.record().version == "1.0.0")
     }
 
+    @Test func aCopyThatChangesOnItsWayBackIsNotInstalled() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        try rig.install(version: "1.1.0")
+        let store = UpdateWayBack(
+            dataDirectory: rig.data,
+            seal: rig.store.seal,
+            clone: { source, target in
+                try UpdateWayBack.copy(source, target)
+                try Data("other".utf8).write(
+                    to: target.appendingPathComponent("Contents/MacOS/RecallApp")
+                )
+            }
+        )
+        #expect(throws: UpdateWayBack.Failure.changed) {
+            try store.goBack(record, sawUpdate: true) {}
+        }
+        #expect(rig.program == "program 1.1.0")
+    }
+
+    @Test func aChangeOfHistoryJustBeforeTheSwapStopsIt() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        try rig.install(version: "1.1.0")
+        #expect(throws: UpdateWayBack.Failure.historyChanged) {
+            try rig.goBack(record) { try rig.install(version: "1.2.0", schema: 11) }
+        }
+        #expect(rig.installed == "1.2.0")
+    }
+
+    @Test func quittingEndsTheWatchUnlessTheLibraryFailed() {
+        #expect(UpdateWayBack.quitEndsWatch(openFailure: nil, keychainBlocked: false))
+        #expect(UpdateWayBack.quitEndsWatch(openFailure: "Keychain error", keychainBlocked: true))
+        #expect(!UpdateWayBack.quitEndsWatch(openFailure: "SQLite error", keychainBlocked: false))
+    }
+
+    @Test func recognizesSparklesInstallerBeforeAndAfterTheSwap() {
+        let app = "/Applications/Recall.app"
+        let tool = "Sparkle.framework/Versions/B/Autoupdate"
+        let cache =
+            "/Users/me/Library/Caches/io.github.harsha0912.recall/org.sparkle-project.Sparkle"
+        for path in [
+            "\(app)/Contents/Frameworks/\(tool)",
+            "\(cache)/Installation/x/Recall.app/Contents/Frameworks/\(tool)",
+        ] {
+            #expect(UpdateWayBackGuard.isInstaller(path, for: app))
+        }
+        for path in [
+            "\(app)/Contents/MacOS/RecallApp",
+            "/Applications/Other.app/Contents/Frameworks/\(tool)",
+        ] {
+            #expect(!UpdateWayBackGuard.isInstaller(path, for: app))
+        }
+    }
+
     @Test func onlyTheNewVersionCanEndTheWatch() throws {
         let rig = try Rig()
         let record = try rig.prepare(owner: 10)
@@ -247,9 +312,11 @@ private final class Rig: @unchecked Sendable {
             writtenAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
         status.databaseOpen = true
+        status.keychainBlocked = true
         let json =
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(status)) as? [String: Any]
         #expect(json?["databaseOpen"] as? Bool == true)
+        #expect(json?["keychainBlocked"] as? Bool == true)
         #expect(json?["pid"] as? Int == 1)
         #expect(json?["state"] as? String == "paused")
     }
@@ -265,6 +332,8 @@ private final class World {
     var stopped: [Int32] = []
     var told: [String] = []
     var stops = true
+    var elsewhere = false
+    var own = Data()
     var events: [(TimeInterval, () -> Void)] = []
     var onOpen: () -> Void = {}
 
@@ -276,7 +345,12 @@ private final class World {
         report(pid, open: open, state: state)
     }
 
-    func report(_ pid: Int32, open: Bool, state: AppStatus.State = .paused) {
+    func report(
+        _ pid: Int32,
+        open: Bool,
+        state: AppStatus.State = .paused,
+        keychain: Bool = false
+    ) {
         var next = AppStatus(
             pid: pid,
             version: "x",
@@ -285,6 +359,7 @@ private final class World {
             writtenAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
         next.databaseOpen = open
+        next.keychainBlocked = keychain ? true : nil
         status = next
     }
 
@@ -297,11 +372,13 @@ private final class World {
                 self.events.removeAll { $0.0 <= self.uptime }
                 due.forEach { $0.1() }
             },
-            alive: { _ in self.owner },
+            ownCode: { self.own },
+            alive: { _, _ in self.owner },
             running: { _ in
                 self.process.map { ($0, Date(timeIntervalSince1970: 1_800_000_000)) }
             },
-            installing: { self.installing },
+            runningAnywhere: { self.process != nil || self.elsewhere },
+            installing: { _ in self.installing },
             status: { self.status },
             open: { _ in
                 self.opened.append(self.uptime)
@@ -328,8 +405,10 @@ private final class World {
     }
 
     private func run(_ rig: Rig, _ world: World) throws -> UpdateWayBack.Result? {
-        try UpdateWayBackGuard(store: rig.store, platform: world.platform)
-            .run(expecting: rig.store.record().code)
+        let code = try rig.store.record().code
+        world.own = code
+        return try UpdateWayBackGuard(store: rig.store, platform: world.platform)
+            .run(expecting: code)
     }
 
     @Test func aVersionThatStartsIsLeftAloneAndTheCopyIsRemoved() throws {
@@ -464,10 +543,113 @@ private final class World {
     @Test func aRecordThatDoesNotMatchTheAppsOwnCheckIsRefused() throws {
         let rig = try Rig()
         _ = try rig.prepare()
-        let guardian = UpdateWayBackGuard(store: rig.store, platform: World().platform)
+        let world = World()
+        let guardian = UpdateWayBackGuard(store: rig.store, platform: world.platform)
         #expect(throws: UpdateWayBack.Failure.changed) {
             try guardian.run(expecting: Data("someone else".utf8))
         }
+        world.own = Data("another app".utf8)
+        let code = try rig.store.record().code
+        #expect(throws: UpdateWayBack.Failure.changed) { try guardian.run(expecting: code) }
+        #expect(world.opened.isEmpty)
+    }
+
+    @Test func aDeniedKeychainAnswerIsNotAFailedStart() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: false, state: .error, keychain: true)
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
+    @Test func movingTheNewVersionAwayNeverBringsTheOldOneBack() throws {
+        for elsewhere in [true, false] {
+            let rig = try Rig()
+            _ = try rig.prepare()
+            let world = World()
+            world.elsewhere = elsewhere
+            update(rig, world) { world.start(20, open: false, state: .starting) }
+            world.at(12) {
+                world.process = nil
+                try? FileManager.default.removeItem(at: rig.app)
+            }
+
+            #expect(try run(rig, world) == nil)
+            #expect(rig.installed == nil)
+            #expect(world.opened.isEmpty)
+            #expect(world.told.isEmpty == elsewhere)
+        }
+    }
+
+    @Test func aCopyOpenedWhileGoingBackIsLeftRunning() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        let clones = rig.clones
+        let platform = world.platform
+        var opened = false
+        var checked = platform
+        checked.running = { app in
+            if clones.withLock({ $0 }) == 2, !opened {
+                opened = true
+                world.start(40, open: true)
+            }
+            return platform.running(app)
+        }
+        world.own = record.code
+        let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
+            .run(expecting: record.code)
+
+        #expect(opened)
+        #expect(result == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(rig.store.result() == nil)
+        #expect(world.stopped.isEmpty)
+    }
+
+    @Test func nothingIsStoppedOrReplacedWhenTheResultCannotBeSaved() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20) }
+        world.at(50) {
+            try? FileManager.default.createDirectory(
+                at: rig.store.folder.appendingPathComponent("result.json/busy"),
+                withIntermediateDirectories: true
+            )
+        }
+
+        #expect(try run(rig, world)?.outcome == .couldNotGoBack)
+        #expect(world.stopped.isEmpty)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.told.count == 1)
+    }
+
+    @Test func quittingTheRestoredVersionIsRespected() throws {
+        let rig = try Rig()
+        _ = try rig.prepare(owner: 10)
+        let world = World()
+        update(rig, world, start: nil)
+        world.onOpen = {
+            guard rig.installed == "1.0.0" else { return }
+            world.start(30, open: true)
+            world.at(world.uptime + 5) {
+                rig.store.dismiss(pid: 30)
+                world.process = nil
+            }
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(world.opened.count == 2)
+        #expect(world.told.isEmpty)
+        #expect(rig.leftovers == ["result.json"])
     }
 
     @Test func aFrozenVersionThatWillNotStopIsNeverReplaced() throws {

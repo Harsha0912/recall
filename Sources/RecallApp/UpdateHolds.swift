@@ -86,7 +86,7 @@ enum UpdateWait: Equatable, Sendable {
         case .savingWayBack:
             "Keeping a copy of this version, in case the new one doesn’t start."
         case .noWayBack:
-            "Recall couldn’t keep a copy of this version, so it hasn’t installed the update. Free up some disk space. Recall tries again every minute."
+            "Recall couldn’t keep a checked copy of this version, so it hasn’t installed the update. If the disk is nearly full, free up some space. Recall tries again every minute."
         case .userActive: "Will restart Recall after a short break from the keyboard and mouse."
         }
     }

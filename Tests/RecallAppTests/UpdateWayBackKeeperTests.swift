@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallStorage
 import Testing
 import os
 
@@ -44,5 +45,28 @@ private struct NoSpace: Error {}
             #expect(keeper.wait(hadLibrary: true) == .savingWayBack)
         }
         #expect(keeper.wait(hadLibrary: true) == nil)
+    }
+
+    @Test func aCopyThatIsGoneIsMadeAgain() async {
+        var kept = true
+        let keeper = UpdateWayBackKeeper(stillKept: { kept }) { _ in Data([1]) }
+        await withCheckedContinuation { done in
+            keeper.changed = { done.resume() }
+            _ = keeper.wait(hadLibrary: true)
+        }
+        #expect(keeper.wait(hadLibrary: true) == nil)
+        kept = false
+        keeper.changed = {}
+        #expect(keeper.wait(hadLibrary: true) == .savingWayBack)
+    }
+
+    @Test func aKeychainFailureIsToldApartFromABrokenLibrary() {
+        var state = MenuState()
+        state.openFailure = "\(StorageError.keychain(status: -128))"
+        #expect(state.keychainBlocked)
+        state.openFailure = "\(StorageError.wrongKey)"
+        #expect(!state.keychainBlocked)
+        state.openFailure = nil
+        #expect(!state.keychainBlocked)
     }
 }

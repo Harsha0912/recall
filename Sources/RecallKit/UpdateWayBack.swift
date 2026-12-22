@@ -50,7 +50,7 @@ package struct UpdateWayBack: Sendable {
     }
 
     package enum Failure: Error, Equatable {
-        case unavailable, invalidBundle, changed, historyChanged, settingsChanged
+        case unavailable, invalidBundle, changed, historyChanged, settingsChanged, inUse
     }
 
     package static let folderName = "update-way-back"
@@ -86,6 +86,12 @@ package struct UpdateWayBack: Sendable {
     var copy: URL { folder.appendingPathComponent(Self.copyName, isDirectory: true) }
 
     package var command: URL { copy.appendingPathComponent("Contents/MacOS/recall") }
+
+    package func holds(_ code: Data) -> Bool { (try? seal(copy)) == code }
+
+    package static func quitEndsWatch(openFailure: String?, keychainBlocked: Bool) -> Bool {
+        openFailure == nil || keychainBlocked
+    }
 
     @discardableResult
     package func prepare(bundle: URL, owner: Int32, hadLibrary: Bool, now: Date) throws
@@ -150,9 +156,12 @@ package struct UpdateWayBack: Sendable {
         }
     }
 
-    package func mayGoBack(_ record: Record) throws {
+    package func mayGoBack(_ record: Record, sawUpdate: Bool) throws {
         let app = URL(fileURLWithPath: record.app)
-        guard Self.exists(app) else { return }
+        guard Self.exists(app) else {
+            if sawUpdate { throw Failure.historyChanged }
+            return
+        }
         guard let facts = try? Self.facts(of: app), facts.schema == record.schema else {
             throw Failure.historyChanged
         }
@@ -185,8 +194,12 @@ package struct UpdateWayBack: Sendable {
         FileManager.default.contents(atPath: directory.appendingPathComponent(file).path)
     }
 
-    package func goBack(_ record: Record) throws {
-        try mayGoBack(record)
+    package func goBack(
+        _ record: Record,
+        sawUpdate: Bool,
+        beforeSwap: () throws -> Void
+    ) throws {
+        try mayGoBack(record, sawUpdate: sawUpdate)
         try settingsAreReadable(record)
         guard try seal(copy) == record.code else { throw Failure.changed }
         let app = URL(fileURLWithPath: record.app)
@@ -201,7 +214,8 @@ package struct UpdateWayBack: Sendable {
         let restored = staging.appendingPathComponent(app.lastPathComponent, isDirectory: true)
         try clone(copy, restored)
         guard try seal(restored) == record.code else { throw Failure.changed }
-        try mayGoBack(record)
+        try beforeSwap()
+        try mayGoBack(record, sawUpdate: sawUpdate)
         let flags = UInt32(Self.exists(app) ? RENAME_SWAP : RENAME_EXCL)
         guard renamex_np(restored.path, app.path, flags) == 0 else { throw Failure.unavailable }
         let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
@@ -223,7 +237,7 @@ package struct UpdateWayBack: Sendable {
         return (version, schema.intValue)
     }
 
-    private static func exists(_ url: URL) -> Bool {
+    static func exists(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0
     }

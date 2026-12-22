@@ -18,19 +18,22 @@ final class UpdateWayBackKeeper {
 
     var changed: () -> Void = {}
     private let clock: () -> Date
+    private let stillKept: () -> Bool
     private let save: @Sendable (Bool) throws -> Data
     private var state = State.idle
 
     init(
         clock: @escaping () -> Date = Date.init,
+        stillKept: @escaping () -> Bool = { true },
         save: @escaping @Sendable (Bool) throws -> Data
     ) {
         self.clock = clock
+        self.stillKept = stillKept
         self.save = save
     }
 
     convenience init(store: UpdateWayBack, bundle: URL = Bundle.main.bundleURL) {
-        self.init { hadLibrary in
+        self.init(stillKept: { access(store.command.path, X_OK) == 0 }) { hadLibrary in
             try store.prepare(
                 bundle: bundle.resolvingSymlinksInPath(),
                 owner: getpid(),
@@ -47,7 +50,7 @@ final class UpdateWayBackKeeper {
 
     func wait(hadLibrary: Bool) -> UpdateWait? {
         switch state {
-        case .kept(hadLibrary, _): return nil
+        case .kept(hadLibrary, _) where stillKept(): return nil
         case .saving: return .savingWayBack
         case .failed(let at) where abs(clock().timeIntervalSince(at)) < Self.retryAfter:
             return .noWayBack

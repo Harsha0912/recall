@@ -12,6 +12,7 @@ struct UpdateWayBackWatch {
         var ownerAlive = false
         var installing = false
         var installed: String?
+        var missing = false
         var running: Int32?
         var health = Health.silent
     }
@@ -39,6 +40,7 @@ struct UpdateWayBackWatch {
     private var since: TimeInterval
     private var opens = 0
     private var sawLibrary = false
+    private(set) var updatedTo: String?
 
     init(version: String, hadLibrary: Bool, at uptime: TimeInterval) {
         self.version = version
@@ -53,12 +55,14 @@ struct UpdateWayBackWatch {
             since = uptime
         }
         let held = uptime - since
+        if let installed = sight.installed, installed != version { updatedTo = installed }
         if sight.ownerAlive { return uptime - began >= Self.ownerFor ? .leave : .wait }
         let updated = sight.installed != version
         guard let pid = sight.running else {
             guard held >= (sight.installing ? Self.installFor : Self.absentFor) else {
                 return .wait
             }
+            if sight.missing, updatedTo != nil { return .leave }
             if opens == 0 || (!updated && opens == 1) {
                 opens += 1
                 since = uptime
