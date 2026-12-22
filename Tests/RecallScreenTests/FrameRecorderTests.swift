@@ -191,6 +191,20 @@ private func name(_ source: any CaptureSource) -> String { source.name }
     #expect(await frames.frameCounts().kept == 3)
 }
 
+@Test func aRequestedPictureNeverReplacesANewerNormalOne() async throws {
+    let test = try VisualTestFolder()
+    let frames = recorder(test)
+    var requested = squareFrame(x: 50, at: 1)
+    requested.origin = .snapshot
+
+    await frames.handle(squareFrame(x: 150, at: 1.05))
+    await frames.handle(requested)
+    #expect(await frames.frameCounts().kept == 1)
+
+    await frames.handle(squareFrame(x: 0, at: 3))
+    #expect(await frames.frameCounts().kept == 2)
+}
+
 @Test(arguments: [ExclusionReason.frontWindowChanged, .privateWindow, .unidentifiedApp])
 func onlyAPictureDroppedForAChangedFrontWindowIsMissed(reason: ExclusionReason) async throws {
     let test = try VisualTestFolder()

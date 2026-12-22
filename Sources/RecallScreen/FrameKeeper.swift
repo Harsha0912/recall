@@ -43,7 +43,7 @@ public struct FrameKeeper: Sendable {
     ) -> Bool {
         guard let last = lastKept[displayID] else { return true }
         let gap = date.timeIntervalSince(last.spacedFrom)
-        guard requested || gap < 0 || gap >= shortestGap else { return false }
+        guard requested ? date > last.at : gap < 0 || gap >= shortestGap else { return false }
         return steady || (changed ?? 1) >= minChangedFraction
     }
 
