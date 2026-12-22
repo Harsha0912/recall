@@ -23,6 +23,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     private var starts = 0
     private var updates = 0
     private var callbacks: [@Sendable (AudioSamples) -> Void] = []
+    private var stops: [@Sendable (String) -> Void] = []
 
     init(
         apps: [ListedApp],
@@ -69,6 +70,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
         let stalls = lock.withLock { () -> Bool in
             starts += 1
             callbacks.append(onSamples)
+            stops.append(onStop)
             return stallsStarts
         }
         if stalls { await stall(listing: false) }
@@ -113,6 +115,10 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
             listingsLeft = .max
         }
     }
+
+    func stallNewStarts() { lock.withLock { stallsStarts = true } }
+
+    func interrupt() { lock.withLock { stops.last }?("the capture was interrupted") }
 
     func emit(_ piece: AudioSamples, fromStart index: Int) {
         lock.withLock { callbacks[index] }(piece)
@@ -362,14 +368,14 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         source.answerNewCalls()
         #expect(await eventually(within: 5) { sourceIsOverdue(input) })
 
-        clock.set(clock.wall(at: 4))
+        clock.set(clock.wall(at: 19))
         await #expect(throws: SystemAudioNotResponding.self) {
             try await input.start(onSamples: { _ in }, onStop: { _ in })
         }
         #expect(source.startCount == 1)
         #expect(source.listingCount == 1)
 
-        clock.set(clock.wall(at: 6))
+        clock.set(clock.wall(at: 21))
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.startCount == 2)
         #expect(source.listingCount == 2)
@@ -400,12 +406,12 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         try await input.start(onSamples: { _ in }, onStop: { stops.record($0) })
         await input.refreshFilter()
         source.answerNewCalls()
-        clock.set(clock.wall(at: 4))
+        clock.set(clock.wall(at: 19))
         await input.refreshFilter()
         #expect(source.listingCount == 2)
         #expect(stops.all.isEmpty)
 
-        clock.set(clock.wall(at: 6))
+        clock.set(clock.wall(at: 21))
         await input.refreshFilter()
         #expect(stops.all == ["system audio capture did not respond"])
         #expect(source.listingCount == 2)
@@ -419,6 +425,43 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         await input.refreshFilter()
         #expect(source.startCount == 2)
         #expect(input.statusNote() == nil)
+        await input.stop()
+    }
+
+    @Test func aStartLostRightAfterAnInterruptionIsGivenUpSooner() async throws {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller])
+        let timer = TestTimer()
+        defer {
+            source.finishStarts()
+            timer.setFiresAtOnce(true)
+            timer.releaseAll()
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            now: { clock.instant }
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        source.interrupt()
+        await input.stop()
+        source.stallNewStarts()
+        let second = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
+        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await #expect(throws: SystemAudioNotResponding.self) { try await second.value }
+        timer.setFiresAtOnce(false)
+        source.answerNewCalls()
+        #expect(await eventually(within: 5) { sourceIsOverdue(input) })
+
+        clock.set(clock.wall(at: 4))
+        await #expect(throws: SystemAudioNotResponding.self) {
+            try await input.start(onSamples: { _ in }, onStop: { _ in })
+        }
+        clock.set(clock.wall(at: 6))
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        #expect(source.startCount == 3)
         await input.stop()
     }
 
@@ -446,13 +489,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         timer.setFiresAtOnce(false)
         source.stallStops(false)
 
-        clock.set(clock.wall(at: 4))
+        clock.set(clock.wall(at: 19))
         await #expect(throws: SystemAudioNotResponding.self) {
             try await input.start(onSamples: { _ in }, onStop: { _ in })
         }
         #expect(source.startCount == 1)
 
-        clock.set(clock.wall(at: 6))
+        clock.set(clock.wall(at: 21))
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.startCount == 2)
         #expect(source.waitingStops == 1)
@@ -466,7 +509,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         let began = ContinuousClock.now
         var calls = OverdueCalls()
         var now = began
-        for wait in [5, 10, 20, 40, 80, 120, 120] {
+        for wait in [20, 40, 80, 120, 120] {
             let call = calls.beginOverdue(at: now)
             now += .seconds(wait - 1)
             let early = calls.giveUp(at: now)
@@ -481,8 +524,19 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         }
         calls.answered()
         _ = calls.beginOverdue(at: now)
-        let afterAnAnswer = calls.giveUp(at: now + .seconds(5))
+        let afterAnAnswer = calls.giveUp(at: now + .seconds(20))
         #expect(afterAnAnswer)
+
+        calls.interrupted()
+        for wait in [5, 10, 20] {
+            _ = calls.beginOverdue(at: now)
+            now += .seconds(wait - 1)
+            let early = calls.giveUp(at: now)
+            #expect(!early)
+            now += .seconds(1)
+            let due = calls.giveUp(at: now)
+            #expect(due)
+        }
     }
 
     @Test func aFilterUpdateThatKeepsFailingRestartsTheStreamWithAFreshSurvey() async throws {
