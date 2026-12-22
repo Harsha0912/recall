@@ -1,0 +1,105 @@
+import CoreGraphics
+import CoreML
+import Foundation
+import VideoToolbox
+import Vision
+
+@testable import RecallScreen
+
+enum Pictures {
+    static func graphics() -> (mb: Double, regions: Int) {
+        let task = Process()
+        let pipe = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/vmmap")
+        task.arguments = ["-summary", "\(getpid())"]
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        guard (try? task.run()) != nil else { return (-1, -1) }
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        task.waitUntilExit()
+        func size(_ word: Substring) -> Double {
+            let value = Double(word.dropLast()) ?? 0
+            return word.hasSuffix("G") ? value * 1_024 : word.hasSuffix("M") ? value : value / 1_024
+        }
+        var total = 0.0
+        var regions = 0
+        for line in text.split(separator: "\n") where line.hasPrefix("IOAccelerator") {
+            let parts = line.split(separator: " ").filter { $0.first?.isNumber == true }
+            guard parts.count >= 8 else { continue }
+            total += size(parts[2]) + size(parts[3])
+            regions += Int(parts[7]) ?? 0
+        }
+        return (total, regions)
+    }
+
+    static func image(_ index: Int, _ screen: SyntheticScreen) -> CGImage? {
+        guard let frame = screen.frame(at: Double(index) * 7 + 21, start: Date(timeIntervalSince1970: 0)) else { return nil }
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(frame.pixelBuffer, options: nil, imageOut: &image)
+        return image
+    }
+
+    static func plain(_ image: CGImage, _ request: VNRecognizeTextRequest) throws -> String {
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.sorted().joined(separator: "\n")
+    }
+
+    static func request() -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        return request
+    }
+
+    static func read(_ image: CGImage, _ variant: String, _ shared: VNRecognizeTextRequest) throws -> String {
+        switch variant {
+        case "pool": return try autoreleasepool { try OCRTextReader.text(in: image) }
+        case "reuse": return try autoreleasepool { try plain(image, shared) }
+        case "cpu":
+            return try autoreleasepool {
+                let request = request()
+                for (stage, devices) in try request.supportedComputeStageDevices {
+                    let cpu = devices.first { if case .cpu = $0 { true } else { false } }
+                    if let cpu { request.setComputeDevice(cpu, for: stage) }
+                }
+                return try plain(image, request)
+            }
+        case "none": return ""
+        default: return try OCRTextReader.text(in: image)
+        }
+    }
+
+    static func run(_ variant: String, reads: Int) {
+        let screen = SyntheticScreen(width: 2_056, height: 1_328)
+        let queue = DispatchQueue(label: "soak.pictures", qos: .utility)
+        let shared = request()
+        if let devices = try? shared.supportedComputeStageDevices {
+            say("P \(variant) devices \(devices.map { "\($0.key.rawValue): \($0.value.map { "\($0)".prefix(24) })" })")
+        }
+        var letters = 0
+        var failed = 0
+        var seconds = 0.0
+        func show(_ name: String) {
+            let use = Usage.of()
+            let held = graphics()
+            say("P \(variant) \(name) mb=\(f(use.footprint)) heap=\(f(mallocMB())) gfx=\(f(held.mb)) regions=\(held.regions) port=\(portCount()) cpu=\(f(use.cpu)) read_s=\(f(seconds)) letters=\(letters) failed=\(failed)")
+        }
+        show("start")
+        for index in 1...reads {
+            queue.sync {
+                autoreleasepool {}
+                guard let image = image(variant == "same" ? 1 : index, screen) else { return }
+                let begin = Date()
+                do { letters += try read(image, variant, shared).count } catch { failed += 1 }
+                seconds += Date().timeIntervalSince(begin)
+            }
+            if variant == "paced" { Thread.sleep(forTimeInterval: 1.5) }
+            if index == 10 || index % 50 == 0 { show("reads \(index)") }
+        }
+        Thread.sleep(forTimeInterval: 40)
+        show("idle 40 s")
+        malloc_zone_pressure_relief(nil, 0)
+        Thread.sleep(forTimeInterval: 2)
+        show("after relief")
+    }
+}

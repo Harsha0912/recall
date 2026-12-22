@@ -2,6 +2,10 @@ import Foundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let words = Array(CommandLine.arguments.dropFirst())
+if words.count == 3, words[0] == "pictures" {
+    Pictures.run(words[1], reads: Int(words[2]) ?? 300)
+    exit(0)
+}
 guard words.count == 7, let port = Int(words[2]), let start = Double(words[3]),
     let minutes = Double(words[4]), let scale = Double(words[5])
 else {

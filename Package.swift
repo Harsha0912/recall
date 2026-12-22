@@ -130,7 +130,7 @@ let package = Package(
                 "RecallEmbeddings", "RecallServer",
             ],
             path: "Tests/SoakRun",
-            exclude: ["soak.sh", "follow.sh"]
+            exclude: ["soak.sh", "follow.sh", "pictures.sh"]
         ),
 
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
