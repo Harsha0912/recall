@@ -181,6 +181,23 @@ private struct Harness {
     #expect(await run.source.running == 0)
 }
 
+@Test func aStreamMacOSStopsAnsweringKeepsItsVideoAndWaitsLongerEachTime() async throws {
+    let run = try Harness()
+    let reason = FrameSourceError.notAnswering.description
+    try await run.frames.start()
+    for saved in 1...4 {
+        try await run.keepAFrame()
+        try await run.stopAndRestart(reason, after: 25)
+        #expect(await run.frames.frameCounts().segmentsSaved == saved)
+    }
+    #expect(run.steps.requested == [1, 2, 4, 8])
+
+    try await run.keepAFrame()
+    try await run.stopAndRestart(reason, after: 61)
+    #expect(run.steps.requested == [1, 2, 4, 8, 1])
+    await run.frames.stop()
+}
+
 @Test func shortProductiveRunsUseAShorterCapThanRepeatedImmediateFailures() async throws {
     let run = try Harness(longest: 60)
     try await run.frames.start()

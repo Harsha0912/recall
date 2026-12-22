@@ -8,6 +8,34 @@ import os
 
 private enum CaptureFailure: Error { case startup }
 
+private final class Hold: Sendable {
+    private struct State {
+        var isOpen = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state in
+                if !state.isOpen { state.waiting.append(continuation) }
+                return state.isOpen
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = state.withLock { state in
+            state.isOpen = true
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
 private final class TestDisplayStream: CapturedDisplay {
     struct Counts: Equatable {
         var starts = 0
@@ -19,8 +47,8 @@ private final class TestDisplayStream: CapturedDisplay {
 
     let displayID: UInt32
     private let counter = OSAllocatedUnfairLock(initialState: Counts())
-    private let finishStart = AsyncStream<Void>.makeStream()
-    private let finishStop = AsyncStream<Void>.makeStream()
+    private let finishStart = Hold()
+    private let finishStop = Hold()
     private let fails: Bool
 
     init(_ id: UInt32, fails: Bool = false, holdStart: Bool = false, holdStop: Bool = false) {
@@ -34,7 +62,7 @@ private final class TestDisplayStream: CapturedDisplay {
 
     func start() async throws {
         counter.withLock { $0.starts += 1 }
-        for await _ in finishStart.stream {}
+        await finishStart.wait()
         if fails { throw CaptureFailure.startup }
     }
 
@@ -45,12 +73,12 @@ private final class TestDisplayStream: CapturedDisplay {
             if $0.retirements != 1 { Issue.record("A display was still delivering during stop") }
             $0.stops += 1
         }
-        for await _ in finishStop.stream {}
+        await finishStop.wait()
         counter.withLock { $0.completions += 1 }
     }
 
-    func resumeStart() { finishStart.continuation.finish() }
-    func resumeStop() { finishStop.continuation.finish() }
+    func resumeStart() { finishStart.open() }
+    func resumeStop() { finishStop.open() }
 
     func rest(_ resting: Bool) async { counter.withLock { $0.rests += 1 } }
     func update(_ filter: SCContentFilter) async -> Bool { false }
@@ -74,7 +102,7 @@ private final class TestDisplayStream: CapturedDisplay {
     }
 
     @Test func stalledDisplayCannotDelayTheOthersOrStartAReplacement() async throws {
-        let source = ScreenCaptureFrameSource()
+        let source = ScreenCaptureFrameSource(deadline: CaptureDeadline(stop: .seconds(300)))
         let stalled = TestDisplayStream(1, holdStop: true)
         let other = TestDisplayStream(2)
         defer { stalled.resumeStop() }
@@ -101,6 +129,113 @@ private final class TestDisplayStream: CapturedDisplay {
         try await source.startDisplay(fresh)
         await source.stop()
         #expect(fresh.counts.completions == 1)
+    }
+
+    @Test func aStopThatIsNeverAnsweredIsGivenUpAndANewDisplayCanStart() async throws {
+        let source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(stop: .seconds(1))
+        )
+        let stuck = TestDisplayStream(1, holdStop: true)
+        defer { stuck.resumeStop() }
+        try await source.startDisplay(stuck)
+        await source.stop()
+        #expect(stuck.counts.retirements == 1)
+        #expect(stuck.counts.completions == 0)
+
+        let fresh = TestDisplayStream(1)
+        try await source.startDisplay(fresh)
+        stuck.resumeStop()
+        try await waitUntil(within: 5) { stuck.counts.completions == 1 }
+        #expect(fresh.counts.retirements == 0)
+        await source.stop()
+        #expect(fresh.counts.completions == 1)
+    }
+
+    @Test func aStartThatIsNeverAnsweredFailsAndRetiresEveryDisplay() async throws {
+        let source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(start: .seconds(1), stop: .seconds(1))
+        )
+        let running = TestDisplayStream(1)
+        let stuck = TestDisplayStream(2, holdStart: true)
+        defer { stuck.resumeStart() }
+        try await source.startDisplay(running)
+        await #expect(throws: FrameSourceError.notAnswering) {
+            try await source.startDisplay(stuck)
+        }
+        #expect(running.counts.retirements == 1)
+        #expect(running.counts.completions == 1)
+        #expect(stuck.counts.retirements == 1)
+
+        let fresh = TestDisplayStream(2)
+        try await source.startDisplay(fresh)
+        stuck.resumeStart()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(fresh.counts.retirements == 0)
+        #expect(stuck.counts.retirements == 1)
+        await source.stop()
+    }
+
+    @Test func theFirstStartsAfterAnInterruptionAreGivenUpSoonerThanLaterOnes() async throws {
+        let source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(
+                start: .seconds(300),
+                stop: .seconds(300),
+                startsAfterInterruption: [.milliseconds(300), .milliseconds(600)],
+                stopAfterInterruption: .milliseconds(300)
+            )
+        )
+        let old = TestDisplayStream(1, holdStop: true)
+        defer { old.resumeStop() }
+        try await source.startDisplay(old)
+        await source.interrupted(nil)
+        await source.stop()
+        #expect(old.counts.retirements == 1)
+
+        for _ in 0..<2 {
+            let stuck = TestDisplayStream(1, holdStart: true)
+            defer { stuck.resumeStart() }
+            await #expect(throws: FrameSourceError.notAnswering) {
+                try await source.startDisplay(stuck)
+            }
+            #expect(stuck.counts.retirements == 1)
+        }
+
+        let slow = TestDisplayStream(1, holdStart: true)
+        defer { slow.resumeStart() }
+        let starting = Task { try await source.startDisplay(slow) }
+        try await Task.sleep(for: .seconds(2))
+        #expect(slow.counts.retirements == 0)
+        slow.resumeStart()
+        try await starting.value
+        #expect(slow.counts.retirements == 0)
+        await source.stop()
+        #expect(slow.counts.completions == 1)
+    }
+
+    @Test func aWindowCheckThatIsNeverAnsweredReportsTheStreamStoppedOnce() async throws {
+        let source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(refresh: .milliseconds(100))
+        )
+        let reports = OSAllocatedUnfairLock(initialState: [String]())
+        let display = TestDisplayStream(1)
+        try await source.startDisplay(display)
+        let flow = makeFlow()
+        let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
+        await source.beginFlow(flow, plan: plan, displays: [1])
+        await source.reportStops { reason in reports.withLock { $0.append(reason) } }
+        let hold = Hold()
+        defer { hold.open() }
+        let refresher = await source.makeRefresher(for: flow) { _, _ in
+            await hold.wait()
+            throw CancellationError()
+        }
+        let refreshing = Task { await refresher.request() }
+        try await waitUntil(within: 5) { !reports.withLock { $0.isEmpty } }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports.withLock { $0 } == ["macOS stopped answering"])
+        hold.open()
+        await refreshing.value
+        await source.stop()
     }
 
     @Test func lateDisplayStartupCannotStopItsReplacement() async throws {
