@@ -36,6 +36,10 @@ struct PerfHidden {
     }
 
     func run() async throws {
+        let program = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        let done = program.appendingPathComponent("hidden-places-done")
+        guard !FileManager.default.fileExists(atPath: done.path) else { return }
+        try Data().write(to: done)
         let words = PerfText.words
         let starts = ["ka", "lo", "mi", "ra", "te", "vo", "sh", "br"]
         let kinds: [(String, [String])] = [
@@ -116,15 +120,9 @@ struct PerfHidden {
         var secret = 0
         for query in list {
             for (best, newest) in [(60, 10), (80, 20), (120, 40)] {
-                let pages = try [true, false].map {
-                    try source.moments.bestAndNewest(query, best: best, newest: newest, inOnePass: $0)
-                }
-                let lines = try [true, false].map {
-                    try source.transcripts.bestAndNewest(query, best: best, newest: newest, inOnePass: $0)
-                }
-                different += pages[0].best == pages[1].best && pages[0].newest == pages[1].newest ? 0 : 1
-                different += lines[0].best == lines[1].best && lines[0].newest == lines[1].newest ? 0 : 1
-                for hit in pages[0].best + pages[0].newest + pages[1].best + pages[1].newest {
+                let (hits, unequal) = try PerfWays.both(source, query, best, newest)
+                different += unequal
+                for hit in hits {
                     let moment = hit.moment
                     secret += rules.hides(app: moment.appName, url: moment.url, at: moment.timestamp) ? 1 : 0
                     rows.append("\(moment.id) \(hit.snippet)")

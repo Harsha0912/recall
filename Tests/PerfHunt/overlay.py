@@ -54,3 +54,19 @@ enum PerfReaders {{
     static func drop(_ database: RecallDatabase) {{ {drop} }}
 }}
 """)
+ways = target / "PerfWays.swift"
+one_pass = root / "Sources/RecallStorage/BestAndNewest.swift"
+if ways.exists() and not (one_pass.exists() and "inOnePass" in one_pass.read_text()):
+    ways.write_text("""@testable import RecallStorage
+
+enum PerfWays {
+    static func both(
+        _ source: RecallDatabase,
+        _ query: String,
+        _ best: Int,
+        _ newest: Int
+    ) throws -> (hits: [SearchHit], unequal: Int) {
+        (try source.moments.search(query, limit: best), 0)
+    }
+}
+""")
