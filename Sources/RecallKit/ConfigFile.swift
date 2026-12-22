@@ -25,9 +25,19 @@ public enum ConfigFile {
             )
             return config
         } catch let error as UserSettingsError {
-            throw ConfigFileError(path: fileURL.path, reason: error.description)
+            throw ConfigFileError(
+                path: fileURL.path,
+                reason: error.description,
+                isSettingsProblem: true
+            )
         } catch {
-            throw ConfigFileError(path: fileURL.path, reason: error.localizedDescription)
+            throw ConfigFileError(
+                path: fileURL.path,
+                reason: error.localizedDescription
+                    + " It must be an ordinary file that you can read, with no links to or from it. "
+                    + "If it is linked, put a copy of the linked file in its place. "
+                    + "If the linked file is missing, bring that back first."
+            )
         }
     }
 
@@ -84,6 +94,7 @@ public enum ConfigFile {
             throw UserSettingsError.wrongType
         }
         return try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
+            _ = try load(dataDirectory: dataDirectory)
             let file = url(in: dataDirectory)
             let original = try read(file)
             let data = original ?? Data("{}".utf8)
@@ -236,8 +247,10 @@ public enum ConfigFile {
 public struct ConfigFileError: Error, Equatable, CustomStringConvertible {
     public var path: String
     public var reason: String
+    package var isSettingsProblem = false
 
     public var description: String {
-        "Cannot use \(path): \(reason) Fix or delete the file."
+        "Cannot use \(path): \(reason) Fix the file, then run recall config show to check it. "
+            + "Do not delete it, because it holds your hidden apps and other privacy settings."
     }
 }

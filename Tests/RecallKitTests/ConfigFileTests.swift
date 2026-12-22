@@ -86,6 +86,53 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     }
 }
 
+@Test(arguments: [
+    "{not json", "[]", "{\"typo\": 1}", "{\"excludedHosts\": 1}", "{\"captureIntervalSeconds\": 0}",
+    "{\"server\": {\"port\": 0}}", "{\"hotKeys\": {\"pause\": \"p\"}}", "link", "missing link",
+    "hard link", "folder", "unreadable",
+])
+func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
+    let isSettingsProblem = problem.hasPrefix("{") || problem == "[]"
+    let directory = try folder(withConfig: isSettingsProblem ? problem : nil)
+    let file = ConfigFile.url(in: directory)
+    let manager = FileManager.default
+    switch problem {
+    case "link":
+        let target = directory.appendingPathComponent("real.json")
+        try Data("{}".utf8).write(to: target)
+        try manager.createSymbolicLink(at: file, withDestinationURL: target)
+    case "missing link":
+        let target = directory.appendingPathComponent("missing.json")
+        try manager.createSymbolicLink(at: file, withDestinationURL: target)
+    case "hard link":
+        let target = directory.appendingPathComponent("real.json")
+        try Data("{}".utf8).write(to: target)
+        try manager.linkItem(at: target, to: file)
+    case "folder":
+        try manager.createDirectory(at: file, withIntermediateDirectories: false)
+    case "unreadable":
+        try Data("{}".utf8).write(to: file)
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    default: break
+    }
+    let uses: [() throws -> Void] = [
+        { _ = try ConfigFile.load(dataDirectory: directory) },
+        { try ConfigFile.setServerEnabled(true, dataDirectory: directory) },
+        { try ConfigFile.setAppHide("test.app", duration: .always, dataDirectory: directory) },
+    ]
+    for use in uses {
+        let error = try #require(throws: ConfigFileError.self) { try use() }
+        let message = String(describing: error)
+        #expect(message.contains("Fix the file"))
+        #expect(message.contains("Do not delete it"))
+        #expect(message.contains("If it is linked") != isSettingsProblem)
+        let rest = message.replacingOccurrences(of: "Do not delete it", with: "").lowercased()
+        for advice in ["delete", "remove", "reset", "start over"] {
+            #expect(!rest.contains(advice), "\(message)")
+        }
+    }
+}
+
 @Test func configShowCoversEveryArea() throws {
     var config = RecallConfig()
     config.server = ServerSettings(enabled: true, port: 4040)

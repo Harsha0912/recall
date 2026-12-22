@@ -64,7 +64,7 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
 @Test func quickSearchCountsRepeatsFoundOnDeeperPagesOnce() async throws {
     let fixture = try PanelSearchFixture()
     defer { fixture.clean() }
-    for index in 1...10 {
+    for index in 1...70 {
         try fixture.screen(Double(index), text: "balance board")
     }
     try fixture.screen(0, text: "balance board review after the tournament")
@@ -72,11 +72,11 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
     var page = try await fixture.search.page(query)
     var items = page.items
     #expect(items.count == 1)
-    #expect(items.first?.similar == 5)
+    #expect(items.first?.similar == 43)
     page = try await fixture.search.page(after: #require(page.next))
     page.extend(&items)
     #expect(items.count == 2)
-    #expect(items.map(\.similar) == [9, 0])
+    #expect(items.map(\.similar) == [69, 0])
     #expect(page.next == nil)
 }
 
@@ -85,7 +85,7 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
     defer { fixture.clean() }
     try fixture.screen(0, text: "keyboard shortcuts")
     try fixture.screen(1, text: "keyboard shortcuts")
-    for index in 0..<6 {
+    for index in 0..<60 {
         try fixture.screen(100 + Double(index), text: "Input tip \(index)")
     }
     let database = fixture.context.database
@@ -94,7 +94,7 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
     let pending = try database.embeddings.pendingMoments(
         model: engine.modelID,
         settledBefore: fixture.start.addingTimeInterval(500),
-        limit: 8
+        limit: 62
     )
     let newest = fixture.start.addingTimeInterval(1)
     for row in pending where row.moment.timestamp != newest {
@@ -107,18 +107,18 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
     var page = try await panel.page(request)
     var items = page.items
     #expect(items.first?.time == newest)
-    request.limit = 4
+    request.limit = 21
     request.matchLastWordPrefix = true
     #expect(try await service.localSearch(request).items.first?.time == fixture.start)
-    for _ in 0..<8 {
+    for _ in 0..<40 {
         guard let cursor = page.next else { break }
         page = try await panel.page(after: cursor)
         page.extend(&items)
     }
     #expect(page.next == nil)
-    #expect(items.count == 7)
+    #expect(items.count == 61)
     #expect(items.first?.time == newest)
-    #expect(items.map(\.similar) == [1, 0, 0, 0, 0, 0, 0])
+    #expect(items.map(\.similar) == [1] + Array(repeating: 0, count: 60))
 }
 
 @Test func quickSearchKeepsSeparateVisitsAndChangedWordsWithoutAnAddress() async throws {
@@ -134,8 +134,8 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
         try fixture.screen(20 + Double(index), app: "Notes", text: "Rota \(change) \(detail)")
     }
     let visits = try await fixture.search.results(.init(query: "camera", mode: .keyword))
-    #expect(visits.items.map(\.similar) == [0, 0, 2])
-    #expect(visits.items.map { $0.time.timeIntervalSince(fixture.start) } == [14_400, 1_080, 8])
+    #expect(visits.items.map(\.similar) == [0, 2, 0])
+    #expect(visits.items.map { $0.time.timeIntervalSince(fixture.start) } == [14_400, 8, 1_080])
     let votes = try await fixture.search.results(.init(query: "rota", mode: .keyword))
     #expect(votes.items.count == 3)
     #expect(votes.items.allSatisfy { $0.similar == 0 })

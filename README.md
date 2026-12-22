@@ -122,7 +122,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 
 Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
-On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
+On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. **Access needed** names what Recall can’t use yet, and **Review Permissions…** opens the right page. **Recall can’t record yet** means it has none of them. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 
 **Skip for now** and closing the welcome window leave the recording state unchanged. If paused, choose **Resume Recording** in the menu when ready. The window comes back if a permission you had not skipped goes missing. To ask again, choose **Settings → Permissions → Request Missing Permissions…**. On source installs, `recall permissions` lists the steps.
 
@@ -130,7 +130,7 @@ If macOS asks you to **Quit & Reopen** after allowing screen recording, do so an
 
 ### Start at login
 
-Turn on "Start Recall when I log in" in the welcome window, or run:
+On a new install, "Start Recall when I log in" is already on in the welcome window, and you can turn it off there. If Recall was already on this Mac, your setting stays as it was. To check or change it later, use **Settings… > General > Open at Login**, or run:
 
 ```sh
 recall login-item status
@@ -138,7 +138,7 @@ recall login-item enable
 recall login-item disable
 ```
 
-This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval` and Recall opens that page for you. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
+This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval`. When you turn it on yourself, Recall opens that page for you. On a new install, the welcome window tells you instead. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
 
 ## The menu bar
 
@@ -1036,7 +1036,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
 - Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
 - The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.
-- A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
+- A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. SQLite builds the new copy in an encrypted temporary file instead of in memory, and deletes it when the rewrite ends. Saving and searching in the app wait until the rewrite is done. If it is stopped or runs out of disk space, nothing is lost and it starts again the next time the app starts. The same happens if another program keeps reading the database for more than about five minutes after the rewrite. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
 

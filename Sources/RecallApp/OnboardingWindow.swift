@@ -32,7 +32,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
             return false
         }
-        controller.pauseIfFirstLaunch(record: record)
+        NewInstall.prepare(controller, record: record)
         show()
         return true
     }
@@ -137,6 +137,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
+            access: { OnboardingAccess(report: Permissions.current()) },
             onAction: { [weak self, weak window] action in
                 window?.performClose(nil)
                 DispatchQueue.main.async { [weak self] in self?.onAction(action) }
