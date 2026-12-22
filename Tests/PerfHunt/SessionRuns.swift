@@ -104,69 +104,77 @@ enum SessionRuns {
 
 @MainActor
 enum WorkStage {
+    static var maker = ScreenMaker(.document)
+    static var pages: [(NSWindow, NSTextView)] = []
+    static var tick = 0
+    static var front = 0
+    static var made = 8
+
+    static func open(_ index: Int, shown: Bool) -> (NSWindow, NSTextView) {
+        let place = NSRect(x: 20 + index * 41 % 260, y: 40 + index * 29 % 120, width: 900, height: 580)
+        let window = NSWindow(
+            contentRect: place, styleMask: [.titled, .closable, .resizable], backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.title = "Note \(index)"
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = window.contentView?.bounds ?? .zero
+        scroll.autoresizingMask = [.width, .height]
+        window.contentView?.addSubview(scroll)
+        let text = scroll.documentView as? NSTextView ?? NSTextView()
+        var lines: [String] = []
+        for _ in 0..<120 { lines.append(maker.sentence(11)) }
+        text.string = lines.joined(separator: "\n")
+        window.orderFront(nil)
+        if !shown { window.orderOut(nil) }
+        return (window, text)
+    }
+
+    static func step() {
+        tick += 1
+        let page = pages[front].1
+        if tick / 40 % 3 == 2 {
+            page.scroll(NSPoint(x: 0, y: (tick * 23) % 1_400))
+        } else {
+            let word = maker.word() + " "
+            page.textStorage?.insert(NSAttributedString(string: word), at: 0)
+        }
+        if tick % 80 == 0 {
+            front = (front + 1) % pages.count
+            pages[front].0.makeKeyAndOrderFront(nil)
+        }
+        if tick % 240 == 0 {
+            let old = (front + 3) % pages.count
+            pages[old].0.orderOut(nil)
+            pages[old] = open(made, shown: true)
+            made += 1
+            pages[front].0.makeKeyAndOrderFront(nil)
+        }
+        if tick % 12 == 0, CGPreflightPostEventAccess() {
+            CGEvent(
+                mouseEventSource: nil, mouseType: .mouseMoved,
+                mouseCursorPosition: CGPoint(x: 500 + tick % 90, y: 400), mouseButton: .left
+            )?.post(tap: .cghidEventTap)
+        }
+    }
     static func run(work: Int, quiet: Int, hidden: Int) {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
-        var maker = ScreenMaker(.document)
-        func open(_ index: Int, shown: Bool) -> (NSWindow, NSTextView) {
-            let place = NSRect(x: 20 + index * 41 % 260, y: 40 + index * 29 % 120, width: 900, height: 580)
-            let window = NSWindow(
-                contentRect: place, styleMask: [.titled, .closable, .resizable], backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.title = "Note \(index)"
-            let scroll = NSTextView.scrollableTextView()
-            scroll.frame = window.contentView?.bounds ?? .zero
-            scroll.autoresizingMask = [.width, .height]
-            window.contentView?.addSubview(scroll)
-            let text = scroll.documentView as? NSTextView ?? NSTextView()
-            text.string = (0..<120).map { _ in maker.sentence(11) }.joined(separator: "\n")
-            window.orderFront(nil)
-            if !shown { window.orderOut(nil) }
-            return (window, text)
-        }
-        var pages = (0..<8).map { open($0, shown: true) }
-        let extra = (0..<hidden).map { open(100 + $0, shown: false) }
+        for index in 0..<8 { pages.append(open(index, shown: true)) }
+        var extra: [NSWindow] = []
+        for index in 0..<hidden { extra.append(open(100 + index, shown: false).0) }
         app.activate(ignoringOtherApps: true)
         pages[0].0.makeKeyAndOrderFront(nil)
         let began = Date()
-        let mayPost = CGPreflightPostEventAccess()
-        var tick = 0
-        var front = 0
-        var made = 8
         let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                let passed = Date().timeIntervalSince(began)
-                if passed > Double(work + quiet) * 60 + 30 { exit(0) }
-                guard passed < Double(work) * 60 else { return }
-                tick += 1
-                let page = pages[front].1
-                if tick / 40 % 3 == 2 {
-                    page.scroll(NSPoint(x: 0, y: (tick * 23) % 1_400))
-                } else {
-                    page.textStorage?.insert(NSAttributedString(string: maker.word() + " "), at: 0)
-                }
-                if tick % 80 == 0 {
-                    front = (front + 1) % pages.count
-                    pages[front].0.makeKeyAndOrderFront(nil)
-                }
-                if tick % 240 == 0 {
-                    pages[(front + 3) % pages.count].0.orderOut(nil)
-                    pages[(front + 3) % pages.count] = open(made, shown: true)
-                    made += 1
-                    pages[front].0.makeKeyAndOrderFront(nil)
-                }
-                if tick % 12 == 0, mayPost {
-                    CGEvent(
-                        mouseEventSource: nil, mouseType: .mouseMoved,
-                        mouseCursorPosition: CGPoint(x: 500 + tick % 90, y: 400), mouseButton: .left
-                    )?.post(tap: .cghidEventTap)
-                }
-            }
+            let passed = Date().timeIntervalSince(began)
+            if passed > Double(work + quiet) * 60 + 30 { exit(0) }
+            guard passed < Double(work) * 60 else { return }
+            MainActor.assumeIsolated { step() }
         }
         RunLoop.main.add(timer, forMode: .common)
-        say("work stage work \(work) quiet \(quiet) hidden \(hidden) may_post \(mayPost)")
+        say("work stage work \(work) quiet \(quiet) hidden \(hidden) may_post \(CGPreflightPostEventAccess())")
         app.run()
         withExtendedLifetime(extra) {}
     }
