@@ -107,7 +107,7 @@ final class OwnWindowScene {
             return view(of: item, player: player, windowID: windowID)
         }
         let items = model.loading ? [] : model.items
-        guard model.request.app == nil || !items.isEmpty else { return nil }
+        guard vouches(for: model.request.app, in: items) else { return nil }
         var lines = ["Quick Search", model.listTitle]
         let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { lines.append("Search: \(query)") }
@@ -204,6 +204,13 @@ final class OwnWindowScene {
             }
         }
         return view
+    }
+
+    static func vouches(for app: String?, in items: [SearchItem]) -> Bool {
+        app == nil
+            || items.contains {
+                if case .screen = $0.source { true } else { false }
+            }
     }
 
     private static func line(_ item: SearchItem) -> String {

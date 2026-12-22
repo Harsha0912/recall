@@ -114,6 +114,10 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
     model.request.app = nil
     #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
+    let words = speech("words", at: 0)
+    #expect(OwnWindowScene.vouches(for: nil, in: [words]))
+    #expect(!OwnWindowScene.vouches(for: "Vault", in: [words]))
+    #expect(OwnWindowScene.vouches(for: "Notes", in: [words, screen("words", at: 0)]))
 }
 
 @MainActor
