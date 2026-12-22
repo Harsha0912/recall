@@ -193,7 +193,7 @@ enum Split {
                 }.joined(separator: " ")
             }
         }
-        (0..<12).map { index in
+        return (0..<12).map { index in
             [40 + index * 7, 300 + index * 41, 3_000 + index * 977].prefix(1 + index % 3)
                 .map { PerfText.words[$0] }.joined(separator: " ")
         }
