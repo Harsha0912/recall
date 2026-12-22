@@ -18,8 +18,12 @@ extension VideoStore {
 }
 
 extension RecallDatabase {
-    public func hiding(_ filter: ShareFilter) -> RecallDatabase {
-        RecallDatabase(
+    public func hiding(_ asked: ShareFilter) -> RecallDatabase {
+        var filter = asked
+        if !filter.isEmpty, let changed = filter.windowCopiesHiddenThrough {
+            filter.windowCopiesHiddenThrough = try? copiesHidden(through: changed)
+        }
+        return RecallDatabase(
             sharing: self,
             moments: MomentStore(database: database, hidden: filter),
             pins: PinStore(database: database, hidden: filter),

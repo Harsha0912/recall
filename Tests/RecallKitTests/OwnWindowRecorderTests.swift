@@ -644,3 +644,52 @@ private struct Rig {
     #expect(view.frames.count == 1)
     #expect(try !rig.review.allows(view))
 }
+
+@Test func anUnrelatedSettingsWriteNeverMakesCleanupDeleteAnything() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    try rig.original("expired", at: -95 * day)
+    try rig.original("note")
+    let copy = try rig.original("copy", app: "Recall", bundleID: OwnApp.bundleID, at: 60)
+    let kept = [try rig.video(daysAgo: 1, showing: [copy.id]), try rig.video(daysAgo: 1)]
+    for changed in [Date(), Date().addingTimeInterval(day), Date().addingTimeInterval(-9 * day)] {
+        try rig.write(["server": ["enabled": true]], changedAt: changed)
+        let report = try RetentionJob(
+            database: rig.database,
+            mediaFolder: MediaFolder(dataDirectory: rig.folder),
+            policy: rig.context.retention
+        ).run()
+        #expect(report.videoSegments.isEmpty && report.audioSegments.isEmpty)
+        let left = try rig.database.moments.moments(from: .distantPast, to: .distantFuture)
+        #expect(left.map(\.text).sorted() == ["copy", "note"])
+        try rig.original("expired", at: -95 * day)
+    }
+    let left = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(left.map(\.file)) == Set(kept.map(\.file)))
+}
+
+@Test func aSettingsDateInTheFutureHidesCopiesWithoutPilingThemUp() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try rig.write(
+        ["claudeHiddenBundleIDs": ["com.example.Vault"]],
+        changedAt: Date().addingTimeInterval(3_600)
+    )
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.becomes(true))
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try rig.copies().count == 1)
+    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+    let shared = rig.database.hiding(filter).moments
+    #expect(try shared.moments(from: .distantPast, to: .distantFuture).isEmpty)
+}
+
+@Test func somethingDatedAfterNowKeepsAWindowOut() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let ahead = try rig.original(at: 90_000)
+    #expect(ahead.timestamp > Date())
+    #expect(try !rig.review.allows(rig.view([ahead])))
+}

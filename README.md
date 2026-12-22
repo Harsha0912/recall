@@ -486,7 +486,7 @@ A Recall window can show old history, so Recall checks each one first, which tak
 - a memory or timeline that is playing or still loading its picture
 - video older than half your video limit
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
-- text close to its expiry date
+- text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
 Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden Apps**, **Diagnostics** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
 
@@ -496,8 +496,8 @@ What happens to these recordings:
 - Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
 - Changing any setting in `config.json`, which includes hiding an app, hides earlier Recall-window recordings from AI apps while any hide rule is on.
 - Their video is deleted after half your video limit: 7 days with the 14-day limit.
-- Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. That same cleanup deletes every Recall-window recording made before the last change to `config.json`, whatever its age, because the limits may have changed.
-- If you shorten the video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing a removed picture until its own video goes.
+- Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. Changing a setting never deletes them by itself.
+- If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
 - While you drag a Recall window, or for 2 seconds after it closes, video of the displays it touched counts as part of its recording and is deleted with it.
 

@@ -121,8 +121,9 @@ public struct OwnWindowReview: Sendable {
         let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden)
         let policy = RetentionPolicy.resolve(config: config, hardware: hardware)
         let oldest = Self.oldestShown(textDays: policy.textDays, now: now)
-        guard view.moments.allSatisfy({ $0.timestamp >= oldest }),
-            view.transcripts.allSatisfy({ $0.startedAt >= oldest }),
+        guard view.moments.allSatisfy({ (oldest...now).contains($0.timestamp) }),
+            view.transcripts.allSatisfy({ (oldest...now).contains($0.startedAt) }),
+            view.frames.allSatisfy({ $0.capturedAt <= now }),
             view.spans.allSatisfy({ $0.lowerBound >= oldest })
         else { return false }
         guard

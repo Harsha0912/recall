@@ -220,7 +220,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             }
             let age = time.timeIntervalSince(current.moment.timestamp)
             let changed = ConfigFile.changedAt(in: review.dataDirectory) ?? .distantPast
-            if changed >= current.moment.timestamp
+            if (current.moment.timestamp..<time).contains(changed)
                 || age + 2 * timing.tick >= MomentStore.longestCopy
             {
                 guard try insertIfAllowed(showing, at: time) else {

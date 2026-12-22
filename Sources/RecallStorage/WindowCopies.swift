@@ -75,6 +75,34 @@ extension RecallDatabase {
         return deleted
     }
 
+    func copiesHidden(through changed: Date, now: Date = Date()) throws -> Date {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                WITH edge(time) AS (
+                    SELECT max(?1 + 60, coalesce(
+                        (SELECT timestamp FROM moments INDEXED BY moments_by_time
+                            WHERE timestamp > ?1 ORDER BY timestamp LIMIT 1), 0))
+                ), last(before, after) AS (
+                    SELECT max(iif(timestamp <= ?1, rowid, 0)), max(rowid)
+                    FROM moments INDEXED BY moments_by_time
+                    WHERE timestamp >= ?1 - 3600 AND timestamp <= (SELECT time FROM edge)
+                )
+                SELECT max(timestamp) FROM moments INDEXED BY moments_by_time
+                WHERE timestamp > ?1
+                    AND (timestamp > ?2 OR rowid < (SELECT before FROM last)
+                        OR (timestamp > (SELECT time FROM edge)
+                            AND rowid < (SELECT after FROM last)))
+                    AND bundle_id = '\(OwnApp.bundleID)'
+                """
+            )
+            try statement.bind(changed, at: 1)
+            try statement.bind(now, at: 2)
+            guard try statement.step(), !statement.isNull(at: 0) else { return changed }
+            return max(changed, statement.date(at: 0))
+        }
+    }
+
     public func copyVideo(endedBefore cutoff: Date) throws -> [VideoSegment] {
         try database.locked {
             let statement = try database.prepare(
