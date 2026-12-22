@@ -49,6 +49,7 @@ struct FilterSync: Sendable {
     private var owners: [UInt32: [UInt32: Int32]] = [:]
     private var uncertain: Set<UInt32> = []
     private var named: [UInt32: Set<Int32>] = [:]
+    private var inUse: [UInt32: [CaptureFilterPlan]] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -63,6 +64,7 @@ struct FilterSync: Sendable {
         owners = [:]
         uncertain = []
         named = onDisplay.mapValues(\.streamProcessIDs)
+        inUse = onDisplay.mapValues { [$0] }
         agreed = plan
         failures = 0
         retryAt = nil
@@ -88,6 +90,9 @@ struct FilterSync: Sendable {
         listed: [UInt32: Int32]
     ) -> CaptureFilterPlan.StreamChange {
         guard let shown = onDisplay[display] else { return .tightens }
+        if namesWindows(target, on: display) {
+            return namedChange(to: target, on: display, listed: listed)
+        }
         let known = owners[display] ?? [:]
         let changedHands = shown.exceptedWindowIDs.contains {
             guard let owner = known[$0], let now = listed[$0], now != ScreenWindow.noOwner else {
@@ -103,6 +108,44 @@ struct FilterSync: Sendable {
         guard let pending = unconfirmed[display] else { return change }
         if pending.requiresHold(for: target) { return .tightens }
         return change == .none ? .refreshesEvidence : change
+    }
+
+    private func namesWindows(_ target: CaptureFilterPlan, on display: UInt32) -> Bool {
+        target.isWindowByWindow || (inUse[display] ?? []).contains(where: \.isWindowByWindow)
+    }
+
+    private func namedChange(
+        to target: CaptureFilterPlan,
+        on display: UInt32,
+        listed: [UInt32: Int32]
+    ) -> CaptureFilterPlan.StreamChange {
+        let filters = inUse[display] ?? []
+        let changes = filters.map { filter in
+            let changedHands = filter.shownWindows.contains { window, owner in
+                listed[window].map { $0 != owner } ?? false
+            }
+            return changedHands
+                ? .tightens
+                : target.keepingClosed(shownBy: filter, listed: listed).streamChange(from: filter)
+        }
+        if filters.isEmpty || changes.contains(.tightens) { return .tightens }
+        if changes.contains(.widens) { return .widens }
+        return filters.count > 1 || changes.contains(.refreshesEvidence)
+            ? .refreshesEvidence : .none
+    }
+
+    private mutating func sending(
+        _ target: CaptureFilterPlan,
+        to display: UInt32,
+        gate: CaptureGate,
+        generation: Int
+    ) {
+        let filters = inUse[display] ?? []
+        let isKnown = filters.contains {
+            $0.contents == target.contents && $0.shownWindows == target.shownWindows
+        }
+        inUse[display] = isKnown ? filters : filters + [target]
+        gate.streamMayShow(inUse[display] ?? [], on: display, generation: generation)
     }
 
     private func keepingClosed(
@@ -148,7 +191,7 @@ struct FilterSync: Sendable {
         let relabels = agreed.map { target.makesLocalOnly(beyond: $0) } ?? false
         let behind = behind(target, displays: displays, listed: listed)
         guard !behind.isEmpty else {
-            for display in displays {
+            for display in displays where !namesWindows(target, on: display) {
                 onDisplay[display] = keepingClosed(target, on: display, listed: listed)
             }
             learnOwners(on: displays, listed: listed)
@@ -157,14 +200,19 @@ struct FilterSync: Sendable {
             succeed(target, gate: gate, exclusions: exclusions)
             return recovered || relabels ? .applied(tightened: relabels) : .adopted
         }
+        let reopens =
+            isFailing && agreed == nil && displays.contains { namesWindows(target, on: $0) }
         let tightening =
-            relabels
+            relabels || reopens
             || behind.contains { change(to: target, on: $0, listed: listed) == .tightens }
         if tightening {
             gate.filterChanging()
         }
         if let retryAt, now < retryAt {
             return .waiting(tightened: tightening)
+        }
+        for display in behind {
+            sending(target, to: display, gate: gate, generation: generation)
         }
         if !tightening {
             gate.filterApplied(target, exclusions: exclusions)
@@ -173,6 +221,13 @@ struct FilterSync: Sendable {
         for display in behind {
             if await apply(display) {
                 onDisplay[display] = target
+                inUse[display] = [target]
+                gate.streamShows(
+                    target,
+                    on: display,
+                    keepingLast: !tightening,
+                    generation: generation
+                )
                 unconfirmed[display] = nil
                 owners[display] = nil
                 uncertain.remove(display)

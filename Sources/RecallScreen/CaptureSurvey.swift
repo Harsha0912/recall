@@ -6,6 +6,7 @@ struct CaptureSurvey: Sendable {
     var exclusions: ExclusionList
     var unreadAddress: UnreadAddressPolicy = .leaveOut
     var recordingEvidence = false
+    var checkedBrowserWindows = false
     var detection: BrowserDetection = .shared
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
@@ -55,7 +56,8 @@ struct CaptureSurvey: Sendable {
             titleReads: titleReads,
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence,
-            ownWindows: ownWindows.streamed(among: windows, ownProcessID: ownProcessID)
+            ownWindows: ownWindows.streamed(among: windows, ownProcessID: ownProcessID),
+            checkedBrowserWindows: checkedBrowserWindows
         )
     }
 

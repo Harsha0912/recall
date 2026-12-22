@@ -23,8 +23,26 @@ final class CaptureGate: @unchecked Sendable {
     private var pictured: UUID?
     private var displayFrames: [UInt32: CGRect] = [:]
     private var owed: [UInt32: ContinuousClock.Instant] = [:]
+    private var streamed: [UInt32: Streamed] = [:]
     static let ownFramesInFlight: Duration = .seconds(2)
     static let latestOwnFrame: Duration = .seconds(10)
+
+    private struct Streamed {
+        var current: [FilterContents]
+        var last: [FilterContents] = []
+        var lastUntil: ContinuousClock.Instant?
+
+        func filters(at time: ContinuousClock.Instant) -> [FilterContents] {
+            guard let lastUntil, time < lastUntil else { return current }
+            return current + last.filter { !current.contains($0) }
+        }
+    }
+
+    private struct Snapshot {
+        var plan: CaptureFilterPlan
+        var exclusions: ExclusionList
+        var streams: [FilterContents]?
+    }
 
     private struct OwnPlace {
         var frame: CGRect
@@ -104,10 +122,70 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func frontWindow() -> OnScreenWindow? {
+    func streamMayShow(
+        _ plans: [CaptureFilterPlan],
+        on displayID: UInt32,
+        generation: Int? = nil
+    ) {
+        lock.withLock {
+            guard generation == nil || generation == resets else { return }
+            streamed[displayID, default: Streamed(current: [])].current = plans.map(\.contents)
+        }
+    }
+
+    func streamShows(
+        _ plan: CaptureFilterPlan,
+        on displayID: UInt32,
+        keepingLast: Bool = false,
+        generation: Int? = nil
+    ) {
+        lock.withLock {
+            guard generation == nil || generation == resets else { return }
+            let time = now()
+            var next = Streamed(current: [plan.contents])
+            if keepingLast, let before = streamed[displayID] {
+                next.last = before.filters(at: time)
+                next.lastUntil = time + FrameHold<ScreenFrame>.settle
+            }
+            streamed[displayID] = next
+        }
+    }
+
+    func leavesOutNewWindows(of processID: Int32) -> Bool {
+        lock.withLock {
+            guard let plan, plan.windowByWindow.contains(processID) else { return false }
+            let time = now()
+            return !streamed.values.contains { entry in
+                entry.filters(at: time).contains { $0.apps.contains(processID) }
+            }
+        }
+    }
+
+    private func streamsLocked(on displayID: UInt32?) -> [FilterContents]? {
+        guard let plan else { return nil }
+        let time = now()
+        let entries = displayID.map { id in streamed[id].map { [$0] } ?? [] }
+        let found = (entries ?? Array(streamed.values)).flatMap { $0.filters(at: time) }
+        guard plan.isWindowByWindow || found.contains(where: \.isWindowByWindow) else {
+            return nil
+        }
+        return found.isEmpty ? [plan.contents] : found
+    }
+
+    private func snapshotLocked(on displayID: UInt32?) -> Snapshot? {
+        guard !isUpdating, let plan else { return nil }
+        return Snapshot(
+            plan: plan,
+            exclusions: exclusions,
+            streams: streamsLocked(on: displayID)
+        )
+    }
+
+    func frontWindow(in filter: FilterInEffect? = nil) -> OnScreenWindow? {
         FrontWindowJudge.frontWindow(
             in: listWindows(),
-            ownProcessID: ProcessInfo.processInfo.processIdentifier
+            ownProcessID: ProcessInfo.processInfo.processIdentifier,
+            filter: filter
         )
     }
 
@@ -125,6 +203,7 @@ final class CaptureGate: @unchecked Sendable {
             ownPast = []
             displayFrames = [:]
             owed = [:]
+            streamed = [:]
         }
     }
 
@@ -272,14 +351,10 @@ final class CaptureGate: @unchecked Sendable {
     static let framesInFlight = 5
 
     func verdict(onDisplayAt displayFrame: CGRect) -> Verdict {
-        let snapshot = lock.withLock { isUpdating ? nil : plan.map { ($0, exclusions) } }
-        guard let (plan, exclusions) = snapshot else { return .filterChanging }
-        let judged = judge(
-            listWindows(),
-            plan: plan,
-            exclusions: exclusions,
-            onDisplayAt: displayFrame
-        )
+        guard let snapshot = lock.withLock({ snapshotLocked(on: nil) }) else {
+            return .filterChanging
+        }
+        let judged = judge(listWindows(), by: snapshot, onDisplayAt: displayFrame)
         switch judged {
         case .allowed(let admitted):
             return admitted.visibility.isLocalOnly ? .unjudgedWindow : .allowed(admitted.filter)
@@ -297,11 +372,12 @@ final class CaptureGate: @unchecked Sendable {
                     departed[displayID, default: [:]][window] = Self.framesInFlight
                 }
             }
-            return isUpdating ? nil : plan.map { ($0, exclusions) }
+            return snapshotLocked(on: displayID)
         }
-        guard let (plan, exclusions) = snapshot else { return .filterChanging }
+        guard let snapshot else { return .filterChanging }
+        let plan = snapshot.plan
         let windows = listWindows()
-        let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
+        let judged = judge(windows, by: snapshot, onDisplayAt: displayFrame)
         guard case .allowed(var admitted) = judged else {
             if judged == .filterChanging { noteRefusal(on: displayID) }
             return judged
@@ -334,19 +410,20 @@ final class CaptureGate: @unchecked Sendable {
         at displayFrame: CGRect,
         requestedAt: ContinuousClock.Instant
     ) -> FillTicket? {
-        let snapshot: (CaptureFilterPlan, ExclusionList, Int, Set<UInt32>)? = lock.withLock {
-            guard !isUpdating, let plan else { return nil }
+        let found: (Snapshot, Int, Set<UInt32>)? = lock.withLock {
+            guard let snapshot = snapshotLocked(on: displayID) else { return nil }
             let seeded = listedLocalOnly[displayID] == nil ? everLocalOnly : []
             let pending = seeded.union((departed[displayID] ?? [:]).keys)
-            return (plan, exclusions, changes, pending)
+            return (snapshot, changes, pending)
         }
-        guard let (plan, exclusions, change, pending) = snapshot else { return nil }
+        guard let (snapshot, change, pending) = found else { return nil }
         let windows = listWindows()
-        let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
+        let judged = judge(windows, by: snapshot, onDisplayAt: displayFrame)
         guard case .allowed(let admitted) = judged else { return nil }
         let front = FrontWindowJudge.frontWindow(
             in: windows,
-            ownProcessID: ProcessInfo.processInfo.processIdentifier
+            ownProcessID: ProcessInfo.processInfo.processIdentifier,
+            filter: admitted.filter
         )
         return FillTicket(
             issuer: identity,
@@ -365,10 +442,11 @@ final class CaptureGate: @unchecked Sendable {
 
     private func judge(
         _ windows: [OnScreenWindow],
-        plan: CaptureFilterPlan,
-        exclusions: ExclusionList,
+        by snapshot: Snapshot,
         onDisplayAt displayFrame: CGRect
     ) -> Admission {
+        let (plan, exclusions, streams) = (snapshot.plan, snapshot.exclusions, snapshot.streams)
+        if streams != nil, windows.isEmpty { return .unjudgedWindow }
         if !plan.localOnlyBrowserWindows.isEmpty {
             let listed = Set(windows.map(\.windowID))
             guard plan.localOnlyBrowserWindows.keys.allSatisfy(listed.contains) else {
@@ -410,9 +488,16 @@ final class CaptureGate: @unchecked Sendable {
                 judged.append(window)
                 continue
             }
-            guard plan.includedProcessIDs.contains(window.processID),
-                !plan.exceptedWindowIDs.contains(window.windowID)
-            else { continue }
+            if let streams {
+                let (id, owner) = (window.windowID, window.processID)
+                guard streams.contains(where: { $0.shows(windowID: id, processID: owner) })
+                else { continue }
+                guard plan.allows(windowID: id, processID: owner) else { return .unjudgedWindow }
+            } else {
+                guard plan.includedProcessIDs.contains(window.processID),
+                    !plan.exceptedWindowIDs.contains(window.windowID)
+                else { continue }
+            }
             if window.isNormal, plan.unnamedBackgroundProcesses.contains(window.processID) {
                 return .unjudgedWindow
             }
@@ -439,7 +524,7 @@ final class CaptureGate: @unchecked Sendable {
         let onDisplay = windows.filter { $0.frame.intersects(displayFrame) }.map(\.processID)
         return .allowed(
             Admitted(
-                filter: FilterInEffect(plan),
+                filter: FilterInEffect(plan, streams: streams),
                 visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },

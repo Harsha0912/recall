@@ -62,7 +62,7 @@ final class AppWitness: @unchecked Sendable {
     func streamMayShow(_ plan: CaptureFilterPlan, on displayID: UInt32) {
         lock.withLock {
             remember(plan)
-            _ = streamed[displayID]?.shows.formUnion(plan.streamProcessIDs)
+            _ = streamed[displayID]?.shows.formUnion(plan.witnessedProcessIDs)
         }
     }
 
@@ -71,7 +71,7 @@ final class AppWitness: @unchecked Sendable {
         on displayIDs: [UInt32],
         since time: ContinuousClock.Instant?
     ) {
-        let processIDs = plan.streamProcessIDs
+        let processIDs = plan.witnessedProcessIDs
         lock.withLock {
             remember(plan)
             for displayID in displayIDs {
