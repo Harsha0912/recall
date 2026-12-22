@@ -14,6 +14,7 @@ final class FakeNode: AccessibilityNode {
     let childrenFail: Bool
     let urlFails: Bool
     let documentFails: Bool
+    let textFails: Bool
     private(set) var valueWasRead = false
     private(set) var roleReads = 0
     private(set) var nodeReads = 0
@@ -32,6 +33,7 @@ final class FakeNode: AccessibilityNode {
         urlFails: Bool = false,
         documentFails: Bool = false,
         childrenFail: Bool = false,
+        textFails: Bool = false,
         roleAnswersOnce: Bool = false
     ) {
         self.storedRole = role
@@ -46,6 +48,7 @@ final class FakeNode: AccessibilityNode {
         self.urlFails = urlFails
         self.documentFails = documentFails
         self.childrenFail = childrenFail
+        self.textFails = textFails
         self.roleAnswersOnce = roleAnswersOnce
     }
 
@@ -72,6 +75,9 @@ final class FakeNode: AccessibilityNode {
         return (role, isSecure, listedChildren)
     }
 
+    var valueRead: AttributeRead { textFails ? .failed : AttributeRead(value) }
+    var titleRead: AttributeRead { textFails ? .failed : AttributeRead(title) }
+    var labelRead: AttributeRead { textFails ? .failed : AttributeRead(label) }
     var urlRead: AttributeRead { urlFails ? .failed : AttributeRead(url) }
     var documentRead: AttributeRead { documentFails ? .failed : AttributeRead(document) }
 

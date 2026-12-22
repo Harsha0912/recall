@@ -76,7 +76,7 @@ private let roomyLimits = TextWalkLimits(
     var limits = roomyLimits
     limits.maxNodes = 3
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
-    #expect(TextWalker(limits: limits).collectText(from: window) == "line 1\nline 2")
+    #expect(TextWalker(limits: limits).collectText(from: window) == "line 1")
 }
 
 @Test func stopsAtMaxCharactersAndDropsAPartialWord() {
@@ -86,11 +86,13 @@ private let roomyLimits = TextWalkLimits(
     #expect(TextWalker(limits: limits).collectText(from: window) == "abcde")
 }
 
-@Test func cutsTheLastLineAtAWordBoundary() {
+@Test func dropsOnlyTheRowThatIsCutShort() {
     var limits = roomyLimits
-    limits.maxCharacters = 22
-    let window = FakeNode.group([.text("Card 4111 1111 1111 1111")])
-    #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
+    limits.maxCharacters = 32
+    let window = FakeNode.group([
+        .text("Inbox"), .text("Notes"), .text("Card 4111 1111 1111 1111"),
+    ])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox\nNotes")
 }
 
 @Test func dropsACardSplitAcrossLinesAtTheCap() {
@@ -252,8 +254,8 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
 
 @Test func keepsAKeyThatEndsInDigitsWholeAtTheCap() {
     var limits = roomyLimits
-    limits.maxCharacters = 25
-    let window = FakeNode.group([.text("aws AKIAZ5ABCDEFGH123456 next")])
+    limits.maxCharacters = 26
+    let window = FakeNode.group([.text("aws AKIAZ5ABCDEFGH123456"), .text("next")])
     let text = TextWalker(limits: limits).collectText(from: window)
     #expect(text == "aws AKIAZ5ABCDEFGH123456")
 }
@@ -265,37 +267,11 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     #expect(TextWalker(limits: limits).collectText(from: window) == "AKIAZ5ABCDEFGH123456")
 }
 
-@Test func dropTrailingDigitsKeepsWordsBeforeTheNumber() {
-    var lines = ["Total", "Paid 12.50 -", "4111 1111"]
-    TextWalker.dropTrailingDigits(from: &lines)
-    #expect(lines == ["Total", "Paid"])
-}
-
 @Test func dropsACardGluedToALabelAtTheCap() {
     var limits = roomyLimits
-    limits.maxCharacters = 20
-    let window = FakeNode.group([.text("Card:4111-1111-1111-"), .text("1111")])
-    #expect(TextWalker(limits: limits).collectText(from: window) == "Card:")
-}
-
-@Test func dropTrailingDigitsKeepsKeysURLsAndVersionsWhole() {
-    let examples = [
-        "id AKIAZ5ABCDEFGH123456", "-----END RSA PRIVATE KEY-----", "v1.5", "x_12345",
-        "https://user:hunter2@10.0.0.1", "Bearer a1b2c3d4-1234-5678-9012-345678901234",
-        "Basic dXNlcjpwYXNz/123", "whsec_abc+def=123", "id=12345",
-        "Bearer AbCdEfGh/1234-5678", "?token=abc/1.2", "api_key=Xy7Qp2Lm/2024-12-10",
-    ]
-    for line in examples {
-        var lines = [line]
-        TextWalker.dropTrailingDigits(from: &lines)
-        #expect(lines == [line])
-    }
-}
-
-@Test func dropTrailingDigitsDropsANumberAfterASymbol() {
-    var lines = ["Paid:12.50", "Order #4111-1111"]
-    TextWalker.dropTrailingDigits(from: &lines)
-    #expect(lines == ["Paid:12.50", "Order #"])
+    limits.maxCharacters = 25
+    let window = FakeNode.group([.text("Inbox"), .text("Card:4111-1111-1111-"), .text("1111")])
+    #expect(TextWalker(limits: limits).collectText(from: window) == "Inbox")
 }
 
 @Test func dropsACardAfterAnEqualsOrSlashAtTheCap() {
@@ -307,27 +283,17 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     }
 }
 
-@Test func dropsTheWholeTokenWhenACardLikeRunEndsItAtTheCap() {
-    let examples = [
-        "Bearer abcdef/1234-5678-90", "secret_key=abcdefgh/1234-5678-9012",
-        "https://x.io/cb?token=abc/1234-5678-9012",
-    ]
-    for line in examples {
-        var lines = ["Inbox", line]
-        TextWalker.dropTrailingDigits(from: &lines)
-        let kept = lines.joined(separator: "\n")
-        #expect(["Inbox", "Inbox\nBearer "].contains(kept), "\(line) became \(kept)")
-    }
-}
-
 @Test func neverSplitsALongSecretAtTheCap() {
     var limits = roomyLimits
-    limits.maxCharacters = 12
     let key = "sk-live-abcdefghijklmnop"
-    let window = FakeNode.group([.text("key: \(key) end")])
-    let text = TextWalker(limits: limits).collectText(from: window)
-    #expect(text == "key:")
-    #expect(!text.contains("sk-"))
+    let before = String(repeating: "word ", count: 300)
+    let window = FakeNode.group([.text("\(before)key: \(key) end")])
+    for part in 5..<key.count {
+        limits.maxCharacters = before.count + 5 + part
+        let text = TextWalker(limits: limits).collectText(from: window)
+        #expect(text.count > 1_200)
+        #expect(!text.contains("sk-"))
+    }
 }
 
 @Test func keepsALineThatExactlyFillsTheCap() {
@@ -346,19 +312,12 @@ func dropsAListMarkedKeyWhenTheCapLandsRightAfterTheMarker(marker: String) {
     #expect(TextWalker(limits: limits).collectText(from: window) == "Card")
 }
 
-@Test func cutAtWordBoundaryKeepsAWordThatEndsAtTheCut() {
-    #expect(TextWalker.cutAtWordBoundary("abc def ghi", maxLength: 7) == "abc def")
-    #expect(TextWalker.cutAtWordBoundary("abc def ghi", maxLength: 6) == "abc")
-    #expect(TextWalker.cutAtWordBoundary("abcdefghi", maxLength: 5) == nil)
-    #expect(TextWalker.cutAtWordBoundary("abc", maxLength: 0) == nil)
-}
-
 @Test func stopsWhenTimeRunsOut() {
     var limits = roomyLimits
     limits.maxDuration = .milliseconds(35)
     let walker = TextWalker(limits: limits, now: FakeClock().tick)
     let window = FakeNode.group((1...10).map { .text("line \($0)") })
-    #expect(walker.collectText(from: window) == "line 1\nline 2")
+    #expect(walker.collectText(from: window) == "line 1")
 }
 
 private final class FakeClock {
@@ -427,4 +386,19 @@ private final class FakeClock {
     let walk = TextWalker(limits: roomyLimits).walkText(from: window)
     #expect(walk.text == "level 1\nlevel 2\nlevel 3")
     #expect(!walk.stoppedEarly)
+}
+
+@Test func rowsAboveACutStayWhole() {
+    let examples = [
+        "Paid 12.50 -", "Paid:12.50", "Order #4111-11", "at 10:30", "$45.00", "in 2026",
+        "id AKIAZ5ABCDEFGH123456", "v1.5", "x_12345", "https://user:hunter2@10.0.0.1",
+        "Basic dXNlcjpwYXNz/123", "whsec_abc+def=123", "id=12345", "?token=abc/1.2",
+        "Bearer AbCdEfGh/1234-5678", "api_key=Xy7Qp2Lm/2024-12-10",
+    ]
+    var limits = roomyLimits
+    limits.maxNodes = 3
+    for row in examples {
+        let window = FakeNode.group([.text(row), .text("last"), .text("next")])
+        #expect(TextWalker(limits: limits).collectText(from: window) == row)
+    }
 }
