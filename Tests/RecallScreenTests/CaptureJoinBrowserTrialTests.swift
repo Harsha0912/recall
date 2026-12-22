@@ -96,11 +96,12 @@ private func recording(_ trial: VisualTrial) -> RecordingState {
 }
 
 @Test func withTheSwitchOffTheSamePageIsPlannedOutAndNothingIsKeptLocally() async throws {
-    let planned = plan(for: .off)
+    var planned = plan(for: .off)
+    planned.includedProcessIDs.insert(otherWindow.processID)
     #expect(planned.exceptedWindowIDs == [1])
     #expect(planned.localOnlyBrowserWindows.isEmpty)
 
-    let source = FlowFrameSource(plan: planned, windows: [pageOnScreen])
+    let source = FlowFrameSource(plan: planned, windows: [pageOnScreen, otherWindow])
     let rig = try JoinRig(source: source)
     try await rig.recorder.start()
     #expect(await source.settings?.trial.unreadAddress == .leaveOut)

@@ -3,7 +3,7 @@
 A blocked page in full screen is left out of the picture, so macOS draws an almost black one. Recall kept it, and Search could show it beside a result.
 
 - **While recording:** a picture is dropped when a window is left out of a display and nothing else can be seen there. `recall status` counts it as "nothing to see".
-- A window also counts as left out while its app is missing from the filter: just after it opens, or when macOS briefly gives a short list of apps. The next picture macOS sends with the full filter is kept as usual. On a still screen that can take until something changes.
+- A window also counts as left out while its app is missing from the filter: just after it opens, or when macOS briefly gives a short list of apps. Once something can be seen again, Recall asks macOS for one picture, as it does for [a page that stayed still](2026-12-22-ask-for-the-picture-a-still-page-missed.md). It asks for nothing while there is nothing to see.
 - This is decided from the windows on screen when the picture arrives, not when it is saved a few seconds later.
 - A picture stays when anything else is on that display: another window, a dialog, a menu, or one of Recall's own windows. The desktop, the Dock, and anything under 100 points wide or high, such as the menu bar, don't count.
 - How dark a picture is never decides whether it is recorded, so a really dark window stays.

@@ -47,6 +47,7 @@ extension FrameRecorder {
             keeper.forgetThumbnail(displayID: frame.displayID)
             recentFrames?.forget(displayID: frame.displayID)
             ledger.dropped(.nothingToSee)
+            missed?.droppedLate(frame)
             return
         }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {

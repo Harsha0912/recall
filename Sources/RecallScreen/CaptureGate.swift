@@ -327,7 +327,7 @@ final class CaptureGate: @unchecked Sendable {
     func allowsPicture(on displayID: UInt32) -> Bool {
         guard let frame = lock.withLock({ displayFrames[displayID] }) else { return false }
         return ticket(onDisplay: displayID, at: frame, requestedAt: now())
-            .map { $0.ownWindow == nil } ?? false
+            .map { $0.ownWindow == nil && !$0.hasNothingToSee } ?? false
     }
 
     func ticket(
@@ -360,7 +360,8 @@ final class CaptureGate: @unchecked Sendable {
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
             requestedAt: requestedAt,
-            ownWindow: admitted.ownWindow
+            ownWindow: admitted.ownWindow,
+            hasNothingToSee: admitted.hasNothingToSee
         )
     }
 

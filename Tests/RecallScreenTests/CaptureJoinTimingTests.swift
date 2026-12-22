@@ -71,7 +71,7 @@ private let pageWindow = OnScreenWindow(
 }
 
 @Test func aFillRequestedBeforeANewlyExcludedPageSettlesNeverReachesTheRecorder() async throws {
-    var readable = CaptureFilterPlan(includedProcessIDs: [42], exceptedWindowIDs: [])
+    var readable = CaptureFilterPlan(includedProcessIDs: [42, 78], exceptedWindowIDs: [])
     readable.browserProcessIDs = [42]
     readable.clearedBrowserWindows[9] = browserPlace.title
     var excluded = readable
@@ -79,7 +79,7 @@ private let pageWindow = OnScreenWindow(
     excluded.exceptedWindowIDs = [9]
 
     let clock = JoinClock()
-    let source = FlowFrameSource(plan: readable, windows: [pageWindow], clock: clock)
+    let source = FlowFrameSource(plan: readable, windows: [pageWindow, otherWindow], clock: clock)
     let rig = try JoinRig(source: source)
     try await rig.recorder.start()
     await source.show(x: 0, at: 0.5)

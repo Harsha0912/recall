@@ -124,6 +124,7 @@ func anythingElseOnTheDisplayIsSomethingToSee(layer: Int) async {
     )
     var empty = squareFrame(x: 150, at: 2)
     empty.hasNothingToSee = true
+    try await recorder.start()
     await recorder.handle(squareFrame(x: 0, at: 0))
     await recorder.handle(empty)
     await recorder.handle(squareFrame(x: 0, at: 4))
@@ -132,4 +133,59 @@ func anythingElseOnTheDisplayIsSomethingToSee(layer: Int) async {
     let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
     #expect(saved.map(\.capturedAt) == [moment(0), moment(4)])
     #expect(await recorder.ledger.snapshot.drops == [.nothingToSee: 1])
+}
+
+@Test func aPictureIsAskedForOnceThereIsSomethingToSee() async throws {
+    let missed = MissedPictures()
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(now: { stage.now }, write: { _ in }),
+        listWindows: { stage.listed },
+        now: { stage.now },
+        missed: missed
+    )
+    let short = CaptureFilterPlan(includedProcessIDs: [10], exceptedWindowIDs: [])
+    await flow.started(plan: short, displays: [1])
+    var frame = squareFrame(x: 10, at: 0.1)
+    frame.heldAt = at(0.1)
+    _ = flow.arrived(frame, onDisplayAt: display)
+    stage.set(at(2))
+    let frames = await flow.surveyed(startedAt: at(1), plan: short, displays: [1]) { _ in true }
+        .released
+    #expect(frames.map(\.hasNothingToSee) == [true])
+    frames.forEach(missed.droppedLate)
+
+    for second in 3..<30 {
+        stage.set(at(Double(second)))
+        #expect(!flow.takeMissedPicture(on: 1))
+    }
+
+    let full = CaptureFilterPlan(includedProcessIDs: [10, 99], exceptedWindowIDs: [])
+    _ = await flow.surveyed(startedAt: at(29), plan: full, displays: [1]) { _ in true }
+    stage.set(at(35))
+    #expect(flow.takeMissedPicture(on: 1))
+}
+
+@Test func anEmptyPictureCountsAsMissed() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let recorder = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) }
+    )
+    try await recorder.start()
+    let missed = try #require(await source.settings?.missed)
+    var empty = squareFrame(x: 0, at: 0)
+    empty.hasNothingToSee = true
+    missed.changed(on: 1, at: empty.heldAt)
+    missed.released([empty])
+    await recorder.handle(empty)
+    #expect(missed.isDue(on: 1, at: empty.heldAt + .seconds(2)))
+    await recorder.stop()
 }
