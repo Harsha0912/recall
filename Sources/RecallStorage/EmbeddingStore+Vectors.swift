@@ -6,11 +6,10 @@ extension EmbeddingStore {
     public func forEachMomentVector(
         model: String,
         filter: VectorFilter,
-        rows: ClosedRange<Int64>? = nil,
         _ body: (StoredVector) throws -> Void
     ) throws {
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
-        let byTime = try rows == nil && fitsOnePage(.moment, model: model, filter: filter)
+        let byTime = try fitsOnePage(.moment, model: model, filter: filter)
         func query(byTime: Bool) -> String {
             let from =
                 byTime
@@ -27,7 +26,7 @@ extension EmbeddingStore {
                 WHERE e.model = ?1
                   AND (?2 IS NULL OR m.app_name = ?2 COLLATE NOCASE OR m.bundle_id = ?2)
                   AND \(bounds)
-                  AND e.rowid > ?5 AND e.rowid <= ?7 AND \(shown)
+                  AND e.rowid > ?5 AND \(shown)
                 ORDER BY e.rowid
                 LIMIT ?6
                 """
@@ -35,7 +34,6 @@ extension EmbeddingStore {
         try readVectorPages(
             sql: query(byTime: false),
             firstPage: byTime ? query(byTime: true) : nil,
-            rows: rows,
             bind: { statement in
                 try statement.bind(model, at: 1)
                 try statement.bind(filter.app, at: 2)
@@ -49,10 +47,9 @@ extension EmbeddingStore {
     public func forEachTranscriptVector(
         model: String,
         filter: VectorFilter,
-        rows: ClosedRange<Int64>? = nil,
         _ body: (StoredVector) throws -> Void
     ) throws {
-        let byTime = try rows == nil && fitsOnePage(.transcript, model: model, filter: filter)
+        let byTime = try fitsOnePage(.transcript, model: model, filter: filter)
         func query(byTime: Bool) -> String {
             let from =
                 byTime
@@ -68,7 +65,7 @@ extension EmbeddingStore {
                 WHERE e.model = ?1
                   AND (?2 IS NULL OR t.speaker = ?2 COLLATE NOCASE)
                   AND \(bounds)
-                  AND e.rowid > ?5 AND e.rowid <= ?7
+                  AND e.rowid > ?5
                 ORDER BY e.rowid
                 LIMIT ?6
                 """
@@ -76,7 +73,6 @@ extension EmbeddingStore {
         try readVectorPages(
             sql: query(byTime: false),
             firstPage: byTime ? query(byTime: true) : nil,
-            rows: rows,
             bind: { statement in
                 try statement.bind(model, at: 1)
                 try statement.bind(filter.speaker, at: 2)
@@ -92,9 +88,13 @@ extension EmbeddingStore {
         parts: Int,
         smallestPart: Int = smallestPart
     ) throws -> [ClosedRange<Int64>] {
+        try rowParts(of: kind.table, parts: parts, smallestPart: smallestPart)
+    }
+
+    func rowParts(of table: String, parts: Int, smallestPart: Int) throws -> [ClosedRange<Int64>] {
         let ends = try database.reading { database -> (first: Int64, last: Int64)? in
             let statement = try database.prepare(
-                "SELECT (SELECT min(rowid) FROM \(kind.table)), (SELECT max(rowid) FROM \(kind.table))"
+                "SELECT (SELECT min(rowid) FROM \(table)), (SELECT max(rowid) FROM \(table))"
             )
             guard try statement.step(), !statement.isNull(at: 0) else { return nil }
             return (statement.int64(at: 0), statement.int64(at: 1))
@@ -137,20 +137,17 @@ extension EmbeddingStore {
     private func readVectorPages(
         sql: String,
         firstPage: String?,
-        rows: ClosedRange<Int64>?,
         bind: (Statement) throws -> Void,
         into body: (StoredVector) throws -> Void
     ) throws {
-        let first = rows.map { $0.lowerBound - 1 } ?? 0
-        var after = first
+        var after: Int64 = 0
         while true {
             try Task.checkCancellation()
             let page: [(rowID: Int64, vector: StoredVector)] = try database.reading { database in
-                let statement = try database.prepare(after == first ? (firstPage ?? sql) : sql)
+                let statement = try database.prepare(after == 0 ? (firstPage ?? sql) : sql)
                 try bind(statement)
                 try statement.bind(after, at: 5)
                 try statement.bind(Self.vectorPageSize, at: 6)
-                try statement.bind(rows?.upperBound ?? .max, at: 7)
                 var page: [(rowID: Int64, vector: StoredVector)] = []
                 while try statement.step() {
                     let stored = StoredVector(

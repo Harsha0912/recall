@@ -32,14 +32,19 @@ public struct SearchService: Sendable {
         }
         var lists = ResultLists()
         let meaningEngine = mode == .keyword ? nil : engine
-        async let nearest = meaningMatches(for: request, engine: meaningEngine)
+        let together = database.embeddings.canScanDirectly(request.vectorFilter)
+        async let nearest = meaningMatches(for: request, engine: together ? meaningEngine : nil)
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)
         }
         if mode != .keyword, let engine {
             do {
                 var combined = lists
-                if let nearest = try await nearest {
+                let found =
+                    together
+                    ? try await nearest
+                    : try await meaningMatches(for: request, engine: meaningEngine)
+                if let nearest = found {
                     try addMeaningResults(nearest, for: request, engine: engine, to: &combined)
                 }
                 let indexed = try database.embeddings.hasIndexedContent(model: engine.modelID)

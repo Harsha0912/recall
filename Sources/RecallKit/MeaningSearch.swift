@@ -37,51 +37,96 @@ struct MeaningSearch {
         filter: VectorFilter,
         limit: Int
     ) throws -> [Match] {
-        let bounded = filter.since != nil && filter.until != nil
-        let ranges =
-            try bounded
-            ? [] : store.vectorRows(kind, parts: Self.parts, smallestPart: smallestPart)
-        guard ranges.count > 1 else {
-            return try scan(kind, nil, to: query, filter: filter, limit: limit) { false }
+        if let found = try nearestDirectly(kind, to: query, filter: filter, limit: limit) {
+            return found
         }
-        var merged = TopMatches(limit: limit)
-        let found = PartResults<[Match]>(count: ranges.count)
-        withUnsafeCurrentTask { task in
-            let search = OwnedTask(task: task)
-            DispatchQueue.concurrentPerform(iterations: ranges.count) { part in
-                found.set(part) {
-                    try scan(kind, ranges[part], to: query, filter: filter, limit: limit) {
-                        search.isCancelled
-                    }
-                }
-            }
-        }
-        for match in try found.values().joined() { merged.consider(match) }
-        return merged.top()
-    }
-
-    private func scan(
-        _ kind: EmbeddedKind,
-        _ rows: ClosedRange<Int64>?,
-        to query: [Float],
-        filter: VectorFilter,
-        limit: Int,
-        stopped: () -> Bool
-    ) throws -> [Match] {
         var matches = TopMatches(limit: limit)
         switch kind {
         case .moment:
-            try store.forEachMomentVector(model: model, filter: filter, rows: rows) { stored in
-                if stopped() { throw CancellationError() }
+            try store.forEachMomentVector(model: model, filter: filter) { stored in
                 matches.consider(stored, query: query)
             }
         case .transcript:
-            try store.forEachTranscriptVector(model: model, filter: filter, rows: rows) { stored in
-                if stopped() { throw CancellationError() }
+            try store.forEachTranscriptVector(model: model, filter: filter) { stored in
                 matches.consider(stored, query: query)
             }
         }
         return matches.top()
+    }
+
+    private func nearestDirectly(
+        _ kind: EmbeddedKind,
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int
+    ) throws -> [Match]? {
+        guard store.canScanDirectly(filter) else { return nil }
+        let deletions = try store.deletions()
+        let rows = try store.vectorRows(kind, parts: Self.parts, smallestPart: smallestPart)
+        guard rows.count > 1 else { return nil }
+        let shared = kind == .moment ? try sharedScores(against: query) : SharedScores()
+        let parts = try inParts(rows) { rows, stopped in
+            var matches = TopMatches(limit: limit)
+            try store.forEachChunk(kind, model: model, rows: rows) { stored in
+                if stopped() { throw CancellationError() }
+                let similarity =
+                    stored.sharedID.map { shared[$0] }
+                    ?? Self.similarity(stored.vector ?? [], query)
+                matches.consider(
+                    Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity)
+                )
+            }
+            return matches.top()
+        }
+        guard try store.deletions() == deletions else { return nil }
+        var merged = TopMatches(limit: limit)
+        for match in parts.joined() { merged.consider(match) }
+        return merged.top()
+    }
+
+    private func sharedScores(against query: [Float]) throws -> SharedScores {
+        let rows = try store.sharedVectorRows(parts: Self.parts, smallestPart: smallestPart)
+        let parts = try inParts(rows) { rows, stopped in
+            var scores = [Float](repeating: .nan, count: Int(rows.upperBound - rows.lowerBound) + 1)
+            try store.forEachSharedVector(rows: rows) { id, vector in
+                if stopped() { throw CancellationError() }
+                scores[Int(id - rows.lowerBound)] = Self.similarity(vector, query)
+            }
+            return scores
+        }
+        return SharedScores(first: rows.first?.lowerBound ?? 0, scores: Array(parts.joined()))
+    }
+
+    private static func similarity(_ vector: [Float], _ query: [Float]) -> Float {
+        vector.count == query.count ? VectorMath.dot(vector, query) : .nan
+    }
+
+    private func inParts<Value>(
+        _ rows: [ClosedRange<Int64>],
+        _ body: (ClosedRange<Int64>, () -> Bool) throws -> Value
+    ) throws -> [Value] {
+        try Task.checkCancellation()
+        let found = PartResults<Value>(count: rows.count)
+        withUnsafeCurrentTask { task in
+            let search = OwnedTask(task: task)
+            withoutActuallyEscaping(body) { body in
+                let work = PartWork(body: body)
+                DispatchQueue.concurrentPerform(iterations: rows.count) { part in
+                    found.set(part) { try work.body(rows[part]) { search.isCancelled } }
+                }
+            }
+        }
+        return try found.values()
+    }
+
+    private struct SharedScores: Sendable {
+        var first: Int64 = 0
+        var scores: [Float] = []
+
+        subscript(id: Int64) -> Float {
+            let index = id - first
+            return index >= 0 && index < scores.count ? scores[Int(index)] : .nan
+        }
     }
 
     private struct TopMatches {
@@ -100,6 +145,7 @@ struct MeaningSearch {
         }
 
         mutating func consider(_ match: Match) {
+            guard limit > 0 else { return }
             if let cutoff, !Self.ranksBefore(match, cutoff) { return }
             guard match.similarity > best[match.ownerID]?.similarity ?? -.infinity else { return }
             best[match.ownerID] = match
@@ -130,6 +176,10 @@ private struct OwnedTask: @unchecked Sendable {
     let task: UnsafeCurrentTask?
 
     var isCancelled: Bool { task?.isCancelled ?? false }
+}
+
+private struct PartWork<Value>: @unchecked Sendable {
+    let body: (ClosedRange<Int64>, () -> Bool) throws -> Value
 }
 
 private final class PartResults<Value>: @unchecked Sendable {
