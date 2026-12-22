@@ -111,6 +111,14 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .executableTarget(
+            name: "StressHunt",
+            dependencies: ["RecallCore", "RecallStorage", "RecallKit"],
+            path: "Tests/StressHunt",
+            exclude: ["README.md", "full.c.txt"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+
         .target(
             name: "RecallTestSupport",
             dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
