@@ -38,7 +38,8 @@ enum SpeechHelper {
         let used = Usage.of()
         say(
             "speech \(which): base_MB \(f(base.footprint)) held_MB \(f(used.footprint - base.footprint)) "
-                + "peak_MB \(f(peak - base.footprint)) launch_to_audio_ms \(f(ready, 0)) launch_to_first_result_ms \(f(first, 0))"
+                + "peak_MB \(f(peak - base.footprint)) launch_to_audio_ms \(f(ready, 0)) launch_to_first_result_ms \(f(first, 0)) "
+                + "cpu_s \(f(used.cpu - base.cpu, 2))"
         )
         if hold { try await Task.sleep(for: .seconds(60)) }
     }
