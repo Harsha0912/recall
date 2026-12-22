@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallAudio
 
@@ -118,6 +119,91 @@ func aSpeechCheckModelThatIsSlowAndThenFailsIsTriedAgain() async throws {
 
     #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
     #expect(await script.loads == 2)
+}
+
+private actor SlowLine {
+    private let parts: Int
+    private let ignoresCancel: Bool
+    private var fetched = 0
+    private var active = 0
+    private(set) var mostActive = 0
+    private(set) var startedAt: [Int] = []
+
+    init(parts: Int, ignoresCancel: Bool = false) {
+        self.parts = parts
+        self.ignoresCancel = ignoresCancel
+    }
+
+    func load() async throws {
+        active += 1
+        mostActive = max(mostActive, active)
+        startedAt.append(fetched)
+        defer { active -= 1 }
+        while fetched < parts {
+            if ignoresCancel {
+                await Task.detached { try? await Task.sleep(for: .milliseconds(50)) }.value
+            } else {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            fetched += 1
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(20)))
+func aLineTooSlowForOneTryCarriesOnUntilTheSpeechCheckModelIsThere() async throws {
+    let line = SlowLine(parts: 40)
+    let check = SileroSpeechCheck(
+        patience: .milliseconds(5),
+        loadLimit: .milliseconds(600),
+        retryDelay: 0
+    ) {
+        try await line.load()
+        return { samples in samples.first == 1 }
+    }
+    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    let starts = await line.startedAt
+    #expect(starts.count >= 2)
+    #expect(starts == starts.sorted())
+    #expect(try #require(starts.last) > 0)
+    #expect(await line.mostActive == 1)
+}
+
+@Test(.timeLimit(.minutes(20)))
+func aLoadThatGoesOnAfterItsLimitIsNeverDoubled() async throws {
+    let line = SlowLine(parts: 20, ignoresCancel: true)
+    let check = SileroSpeechCheck(
+        patience: .milliseconds(5),
+        loadLimit: .milliseconds(20),
+        retryDelay: 0
+    ) {
+        try await line.load()
+        return { samples in samples.first == 1 }
+    }
+    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    #expect(await line.startedAt == [0])
+}
+
+@Test(.timeLimit(.minutes(20)))
+func aSpeechCheckModelThatHangsIsGivenUpAndTriedAgain() async throws {
+    let line = SlowLine(parts: 1)
+    let tries = OSAllocatedUnfairLock(initialState: 0)
+    let check = SileroSpeechCheck(
+        patience: .milliseconds(5),
+        loadLimit: .milliseconds(100),
+        retryDelay: 0
+    ) {
+        let mine = tries.withLock {
+            $0 += 1
+            return $0
+        }
+        if mine == 1 { try await Task.sleep(for: .seconds(3_600)) }
+        try await line.load()
+        return { samples in samples.first == 1 }
+    }
+    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
+    #expect(tries.withLock { $0 } >= 2)
+    #expect(await line.mostActive == 1)
 }
 
 @Test(.timeLimit(.minutes(20)), arguments: [false, true])
