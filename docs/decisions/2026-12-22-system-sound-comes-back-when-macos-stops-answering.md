@@ -1,0 +1,16 @@
+# System sound comes back when macOS stops answering
+
+macOS runs screen and sound capture in its own process, `replayd`. When that process restarts, it can leave a call that was in progress without an answer. Since December 18, `SystemAudioInput` allowed only one such call at a time and refused every new start until it ended. A call that is never answered therefore kept system sound off until Recall restarted. In tests on cloud Macs with macOS 26.6, system sound did not come back in the four minutes the test watched.
+
+This replaces that part of `2026-12-18-system-audio-gives-up-on-a-stalled-capture-call.md`. The rest still holds.
+
+- **A late start, stop or window list is given up after 20 seconds.** That is on top of its own time limit. The next start is then allowed.
+- **Calls can't pile up.** Each time a call is given up without a good answer in between, the next one waits twice as long, up to 10 minutes. A good answer sets it back to 20 seconds.
+- **A running stream is replaced** when its window list is given up, because the stream may belong to a process that is gone.
+- **A filter change from an earlier stream stops blocking new ones after 30 seconds.** Within one stream there is still only one change at a time.
+
+`StreamRecorder` starts the new stream with the retry it already had. Every start runs its own new privacy check, and only sound from after that check began is kept. An approval for a call's sound isn't extended by waiting.
+
+The old stream delivers nothing. It is disconnected when it is given up, and a late answer only stops it. A late window list or filter change isn't used for the new stream.
+
+What it costs: a call macOS never answers stays behind in memory. With macOS stuck for a whole day, that is about 150 calls of each kind.

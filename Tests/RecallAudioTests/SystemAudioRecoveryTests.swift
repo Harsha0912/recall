@@ -20,6 +20,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     private var listings = 0
     private var starts = 0
     private var updates = 0
+    private var callbacks: [@Sendable (AudioSamples) -> Void] = []
 
     init(
         apps: [ListedApp],
@@ -65,6 +66,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     ) async throws {
         let stalls = lock.withLock { () -> Bool in
             starts += 1
+            callbacks.append(onSamples)
             return stallsStarts
         }
         if stalls { await stall(listing: false) }
@@ -79,6 +81,17 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     }
 
     func stop(session: Int) async {}
+
+    func answerNewCalls() {
+        lock.withLock {
+            stallsStarts = false
+            listingsLeft = .max
+        }
+    }
+
+    func emit(_ piece: AudioSamples, fromStart index: Int) {
+        lock.withLock { callbacks[index] }(piece)
+    }
 
     func setFailingUpdates(_ value: Bool) {
         lock.withLock { failsUpdates = value }
@@ -154,12 +167,14 @@ private func systemInput(
     silence: SilenceAnswer = SilenceAnswer(),
     refreshInterval: Duration? = nil,
     deadline: SurveyDeadline = SurveyDeadline(),
-    sourceDeadline: SurveyDeadline = SurveyDeadline()
+    sourceDeadline: SurveyDeadline = SurveyDeadline(),
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
 ) -> SystemAudioInput {
     SystemAudioInput(
         silencedApps: { silence.current },
         source: source,
         runningApps: { [caller, browser] },
+        now: now,
         refreshInterval: refreshInterval,
         deadline: deadline,
         sourceDeadline: sourceDeadline,
@@ -297,6 +312,112 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         )
         #expect(source.startCount == 2)
         await recorder.stop()
+    }
+
+    @Test func aStartThatIsNeverAnsweredIsReplacedAndItsStreamDeliversNothing() async throws {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller], stallingStarts: true)
+        let timer = TestTimer()
+        defer {
+            source.finishStarts()
+            timer.setFiresAtOnce(true)
+            timer.releaseAll()
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            now: { clock.instant }
+        )
+        let first = Task { try await input.start(onSamples: { _ in }, onStop: { _ in }) }
+        #expect(await eventually(within: 5) { source.waitingStarts == 1 })
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await #expect(throws: SystemAudioNotResponding.self) { try await first.value }
+        timer.setFiresAtOnce(false)
+        source.answerNewCalls()
+        #expect(await eventually(within: 5) { sourceIsOverdue(input) })
+
+        clock.set(clock.wall(at: 19))
+        await #expect(throws: SystemAudioNotResponding.self) {
+            try await input.start(onSamples: { _ in }, onStop: { _ in })
+        }
+        #expect(source.startCount == 1)
+        #expect(source.listingCount == 1)
+
+        clock.set(clock.wall(at: 21))
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        #expect(source.startCount == 2)
+        #expect(source.listingCount == 2)
+        #expect(source.waitingStarts == 1)
+
+        let piece = AudioSamples(samples: [0.5], startedAt: clock.now, heardAt: clock.instant)
+        source.emit(piece, fromStart: 0)
+        #expect(input.heldSeconds == 0)
+        source.finishStarts()
+        #expect(await eventually(within: 5) { source.waitingStarts == 0 })
+        source.emit(piece, fromStart: 0)
+        #expect(input.heldSeconds == 0)
+        source.emit(piece, fromStart: 1)
+        #expect(input.heldSeconds > 0)
+        await input.stop()
+    }
+
+    @Test func aWindowListingThatIsNeverAnsweredRestartsTheStreamWithANewListing() async throws {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller], answeringListings: 1)
+        defer { source.answerListings() }
+        let stops = StopReports()
+        let input = systemInput(
+            source,
+            deadline: SurveyDeadline(sleep: { _ in await source.outlastStalledListing() }),
+            now: { clock.instant }
+        )
+        try await input.start(onSamples: { _ in }, onStop: { stops.record($0) })
+        await input.refreshFilter()
+        source.answerNewCalls()
+        clock.set(clock.wall(at: 19))
+        await input.refreshFilter()
+        #expect(source.listingCount == 2)
+        #expect(stops.all.isEmpty)
+
+        clock.set(clock.wall(at: 21))
+        await input.refreshFilter()
+        #expect(stops.all == ["system audio capture did not respond"])
+        #expect(source.listingCount == 2)
+
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        #expect(source.listingCount == 3)
+        #expect(source.startCount == 2)
+        #expect(source.waitingListings == 1)
+        #expect(input.statusNote() == nil)
+        source.answerListings()
+        await input.refreshFilter()
+        #expect(source.startCount == 2)
+        #expect(input.statusNote() == nil)
+        await input.stop()
+    }
+
+    @Test func eachCallGivenUpInARowWaitsLonger() {
+        let began = ContinuousClock.now
+        var calls = OverdueCalls()
+        var now = began
+        for wait in [20, 40, 80, 160, 320, 600, 600] {
+            let call = calls.beginOverdue(at: now)
+            now += .seconds(wait - 1)
+            let early = calls.giveUp(at: now)
+            #expect(!early)
+            #expect(calls.anyOverdue)
+            now += .seconds(1)
+            let due = calls.giveUp(at: now)
+            #expect(due)
+            #expect(!calls.anyOverdue)
+            let ended = calls.end(call)
+            #expect(!ended)
+        }
+        calls.answered()
+        _ = calls.beginOverdue(at: now)
+        let afterAnAnswer = calls.giveUp(at: now + .seconds(20))
+        #expect(afterAnAnswer)
     }
 
     @Test func aFilterUpdateThatKeepsFailingRestartsTheStreamWithAFreshSurvey() async throws {
