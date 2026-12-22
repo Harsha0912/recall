@@ -5,6 +5,10 @@ import Testing
 
 @testable import RecallScreen
 
+private let askedBrowsers = [
+    "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
+]
+
 private let address = "http://127.0.0.1:8123/board"
 
 private func page(
@@ -43,8 +47,9 @@ private func source() -> AccessibilityReader {
     )
 }
 
-@Test(arguments: [true, false], [true, false])
-func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, fullAddress: Bool) {
+@Test(arguments: askedBrowsers, [(true, true), (true, false), (false, true), (false, false)])
+func interfaceRequestsDocumentThenReadsVerifiedBody(browser: String, shown: (Bool, Bool)) {
+    let (hasDocument, fullAddress) = shown
     let reader = source()
     var requests = 0
     let barValue = fullAddress ? address : String(address.dropFirst(7))
@@ -52,7 +57,7 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     let bar = FakeNode(role: "AXToolbar", children: [field])
     let initial = FakeNode(role: "AXWindow", document: hasDocument ? address : nil, children: [bar])
     for _ in 0..<10 {
-        let result = reader.readContent(in: initial, snapshot: page()) {
+        let result = reader.readContent(in: initial, snapshot: page(bundle: browser)) {
             requests += 1
             return .success
         }
@@ -64,7 +69,7 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     let hidden = FakeNode.text("Hidden contents")
     let denied = FakeNode(role: "AXWebArea", url: "https://blocked.example/", children: [hidden])
     let changed = FakeNode(role: "AXWindow", children: [bar, .group([denied])])
-    let excluded = reader.readContent(in: changed, snapshot: page()) {
+    let excluded = reader.readContent(in: changed, snapshot: page(bundle: browser)) {
         requests += 1
         return .success
     }
@@ -74,7 +79,7 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     let body = FakeNode.text("Orchard inventory")
     let area = FakeNode(role: "AXWebArea", url: address, children: [body])
     let loaded = FakeNode(role: "AXWindow", children: [bar, .group([area])])
-    let result = reader.readContent(in: loaded, snapshot: page()) {
+    let result = reader.readContent(in: loaded, snapshot: page(bundle: browser)) {
         requests += 1
         return .success
     }
@@ -84,7 +89,8 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     #expect(body.roleReads == 1)
 }
 
-@Test func chromeDiscoverySkipsExcludedProtectedAndUncertainWindows() {
+@Test(arguments: askedBrowsers)
+func discoverySkipsExcludedProtectedAndUncertainWindows(browser: String) {
     let reader = source()
     let field = FakeNode(role: "AXSecureTextField", value: "Synthetic hidden field")
     let blocked = FakeNode.text("Hidden board")
@@ -112,7 +118,7 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
         ),
     ]
     for node in nodes {
-        let result = reader.readContent(in: node, snapshot: page()) {
+        let result = reader.readContent(in: node, snapshot: page(bundle: browser)) {
             Issue.record("Unexpected document request")
             return .success
         }
@@ -122,8 +128,9 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     #expect(!blocked.valueWasRead)
     let window = FakeNode(role: "AXWindow", document: address)
     for snapshot in [
-        page(title: "Board — Private Browsing"), page(bundle: "com.apple.Safari"),
-        page(bundle: "com.example.editor", browser: false), page(browser: false),
+        page(bundle: browser, title: "Board — Private Browsing"),
+        page(bundle: "com.apple.Safari"), page(bundle: "com.vivaldi.Vivaldi"),
+        page(bundle: "com.example.editor", browser: false), page(bundle: browser, browser: false),
     ] {
         _ = reader.readContent(in: window, snapshot: snapshot) {
             Issue.record("Unexpected document request")
@@ -132,14 +139,14 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     }
     var limited = source()
     limited.walker.limits.maxNodes = 0
-    _ = limited.readContent(in: window, snapshot: page()) {
+    _ = limited.readContent(in: window, snapshot: page(bundle: browser)) {
         Issue.record("Unexpected document request")
         return .success
     }
 }
 
-@Test func chromeDocumentRequestsRespectActivationDelayPerProcess() {
-    let requests = ChromeDocumentRequests()
+@Test func documentRequestsRespectActivationDelayPerProcess() {
+    let requests = BrowserDocumentRequests()
     let start = ContinuousClock.now
     let launch = Date(timeIntervalSince1970: 1_700_000_000)
     func attempt(_ pid: Int32, _ date: Date?, _ seconds: Int, _ result: AXError) -> Bool {
@@ -158,8 +165,8 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     #expect(!attempt(44, launch, 120, .invalidUIElement))
 }
 
-@Test func chromeDocumentConcurrentRequestsAdmitOnlyOne() async {
-    let requests = ChromeDocumentRequests()
+@Test func documentConcurrentRequestsAdmitOnlyOne() async {
+    let requests = BrowserDocumentRequests()
     let admitted = await withTaskGroup(of: Bool.self) { group in
         for _ in 0..<32 {
             group.addTask {
@@ -173,19 +180,23 @@ func chromeInterfaceRequestsDocumentThenReadsVerifiedBody(hasDocument: Bool, ful
     #expect(admitted == 1)
 }
 
-@Test func chromeDiscoveryRejectsCredentialBearingDocument() {
+@Test(arguments: askedBrowsers)
+func discoveryRejectsCredentialBearingDocument(browser: String) {
     let reader = source()
     var attempts = 0
     for userInfo in ["fixture", "fixture:synthetic"] {
         let node = FakeNode(role: "AXWindow", document: "https://\(userInfo)@garden.example/board")
-        let result = reader.readContent(in: node, snapshot: page()) {
+        let result = reader.readContent(in: node, snapshot: page(bundle: browser)) {
             attempts += 1
             return .success
         }
         #expect(result.pixelText == .blocked)
     }
     #expect(attempts == 0)
-    _ = reader.readContent(in: FakeNode(role: "AXWindow", document: address), snapshot: page()) {
+    _ = reader.readContent(
+        in: FakeNode(role: "AXWindow", document: address),
+        snapshot: page(bundle: browser)
+    ) {
         attempts += 1
         return .success
     }

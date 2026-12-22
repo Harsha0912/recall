@@ -15,7 +15,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public var urlReader: BrowserURLReader
     public let textReuse: IdleTextReuse
     package var verification: BrowserReadCounts?
-    private let documentRequests = ChromeDocumentRequests()
+    private let documentRequests = BrowserDocumentRequests()
 
     public init(
         exclusions: ExclusionList = .defaults,
@@ -71,7 +71,8 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             readContent(
                 in: window,
                 snapshot: snapshot,
-                launchDate: snapshot.bundleID == "com.google.Chrome" ? app.launchDate : nil
+                launchDate: Self.asksForDocument(bundleID: snapshot.bundleID)
+                    ? app.launchDate : nil
             ) {
                 guard app.isActive, !app.isTerminated else { return .invalidUIElement }
                 self.verification?.record(.documentRequested)
@@ -82,6 +83,16 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 )
             }
         }
+    }
+
+    private static let documentRequestBundleIDs: Set<String> = [
+        "com.google.Chrome",
+        "com.microsoft.edgemac",
+        "com.brave.Browser",
+    ]
+
+    static func asksForDocument(bundleID: String) -> Bool {
+        documentRequestBundleIDs.contains(bundleID)
     }
 
     static let recallBundleID = "io.github.harsha0912.recall"
@@ -199,7 +210,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             reusedText = false
             guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
             let result = walker.browserText(from: window, address: address, verification: counts)
-            if result.interfaceOnly, bundleID == "com.google.Chrome",
+            if result.interfaceOnly, Self.asksForDocument(bundleID: bundleID),
                 !page.hitLimit, !page.uncertainAddress, let requestDocument,
                 let place = snapshot.window, place.processID > 0, place.title == windowTitle,
                 !windowTitle.isEmpty, let url = URL(string: address),
@@ -260,7 +271,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     }
 }
 
-final class ChromeDocumentRequests: @unchecked Sendable {
+final class BrowserDocumentRequests: @unchecked Sendable {
     private struct Attempt {
         let launched: Date?
         var retryAfter: ContinuousClock.Instant?
