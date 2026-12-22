@@ -111,7 +111,11 @@ enum WorkStage {
     static var made = 8
 
     static func open(_ index: Int, shown: Bool) -> (NSWindow, NSTextView) {
-        let place = NSRect(x: 20 + index * 41 % 260, y: 40 + index * 29 % 120, width: 900, height: 580)
+        let screen = NSScreen.screens.max { $0.frame.width < $1.frame.width }?.frame ?? .zero
+        let place = NSRect(
+            x: screen.minX + CGFloat(20 + index * 41 % 260),
+            y: screen.minY + CGFloat(40 + index * 29 % 120), width: 900, height: 580
+        )
         let window = NSWindow(
             contentRect: place, styleMask: [.titled, .closable, .resizable], backing: .buffered,
             defer: false

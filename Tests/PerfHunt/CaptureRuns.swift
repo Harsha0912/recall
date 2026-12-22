@@ -178,6 +178,8 @@ enum CaptureRuns {
                 )
             case "picture", "pictureall", "pictureapps", "picturewindows", "samefilter", "shots":
                 try await stream(part, context: context, tally: tally, finish: &finish)
+            case let other where other.hasPrefix("px."):
+                try await stream(part, context: context, tally: tally, finish: &finish)
             case "raw16", "raw48", "rawquiet", "rawboth":
                 let content = try await SCShareableContent.everything()
                 guard let display = content.displays.first else { throw FrameSourceError.noDisplays }
@@ -364,6 +366,46 @@ enum CaptureRuns {
                     tally.add(done ? "shots" : "shot_failed")
                 }
             )
+            return
+        }
+        if part.hasPrefix("px.") {
+            let wanted = Set(part.dropFirst(3).split(separator: ".").map(String.init))
+            let scale = Double(filter.pointPixelScale) * settings.resolutionScale
+            var width = Double(display.width) * scale
+            var height = Double(display.height) * scale
+            if wanted.contains("half") { width /= 2; height /= 2 }
+            if wanted.contains("tenth") { width /= 10; height /= 10 }
+            let configuration = DisplayStream.configuration(
+                width: Int(width), height: Int(height), settings: settings
+            )
+            for word in wanted where word.hasPrefix("every") {
+                configuration.minimumFrameInterval = CMTime(
+                    seconds: Double(word.dropFirst(5)) ?? 2, preferredTimescale: 600
+                )
+            }
+            if wanted.contains("bgra") { configuration.pixelFormat = kCVPixelFormatType_32BGRA }
+            if wanted.contains("nv12") {
+                configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            }
+            if wanted.contains("queue8") { configuration.queueDepth = 8 }
+            if wanted.contains("queue3") { configuration.queueDepth = 3 }
+            if wanted.contains("cursor") { configuration.showsCursor = true }
+            let plain = SCContentFilter(
+                display: display, excludingApplications: [], exceptingWindows: []
+            )
+            let sink = SoundSink(tally: tally)
+            let raw = SCStream(
+                filter: wanted.contains("plain") ? plain : filter,
+                configuration: configuration, delegate: nil
+            )
+            let queue = DispatchQueue(label: "sink")
+            try raw.addStreamOutput(sink, type: .screen, sampleHandlerQueue: queue)
+            try await raw.startCapture()
+            nonisolated(unsafe) let held = raw
+            finish.append {
+                try? await held.stopCapture()
+                withExtendedLifetime(sink) {}
+            }
             return
         }
         let stream = try DisplayStream(
