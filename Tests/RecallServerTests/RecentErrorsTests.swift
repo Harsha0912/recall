@@ -132,6 +132,20 @@ private func search(
     #expect(!RecallQueries.errorNote(missing, limit: 5, timeZone: utc).contains("then read"))
 }
 
+@Test func recentErrorsScanAnUnchangedWindowWithoutErrorsOnce() {
+    let code = String(repeating: "let mirror: Mirror\n", count: 100)
+    let moments = (0..<50).reversed().map { moment(Double($0), "Editor", code, title: "Code") }
+    var scans = 0
+
+    let note = RecallQueries.errorNote(moments, limit: 5, timeZone: utc) { text, title in
+        scans += 1
+        return ErrorLineDetector.errors(in: text, title: title)
+    }
+
+    #expect(scans == 1)
+    #expect(note == "No error lines were on screen in that time.")
+}
+
 @Test func recentErrorsScanAWindowAgainOnlyWhenItsTextChanges() {
     let chat = String(repeating: "a long chat line\n", count: 1_000) + "TypeError: x is undefined"
     let edited = chat + "\nReferenceError: y is not defined"
