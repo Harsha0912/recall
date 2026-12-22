@@ -4,6 +4,7 @@ import RecallCore
 @testable import RecallAudio
 @testable import RecallKit
 @testable import RecallScreen
+@testable import RecallServer
 @testable import RecallStorage
 
 final class LossScreen: ScreenSnapshotProvider, @unchecked Sendable {
@@ -67,7 +68,8 @@ final class LossSound: AudioInput, @unchecked Sendable {
                 let at = Double(index) / 10
                 let wait = at + 0.1 - Date().timeIntervalSince(begun)
                 if wait > 0 { usleep(UInt32(wait * 1_000_000)) }
-                let samples = (0..<count).map { _ in Float.random(in: -0.4...0.4, using: &random) }
+                let loud: Float = index % 25 < 20 ? 0.4 : 0.0005
+                let samples = (0..<count).map { _ in Float.random(in: -loud...loud, using: &random) }
                 onSamples(
                     AudioSamples(
                         samples: samples,
@@ -114,9 +116,11 @@ enum Loss {
     static func scene(
         _ name: String,
         _ serve: Serve,
-        call: ServeCall?,
+        _ socket: ServeSocket,
+        calls: [ServeCall],
         clients: Int,
-        atLeast: Double
+        atLeast: Double,
+        keepAsking: Bool = false
     ) async throws {
         let before = ServeGauge.footprint()
         let screen = LossScreen(name)
@@ -150,13 +154,20 @@ enum Loss {
         try await Task.sleep(for: .seconds(4))
         let peak = ServePeak()
         let loaded = ContinuousClock.now
-        if let call {
+        let waits = LossWaits()
+        if !calls.isEmpty {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 let group = DispatchGroup()
-                for _ in 0..<clients {
+                for client in 0..<clients {
                     group.enter()
                     Thread.detachNewThread {
-                        _ = serve.socket.answer(call)
+                        var turn = client
+                        repeat {
+                            let call = calls[turn % calls.count]
+                            waits.add(Serve.took { _ = socket.answer(call) } / 1_000)
+                            turn += 1
+                        } while keepAsking
+                            && ContinuousClock.now - loaded < .seconds(atLeast)
                         group.leave()
                     }
                 }
@@ -186,8 +197,8 @@ enum Loss {
         print(
             String(
                 format:
-                    "LOSS\t%@\tanswers took %.1f s\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\ttasks late by %.1f s\tMB %.0f to %.0f",
-                name as NSString, busy, shown, titles.count, gap, sound.seconds, kept, worst,
+                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\ttasks late by %.1f s\tMB %.0f to %.0f",
+                name as NSString, busy, waits.line as NSString, shown, titles.count, gap, sound.seconds, kept, worst,
                 before, highest
             )
         )
@@ -195,21 +206,68 @@ enum Loss {
 
     static func run(_ folder: URL) async throws {
         let serve = try await Serve(folder)
+        let environment = ProcessInfo.processInfo.environment
+        var socket = serve.socket
+        var link = "local"
+        var remote: RemoteMCP?
+        if environment["PERF_REMOTE"] == "1" {
+            let (pairing, token) = RemotePairing.create(fullImages: false)
+            let server = RemoteMCP(
+                queries: serve.queries.hiding(ShareFilter()),
+                pairing: pairing,
+                available: { true }
+            )
+            socket = ServeSocket(port: try await server.start(port: 0), token: token)
+            remote = server
+            link = "remote"
+        }
         let all = serve.calls()
         func call(_ name: String) -> ServeCall {
             guard let found = all.first(where: { $0.name == name }) else { fatalError(name) }
             return found
         }
-        let errors = call("MCP errors, everything")
-        let activity = call("MCP activity, everything")
-        try await scene("quiet", serve, call: nil, clients: 0, atLeast: 12)
+        let check = socket.answer(call("MCP open threads, 4 hours"))
+        guard String(decoding: check, as: UTF8.self).contains("\"result\"") else {
+            fatalError("no answer through \(link)")
+        }
+        let errors = [call("MCP errors, everything")]
+        let ordinary = [
+            call("MCP search, medium word"), call("MCP ask, short"),
+            call("MCP search, common word, 100"), call("MCP context"),
+        ]
+        try await scene("quiet", serve, socket, calls: [], clients: 0, atLeast: 12)
+        if environment["PERF_SCENES"] != "ordinary" {
+            for clients in [1, 4, 8] {
+                try await scene(
+                    "\(link) errors x\(clients)", serve, socket, calls: errors, clients: clients,
+                    atLeast: 12
+                )
+            }
+        }
         for clients in [1, 4, 8] {
             try await scene(
-                "errors x\(clients)", serve, call: errors, clients: clients, atLeast: 12
+                "\(link) ordinary x\(clients)", serve, socket, calls: ordinary, clients: clients,
+                atLeast: 15, keepAsking: true
             )
         }
-        try await scene("activity x4", serve, call: activity, clients: 4, atLeast: 12)
-        try await scene("activity x8", serve, call: activity, clients: 8, atLeast: 12)
+        remote?.stop()
         serve.server.stop()
+    }
+}
+
+final class LossWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: [Double] = []
+
+    func add(_ value: Double) { lock.withLock { seconds.append(value) } }
+
+    var line: String {
+        lock.withLock {
+            let sorted = seconds.sorted()
+            guard let last = sorted.last else { return "none" }
+            return String(
+                format: "%d, middle %.1f, slowest %.1f", sorted.count, sorted[sorted.count / 2], last
+            )
+        }
     }
 }
