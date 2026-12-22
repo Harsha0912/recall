@@ -9,7 +9,8 @@ private let endless = """
     SELECT count(*) FROM numbers
     """
 
-@Test func aReplacedSearchStopsInsideTheDatabaseAndLeavesItUsable() async throws {
+@Test(.timeLimit(.minutes(1)))
+func aReplacedSearchStopsInsideTheDatabaseAndLeavesItUsable() async throws {
     let temp = try TempDatabase()
     let database = try temp.openDatabase()
     try database.moments.insert(makeMoment("violet"))
@@ -58,4 +59,28 @@ private func waitFor(_ semaphore: DispatchSemaphore) { semaphore.wait() }
     }
     try await save.value
     #expect(try database.moments.search("violet").count == 1)
+}
+
+@Test func aLongWriteAfterASearchIsNotStoppedInACancelledTask() async throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try database.moments.insert(makeMoment("violet"))
+    #expect(try database.moments.search("violet").count == 1)
+    let save = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try database.database.inTransaction {
+            try database.database.execute(
+                """
+                UPDATE moments SET window_title = 'kept' WHERE 200000 = (
+                    WITH RECURSIVE numbers(n) AS (
+                        SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 200000
+                    )
+                    SELECT count(*) FROM numbers
+                )
+                """
+            )
+        }
+    }
+    try await save.value
+    #expect(try database.moments.search("violet").first?.moment.windowTitle == "kept")
 }
