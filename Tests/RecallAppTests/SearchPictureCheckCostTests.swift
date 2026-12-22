@@ -1,4 +1,4 @@
-import Darwin
+import AppKit
 import Foundation
 import RecallCore
 import RecallKit
@@ -44,12 +44,13 @@ private func processSeconds() -> Double {
         )
         shown.append(SearchPictures.Shown(item: item, frame: frame))
     }
+    let saved = shown
     let reader = SearchPictureReader(context: fixture.context)
     let marks = fixture.context.dataDirectory.appendingPathComponent("discarded-video")
     var lines: [String] = []
 
     func measure(_ name: String, _ count: Int, rounds: Int = 200) async {
-        let rows = Array(shown.prefix(count))
+        let rows = Array(saved.prefix(count))
         #expect(await reader.areSaved(rows).allSatisfy { $0 })
         let cpu = processSeconds()
         let clock = ContinuousClock.now
@@ -82,7 +83,7 @@ private func processSeconds() -> Double {
     let idle = (processSeconds() - cpu) / 20 * 100
     let pictures = SearchPictures(
         load: { item in
-            guard let row = shown.first(where: { $0.item.time == item.time }),
+            guard let row = saved.first(where: { $0.item.time == item.time }),
                 let image = CGContext(
                     data: nil,
                     width: 144,
@@ -99,7 +100,7 @@ private func processSeconds() -> Double {
         allowed: { true }
     )
     for count in [20, 80] {
-        pictures.want(shown.prefix(count).map(\.item))
+        pictures.want(saved.prefix(count).map(\.item))
         await pictures.settled()
         let before = processSeconds()
         try await Task.sleep(for: .seconds(20))
