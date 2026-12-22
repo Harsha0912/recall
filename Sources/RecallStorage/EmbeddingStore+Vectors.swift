@@ -118,7 +118,7 @@ extension EmbeddingStore {
         var after: Int64 = 0
         while true {
             try Task.checkCancellation()
-            let page: [(rowID: Int64, vector: StoredVector)] = try database.locked {
+            let page: [(rowID: Int64, vector: StoredVector)] = try database.whileWanted {
                 let statement = try database.prepare(after == 0 ? (firstPage ?? sql) : sql)
                 try bind(statement)
                 try statement.bind(after, at: 5)
