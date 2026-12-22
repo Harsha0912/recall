@@ -16,7 +16,7 @@ RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image s
 
 Recall records four things while it is not paused:
 
-- **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed.
+- **Screen text.** Every 2 seconds it reads the window in front through the Accessibility permission: the app, the window title, the text and, in a browser, the page address. It saves a new moment only when something changed. How much of a web page it can read [depends on the browser](#what-recall-saves-from-each-browser).
 - **Microphone audio**, whenever Recall is not paused. Only stretches with speech are saved, each with the second before it.
 - **System audio** is off by default. Manual Call Mode can capture sound from several apps. Optional [meeting notes](#meeting-notes) can add sound from one supported app during a detected call. The microphone and system streams are saved separately.
 - **Screen pixels.** The visual record keeps an encrypted video of each display. It is on by default. To keep only text, set `"visualRecord": {"enabled": false}` in `config.json`, or turn off **Settings… > Recording > Save Screen Video**.
@@ -33,6 +33,21 @@ What Recall never records:
 Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
 If you connect Claude Code, Claude Desktop or Codex, the assistant can send Recall's answers to its model provider. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+
+### What Recall saves from each browser
+
+Checked on December 22, 2026 with ordinary generated pages with accessible text, in normal windows, for about 30 seconds each.
+
+| Browser | Page text | Title and address |
+|---|---|---|
+| Safari on macOS 26.6 | yes | yes |
+| Chrome | yes | yes |
+| Edge 159 | yes | yes |
+| Brave 159 | yes | yes |
+| Vivaldi 8.3 | no | no |
+| Opera 142 | no | no |
+
+Chrome, Edge and Brave show their page to other apps only after Recall asks for it. Once asked, Edge and Brave use more processor time and memory and open pages more slowly, as Chrome already does. The table covers screen text, not video or sound. Other kinds of pages and other browsers were not part of this check.
 
 ## Install
 
@@ -1009,7 +1024,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The search page uses the browser's clock and time zone.
 - Meaning search needs macOS 15 or newer. On macOS 14 search is keyword only.
 - macOS itself asks every so often whether Recall may continue to record the screen and audio. That reminder comes from macOS, and Recall cannot prevent it.
-- Private window detection reads window titles only, both the window list's and the one Accessibility reports. It catches "Private Browsing", "Incognito", "InPrivate" and the translated markers in `ExclusionDefaults.swift`. Only Chrome Incognito was checked on a real Mac. Safari's own strings suggest it adds "Private Browsing" to the title, but nobody has opened a Safari, Edge, Brave or Firefox private window to check. A private window without one of those markers in either title is recorded. If you use one, add that browser's bundle ID to `excludedBundleIDs` in `config.json`.
+- Private window detection reads window titles only, both the window list's and the one Accessibility reports. It catches "Private Browsing", "Incognito", "InPrivate" and the translated markers in `ExclusionDefaults.swift`. Chrome Incognito was checked on a real Mac. Edge 159 and Brave 159 were checked several times each on cloud Macs with macOS 26.6.2 and generated pages, also after Recall had asked for the page text: nothing from their private windows was saved. Safari's own strings suggest it adds "Private Browsing" to the title, but Safari and Firefox private windows were not part of that check. A private window without one of those markers in either title is recorded. If you use one, add that browser's bundle ID to `excludedBundleIDs` in `config.json`.
 - The video has no frames from the last 2 to 5 seconds before recording stops, pauses or the screen locks, because no check has passed them.
 - Frames wait in memory until a check passes them. At the heavy tier's reduced scale that is about 45 MB. The hold never takes more than 256 MB; past that the oldest frames are dropped.
 - If macOS refuses to apply a new video filter, Recall records no video until it does, retries after 0.5, 1, 2, 4 and 8 seconds and then every 15 seconds, and the status says "the screen filter could not be updated, retrying".
@@ -1020,7 +1035,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The video status says "no frames from macOS for N s" when a display is awake and the stream has sent nothing for 20 seconds. A screen that does not change can send few frames, so this is not always a fault, and Recall does not restart the stream for it.
 - The Dock draws the thumbnail of a minimized window, and the Dock is recorded, so a minimized private window's thumbnail can reach the video.
 - A browser window that opens, is captured and closes again within a few milliseconds, before the window list is read for that frame, can reach the video. Safari's picture in picture is drawn by a system process, not by Safari, so it is kept unless its title has a private marker.
-- When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages and some browsers we have not tested are skipped this way.
+- When a browser is in front and Recall cannot read the page address, it skips the page instead of saving it, because it cannot check the blocked sites. New tabs, settings pages, Vivaldi and Opera are skipped this way, and so may be other browsers we have not tested. Vivaldi 8.3 showed Recall neither the page nor its address. Opera 142 showed its address field, but not in a form Recall recognizes.
 - A browser window that is not in front is read again when its title or frame changes, and otherwise in turn with the other windows, two a refresh, one refresh every 2 seconds. With six browser windows on screen each is read about every 6 seconds. If its page turns into a blocked site without changing the window title, the video keeps it until that turn comes. The window in front is still checked on every frame.
 - Browser windows on another Space are left out of the video until you switch to them and the next refresh checks them. Frames are dropped for a moment whenever a browser window's title changes.
 - Call mode can omit system sound when Recall detects a private, blocked or unreadable page. The setting for private windows and the ability to match playback to an app both affect this decision. A browser's own pages count as read and allowed for sound: a new tab, settings, history, DevTools, or any `chrome:`, `about:`, `edge:`, `brave:`, `vivaldi:`, `opera:`, `arc:` or `devtools:` address in the address bar, unless the window is private. They are still left out of the video and the text, and Recall still stores no address for them. A window with no address bar counts as read too when every page in it has one of those addresses, such as DevTools in its own window or the profile picker. The status line then says "silenced" and why: Accessibility is not granted, a private window or a blocked site in a named browser, or a browser window that could not be read. When more than one applies it names each, private windows first, for example "silenced: a private window in Google Chrome and a blocked site in Google Chrome". It never shows the window title or the address. If the check itself fails or takes more than 5 seconds, the status says "the privacy check failed" or "did not finish", and the audio is dropped. macOS reports playback by process. When one browser has both an allowed window and a blocked window, Recall cannot tell which one made the sound. It can drop the entire system mix while that browser may be playing.
