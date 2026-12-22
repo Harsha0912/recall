@@ -78,6 +78,10 @@ final class CaptureGate: @unchecked Sendable {
 
     var change: Int { lock.withLock { changes } }
 
+    var isClosed: Bool { lock.withLock { isUpdating || plan == nil } }
+
+    func place(of displayID: UInt32) -> CGRect? { lock.withLock { displayFrames[displayID] } }
+
     func filterApplied(
         _ plan: CaptureFilterPlan,
         exclusions: ExclusionList,
@@ -288,7 +292,11 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func admission(onDisplay displayID: UInt32, at displayFrame: CGRect) -> Admission {
+    func admission(
+        onDisplay displayID: UInt32,
+        at displayFrame: CGRect,
+        wanting wanted: CaptureFilterPlan? = nil
+    ) -> Admission {
         let snapshot = lock.withLock {
             displayFrames[displayID] = displayFrame
             if listedLocalOnly[displayID] == nil {
@@ -297,7 +305,7 @@ final class CaptureGate: @unchecked Sendable {
                     departed[displayID, default: [:]][window] = Self.framesInFlight
                 }
             }
-            return isUpdating ? nil : plan.map { ($0, exclusions) }
+            return isUpdating ? nil : plan.map { (wanted ?? $0, exclusions) }
         }
         guard let (plan, exclusions) = snapshot else { return .filterChanging }
         let windows = listWindows()
@@ -332,13 +340,14 @@ final class CaptureGate: @unchecked Sendable {
     func ticket(
         onDisplay displayID: UInt32,
         at displayFrame: CGRect,
-        requestedAt: ContinuousClock.Instant
+        requestedAt: ContinuousClock.Instant,
+        wanting wanted: CaptureFilterPlan? = nil
     ) -> FillTicket? {
         let snapshot: (CaptureFilterPlan, ExclusionList, Int, Set<UInt32>)? = lock.withLock {
             guard !isUpdating, let plan else { return nil }
             let seeded = listedLocalOnly[displayID] == nil ? everLocalOnly : []
             let pending = seeded.union((departed[displayID] ?? [:]).keys)
-            return (plan, exclusions, changes, pending)
+            return (wanted ?? plan, exclusions, changes, pending)
         }
         guard let (plan, exclusions, change, pending) = snapshot else { return nil }
         let windows = listWindows()

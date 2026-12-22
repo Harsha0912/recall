@@ -12,6 +12,7 @@ actor FrameFlow {
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
+    nonisolated let wanted = WantedFilter()
     private nonisolated let missed: MissedPictures?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -48,6 +49,10 @@ actor FrameFlow {
 
     var filterNote: String? { sync.note }
 
+    var shownPlans: [UInt32: CaptureFilterPlan] { sync.onDisplay }
+
+    nonisolated func clock() -> ContinuousClock.Instant { now() }
+
     var maySurvey: Bool {
         guard sync.isFailing, let retryAt = sync.retryAt else { return true }
         return now() >= retryAt
@@ -55,6 +60,7 @@ actor FrameFlow {
 
     func started(plan: CaptureFilterPlan, displays: [UInt32]) {
         session += 1
+        wanted.end()
         self.plan = plan
         sync.started(on: displays, plan: plan)
         witness.streamShows(plan, on: displays, since: nil)
@@ -63,6 +69,7 @@ actor FrameFlow {
 
     func stopped() {
         session += 1
+        wanted.end()
         plan = nil
         sync.reset()
         gate.reset()
@@ -94,7 +101,16 @@ actor FrameFlow {
             ledger.dropped(.filterChanging)
             return false
         }
-        switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
+        let check = frame.fillTicket?.wanted
+        guard check == nil || check == wanted.current else {
+            ledger.dropped(.filterChanging)
+            return false
+        }
+        switch gate.admission(
+            onDisplay: frame.displayID,
+            at: displayFrame,
+            wanting: check?.plan
+        ) {
         case .allowed(let admitted):
             let drawn = frame.drawnAt ?? frame.earliestCapture
             if admitted.ownWindow == nil,
@@ -160,6 +176,11 @@ actor FrameFlow {
                         display: displayFrame
                     )
                 }
+            if let check {
+                let kept = wanted.keep(stamped, takenWith: check, at: now(), in: held)
+                if kept == nil { ledger.dropped(.filterChanging) }
+                return false
+            }
             if held.add(stamped), let token = admitted.ownWindow { gate.ownWindowPictured(token) }
             return false
         case .filterChanging:

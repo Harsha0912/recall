@@ -1,0 +1,660 @@
+import CoreGraphics
+import Foundation
+import RecallCore
+import ScreenCaptureKit
+import Testing
+import os
+
+@testable import RecallScreen
+
+private let places: [UInt32: CGRect] = [
+    1: CGRect(x: 0, y: 0, width: 1_000, height: 800),
+    2: CGRect(x: 1_000, y: 0, width: 1_000, height: 800),
+]
+
+private final class Desk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    private var listed: [UInt32: OnScreenWindow] = [:]
+    private var refused: Set<UInt32> = []
+    private var away = false
+    let namesWindows: Bool
+
+    init(namesWindows: Bool) { self.namesWindows = namesWindows }
+
+    var time: ContinuousClock.Instant { lock.withLock { instant } }
+    var windows: [OnScreenWindow] {
+        lock.withLock { listed.values.sorted { $0.windowID > $1.windowID } }
+    }
+    var isAway: Bool {
+        get { lock.withLock { away } }
+        set { lock.withLock { away = newValue } }
+    }
+
+    func pass(_ duration: Duration) { lock.withLock { instant += duration } }
+
+    func open(_ window: UInt32, _ title: String, on display: UInt32 = 1, allowed: Bool = true) {
+        let place = (places[display] ?? .zero).insetBy(dx: 200, dy: 200)
+        lock.withLock {
+            listed[window] = OnScreenWindow(
+                windowID: window,
+                processID: 12,
+                title: title,
+                frame: place
+            )
+            if allowed { refused.remove(window) } else { refused.insert(window) }
+        }
+    }
+
+    func close(_ window: UInt32) { lock.withLock { listed[window] = nil } }
+
+    var found: FoundScreen {
+        lock.withLock {
+            var plan = CaptureFilterPlan(includedProcessIDs: [10, 12], exceptedWindowIDs: [])
+            plan.browserProcessIDs = [12]
+            let allowed = listed.filter { !refused.contains($0.key) && !$0.value.title.isEmpty }
+            plan.clearedBrowserWindows = allowed.mapValues(\.title)
+            for window in allowed.keys where window != 200 {
+                plan.includedProcessIDs.insert(Int32(window) + 1_000)
+            }
+            if namesWindows {
+                plan.windowByWindow = [12]
+                plan.shownWindows = allowed.mapValues(\.processID)
+            } else {
+                plan.exceptedWindowIDs = Set(listed.keys).subtracting(allowed.keys)
+            }
+            return FoundScreen(
+                plan: plan,
+                startedAt: instant,
+                listed: listed.mapValues(\.processID),
+                makeFilter: { _ in SCContentFilter() }
+            )
+        }
+    }
+}
+
+private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
+    enum Event: Equatable { case picture, change }
+
+    let displayID: UInt32
+    private let lock = NSLock()
+    private var seen: [Event] = []
+    private var tickets: [FillTicket] = []
+    private var waiting: CheckedContinuation<Bool, Never>?
+    private var retired = false
+    private var missed = 0
+
+    init(_ id: UInt32) { displayID = id }
+
+    var events: [Event] { lock.withLock { seen } }
+    var asked: [FillTicket] { lock.withLock { tickets } }
+    var changes: Int { lock.withLock { seen.count { $0 == .change } } }
+    var isChanging: Bool { lock.withLock { waiting != nil } }
+    var isRetired: Bool { lock.withLock { retired } }
+    var otherRequests: Int { lock.withLock { missed } }
+
+    func start() async throws {}
+    func retire() { lock.withLock { retired = true } }
+    func stop() async {}
+    func rest(_ resting: Bool) async {}
+    func takeTicketDenial() -> Bool { false }
+    func steadyCounts() -> SteadyCounts? { nil }
+    func picture(ownWindow: Bool) { lock.withLock { missed += 1 } }
+
+    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {
+        lock.withLock {
+            seen.append(.picture)
+            tickets.append(ticket)
+        }
+    }
+
+    func update(_ filter: SCContentFilter) async -> Bool {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                seen.append(.change)
+                waiting = continuation
+            }
+        }
+    }
+
+    func finish(_ succeeded: Bool = true) {
+        let continuation = lock.withLock {
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume(returning: succeeded)
+    }
+}
+
+private struct Rig {
+    let desk: Desk
+    let source: ScreenCaptureFrameSource
+    let flow: FrameFlow
+    let displays: [SlowDisplay]
+    let looks = OSAllocatedUnfairLock(initialState: 0)
+
+    init(displays count: UInt32 = 1, namesWindows: Bool = true) async throws {
+        let desk = Desk(namesWindows: namesWindows)
+        self.desk = desk
+        source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(sleep: { _ in try await Task.sleep(for: .seconds(600)) })
+        )
+        desk.open(200, "Docs")
+        flow = FrameFlow(
+            maxFramesPerSecond: 1,
+            displays: Int(count),
+            exclusions: .defaults,
+            ledger: FrameLedger(write: { _ in }),
+            listWindows: { desk.windows },
+            now: { desk.time }
+        )
+        displays = (1...count).map(SlowDisplay.init)
+        await source.beginFlow(
+            flow,
+            plan: desk.found.plan,
+            displays: displays.map(\.displayID),
+            arrival: ArrivalBlock(isBlocked: { desk.isAway })
+        )
+        for display in displays { try await source.startDisplay(display) }
+        for display in displays { frame(on: display.displayID) }
+        _ = await flow.surveyed(
+            startedAt: desk.time,
+            plan: desk.found.plan,
+            displays: displays.map(\.displayID)
+        ) { _ in true }
+        desk.pass(.seconds(3))
+    }
+
+    var display: SlowDisplay { displays[0] }
+
+    @discardableResult
+    func frame(on display: UInt32 = 1, ticket: FillTicket? = nil) -> ScreenFrame {
+        var frame = squareFrame(x: 10, at: 0, displayID: display)
+        frame.heldAt = desk.time
+        frame.fillTicket = ticket
+        if ticket != nil { frame.origin = .snapshot }
+        if !desk.isAway { _ = flow.arrived(frame, onDisplayAt: places[display] ?? .zero) }
+        return frame
+    }
+
+    func answer(_ ticket: FillTicket, after delay: Duration = .milliseconds(35)) {
+        desk.pass(delay)
+        frame(on: ticket.displayID, ticket: ticket)
+    }
+
+    func check() -> Task<Void, Never> {
+        let found = desk.found
+        return Task { [source, flow, desk, looks] in
+            await source.use(found, for: flow) { _ in
+                looks.withLock { $0 += 1 }
+                return desk.found
+            }
+        }
+    }
+
+    func changing(_ index: Int = 0) async throws -> Task<Void, Never> {
+        let checking = check()
+        try await waitUntil(within: 20) { displays[index].isChanging }
+        #expect(displays[index].isChanging)
+        return checking
+    }
+
+    func step(after delay: Duration = .milliseconds(500)) async {
+        desk.pass(delay)
+        await source.newWindows?.step()
+    }
+
+    func windowsChanged(after delay: Duration = .milliseconds(500)) async {
+        desk.pass(delay)
+        await source.newWindows?.windowsChanged()
+    }
+
+    func finish(_ checking: Task<Void, Never>, _ succeeded: Bool = true) async {
+        desk.pass(.seconds(4))
+        let finishing = Task { [displays] in
+            while !Task.isCancelled {
+                for display in displays { display.finish(succeeded) }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        await checking.value
+        finishing.cancel()
+    }
+
+    func release(_ found: FoundScreen? = nil) async -> [ScreenFrame] {
+        desk.pass(.milliseconds(100))
+        let found = found ?? desk.found
+        return await flow.surveyed(
+            startedAt: desk.time,
+            plan: found.plan,
+            displays: displays.map(\.displayID),
+            listed: found.listed
+        ) { _ in true }
+        .released
+    }
+
+    var held: Int { flow.held.count }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct NewWindowPictureTests {
+    @Test func aNewWindowGetsItsPictureBeforeTheSlowChangeEnds() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        #expect(rig.display.events == [.picture, .change])
+        let ticket = try #require(rig.display.asked.first)
+        #expect(ticket.windows.contains { $0.windowID == 201 })
+        #expect(ticket.wanted?.plan == rig.desk.found.plan)
+        #expect(ticket.filter == FilterInEffect(rig.desk.found.plan))
+        let before = rig.held
+        rig.answer(ticket)
+        #expect(rig.held == before + 1)
+        #expect(rig.display.isChanging)
+        await rig.finish(checking)
+        let released = await rig.release()
+        #expect(released.contains { $0.fillTicket == ticket })
+        #expect(rig.display.changes == 1)
+    }
+
+    @Test(arguments: ["Bank", ""]) func aWindowThatIsNotAllowedIsNeverAskedFor(
+        _ title: String
+    ) async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, title, allowed: false)
+        await rig.check().value
+        #expect(rig.display.events == [])
+        #expect(rig.flow.wanted.current == nil)
+    }
+
+    @Test func aWindowThatTurnsPrivateMeanwhileMeansNoPicture() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        let before = rig.held
+        rig.desk.open(201, "Maps (Incognito)", allowed: false)
+        rig.answer(ticket)
+        #expect(rig.held == before)
+        await rig.finish(checking)
+        #expect(await rig.release().allSatisfy { $0.fillTicket == nil })
+    }
+
+    @Test func aWindowThatTurnsExcludedUnderTheSameTitleMeansNoPicture() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let first = try #require(rig.display.asked.first)
+        rig.answer(first)
+        rig.frame()
+        #expect(rig.held > 0)
+        await rig.step()
+        await rig.step(after: .seconds(2))
+        let second = try #require(rig.display.asked.last)
+        #expect(second != first)
+        rig.desk.open(201, "Maps", allowed: false)
+        await rig.windowsChanged(after: .zero)
+        #expect(rig.flow.gate.isClosed)
+        #expect(rig.held == 0)
+        rig.answer(second)
+        rig.frame()
+        #expect(rig.held == 0)
+        let asked = rig.display.asked.count
+        await rig.step(after: .seconds(3))
+        #expect(rig.display.asked.count == asked)
+        await rig.finish(checking)
+    }
+
+    @Test func aPictureFromAnOlderCheckIsDropped() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        await rig.step()
+        let old = try #require(rig.display.asked.last)
+        rig.desk.open(202, "Mail")
+        await rig.windowsChanged(after: .milliseconds(20))
+        #expect(rig.display.asked.last?.wanted != old.wanted)
+        let before = rig.held
+        rig.answer(old, after: .zero)
+        #expect(rig.held == before)
+        await rig.finish(checking)
+    }
+
+    @Test func aPictureThatTakesTooLongIsDroppedAndAskedForAgain() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let before = rig.held
+        rig.answer(try #require(rig.display.asked.first), after: .milliseconds(200))
+        #expect(rig.held == before)
+        await rig.step(after: .milliseconds(300))
+        #expect(rig.display.asked.count == 2)
+        rig.answer(try #require(rig.display.asked.last))
+        #expect(rig.held == before + 1)
+        await rig.finish(checking)
+    }
+
+    @Test func thePictureIsRepeatedEveryTwoSecondsAtMostTenTimes() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        rig.answer(try #require(rig.display.asked.last))
+        for _ in 0..<3 { await rig.step() }
+        #expect(rig.display.asked.count == 1)
+        await rig.step()
+        #expect(rig.display.asked.count == 2)
+        for _ in 0..<40 { await rig.step() }
+        #expect(rig.display.asked.count == NewWindowPictures.mostPictures)
+        await rig.finish(checking)
+    }
+
+    @Test func stoppingMeanwhileMeansNoPicture() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let early = try #require(await rig.source.newWindows)
+        let ticket = try #require(rig.display.asked.first)
+        await rig.source.stop()
+        #expect(rig.display.isRetired)
+        rig.answer(ticket)
+        #expect(rig.held == 0)
+        rig.desk.pass(.seconds(3))
+        await early.windowsChanged()
+        #expect(rig.display.asked.count == 1)
+        #expect(rig.looks.withLock { $0 } == 0)
+        await rig.finish(checking)
+        #expect(rig.flow.wanted.current == nil)
+        #expect(rig.held == 0)
+    }
+
+    @Test func nothingIsAskedForWhileThePersonIsAway() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        rig.desk.isAway = true
+        let checking = try await rig.changing()
+        #expect(rig.display.events == [.change])
+        await rig.step(after: .seconds(3))
+        #expect(rig.display.asked.isEmpty)
+        rig.desk.isAway = false
+        await rig.step()
+        #expect(rig.display.asked.count == 1)
+        await rig.finish(checking)
+    }
+
+    @Test func aPictureAskedForBeforeADeleteIsNotSaved() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        await rig.finish(checking)
+
+        let source = FakeFrameSource()
+        let recorder = FrameRecorder(
+            context: try VisualTestFolder().context,
+            source: source,
+            frontWindow: FakeFrontWindow()
+        )
+        try await recorder.start()
+        await recorder.discardBuffered()
+        for (index, requestedAt) in [.now - .seconds(60), ContinuousClock.now].enumerated() {
+            var late = squareFrame(x: 10, at: Double(index) * 5)
+            late.origin = .snapshot
+            late.fillTicket = FillTicket(
+                issuer: ticket.issuer,
+                change: ticket.change,
+                displayID: ticket.displayID,
+                filter: ticket.filter,
+                windows: ticket.windows,
+                front: ticket.front,
+                visibility: ticket.visibility,
+                requestedAt: requestedAt,
+                wanted: ticket.wanted
+            )
+            late.heldAt = .now
+            await source.send(late)
+            try await waitUntil(within: 20) { await recorder.frameCounts().seen == index + 1 }
+        }
+        try await waitUntil(within: 20) { await recorder.frameCounts().kept == 1 }
+        #expect(await recorder.frameCounts().seen == 2)
+        #expect(await recorder.frameCounts().kept == 1)
+        await recorder.stop()
+    }
+
+    @Test func aDisplayChangeMeanwhileMeansNoPicture() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        rig.flow.wanted.end()
+        let before = rig.held
+        rig.answer(ticket)
+        await rig.step(after: .seconds(3))
+        #expect(rig.held == before)
+        #expect(rig.display.asked.count == 1)
+        await rig.finish(checking)
+    }
+
+    @Test func afterAFailedChangeTheNextTryAsksAgain() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let failing = try await rig.changing()
+        let late = try #require(rig.display.asked.first)
+        await rig.finish(failing, false)
+        let before = rig.held
+        rig.answer(late)
+        #expect(rig.held == before)
+        await rig.step(after: .seconds(1))
+        #expect(rig.display.asked.count == 1)
+        let retrying = try await rig.changing()
+        #expect(rig.display.events == [.picture, .change, .picture, .change])
+        rig.answer(try #require(rig.display.asked.last))
+        #expect(rig.held == before + 1)
+        await rig.finish(retrying)
+    }
+
+    @Test func onlyTheDisplayWithTheNewWindowIsAskedAndItNeverWaitsForTheOther() async throws {
+        let rig = try await Rig(displays: 2)
+        rig.desk.open(201, "Maps", on: 2)
+        let checking = try await rig.changing(0)
+        #expect(rig.displays[0].asked.isEmpty)
+        #expect(rig.displays[1].events == [.picture])
+        let before = rig.held
+        rig.answer(try #require(rig.displays[1].asked.first))
+        #expect(rig.held == before + 1)
+        await rig.finish(checking)
+    }
+
+    @Test func aSecondNewWindowDoesNotWaitForTheRunningChange() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        rig.desk.open(202, "Mail")
+        await rig.windowsChanged()
+        #expect(rig.looks.withLock { $0 } == 1)
+        let ticket = try #require(rig.display.asked.last)
+        #expect(ticket.windows.contains { $0.windowID == 202 })
+        #expect(ticket.wanted?.plan.shownWindowIDs == [200, 201, 202])
+        let before = rig.held
+        rig.answer(ticket)
+        #expect(rig.held == before + 1)
+        #expect(rig.display.changes == 1)
+        await rig.finish(checking)
+        #expect(rig.display.changes == 1)
+    }
+
+    @Test func aTitleThatChangesRightAwayIsCheckedAgainDuringTheChange() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Loading")
+        let checking = try await rig.changing()
+        rig.desk.open(201, "Maps")
+        await rig.step(after: .milliseconds(600))
+        #expect(rig.looks.withLock { $0 } == 1)
+        let ticket = try #require(rig.display.asked.last)
+        #expect(ticket.windows.contains { $0.title == "Maps" })
+        await rig.finish(checking)
+    }
+
+    @Test func aWindowThatClosesMeanwhileHidesNothing() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        rig.desk.open(202, "Mail")
+        let checking = try await rig.changing()
+        rig.desk.close(202)
+        await rig.windowsChanged()
+        #expect(!rig.flow.gate.isClosed)
+        #expect(rig.display.asked.last?.wanted?.plan.shownWindowIDs == [200, 201])
+        await rig.finish(checking)
+    }
+
+    @Test func aChangeThatHidesSomethingGoesFirst() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        var plan = rig.desk.found.plan
+        plan.exceptedWindowIDs = [900]
+        let found = FoundScreen(
+            plan: plan,
+            startedAt: rig.desk.time,
+            listed: rig.desk.found.listed,
+            makeFilter: { _ in SCContentFilter() }
+        )
+        let checking = Task { await rig.source.use(found, for: rig.flow) { _ in nil } }
+        try await waitUntil(within: 20) { rig.display.isChanging }
+        #expect(rig.display.events == [.change])
+        #expect(rig.flow.gate.isClosed)
+        await rig.finish(checking)
+    }
+
+    @Test func anOlderPictureNeverComesAfterANewerOne() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        var keeper = FrameKeeper(maxFramesPerSecond: 1)
+        var kept: [Date] = []
+        var newer = squareFrame(x: 10, at: 10.02)
+        var older = squareFrame(x: 150, at: 10)
+        rig.desk.pass(.milliseconds(20))
+        newer.heldAt = rig.desk.time
+        _ = rig.flow.arrived(newer, onDisplayAt: places[1] ?? .zero)
+        rig.desk.pass(.milliseconds(15))
+        older.heldAt = rig.desk.time
+        older.origin = .snapshot
+        older.fillTicket = ticket
+        _ = rig.flow.arrived(older, onDisplayAt: places[1] ?? .zero)
+        await rig.finish(checking)
+        for frame in await rig.release() where frame.capturedAt >= moment(10) {
+            let thumbnail = try #require(LumaThumbnail(pixelBuffer: frame.pixelBuffer))
+            let requested = frame.origin == .snapshot
+            guard
+                keeper.shouldKeep(
+                    changed: keeper.changedFraction(thumbnail, displayID: 1),
+                    displayID: 1,
+                    at: frame.capturedAt,
+                    requested: requested
+                )
+            else { continue }
+            keeper.markKept(thumbnail, displayID: 1, at: frame.capturedAt, requested: requested)
+            kept.append(frame.capturedAt)
+        }
+        #expect(!kept.isEmpty)
+        #expect(kept == kept.sorted())
+    }
+
+    @Test func withTheSwitchOffNothingIsAskedForOrCheckedMore() async throws {
+        let rig = try await Rig(namesWindows: false)
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        #expect(await rig.source.newWindows == nil)
+        #expect(rig.flow.wanted.current == nil)
+        rig.desk.open(202, "Mail")
+        await rig.windowsChanged()
+        await rig.step(after: .seconds(5))
+        await rig.finish(checking)
+        #expect(rig.display.events == [.change])
+        #expect(rig.display.otherRequests == 0)
+        #expect(rig.looks.withLock { $0 } == 0)
+        #expect(rig.flow.ledger.snapshot.askedFor == 0)
+    }
+}
+
+@Test func theRequestedPictureLeavesOutChildWindows() throws {
+    let settings = FrameSourceSettings(
+        resolutionScale: 1,
+        maxFramesPerSecond: 1,
+        exclusions: .defaults
+    )
+    guard #available(macOS 14.2, *) else { return }
+    let made = try #require(
+        DisplayStream.checkedWindowsConfiguration(width: 640, height: 360, settings: settings)
+    )
+    #expect(!made.includeChildWindows)
+    let usual = DisplayStream.configuration(width: 640, height: 360, settings: settings)
+    #expect(usual.includeChildWindows)
+    #expect(made.width == usual.width && made.height == usual.height)
+    #expect(made.pixelFormat == usual.pixelFormat)
+}
+
+@Test func whatCountsAsOnlyAdding() {
+    let desk = Desk(namesWindows: true)
+    desk.open(200, "Docs")
+    let before = desk.found.plan
+    desk.open(201, "Maps")
+    let both = desk.found
+    #expect(both.plan.difference(from: before, listed: both.listed) == .onlyAdds)
+    #expect(before.difference(from: both.plan, listed: both.listed) == .hides)
+    #expect(before.difference(from: both.plan, listed: [:]) == .hides)
+    #expect(before.difference(from: both.plan, listed: [200: 12]) == .onlyAdds)
+
+    var taken = both.plan
+    taken.windowByWindow = [12, 13]
+    taken.shownWindows[201] = 13
+    #expect(taken.difference(from: both.plan, listed: both.listed) == .hides)
+
+    var asApp = both.plan
+    asApp.windowByWindow = []
+    asApp.shownWindows = [:]
+    #expect(asApp.difference(from: both.plan, listed: both.listed) == .hides)
+    #expect(both.plan.difference(from: asApp, listed: both.listed) == .hides)
+
+    var leftOut = both.plan
+    leftOut.exceptedWindowIDs = [900]
+    #expect(leftOut.difference(from: both.plan, listed: both.listed) == .hides)
+}
+
+@Test func aPictureCheckedAfterAWindowAppearedNeedNotWaitForTheChange() {
+    let start = ContinuousClock.now
+    var hold = FrameHold<Int>(maxItems: 10)
+    hold.windowAppeared(at: start)
+    let checked = start + .milliseconds(100)
+    let taken = start + .milliseconds(400)
+    #expect(!hold.accepts(from: taken))
+    #expect(hold.accepts(from: taken, checkedFrom: checked))
+    #expect(!hold.accepts(from: taken, checkedFrom: start))
+    #expect(!hold.add(1, capturedAt: taken))
+    #expect(!hold.add(2, capturedAt: taken, checkedFrom: start))
+    #expect(hold.add(3, capturedAt: taken, checkedFrom: checked))
+    let applied = start + .seconds(4)
+    #expect(hold.surveyFinished(startedAt: checked, appliedAt: applied, tightened: false) == [])
+    #expect(hold.count == 1)
+    #expect(
+        hold.surveyFinished(startedAt: applied + .seconds(1), appliedAt: nil, tightened: false)
+            == [3]
+    )
+}
+
+@Test func aLaterWindowOrAHidingChangeStillDropsThatPicture() {
+    let start = ContinuousClock.now
+    for hides in [true, false] {
+        var hold = FrameHold<Int>(maxItems: 10)
+        hold.windowAppeared(at: start)
+        let checked = start + .milliseconds(100)
+        let taken = start + .milliseconds(400)
+        #expect(hold.add(1, capturedAt: taken, checkedFrom: checked))
+        if hides {
+            let later = start + .seconds(1)
+            _ = hold.surveyFinished(startedAt: later, appliedAt: later, tightened: true)
+        } else {
+            hold.windowAppeared(at: start + .milliseconds(500))
+        }
+        #expect(hold.count == 0)
+    }
+}

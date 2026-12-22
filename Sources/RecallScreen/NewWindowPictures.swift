@@ -1,0 +1,184 @@
+import Foundation
+import RecallCore
+import ScreenCaptureKit
+
+struct FoundScreen: Sendable {
+    let plan: CaptureFilterPlan
+    let startedAt: ContinuousClock.Instant
+    let listed: [UInt32: Int32]
+    let makeFilter: @Sendable (UInt32) -> SCContentFilter?
+
+    var check: WantedFilter.Check { WantedFilter.Check(plan: plan, startedAt: startedAt) }
+}
+
+actor NewWindowPictures {
+    typealias Instant = ContinuousClock.Instant
+    typealias Ask = @Sendable (UInt32, SCContentFilter, Date, FillTicket) -> Void
+
+    static let retryAfter: Duration = .milliseconds(500)
+    static let spacing: Duration = .seconds(2)
+    static let mostPictures = 10
+    static let mostChecks = 10
+
+    private enum Stage { case waiting, running, ended }
+
+    private struct Request {
+        var at: Instant
+        var check: WantedFilter.Check
+        var count: Int
+    }
+
+    private let flow: FrameFlow
+    private let shown: [UInt32: CaptureFilterPlan]
+    private let isAway: @Sendable () -> Bool
+    private let lookAgain: @Sendable () async -> FoundScreen?
+    private let hidesSomething: @Sendable () -> Void
+    private let ask: Ask
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private var found: FoundScreen
+    private var stage = Stage.waiting
+    private var changing: Set<UInt32>
+    private var requests: [UInt32: Request] = [:]
+    private var checks = 0
+    private var checkedAt: Instant
+    private var checkIsWanted = false
+    private var checking: Task<FoundScreen?, Never>?
+    private var loop: Task<Void, Never>?
+    private var tookPicture = false
+
+    init?(
+        flow: FrameFlow,
+        found: FoundScreen,
+        shown: [UInt32: CaptureFilterPlan],
+        displays: [UInt32],
+        isAway: @escaping @Sendable () -> Bool,
+        lookAgain: @escaping @Sendable () async -> FoundScreen?,
+        hidesSomething: @escaping @Sendable () -> Void,
+        ask: @escaping Ask,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
+        }
+    ) {
+        guard !found.plan.windowByWindow.isEmpty else { return nil }
+        let onlyAdds = displays.allSatisfy { display in
+            shown[display].map {
+                found.plan.difference(from: $0, listed: found.listed) == .onlyAdds
+            } ?? false
+        }
+        let isNew = displays.contains { !found.plan.newWindows(since: shown[$0]).isEmpty }
+        guard onlyAdds, isNew else { return nil }
+        self.flow = flow
+        self.found = found
+        self.shown = shown
+        self.isAway = isAway
+        self.lookAgain = lookAgain
+        self.hidesSomething = hidesSomething
+        self.ask = ask
+        self.sleep = sleep
+        changing = Set(displays)
+        checkedAt = found.startedAt
+    }
+
+    func begin() {
+        guard stage == .waiting, !flow.gate.isClosed else { return }
+        stage = .running
+        flow.wanted.want(found.check)
+        _ = askForPictures()
+        loop = Task { [weak self, sleep] in
+            while !Task.isCancelled {
+                do { try await sleep(Self.retryAfter) } catch { return }
+                await self?.step()
+            }
+        }
+    }
+
+    func finished(_ display: UInt32) { changing.remove(display) }
+
+    func windowsChanged() async {
+        checkIsWanted = true
+        await step()
+    }
+
+    func step() async {
+        guard isCurrent else { return }
+        if askForPictures() { checkIsWanted = true }
+        guard checkIsWanted, await checkAgain(), isCurrent else { return }
+        _ = askForPictures()
+    }
+
+    func end() async -> Bool {
+        stage = .ended
+        loop?.cancel()
+        for display in shown.keys where flow.wanted.lastKept(on: display) != nil {
+            tookPicture = true
+        }
+        flow.wanted.end()
+        _ = await checking?.value
+        return tookPicture
+    }
+
+    private var isCurrent: Bool { stage == .running && flow.wanted.current == found.check }
+
+    private func askForPictures() -> Bool {
+        guard !isAway() else { return false }
+        var needsCheck = false
+        for display in changing.sorted() where isDue(display) {
+            let requestedAt = Date()
+            let new = found.plan.newWindows(since: shown[display])
+            switch flow.newWindowPicture(on: display, with: found.check, showing: new) {
+            case .notNow: break
+            case .needsCheck: needsCheck = true
+            case .ready(let ticket):
+                guard let filter = found.makeFilter(display) else { continue }
+                requests[display] = Request(
+                    at: ticket.requestedAt,
+                    check: found.check,
+                    count: (requests[display]?.count ?? 0) + 1
+                )
+                flow.ledger.askedFor()
+                ask(display, filter, requestedAt, ticket)
+            }
+        }
+        return needsCheck
+    }
+
+    private func isDue(_ display: UInt32) -> Bool {
+        guard let last = requests[display] else { return true }
+        guard last.count < Self.mostPictures else { return false }
+        guard last.check == found.check else { return true }
+        let kept = flow.wanted.lastKept(on: display).map { $0 >= last.at } ?? false
+        return flow.clock() - last.at >= (kept ? Self.spacing : Self.retryAfter)
+    }
+
+    private func checkAgain() async -> Bool {
+        let time = flow.clock()
+        guard checking == nil, checks < Self.mostChecks, time - checkedAt >= Self.retryAfter
+        else { return false }
+        checks += 1
+        checkedAt = time
+        checkIsWanted = false
+        let look = lookAgain
+        let task = Task { await look() }
+        checking = task
+        let next = await task.value
+        checking = nil
+        guard let next else { return false }
+        switch next.plan.difference(from: found.plan, listed: next.listed) {
+        case .onlyAdds:
+            guard isCurrent, flow.wanted.replace(found.check, with: next.check) else {
+                return false
+            }
+            found = next
+            return true
+        case .hides:
+            if isCurrent { flow.hideFirst() }
+            stage = .ended
+            hidesSomething()
+            return false
+        case .other:
+            if isCurrent { flow.wanted.end() }
+            stage = .ended
+            return false
+        }
+    }
+}

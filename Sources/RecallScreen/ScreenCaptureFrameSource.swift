@@ -14,10 +14,12 @@ protocol CapturedDisplay: AnyObject, Sendable {
     func takeTicketDenial() -> Bool
     func steadyCounts() -> SteadyCounts?
     func picture(ownWindow: Bool)
+    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket)
 }
 
 extension CapturedDisplay {
     func picture(ownWindow: Bool) {}
+    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {}
 }
 
 private final class DisplayReference: @unchecked Sendable {
@@ -51,6 +53,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
     private var refresher: CoalescingRefresh?
+    private(set) var newWindows: NewWindowPictures?
+    private var changedDuringCheck = false
     private var flow: FrameFlow? {
         didSet { surveyFailed = false }
     }
@@ -235,6 +239,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         retryTask?.cancel()
         retryTask = nil
         refresher = nil
+        newWindows = nil
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             NotificationCenter.default.removeObserver(observer)
@@ -308,6 +313,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func refresh(for flow: FrameFlow) async {
         guard self.flow === flow else { return }
+        changedDuringCheck = true
+        if let newWindows { Task { await newWindows.windowsChanged() } }
         await refresher?.request()
     }
 
@@ -420,6 +427,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !Task.isCancelled, !streams.isEmpty, self.flow === flow, await flow.maySurvey,
             self.flow === flow, !Task.isCancelled
         else { return }
+        changedDuringCheck = false
         let startedAt = ContinuousClock.now
         lastSurveyAt = startedAt
         let watch = flow.ledger.surveys
@@ -438,29 +446,75 @@ public actor ScreenCaptureFrameSource: FrameSource {
             return
         }
         watch.phase("filter update")
+        await use(Self.found(content, plan: plan, startedAt: startedAt), for: flow) { source in
+            let startedAt = ContinuousClock.now
+            let unwatched = SurveyWatch(name: "new window", write: { _ in })
+            let again = await source.repeatSurvey(for: flow) { try await survey($0, unwatched) }
+            return again.map { Self.found($0.0, plan: $0.1, startedAt: startedAt) }
+        }
+    }
+
+    private static func found(
+        _ content: SCShareableContent,
+        plan: CaptureFilterPlan,
+        startedAt: ContinuousClock.Instant
+    ) -> FoundScreen {
         nonisolated(unsafe) let snapshot = content
-        let targets = streams.map(DisplayReference.init)
-        let result = await Self.updateFilters(
-            flow: flow,
-            startedAt: startedAt,
+        return FoundScreen(
             plan: plan,
-            displays: streams.map(\.displayID),
+            startedAt: startedAt,
             listed: content.windowOwners(),
             makeFilter: { id in
                 guard let display = snapshot.displays.first(where: { $0.displayID == id }) else {
                     return nil
                 }
                 return snapshot.filter(for: display, plan: plan)
-            },
+            }
+        )
+    }
+
+    func use(
+        _ found: FoundScreen,
+        for flow: FrameFlow,
+        lookAgain:
+            @escaping @Sendable (isolated ScreenCaptureFrameSource) async -> FoundScreen?
+    ) async {
+        let plan = found.plan
+        let targets = streams.map(DisplayReference.init)
+        let displays = streams.map(\.displayID)
+        let early = await newWindowPictures(
+            of: found,
+            for: flow,
+            on: targets,
+            displays: displays,
+            lookAgain: lookAgain
+        )
+        guard self.flow === flow else { return }
+        newWindows = early
+        let result = await Self.updateFilters(
+            flow: flow,
+            startedAt: found.startedAt,
+            plan: plan,
+            displays: displays,
+            listed: found.listed,
+            makeFilter: found.makeFilter,
             update: { id, filter in
                 guard !Task.isCancelled,
                     let stream = targets.first(where: { $0.display?.displayID == id })?.display
                 else {
                     return false
                 }
-                return await stream.update(filter)
+                await early?.begin()
+                let succeeded = await stream.update(filter)
+                await early?.finished(id)
+                return succeeded
             }
         )
+        if let early {
+            let tookPicture = await early.end()
+            if newWindows === early { newWindows = nil }
+            if tookPicture, self.flow === flow { await refresher?.request() }
+        }
         guard self.flow === flow else { return }
         if result.filterChanged {
             Self.log(plan)
@@ -479,6 +533,40 @@ public actor ScreenCaptureFrameSource: FrameSource {
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
         }
+    }
+
+    private func newWindowPictures(
+        of found: FoundScreen,
+        for flow: FrameFlow,
+        on targets: [DisplayReference],
+        displays: [UInt32],
+        lookAgain:
+            @escaping @Sendable (isolated ScreenCaptureFrameSource) async -> FoundScreen?
+    ) async -> NewWindowPictures? {
+        guard !found.plan.windowByWindow.isEmpty else { return nil }
+        let shown = await flow.shownPlans
+        let arrival = arrival
+        let early = NewWindowPictures(
+            flow: flow,
+            found: found,
+            shown: shown,
+            displays: displays,
+            isAway: { arrival.isBlocked() },
+            lookAgain: { [weak self] in
+                guard let self else { return nil }
+                return await lookAgain(self)
+            },
+            hidesSomething: { [weak self] in
+                Task { await self?.refresh(for: flow) }
+            },
+            ask: { id, filter, requestedAt, ticket in
+                targets.first { $0.display?.displayID == id }?.display?
+                    .picture(showing: filter, requestedAt: requestedAt, ticket: ticket)
+            },
+            sleep: deadline.sleep
+        )
+        if changedDuringCheck { await early?.windowsChanged() }
+        return early
     }
 
     static func updateFilters(
@@ -537,7 +625,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil,
                 queue: nil
-            ) { _ in onStop(Self.displaysChanged) }
+            ) { _ in
+                flow.wanted.end()
+                onStop(Self.displaysChanged)
+            }
         )
         let center = NSWorkspace.shared.notificationCenter
         for name in [
