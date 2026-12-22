@@ -82,7 +82,7 @@ private final class StuckStretchHandler: AudioChunkHandler, @unchecked Sendable 
 
     let answered = await withTaskGroup(of: Bool.self) { group in
         group.addTask {
-            _ = await queue.dropWaiting()
+            _ = await queue.dropWaiting(PausedSpeech(pausedAt: Date()))
             return true
         }
         group.addTask {
@@ -117,8 +117,8 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
         try await pipeline.handle(chunk)
     }
 
-    func discardWaiting() async -> Set<AudioSegment.Identity> {
-        await pipeline.discardWaiting()
+    func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
+        await pipeline.discardWaiting(speech)
     }
 }
 
@@ -148,7 +148,9 @@ private final class SlowHandOver: AudioChunkHandler, @unchecked Sendable {
     )
     #expect(await eventually { handler.hasEntered })
 
-    let dropped = await queue.dropWaiting()
+    let dropped = Set(
+        await queue.dropWaiting(PausedSpeech(pausedAt: Date())).compactMap(\.identity)
+    )
     for each in dropped {
         _ = try context.database.audioSegments.delete(id: each.id)
     }

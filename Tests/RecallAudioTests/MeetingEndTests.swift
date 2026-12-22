@@ -69,7 +69,8 @@ private struct EndingCall {
             speechCheck: WordsOnly(),
             busyRetry: busyRetry,
             savedControl: { control.withLock { $0 } },
-            now: { clock.instant }
+            now: { clock.instant },
+            wallClock: { clock.now }
         )
     }
 

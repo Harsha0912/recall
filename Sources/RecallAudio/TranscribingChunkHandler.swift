@@ -24,7 +24,7 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
         await pipeline.discardBuffered()
     }
 
-    public func discardWaiting() async -> Set<AudioSegment.Identity> {
-        await pipeline.discardWaiting()
+    public func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
+        await pipeline.discardWaiting(speech)
     }
 }

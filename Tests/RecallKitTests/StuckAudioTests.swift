@@ -110,14 +110,14 @@ struct QuietHandler: AudioChunkHandler {
 }
 
 private actor WaitingHandler: AudioChunkHandler {
-    private var waiting: Set<AudioSegment.Identity> = []
+    private var waiting: [AudioSegment] = []
     var count: Int { waiting.count }
 
     func handle(_ chunk: AudioChunk) async throws {
-        if let identity = chunk.audioSegment?.identity { waiting.insert(identity) }
+        if let clip = chunk.audioSegment { waiting.append(clip) }
     }
 
-    func discardWaiting() async -> Set<AudioSegment.Identity> {
+    func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
         defer { waiting = [] }
         return waiting
     }

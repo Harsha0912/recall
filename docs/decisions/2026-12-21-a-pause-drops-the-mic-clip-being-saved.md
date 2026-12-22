@@ -20,6 +20,8 @@ The end of a call and its privacy stops are unchanged. System audio uses the sam
 
 A clip whose save had already ended, saved or put off, before the pause follows the old rule. Clips waiting for transcription go. Clips waiting in a recovery note stay.
 
+That changed on December 22: [a pause deletes only the last minute](2026-12-22-a-pause-deletes-only-the-last-minute.md), and recovery notes follow the same rule.
+
 ## Limits
 
 `control.json` is read twice a second, and a recorder that is still stopping delays the next read. A pause and resume that both happen before the recorder or the save looks leave no trace, so the clip is kept. Fixing that needs a stored record of the pause.

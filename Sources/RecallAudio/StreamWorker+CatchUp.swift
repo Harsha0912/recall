@@ -58,8 +58,7 @@ extension StreamWorker {
                     samples,
                     startedAt: segment.startedAt,
                     endedAt: segment.endedAt,
-                    audioSegment: segment,
-                    dropsOnPause: wasDeferred
+                    audioSegment: segment
                 )
                 if relabeler != nil, !saved.isEmpty, generation == stretchGeneration {
                     if stretch?.sources.contains(where: { $0.identity == identity }) == true {

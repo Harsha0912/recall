@@ -18,6 +18,8 @@ struct AudioSegmentSaver: Sendable {
     let mediaFiles: LazyMediaFiles
     let workFolder: URL
     var busyRetry = BusyRetry.standard
+    var recentClips = RecentClips()
+    private static let shortestPart: TimeInterval = 1
     private let micEnd = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private let unfinishedDeletes = OSAllocatedUnfairLock<Set<AudioSegment.Identity>>(
         initialState: []
@@ -77,6 +79,7 @@ struct AudioSegmentSaver: Sendable {
                     throw CancellationError()
                 }
                 PendingMediaRows.keepOrRecordLoss(pending, in: store)
+                if case .audio(let clip) = pending { recentClips.add(clip) }
                 guard permission.allows() else {
                     try PendingMediaRows.discard(file, in: store)
                     throw CancellationError()
@@ -86,6 +89,7 @@ struct AudioSegmentSaver: Sendable {
             }
             throw error
         }
+        recentClips.add(saved)
         guard permission.allows() else {
             if let identity = saved.identity { delete(segments: [identity]) }
             throw CancellationError()
@@ -94,16 +98,71 @@ struct AudioSegmentSaver: Sendable {
         return saved
     }
 
+    func part(of clip: AudioSegment, before end: Date) -> AudioChunk? {
+        let length = end.timeIntervalSince(clip.startedAt)
+        guard length >= Self.shortestPart,
+            var samples = try? EncryptedAudioReader(mediaFiles: mediaFiles).samples(of: clip)
+        else { return nil }
+        let count = Int(length * Double(AudioChunk.transcriptionSampleRate)) - 1
+        samples.removeLast(max(0, samples.count - count))
+        return AudioChunk(stream: clip.stream, startedAt: clip.startedAt, samples: samples)
+    }
+
+    func waitingForTheirRows(_ speech: PausedSpeech) -> [AudioSegment] {
+        guard let store = try? mediaFiles.store() else { return [] }
+        return PendingMediaRows.audio(
+            startedFrom: speech.start.addingTimeInterval(-StreamWorker.longestClip),
+            to: speech.end,
+            in: store
+        ).filter(speech.includes) + speech.misdated.filter { $0.identity == nil }
+    }
+
+    private func write(_ part: AudioChunk) throws -> AudioSegment {
+        let store = try mediaFiles.store()
+        let file = try store.write(
+            try AACFile.encode(part.samples),
+            kind: .audio,
+            startedAt: part.startedAt,
+            fileExtension: "m4a"
+        )
+        return AudioSegment(
+            stream: part.stream,
+            file: file,
+            startedAt: part.startedAt,
+            endedAt: part.endedAt,
+            bytes: (try? Self.size(of: file, in: store)) ?? 0
+        )
+    }
+
+    private static func size(of file: String, in store: EncryptedFileStore) throws -> Int {
+        try FileManager.default.attributesOfItem(atPath: store.folder.url(for: file).path)[.size]
+            as? Int ?? 0
+    }
+
+    func discardWithoutRow(_ clip: AudioSegment) {
+        do {
+            try PendingMediaRows.discard(clip.file, in: mediaFiles.store())
+        } catch {
+            AudioLog.logger.error(
+                "could not delete dropped audio: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+
     func holds(_ identity: AudioSegment.Identity) -> Bool {
         (try? database.audioSegments.segment(id: identity.id))?.identity == identity
     }
 
-    func delete(segments: Set<AudioSegment.Identity>) {
+    @discardableResult
+    func delete(
+        segments: Set<AudioSegment.Identity>,
+        keeping parts: [AudioSegment.Identity: AudioChunk] = [:]
+    ) -> [AudioChunk] {
         let targets = unfinishedDeletes.withLock { unfinished in
             defer { unfinished = [] }
             return unfinished.union(segments)
         }
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty else { return [] }
         var failures: [any Error] = []
         for identity in targets {
             do {
@@ -112,21 +171,53 @@ struct AudioSegmentSaver: Sendable {
                 failures.append(error)
             }
         }
+        var older: [AudioSegment.Identity: AudioSegment] = [:]
+        for (identity, part) in parts {
+            do {
+                older[identity] = try write(part)
+            } catch {
+                AudioLog.logger.error(
+                    "could not keep the older part of a clip: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        var kept: [AudioSegment.Identity: AudioSegment] = [:]
         do {
-            try database.inTransaction {
+            kept = try database.inTransaction { [older] in
+                var kept: [AudioSegment.Identity: AudioSegment] = [:]
                 for identity in targets {
-                    try database.audioSegments.delete(id: identity.id, matchingFile: identity.file)
+                    let hasWords = try database.transcripts.hasTranscript(
+                        audioSegmentID: identity.id,
+                        from: .distantPast,
+                        to: .distantFuture
+                    )
+                    let row = try database.audioSegments.delete(
+                        id: identity.id,
+                        matchingFile: identity.file
+                    )
+                    guard row != nil, !hasWords, let part = older[identity] else { continue }
+                    kept[identity] = try database.audioSegments.insert(part)
                 }
+                return kept
             }
         } catch {
             failures.append(error)
         }
-        guard !failures.isEmpty else { return }
-        unfinishedDeletes.withLock { $0.formUnion(targets) }
-        for error in failures {
-            AudioLog.logger.error(
-                "could not delete dropped audio: \(String(describing: error), privacy: .public)"
-            )
+        for (identity, part) in older where kept[identity] == nil {
+            try? mediaFiles.store().delete(part.file)
+        }
+        if !failures.isEmpty {
+            unfinishedDeletes.withLock { $0.formUnion(targets) }
+            for error in failures {
+                AudioLog.logger.error(
+                    "could not delete dropped audio: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        return kept.compactMap { identity, clip -> AudioChunk? in
+            var part = parts[identity]
+            part?.audioSegment = clip
+            return part
         }
     }
 

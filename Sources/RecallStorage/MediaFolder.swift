@@ -36,12 +36,15 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func newRelativePath(kind: MediaKind, date: Date, fileExtension: String) -> String {
+        let name = "\(UUID().uuidString).\(fileExtension).\(EncryptedFileFormat.fileExtension)"
+        return "\(Self.day(kind: kind, date: date))/\(name)"
+    }
+
+    static func day(kind: MediaKind, date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        let day = formatter.string(from: date)
-        let name = "\(UUID().uuidString).\(fileExtension).\(EncryptedFileFormat.fileExtension)"
-        return [Self.folderName, kind.rawValue, day, name].joined(separator: "/")
+        return [folderName, kind.rawValue, formatter.string(from: date)].joined(separator: "/")
     }
 
     func createFolders(for fileURL: URL) throws {

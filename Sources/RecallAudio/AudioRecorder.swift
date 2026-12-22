@@ -15,6 +15,7 @@ public actor AudioRecorder: CaptureSource {
     private let watchesSleep: Bool
     private var state = RecordingState()
     private var newest = NewestChange()
+    private var pausedSpeech: PausedSpeech?
     private var started = false
     private var asleep = false
     private var queue: ChunkQueue?
@@ -80,7 +81,8 @@ public actor AudioRecorder: CaptureSource {
         busyRetry: BusyRetry = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        wallClock: @escaping @Sendable () -> Date = { Date() }
     ) {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saveGate = AudioSaveGate(savedControl: savedControl)
@@ -90,7 +92,8 @@ public actor AudioRecorder: CaptureSource {
             mediaFiles: context.mediaFiles,
             workFolder: workFolder
                 ?? AudioSegmentSaver.defaultWorkFolder(for: context.dataDirectory),
-            busyRetry: busyRetry
+            busyRetry: busyRetry,
+            recentClips: RecentClips(wallClock: wallClock)
         )
         self.saver = saver
         self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
@@ -270,6 +273,7 @@ public actor AudioRecorder: CaptureSource {
     public func apply(_ state: RecordingState) async {
         self.state = state
         if state.paused { saveGate.discardSaves() }
+        pausedSpeech = state.paused ? pausedSpeech ?? saver.recentClips.pausedSpeech() : nil
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
@@ -330,10 +334,21 @@ public actor AudioRecorder: CaptureSource {
         updateModelRetries()
     }
 
-    private func dropWaiting(in queue: ChunkQueue) async {
-        let dropped = await queue.dropWaiting()
-        saver.delete(segments: dropped)
-        if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
+    private func dropWaiting(_ speech: PausedSpeech, in queue: ChunkQueue) async {
+        let noted = saver.waitingForTheirRows(speech)
+        let dropped = await queue.dropWaiting(speech)
+        let identities = Set(dropped.compactMap(\.identity))
+        var parts: [AudioSegment.Identity: AudioChunk] = [:]
+        for clip in dropped where speech.crosses(clip) {
+            guard let identity = clip.identity else { continue }
+            parts[identity] = saver.part(of: clip, before: speech.start)
+        }
+        for clip in noted { saver.discardWithoutRow(clip) }
+        for var older in saver.delete(segments: identities, keeping: parts) {
+            older.startsNewStretch = true
+            queue.send(older)
+        }
+        if let meetingEnd, !meetingEnd.segments.isDisjoint(with: identities) {
             meetingEnd.report(false)
         }
         saver.forgetMicEnd()
@@ -341,6 +356,7 @@ public actor AudioRecorder: CaptureSource {
 
     private func update() async {
         let paused = state.paused
+        let speech = pausedSpeech
         systemInput?.meeting.setSuspended(
             state.isStopped || asleep || (!started && startCount > 0),
             discarding: paused
@@ -383,11 +399,11 @@ public actor AudioRecorder: CaptureSource {
                     }
                 }
             }
-            if paused, let queue { await dropWaiting(in: queue) }
+            if let speech, let queue { await dropWaiting(speech, in: queue) }
         }
-        if paused, let queue {
+        if let speech, let queue {
             let hasResumed = order != updates && !state.paused
-            if !hasResumed { await dropWaiting(in: queue) }
+            if !hasResumed { await dropWaiting(speech, in: queue) }
         } else {
             saver.finishDeletes()
         }

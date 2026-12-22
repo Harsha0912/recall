@@ -106,11 +106,12 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         }
     }
 
-    public func discardWaiting() async -> Set<AudioSegment.Identity> {
-        var dropped: Set<AudioSegment.Identity> = []
+    public func discardWaiting(_ speech: PausedSpeech) async -> [AudioSegment] {
+        var dropped: [AudioSegment] = []
         for stream in AudioStream.allCases {
-            dropped.formUnion(await worker(for: stream).dropWaiting())
+            dropped += await worker(for: stream).dropWaiting(speech)
         }
+        heardWords.keepCuesOnly(of: Set(dropped.compactMap(\.identity)))
         return dropped
     }
 

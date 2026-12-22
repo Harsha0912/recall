@@ -19,7 +19,7 @@ actor StreamWorker {
     var earlyTranscripts: [AudioSegment.Identity: TranscribedRows] = [:]
     let heardWords: HeardWords
     let wait: @Sendable (TimeInterval) async -> Void
-    var droppable: Set<AudioSegment.Identity> = []
+    var droppable: [AudioSegment.Identity: AudioSegment] = [:]
     var droppedLate: Set<AudioSegment.Identity> = []
     var modelFailure: TranscriptionError?
     var stoppedWaitingFor: Set<AudioSegment.Identity> = []
@@ -95,17 +95,43 @@ actor StreamWorker {
         startIfIdle()
     }
 
-    func dropWaiting() -> Set<AudioSegment.Identity> {
-        var dropped = Set(queue.compactMap(\.audioSegment?.identity)).union(deferredSegments)
-        if let segmentInProgress {
-            dropped.remove(segmentInProgress)
+    func dropWaiting(_ speech: PausedSpeech) -> [AudioSegment] {
+        var clips = queue.compactMap(\.audioSegment) + droppable.values
+        do {
+            clips += try saver.database.transcripts.pendingAudioSegments(
+                stream: stream,
+                startedFrom: speech.start.addingTimeInterval(-Self.longestClip),
+                to: speech.end
+            )
+        } catch {
+            record(failure: error.localizedDescription)
         }
-        dropped.formUnion(droppable)
-        droppedLate.formUnion(droppable)
-        deferredSegments = []
-        skippedSegments.formUnion(dropped)
+        clips += speech.saved.filter {
+            $0.stream == stream && speech.includes($0) && !hasWords($0)
+        }
+        var dropped: [AudioSegment.Identity: AudioSegment] = [:]
+        for clip in clips where speech.includes(clip) {
+            guard let identity = clip.identity,
+                identity != segmentInProgress || droppable[identity] != nil
+            else { continue }
+            dropped[identity] = clip
+        }
+        droppedLate.formUnion(dropped.keys.filter { droppable[$0] != nil })
+        deferredSegments.subtract(dropped.keys)
+        skippedSegments.formUnion(dropped.keys)
         dropQueue()
-        return dropped
+        if !modelRetry.isWaitingForTheModel { catchUp() }
+        return Array(dropped.values)
+    }
+
+    private func hasWords(_ clip: AudioSegment) -> Bool {
+        guard let id = clip.id else { return false }
+        return
+            (try? saver.isTranscribed(
+                audioSegmentID: id,
+                from: .distantPast,
+                to: .distantFuture
+            )) ?? false
     }
 
     func dropQueue() {
@@ -137,7 +163,8 @@ actor StreamWorker {
                 await process(chunk)
                 segmentInProgress = nil
             } else if needsCatchUp, storedAudio != nil {
-                needsCatchUp = await catchUpOneSegment()
+                needsCatchUp = false
+                if await catchUpOneSegment() { needsCatchUp = true }
             } else if needsSettledCatchUp, storedAudio != nil {
                 needsSettledCatchUp = await catchUpOneSegment(settledOnly: true)
             } else {
@@ -186,8 +213,7 @@ actor StreamWorker {
                 chunk.samples,
                 startedAt: chunk.startedAt,
                 endedAt: chunk.endedAt,
-                audioSegment: chunk.audioSegment,
-                dropsOnPause: true
+                audioSegment: chunk.audioSegment
             )
             stretch?.transcripts.include(saved)
             fileRows?.include(saved)
@@ -210,10 +236,18 @@ actor StreamWorker {
         _ samples: [Float],
         startedAt: Date,
         endedAt: Date,
-        audioSegment: AudioSegment?,
-        dropsOnPause: Bool
+        audioSegment: AudioSegment?
     ) async throws -> [TranscriptRecord] {
         let deletes = heardWords.deletes(of: stream)
+        if let audioSegment, let own = audioSegment.identity {
+            droppable[own] = audioSegment
+            defer { droppable[own] = nil }
+            try await transcriber.prepare()
+            guard !droppedLate.contains(own) else {
+                modelRetry.modelLoaded()
+                throw TranscriptSaver.SourceChanged()
+            }
+        }
         let heard = try await transcriber.listen(to: samples)
         modelRetry.modelLoaded()
         let lines = transcriber.lines(from: heard, stream: stream, startedAt: startedAt)
@@ -223,8 +257,8 @@ actor StreamWorker {
             source: audioSegment?.identity,
             deletesBefore: deletes
         )
-        if let own = audioSegment?.identity {
-            try await hearOtherSide(of: lines, droppable: dropsOnPause ? own : nil)
+        if let audioSegment, let own = audioSegment.identity {
+            try await hearOtherSide(of: lines, from: audioSegment)
             if droppedLate.contains(own) {
                 keepCue(of: clip, lines: lines, spoken: lines.last?.words)
                 throw TranscriptSaver.SourceChanged()

@@ -86,6 +86,26 @@ public enum PendingMediaRows {
         return report
     }
 
+    package static func audio(
+        startedFrom start: Date,
+        to end: Date,
+        in files: EncryptedFileStore
+    ) -> [AudioSegment] {
+        let days = Set(
+            [start, end].map { MediaFolder.day(kind: .audio, date: $0) }
+        )
+        return days.flatMap { day -> [AudioSegment] in
+            let folder = files.folder.dataDirectory.appendingPathComponent(day)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.filter(isSidecar).compactMap { name -> AudioSegment? in
+                guard case .audio(let clip)? = try? note(at: "\(day)/\(name)", in: files),
+                    clip.startedAt >= start, clip.startedAt < end
+                else { return nil }
+                return clip
+            }
+        }
+    }
+
     public static func count(in folder: MediaFolder) -> Int {
         sidecars(in: folder).count
     }

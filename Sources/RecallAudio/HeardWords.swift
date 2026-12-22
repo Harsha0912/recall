@@ -106,6 +106,17 @@ final class HeardWords: Sendable {
         }
     }
 
+    func keepCuesOnly(of sources: Set<AudioSegment.Identity>) {
+        state.withLock { state in
+            for index in state.clips.indices {
+                guard let source = state.clips[index].source, sources.contains(source) else {
+                    continue
+                }
+                state.clips[index].lines = cues(in: state.clips[index].lines)
+            }
+        }
+    }
+
     func hasHeard(_ source: AudioSegment.Identity) -> Bool {
         state.withLock { $0.clips.contains { $0.source == source } }
     }
