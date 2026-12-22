@@ -128,6 +128,8 @@ enum CaptureRuns {
         for part in mode.split(separator: "+").map(String.init) {
             switch part {
             case "nothing": break
+            case "shortstreams":
+                try await shortStreams(context: context, tally: tally, finish: &finish)
             case "shotsexcluding":
                 try await stream("shotsexcluding", context: context, tally: tally, finish: &finish)
             case "lists1", "lists3":
@@ -265,6 +267,44 @@ enum CaptureRuns {
         }
         for lines in report { say("  after \(mode): " + (await lines()).joined(separator: " | ")) }
         for end in finish { await end() }
+    }
+
+    private static func shortStreams(
+        context: CaptureContext, tally: Tally, finish: inout [Finish]
+    ) async throws {
+        let policy = context.visualRecord
+        let settings = FrameSourceSettings(
+            resolutionScale: policy.resolutionScale, maxFramesPerSecond: policy.maxFramesPerSecond,
+            exclusions: .defaults
+        )
+        let (content, plan) = try await CaptureSurvey(exclusions: .defaults).take()
+        guard let display = content.displays.max(by: { $0.width * $0.height < $1.width * $1.height })
+        else { throw FrameSourceError.noDisplays }
+        nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
+        nonisolated(unsafe) let shown = display
+        finish.append(
+            repeating(every: .seconds(1)) {
+                let arrived = AsyncStream<Void>.makeStream()
+                do {
+                    let short = try DisplayStream(
+                        display: shown, filter: filter, settings: settings,
+                        fillTicket: { _ in nil },
+                        onFrame: { _ in arrived.continuation.yield() },
+                        onStop: { _ in arrived.continuation.finish() }
+                    )
+                    try await short.start()
+                    let limit = Task {
+                        try? await Task.sleep(for: .milliseconds(700))
+                        arrived.continuation.finish()
+                    }
+                    var frames = arrived.stream.makeAsyncIterator()
+                    tally.add(await frames.next() == nil ? "short_empty" : "short_pictures")
+                    limit.cancel()
+                    short.retire()
+                    await short.stop()
+                } catch { tally.add("short_failed") }
+            }
+        )
     }
 
     private static func stream(
