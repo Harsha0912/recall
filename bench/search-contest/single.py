@@ -107,7 +107,7 @@ class Names:
         for _ in range(rng.randint(12, 45)):
             self.said(name, self.when(self.start, now - 60))
         for _ in range(rng.randint(1, 3)):
-            self.said(name, self.when(max(last + 100, now - 2 * DAY), now - 30) if last + 200 < now else self.when(now - 2 * DAY, now - 30))
+            self.said(name, self.when(max(last + 100, now - 2 * DAY), now - 30) if last + 100 < now - 470 else self.when(now - 2 * DAY, now - 30))
         for _ in range(rng.randint(3, 12)):
             self.passing(name, self.when(self.start, now - 60))
         base = {"m": f"n{number:02}", "answer": name.title(), "accept": [], "needs": ["screen"], "extra": True, "now": now}
