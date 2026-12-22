@@ -39,6 +39,8 @@ struct Perf {
             try await PerfModel.run(in: folder)
         case "scans": try await Opens(folder).scans()
         case "opens": try await Opens(folder).run()
+        case "full":
+            try Full(folder: folder, hours: Double(arguments[3])!, journal: arguments[4]).run()
         case "ui": await PerfWindow(folder).run()
         default: fatalError("unknown command")
         }
@@ -370,9 +372,13 @@ struct Ops {
             "type 2 letters, keyword", "type common word, hybrid", "type rare word, hybrid",
             "open panel: app and speaker filters", "open result, newest", "Replay last 1 hour",
             "cleanup: database bytes", "indexer: counts",
-        ] {
+        ] where only.isEmpty || only.contains(where: { name.contains($0) }) {
             guard let body = list.first(where: { $0.0 == name })?.1 else { continue }
-            try await underLoad(name, body)
+            _ = try await body()
+            try await underLoad(name + ", 15 in a row") {
+                for _ in 0..<15 { _ = try await body() }
+                return ""
+            }
         }
     }
 
