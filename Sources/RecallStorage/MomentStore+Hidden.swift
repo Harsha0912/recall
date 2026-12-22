@@ -39,7 +39,9 @@ enum HiddenFunction {
         guard !filter.isEmpty else { return "1" }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let rules = String(decoding: try encoder.encode(filter), as: UTF8.self)
+        var plain = filter
+        plain.windowCopies = nil
+        let rules = String(decoding: try encoder.encode(plain), as: UTF8.self)
         let quoted = rules.replacingOccurrences(of: "'", with: "''")
         let prefix = "NOT \(name)('\(quoted)', \(table)bundle_id, \(table)url, "
         let shown = prefix + "\(table)timestamp, coalesce(\(table)updated_at, \(table)timestamp))"
@@ -49,10 +51,12 @@ enum HiddenFunction {
     }
 
     private static func copiesSQL(_ filter: ShareFilter, table: String) -> String {
-        guard let after = filter.windowCopiesShownAfter, !filter.hidesRecallItself else {
-            return ""
-        }
-        return " OR (\(table)bundle_id = '\(OwnApp.bundleID)' AND \(table)rowid > \(after))"
+        guard let copies = filter.windowCopies, !filter.hidesRecallItself else { return "" }
+        return " OR (\(table)bundle_id = '\(OwnApp.bundleID)'"
+            + " AND \(table)rowid > \(copies.after) AND \(table)rowid <= \(copies.through)"
+            + " AND EXISTS (SELECT 1 FROM moments AS newest_copy"
+            + " WHERE newest_copy.rowid = \(copies.through)"
+            + " AND newest_copy.id = '\(copies.newest.uuidString)'))"
     }
 
     static func register(on handle: OpaquePointer) -> Int32 {

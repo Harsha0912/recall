@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import ScreenCaptureKit
 import Testing
 
 @testable import RecallScreen
@@ -100,7 +101,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(admitted.bundleIDs[me] == OwnApp.bundleID)
     own.hold(token)
     #expect(!gate.allowsFrame(onDisplayAt: display))
-    own.resume(token)
+    own.approve(token)
     #expect(gate.allowsFrame(onDisplayAt: display))
     own.show(9, as: UUID())
     #expect(!gate.allowsFrame(onDisplayAt: display))
@@ -125,8 +126,16 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
 
 private final class Clock: @unchecked Sendable {
     private let lock = NSLock()
-    private var instant = ContinuousClock.now
+    private let start: ContinuousClock.Instant
+    private var instant: ContinuousClock.Instant
+    init() {
+        start = .now
+        instant = start
+    }
     var time: ContinuousClock.Instant { lock.withLock { instant } }
+    var date: Date {
+        lock.withLock { moment((instant - start) / .milliseconds(1) / 1_000) }
+    }
     func pass(_ duration: Duration) { lock.withLock { instant += duration } }
 }
 
@@ -140,42 +149,233 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
     return .some(admitted.ownWindow)
 }
 
-@Test func onlyDisplaysTheWindowIsOnOrJustCrossedCarryItsMark() {
+private struct Desk {
     let token = UUID()
     let own = OwnWindows()
     let listed = Listed()
     let clock = Clock()
-    own.show(9, as: token)
-    own.approve(token)
-    listed.set([search, notes])
-    let gate = CaptureGate(
-        exclusions: .defaults,
-        listWindows: { listed.get() },
-        ownWindows: own,
-        now: { clock.time }
-    )
-    gate.filterApplied(plan([9: token]), exclusions: .defaults)
-    #expect(mark(gate, 1, display) == .some(token))
+    let gate: CaptureGate
+
+    init() {
+        own.show(9, as: token)
+        own.approve(token)
+        listed.set([search, notes])
+        gate = CaptureGate(
+            exclusions: .defaults,
+            listWindows: { [listed] in listed.get() },
+            ownWindows: own,
+            now: { [clock] in clock.time },
+            date: { [clock] in clock.date }
+        )
+        gate.filterApplied(plan([9: token]), exclusions: .defaults)
+    }
+
+    func move(to frame: CGRect) {
+        var moved = search
+        moved.frame = frame
+        listed.set([moved, notes])
+    }
+
+    func lastSaw(_ displayID: UInt32) -> Date? { own.lastSaw(token, on: displayID) }
+
+    func ending(on displayID: UInt32, lastFrame: TimeInterval) async throws -> Date {
+        own.lookUpCopies { _ in [UUID()] }
+        var frame = squareFrame(x: 10, at: lastFrame, displayID: displayID)
+        frame.ownWindow = token
+        let segment = try OpenSegment(startingWith: frame, ownWindows: own)
+        try await segment.append(frame)
+        return try await segment.finish(at: moment(600)).endedAt
+    }
+}
+
+@Test func afterAWindowClosesItsVideoEndsWithinTwoSeconds() async throws {
+    let desk = Desk()
+    let gate = desk.gate
+    #expect(mark(gate, 1, display) == .some(desk.token))
     #expect(mark(gate, 2, other) == .some(nil))
+    desk.clock.pass(.seconds(60))
+    gate.lookForOwnWindow()
+    #expect(desk.lastSaw(1) == moment(60))
+    #expect(desk.lastSaw(2) == nil)
 
-    clock.pass(.seconds(60))
-    var moved = search
-    moved.frame = place.offsetBy(dx: 1_000, dy: 0)
-    listed.set([moved, notes])
-    #expect(mark(gate, 2, other) == .some(token))
-    #expect(mark(gate, 1, display) == .some(token))
-    #expect(mark(gate, 3, third) == .some(nil))
-    clock.pass(.seconds(3))
-    #expect(mark(gate, 1, display) == .some(nil))
-    #expect(mark(gate, 2, other) == .some(token))
-
-    listed.set([notes])
+    desk.clock.pass(.milliseconds(500))
+    desk.listed.set([notes])
     #expect(mark(gate, 1, display) == nil)
     gate.filterApplied(plan([:]), exclusions: .defaults)
-    #expect(mark(gate, 1, display) == .some(nil))
-    #expect(mark(gate, 2, other) == .some(token))
-    clock.pass(.seconds(3))
+    desk.clock.pass(.milliseconds(1_490))
+    #expect(mark(gate, 1, display) == .some(desk.token))
     #expect(mark(gate, 2, other) == .some(nil))
+    #expect(desk.lastSaw(1) == moment(60))
+    desk.clock.pass(.milliseconds(20))
+    #expect(mark(gate, 1, display) == nil)
+    desk.clock.pass(.milliseconds(480))
+    #expect(mark(gate, 1, display) == nil)
+    desk.clock.pass(.milliseconds(20))
+    #expect(mark(gate, 1, display) == .some(nil))
+    #expect(try await desk.ending(on: 1, lastFrame: 30) == moment(62))
+}
+
+@Test func aDisplayTheWindowWasDraggedAcrossIsMarkedForTwoSecondsAtMost() async throws {
+    let desk = Desk()
+    let gate = desk.gate
+    let farther = CGRect(x: 2_000, y: 0, width: 1_000, height: 800)
+    #expect(mark(gate, 1, display) == .some(desk.token))
+    #expect(mark(gate, 2, other) == .some(nil))
+    desk.clock.pass(.seconds(60))
+    gate.lookForOwnWindow()
+    desk.clock.pass(.seconds(1))
+    desk.move(to: place.offsetBy(dx: 2_000, dy: 0))
+    #expect(mark(gate, 3, farther) == .some(desk.token))
+    #expect(mark(gate, 4, third) == .some(nil))
+    desk.clock.pass(.milliseconds(990))
+    for (displayID, frame) in [(UInt32(1), display), (2, other)] {
+        #expect(mark(gate, displayID, frame) == .some(desk.token))
+        #expect(desk.lastSaw(displayID) == moment(60))
+        #expect(gate.owesPicture(on: displayID))
+    }
+    desk.clock.pass(.milliseconds(20))
+    #expect(mark(gate, 1, display) == nil)
+    #expect(mark(gate, 2, other) == nil)
+    desk.clock.pass(.seconds(1))
+    #expect(mark(gate, 1, display) == .some(nil))
+    #expect(mark(gate, 2, other) == .some(nil))
+    #expect(mark(gate, 3, farther) == .some(desk.token))
+    #expect(!gate.owesPicture(on: 4))
+    for displayID in [UInt32(1), 2] {
+        #expect(try await desk.ending(on: displayID, lastFrame: 30) == moment(62))
+    }
+}
+
+@Test func aDisplayOffTheWindowsPathIsNeverMarked() {
+    let desk = Desk()
+    let gate = desk.gate
+    let corner = CGRect(x: 1_000, y: 0, width: 1_000, height: 300)
+    let target = CGRect(x: 1_000, y: 800, width: 1_000, height: 800)
+    #expect(mark(gate, 1, display) == .some(desk.token))
+    #expect(mark(gate, 2, corner) == .some(nil))
+    desk.clock.pass(.seconds(1))
+    let drawn = desk.clock.time
+    desk.move(to: place.offsetBy(dx: 1_000, dy: 800))
+    desk.clock.pass(.milliseconds(100))
+    #expect(mark(gate, 3, target) == .some(desk.token))
+    #expect(mark(gate, 1, display) == .some(desk.token))
+    #expect(mark(gate, 2, corner) == .some(nil))
+    #expect(!gate.owesPicture(on: 2))
+    #expect(gate.mayShowOwnWindow(on: 2, at: corner, drawn: drawn))
+    #expect(gate.owesPicture(on: 2))
+    #expect(!gate.mayShowOwnWindow(on: 4, at: third, drawn: drawn))
+    #expect(!gate.owesPicture(on: 4))
+    desk.clock.pass(.milliseconds(1))
+    #expect(!gate.mayShowOwnWindow(on: 2, at: corner, drawn: desk.clock.time))
+}
+
+@Test func aPathCrossesOnlyTheDisplaysItTouches() {
+    let window = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let screen = CGRect(x: 1_000, y: 0, width: 500, height: 500)
+    func crosses(_ x: Double, _ y: Double, from start: CGRect = window) -> Bool {
+        WindowPath.crosses(screen, from: start, to: window.offsetBy(dx: x, dy: y))
+    }
+    #expect(crosses(1_100, 0))
+    #expect(crosses(3_000, 0))
+    #expect(!crosses(900, 0))
+    #expect(crosses(901, 0))
+    #expect(!crosses(900, 4_000))
+    #expect(!crosses(1_600, 4_000))
+    #expect(crosses(3_000, 1_000))
+    #expect(!crosses(-500, 0))
+    #expect(crosses(0, 0, from: window.offsetBy(dx: 1_100, dy: 0)))
+    #expect(!crosses(1_600, 400, from: window.offsetBy(dx: 1_600, dy: 0)))
+}
+
+@Test func aStillScreenIsPicturedAgainOnceTheWindowIsGone() async throws {
+    let desk = Desk()
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(),
+        listWindows: { [listed = desk.listed] in listed.get() },
+        now: { [clock = desk.clock] in clock.time },
+        ownWindows: desk.own
+    )
+    let open = plan([9: desk.token])
+    let closed = plan([:])
+    func frame(_ ticket: FillTicket? = nil) -> ScreenFrame {
+        let shown = squareFrame(x: 10, at: 0)
+        var frame = ScreenFrame(
+            pixelBuffer: shown.pixelBuffer,
+            capturedAt: desk.clock.date,
+            displayID: 1,
+            heldAt: desk.clock.time,
+            origin: ticket == nil ? .stream : .snapshot
+        )
+        frame.fillTicket = ticket
+        return frame
+    }
+    func survey(_ plan: CaptureFilterPlan) async -> [ScreenFrame] {
+        await flow.surveyed(startedAt: desk.clock.time, plan: plan, displays: [1]) { _ in true }
+            .released
+    }
+    await flow.started(plan: open, displays: [1])
+    desk.clock.pass(.seconds(1))
+    #expect(!flow.arrived(frame(), onDisplayAt: display))
+    #expect(await survey(open).map(\.ownWindow) == [desk.token])
+    #expect(flow.gate.owesPicture(on: 1))
+    #expect(flow.fillTicket(onDisplay: 1, at: display)?.ownWindow == desk.token)
+
+    desk.listed.set([notes])
+    #expect(await survey(closed).isEmpty)
+    desk.clock.pass(.milliseconds(2_100))
+    let ticket = try #require(flow.fillTicket(onDisplay: 1, at: display))
+    #expect(ticket.ownWindow == nil)
+    #expect(!flow.arrived(frame(ticket), onDisplayAt: display))
+    #expect(flow.gate.owesPicture(on: 1))
+    let released = await survey(closed)
+    #expect(released.count == 1)
+    #expect(released.first?.ownWindow == nil)
+    #expect(!flow.gate.owesPicture(on: 1))
+}
+
+private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
+    let displayID: UInt32
+    private let lock = NSLock()
+    private var asked: [Bool] = []
+    init(_ id: UInt32) { displayID = id }
+    var pictures: [Bool] { lock.withLock { asked } }
+    func start() async throws {}
+    func retire() {}
+    func stop() async {}
+    func rest(_ resting: Bool) async {}
+    func update(_ filter: SCContentFilter) async -> Bool { false }
+    func takeTicketDenial() -> Bool { false }
+    func steadyCounts() -> SteadyCounts? { nil }
+    func picture(ownWindow: Bool) { lock.withLock { asked.append(ownWindow) } }
+}
+
+@Test func onlyADisplayThatShowedARecallWindowIsAskedForAFreshPicture() async throws {
+    let desk = Desk()
+    let source = ScreenCaptureFrameSource()
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 2,
+        exclusions: .defaults,
+        ledger: FrameLedger(),
+        listWindows: { [listed = desk.listed] in listed.get() },
+        ownWindows: desk.own
+    )
+    let displays = [AskedDisplay(1), AskedDisplay(2)]
+    await source.beginFlow(flow, plan: plan([9: desk.token]), displays: [1, 2])
+    for display in displays { try await source.startDisplay(display) }
+    _ = flow.gate.admission(onDisplay: 2, at: other)
+    await source.periodicRefresh(for: flow, resting: true)
+    #expect(displays.map(\.pictures) == [[], []])
+    _ = flow.gate.admission(onDisplay: 1, at: display)
+    await source.periodicRefresh(for: flow, resting: true)
+    #expect(displays.map(\.pictures) == [[false], []])
+    flow.gate.filterApplied(plan([:]), exclusions: .defaults)
+    await source.periodicRefresh(for: flow, resting: true)
+    #expect(displays.map(\.pictures) == [[false, false], [false]])
+    await source.stop()
 }
 
 @Test func otherDisplaysKeepRecordingWhileTheWindowIsBeingChecked() {
@@ -410,4 +610,41 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
     #expect(flow.gate.ownWindowNeedsPicture)
     #expect(!flow.arrived(squareFrame(x: 10, at: 0), onDisplayAt: display))
     #expect(flow.gate.ownWindowNeedsPicture)
+}
+
+@Test func aStillScreenNeverStretchesTheLastPictureOfARecallWindow() async throws {
+    let own = OwnWindows()
+    let token = UUID()
+    own.lookUpCopies { _ in [UUID()] }
+    var shown = squareFrame(x: 10, at: 0)
+    shown.ownWindow = token
+    let segment = try OpenSegment(startingWith: shown, ownWindows: own)
+    #expect(try await segment.append(shown))
+    let closed = try await segment.finish(at: moment(240))
+    #expect(closed.endedAt <= moment(2))
+}
+
+@Test func theSameScreenWithoutTheRecallWindowGetsItsOwnPicture() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) }
+    )
+    try await frames.start()
+    var shown = squareFrame(x: 10, at: 0)
+    shown.ownWindow = UUID()
+    await source.send(shown)
+    try await waitUntil { await frames.frameCounts().seen == 1 }
+    await source.send(squareFrame(x: 10, at: 3))
+    try await waitUntil { await frames.frameCounts().seen == 2 }
+    await source.send(squareFrame(x: 10, at: 6))
+    try await waitUntil { await frames.frameCounts().seen == 3 }
+    await frames.stop()
+    let saved = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(saved.map(\.startedAt) == [moment(3)])
+    #expect(saved.map(\.endedAt) == [moment(100)])
 }

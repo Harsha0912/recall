@@ -13,11 +13,11 @@ protocol CapturedDisplay: AnyObject, Sendable {
     func update(_ filter: SCContentFilter) async -> Bool
     func takeTicketDenial() -> Bool
     func steadyCounts() -> SteadyCounts?
-    func pictureOwnWindow()
+    func picture(ownWindow: Bool)
 }
 
 extension CapturedDisplay {
-    func pictureOwnWindow() {}
+    func picture(ownWindow: Bool) {}
 }
 
 private final class DisplayReference: @unchecked Sendable {
@@ -218,6 +218,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard self.flow === flow, !Task.isCancelled else { return }
         await restStreams(resting)
         guard self.flow === flow, !Task.isCancelled else { return }
+        flow.gate.lookForOwnWindow()
         let denied = streams.map { $0.takeTicketDenial() }.contains(true)
         let due = surveyPace.due(
             resting: resting,
@@ -226,6 +227,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
             ticketDenied: denied
         )
         if due { await refresh(for: flow) }
+        guard self.flow === flow, !Task.isCancelled else { return }
+        for stream in streams where flow.gate.owesPicture(on: stream.displayID) {
+            stream.picture(ownWindow: false)
+        }
     }
 
     static func surveyDue(resting: Bool, heldFrames: Int, sinceLast: Duration) -> Bool {
@@ -351,7 +356,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             deliver?(frame)
         }
         if flow.gate.ownWindowNeedsPicture {
-            for stream in streams { stream.pictureOwnWindow() }
+            for stream in streams { stream.picture(ownWindow: true) }
         }
     }
 

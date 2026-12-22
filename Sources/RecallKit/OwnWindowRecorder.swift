@@ -22,12 +22,12 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var view: OwnWindowView
         var token: UUID
         var since: Date
-        var heldSince: ContinuousClock.Instant?
     }
 
     private struct Saved {
         var moment: Moment
         var token: UUID
+        var rules: String
     }
 
     private struct State {
@@ -38,6 +38,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var view: OwnWindowView?
         var showing: Showing?
         var leftOut = false
+        var heldSince: ContinuousClock.Instant?
+        var holds = 0
         var rows: [UUID: [UUID]] = [:]
         var order: [UUID] = []
     }
@@ -104,16 +106,15 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     public func hold() {
-        let token: UUID? = lock.withLock {
-            guard state.showing != nil else { return nil }
-            if state.showing?.heldSince == nil { state.showing?.heldSince = .now }
-            return state.showing?.token
+        lock.withLock {
+            state.holds += 1
+            if state.heldSince == nil { state.heldSince = .now }
+            if let token = state.showing?.token { windows.hold(token) }
         }
-        if let token { windows.hold(token) }
     }
 
     public func show(_ view: OwnWindowView?) {
-        change { $0.view = view }
+        change(endsHold: true) { $0.view = view }
     }
 
     public func statusLine() async -> String {
@@ -132,20 +133,22 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         }
     }
 
-    private func change(_ edit: (inout State) -> Void) {
-        let (ended, began, resumed): (Showing?, Showing?, UUID?) = lock.withLock {
+    private func change(endsHold: Bool = false, _ edit: (inout State) -> Void) {
+        let (ended, began, unheld): (Showing?, Showing?, Showing?) = lock.withLock {
             edit(&state)
+            let wasHeld = state.heldSince != nil
+            if endsHold { state.heldSince = nil }
             let wanted =
                 state.started && state.recordsScreen && state.mode.records(marking: state.marking)
                 ? state.view : nil
             if let showing = state.showing, showing.view == wanted {
-                guard showing.heldSince != nil else { return (nil, nil, nil) }
-                state.showing?.heldSince = nil
-                return (nil, nil, showing.token)
+                return (nil, nil, wasHeld && endsHold ? showing : nil)
             }
             let ended = state.showing
             state.leftOut = false
-            state.showing = wanted.map { Showing(view: $0, token: UUID(), since: now()) }
+            state.showing =
+                state.heldSince == nil
+                ? wanted.map { Showing(view: $0, token: UUID(), since: now()) } : nil
             if let began = state.showing {
                 windows.show(began.view.windowID, as: began.token)
             } else {
@@ -153,7 +156,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             }
             return (ended, state.showing, nil)
         }
-        if let resumed { windows.resume(resumed) }
+        if let unheld { work.async { self.checkAgain(unheld) } }
         if let ended {
             let end = now()
             work.async { self.finish(ended.token, at: end) }
@@ -186,8 +189,57 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         return try !opened.sources.isMissing(from: review.sources(of: view))
     }
 
+    private func unheldCount(_ token: UUID) -> Int? {
+        lock.withLock {
+            state.heldSince == nil && state.showing?.token == token ? state.holds : nil
+        }
+    }
+
+    private func waitForHold(_ showing: Showing, then resume: @escaping @Sendable () -> Void) {
+        guard let since = lock.withLock({ state.heldSince }) else {
+            work.async(execute: resume)
+            return
+        }
+        guard .now - since < OwnWindows.longestWait else {
+            change { if $0.showing?.token == showing.token { $0.view = nil } }
+            return
+        }
+        work.asyncAfter(deadline: .now() + timing.tick, execute: resume)
+    }
+
+    private func approve(_ token: UUID, checkedAt holds: Int) {
+        lock.withLock {
+            guard state.heldSince == nil, state.holds == holds, state.showing?.token == token
+            else { return }
+            windows.approve(token)
+        }
+    }
+
+    private func checkAgain(_ showing: Showing) {
+        guard let holds = unheldCount(showing.token), saved?.token == showing.token else { return }
+        do {
+            let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
+            guard !isAway(), try allows(showing.view, under: config) else {
+                leaveOut(showing.token)
+                finish(showing.token, at: now())
+                return
+            }
+        } catch  where BusyRetry.isBusy(error) {
+            return
+        } catch {
+            leaveOut(showing.token)
+            finish(showing.token, at: now())
+            return
+        }
+        approve(showing.token, checkedAt: holds)
+    }
+
     private func begin(_ showing: Showing) {
         guard isCurrent(showing.token) else { return }
+        guard let holds = unheldCount(showing.token) else {
+            waitForHold(showing) { self.begin(showing) }
+            return
+        }
         do {
             guard !isAway(), try insertIfAllowed(showing, at: showing.since) else {
                 leaveOut(showing.token)
@@ -200,8 +252,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             leaveOut(showing.token)
             return
         }
-        guard windows.approve(showing.token) else { return }
-        if heldSince(showing.token) != nil { windows.hold(showing.token) }
+        approve(showing.token, checkedAt: holds)
         work.asyncAfter(deadline: .now() + timing.tick) { self.tick(showing) }
     }
 
@@ -209,12 +260,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         guard isCurrent(showing.token), let current = saved, current.token == showing.token else {
             return
         }
-        if let since = heldSince(showing.token) {
-            guard .now - since < OwnWindows.longestWait else {
-                change { if $0.showing?.token == showing.token { $0.view = nil } }
-                return
-            }
-            work.asyncAfter(deadline: .now() + timing.tick) { self.tick(showing) }
+        guard let holds = unheldCount(showing.token) else {
+            waitForHold(showing) { self.tick(showing) }
             return
         }
         let time = now()
@@ -229,7 +276,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
                 return
             }
             let age = time.timeIntervalSince(current.moment.timestamp)
-            if config.claudeHidden.windowCopiesShownAfter == nil
+            if try WindowCopyRules.fingerprint(config) != current.rules
                 || age + 2 * timing.tick >= MomentStore.longestCopy
             {
                 guard try insertIfAllowed(showing, at: time) else {
@@ -238,6 +285,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
                     return
                 }
             }
+            approve(showing.token, checkedAt: holds)
         } catch  where BusyRetry.isBusy(error) {
         } catch {
             leaveOut(showing.token)
@@ -245,10 +293,6 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             return
         }
         work.asyncAfter(deadline: .now() + timing.tick) { self.tick(showing) }
-    }
-
-    private func heldSince(_ token: UUID) -> ContinuousClock.Instant? {
-        lock.withLock { state.showing?.token == token ? state.showing?.heldSince : nil }
     }
 
     private func leaveOut(_ token: UUID) {
@@ -270,15 +314,19 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             source: .accessibility,
             updatedAt: max(now(), time)
         )
-        let inserted = try database.inTransaction {
+        let rules: String? = try database.inTransaction {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
-            guard try allows(view, under: config) else { return false }
-            try WindowCopyRules.settle(config, in: review.dataDirectory, database: database)
+            guard try allows(view, under: config) else { return nil }
             try database.moments.insert(moment)
-            return true
+            return try WindowCopyRules.note(
+                moment.id,
+                under: config,
+                in: review.dataDirectory,
+                database: database
+            )
         }
-        guard inserted else { return false }
-        saved = Saved(moment: moment, token: token)
+        guard let rules else { return false }
+        saved = Saved(moment: moment, token: token, rules: rules)
         lock.withLock {
             if state.rows[token] == nil { state.order.append(token) }
             state.rows[token, default: []].append(moment.id)

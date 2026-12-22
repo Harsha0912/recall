@@ -120,9 +120,9 @@ struct VisualEvidence: Sendable {
                 throw VisualWithheld.protected
             }
             if OwnApp.isRecall(app) {
-                guard let row = frame.momentRowID, policy.hidden.showsWindowCopy(row: row) else {
-                    throw VisualWithheld.hidden
-                }
+                guard let row = frame.momentRowID,
+                    try raw.showsWindowCopy(row: row, under: policy.hidden)
+                else { throw VisualWithheld.hidden }
                 continue
             }
             if policy.hidden.hides(bundleID: app, url: nil, at: captured, through: through) {
@@ -194,7 +194,7 @@ struct VisualEvidence: Sendable {
             }
             if OwnApp.isRecall(moment.bundleID) {
                 guard let row = try raw.moments.rowID(for: moment.id),
-                    policy.hidden.showsWindowCopy(row: row)
+                    try raw.showsWindowCopy(row: row, under: policy.hidden)
                 else { throw VisualWithheld.hidden }
                 continue
             }

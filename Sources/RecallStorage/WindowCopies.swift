@@ -17,10 +17,20 @@ extension MomentStore {
         "\(table)bundle_id != '\(OwnApp.bundleID)'"
     }
 
-    package func newestRowID() throws -> Int64 {
+    package func newestCopy(before row: Int64) throws -> (row: Int64, id: UUID)? {
         try database.locked {
-            let statement = try database.prepare("SELECT coalesce(max(rowid), 0) FROM moments")
-            return try statement.step() ? statement.int64(at: 0) : 0
+            let statement = try database.prepare(
+                """
+                SELECT rowid, id FROM moments
+                WHERE rowid < ?1 AND bundle_id = '\(OwnApp.bundleID)'
+                ORDER BY rowid DESC LIMIT 1
+                """
+            )
+            try statement.bind(row, at: 1)
+            guard try statement.step(), let id = statement.string(at: 1).flatMap(UUID.init) else {
+                return nil
+            }
+            return (statement.int64(at: 0), id)
         }
     }
 
@@ -62,6 +72,15 @@ extension MomentStore {
 }
 
 extension RecallDatabase {
+    package var sharingRules: ShareFilter { moments.hidden }
+
+    package func showsWindowCopy(row: Int64, under filter: ShareFilter) throws -> Bool {
+        guard let copies = filter.windowCopies, !filter.hidesRecallItself, row > copies.after,
+            row <= copies.through
+        else { return false }
+        return try moments.rowID(for: copies.newest) == copies.through
+    }
+
     func deleteCopies(from start: Date, to end: Date) throws -> DeletedCopies {
         let copies = "\(MomentStore.overlapsSQL) AND bundle_id = '\(OwnApp.bundleID)'"
         let pictures = try database.prepare(

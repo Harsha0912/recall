@@ -11,6 +11,19 @@ private final class Switch: @unchecked Sendable {
     private var on = false
     var isOn: Bool { lock.withLock { on } }
     func set(_ value: Bool) { lock.withLock { on = value } }
+    private var asked: (@Sendable () -> Void)?
+    func whenAsked(_ asked: (@Sendable () -> Void)?) { lock.withLock { self.asked = asked } }
+    func answer() -> Bool {
+        lock.withLock { asked }?()
+        return isOn
+    }
+}
+
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [Bool] = []
+    var values: [Bool] { lock.withLock { seen } }
+    func add(_ value: Bool) { lock.withLock { seen.append(value) } }
 }
 
 private struct Rig {
@@ -48,7 +61,7 @@ private struct Rig {
         recorder = OwnWindowRecorder(
             context: context,
             windows: windows,
-            isAway: { away.isOn },
+            isAway: { away.answer() },
             timing: OwnWindowRecorder.Timing(settle: settle, tick: tick),
             now: clock
         )
@@ -303,7 +316,97 @@ private struct Rig {
     #expect(try await rig.becomes(true))
     rig.recorder.hold()
     try rig.recorder.show(rig.view())
-    #expect(rig.isRecording)
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().count == 1)
+}
+
+@Test func everyApprovalComesAfterACheckOfWhatIsShownNow() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let log = Log()
+    let windows = rig.windows
+    rig.away.whenAsked { log.add(windows.isApproved(9)) }
+    try await rig.start(.always)
+    var checks = 0
+    for title in ["one", "one", "two", "two", "one"] {
+        rig.recorder.hold()
+        #expect(!rig.isRecording)
+        await rig.recorder.settled()
+        checks = log.values.count
+        try rig.recorder.show(rig.view(title: title))
+        #expect(try await rig.becomes(true))
+        let since = log.values.dropFirst(checks)
+        #expect(since.first == false, "\(title)")
+    }
+    try rig.recorder.show(rig.view(title: "three"))
+    #expect(!rig.isRecording)
+    rig.recorder.show(nil)
+    #expect(!rig.isRecording)
+}
+
+@Test func nothingButShowingTheWindowAgainEndsAWait() async throws {
+    for wasShown in [true, false] {
+        let rig = try Rig(settle: 0.005, tick: 0.01)
+        defer { rig.remove() }
+        try await rig.start(.always)
+        if wasShown {
+            try rig.recorder.show(rig.view())
+            #expect(try await rig.becomes(true))
+        }
+        let copies = try rig.copies().count
+        rig.recorder.hold()
+        var always = RecordingState()
+        always.ownWindows = .always
+        for _ in 0..<2 {
+            rig.recorder.follow(always)
+            rig.recorder.setMarking(true)
+            await rig.record(.whileMarking)
+            rig.recorder.setMarking(false)
+            await rig.record(.always, paused: true)
+            await rig.record(.always)
+            await rig.recorder.stop()
+            try await rig.recorder.start()
+            for _ in 0..<20 {
+                #expect(!rig.isRecording)
+                try await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        #expect(try rig.copies().count == copies)
+        try rig.recorder.show(rig.view())
+        #expect(try await rig.becomes(true))
+    }
+}
+
+@Test func aWindowHeldBeforeItsFirstCheckWaitsForTheNextOne() async throws {
+    let rig = try Rig(settle: 0.03, tick: 0.02)
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view(title: "old"))
+    rig.recorder.hold()
+    for _ in 0..<40 {
+        #expect(!rig.isRecording)
+        try await Task.sleep(for: .milliseconds(3))
+    }
+    #expect(try rig.copies().isEmpty)
+    try rig.recorder.show(rig.view(title: "new"))
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().map(\.windowTitle) == ["new"])
+}
+
+@Test func aRuleAddedDuringAWaitKeepsTheSameWindowOut() async throws {
+    let rig = try Rig(tick: 30)
+    defer { rig.remove() }
+    let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([shown]))
+    #expect(try await rig.becomes(true))
+    rig.recorder.hold()
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    try rig.recorder.show(rig.view([shown]))
+    for _ in 0..<40 {
+        #expect(!rig.isRecording)
+        try await Task.sleep(for: .milliseconds(3))
+    }
 }
 
 @Test func hiddenExcludedAndUnknownSourcesKeepAWindowOut() throws {
@@ -522,7 +625,7 @@ private final class TestClock: @unchecked Sendable {
 }
 
 private enum RulesFile: CaseIterable {
-    case missing, empty, damaged, older, negative, folder
+    case missing, empty, damaged, older, oldFormat, negative, folder
 }
 
 @Test(arguments: RulesFile.allCases)
@@ -544,7 +647,8 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     await rig.recorder.settled()
     try rig.write(["claudeHiddenBundleIDs": ["com.example.Diary", "com.example.Vault"]])
     let config = try ConfigFile.load(dataDirectory: rig.folder)
-    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
+    let rules = try WindowCopyRules.fingerprint(config)
+    let row = try #require(try rig.database.moments.rowID(for: rig.copies()[0].id))
     #expect(try shared().isEmpty)
 
     try FileManager.default.removeItem(at: file)
@@ -553,33 +657,80 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     case .empty: try Data().write(to: file)
     case .damaged: try Data(#"{"rules": "x", "row":"#.utf8).write(to: file)
     case .older: try older.write(to: file)
+    case .oldFormat:
+        try JSONSerialization.data(withJSONObject: ["rules": rules, "row": 0]).write(to: file)
     case .negative:
-        let rules = try WindowCopyRules.fingerprint(config)
-        try JSONEncoder().encode(WindowCopyRules(rules: rules, row: -1)).write(to: file)
+        let copy = try rig.copies()[0].id
+        let wrong = WindowCopyRules(rules: rules, row: -1, through: row, newest: copy)
+        try JSONEncoder().encode(wrong).write(to: file)
     case .folder:
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
     }
     #expect(try shared().isEmpty)
 }
 
+@Test func anOlderRulesFileNeverShowsCopiesMadeWhileTheRuleWasOff() async throws {
+    let hidden: [String: Any] = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
+    let rig = try Rig(config: hidden)
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault")
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
+    }
+    func save(_ title: String, _ moments: [Moment] = []) async throws {
+        try rig.recorder.show(rig.view(moments, title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    try await rig.start(.always)
+    try await save("first")
+    let first = try Data(contentsOf: file)
+    try rig.write(["server": ["enabled": true]])
+    try await save("secret", [secret])
+    try rig.write(hidden)
+    #expect(try shared().isEmpty)
+
+    try first.write(to: file)
+    #expect(try shared() == ["first"])
+    try await save("later")
+    #expect(try shared() == ["later"])
+    let later = try Data(contentsOf: file)
+    try await save("last")
+    #expect(try shared() == ["later", "last"])
+    try later.write(to: file)
+    #expect(try shared() == ["later"])
+}
+
 @Test func deletedRowsNeverMakeAHiddenCopyVisible() async throws {
     let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
     defer { rig.remove() }
     let config = try ConfigFile.load(dataDirectory: rig.folder)
-    for index in 0..<5 {
-        try rig.original("Recall \(index)", app: "Recall", bundleID: OwnApp.bundleID)
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.text)
     }
-    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
-    #expect(WindowCopyRules.shownAfter(config, in: rig.folder) == 5)
+    func copy(_ text: String, noted: Bool = true) throws {
+        let copy = try rig.original(text, app: "Recall", bundleID: OwnApp.bundleID)
+        guard noted else { return }
+        _ = try WindowCopyRules.note(
+            copy.id,
+            under: config,
+            in: rig.folder,
+            database: rig.database
+        )
+    }
+    for index in 0..<5 { try copy("\(index)") }
+    #expect(try shared().count == 5)
     _ = try rig.database.deleteRecords(from: .distantPast, to: .distantFuture)
-    try rig.original("early", app: "Recall", bundleID: OwnApp.bundleID)
-    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
-    #expect(WindowCopyRules.shownAfter(config, in: rig.folder) == 1)
-    try rig.original("later", app: "Recall", bundleID: OwnApp.bundleID)
-    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
-    let shared = try rig.database.hiding(filter).moments
-        .moments(from: .distantPast, to: .distantFuture)
-    #expect(shared.map(\.text) == ["later"])
+    for index in 0..<6 { try copy("unknown \(index)", noted: false) }
+    #expect(try shared().isEmpty)
+    try copy("later")
+    #expect(try shared() == ["later"])
 }
 
 @Test func nothingIsWrittenBesideTheHistoryUntilAWindowIsSaved() async throws {
@@ -802,18 +953,51 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     #expect(try !rig.review.allows(rig.view([ahead])))
 }
 
-@Test(arguments: [false, true])
-func anOpenWindowIsSavedOnceWithOrWithoutASettingsFile(hasFile: Bool) async throws {
-    let rig = try Rig(config: hasFile ? ["server": ["enabled": false]] : [:])
-    defer { rig.remove() }
-    let exists = ConfigFile.exists(in: rig.folder)
-    #expect(exists == hasFile)
+private enum SettingsFile: CaseIterable {
+    case missing, present, empty, damaged, unreadable
+}
+
+@Test(arguments: SettingsFile.allCases)
+private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async throws {
+    let clock = TestClock()
+    let rig = try Rig(settle: 0.005, tick: 0.005, clock: { clock.now })
+    let file = rig.folder.appendingPathComponent("config.json")
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        rig.remove()
+    }
+    switch state {
+    case .missing: break
+    case .present: try rig.write(["server": ["enabled": false]])
+    case .empty: try Data().write(to: file)
+    case .damaged: try Data(#"{"server": "#.utf8).write(to: file)
+    case .unreadable:
+        try rig.write(["server": ["enabled": false]])
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    }
     try await rig.start(.always)
     rig.recorder.show(try rig.view())
+    guard state == .missing || state == .present else {
+        #expect(try await rig.staysOut())
+        return
+    }
     #expect(try await rig.becomes(true))
-    try await Task.sleep(for: .milliseconds(300))
+    for _ in 0..<25 {
+        clock.move(by: 2)
+        try await Task.sleep(for: .milliseconds(10))
+        await rig.recorder.settled()
+    }
+    #expect(rig.isRecording)
     #expect(try rig.copies().count == 1)
-    let config = try ConfigFile.load(dataDirectory: rig.folder)
-    let row = try #require(try rig.database.moments.rowID(for: rig.copies()[0].id))
-    #expect(config.claudeHidden.showsWindowCopy(row: row))
+    for _ in 0..<65 {
+        clock.move(by: 2)
+        try await Task.sleep(for: .milliseconds(10))
+        await rig.recorder.settled()
+    }
+    #expect(rig.isRecording)
+    let copies = try rig.copies()
+    #expect(copies.count == 4, "\(copies.count) for three minutes")
+    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+    let row = try #require(try rig.database.moments.rowID(for: copies[0].id))
+    #expect(try rig.database.showsWindowCopy(row: row, under: filter))
 }

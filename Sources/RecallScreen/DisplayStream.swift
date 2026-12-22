@@ -121,11 +121,13 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         lock.withLock { cadence?.takeDenial() ?? false }
     }
 
-    func pictureOwnWindow() {
+    func picture(ownWindow: Bool) {
         guard !steady else { return }
         let requestedAt = Date()
         lock.withLock {
-            guard let ticket = fillTicket?(displayID), ticket.ownWindow != nil else { return }
+            guard let ticket = fillTicket?(displayID),
+                (ticket.ownWindow != nil) == ownWindow
+            else { return }
             let generation = filterGeneration
             takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
                 [weak self] frame in

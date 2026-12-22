@@ -112,7 +112,7 @@ final class OpenSegment: @unchecked Sendable {
         defer { endWork() }
         let frames = self.frames
         let lastFrame = frames.last?.capturedAt ?? startedAt
-        let endedAt = max(end, lastFrame.addingTimeInterval(0.001))
+        let endedAt = max(shownUntil(end, lastFrame), lastFrame.addingTimeInterval(0.001))
         let movie = try await encoder.finish(at: endedAt.timeIntervalSince(startedAt))
         try lock.withLock {
             encoderDone = true
@@ -130,6 +130,12 @@ final class OpenSegment: @unchecked Sendable {
             frames: frames,
             copies: copies
         )
+    }
+
+    private func shownUntil(_ end: Date, _ lastFrame: Date) -> Date {
+        guard let ownWindow else { return end }
+        let seen = ownWindows.lastSaw(ownWindow, on: displayID) ?? lastFrame
+        return min(end, seen.addingTimeInterval(OwnWindows.longestTail))
     }
 
     func evidence(endingAt end: Date? = nil) -> SegmentEvidence? {

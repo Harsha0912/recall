@@ -30,7 +30,8 @@ actor FrameFlow {
         gate = CaptureGate(
             exclusions: exclusions,
             listWindows: listWindows,
-            ownWindows: ownWindows
+            ownWindows: ownWindows,
+            now: now
         )
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
@@ -79,8 +80,16 @@ actor FrameFlow {
         }
         switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
+            let drawn = frame.drawnAt ?? frame.earliestCapture
+            if admitted.ownWindow == nil,
+                gate.mayShowOwnWindow(on: frame.displayID, at: displayFrame, drawn: drawn)
+            {
+                witness.forget(frame.displayID)
+                ledger.dropped(.filterChanging)
+                return false
+            }
             if let token = admitted.ownWindow,
-                !gate.wasClearedBeforeDrawing(token, at: frame.drawnAt ?? frame.earliestCapture)
+                !gate.wasClearedBeforeDrawing(token, at: drawn)
             {
                 witness.forget(frame.displayID)
                 ledger.dropped(.filterChanging)
@@ -205,6 +214,7 @@ actor FrameFlow {
             appliedAt: appliedAt,
             tightened: tightened
         )
+        gate.released(result.released)
         ledger.report()
         return result
     }

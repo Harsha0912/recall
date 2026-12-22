@@ -304,6 +304,41 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     }
 }
 
+@Test func aReaderWithoutSettingsKeepsItsRulesAndHidesRecallWindows() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let copy = Moment(
+        timestamp: Date(),
+        appName: OwnApp.name,
+        bundleID: OwnApp.bundleID,
+        windowTitle: "Quick Search",
+        text: "shown words",
+        source: .accessibility,
+        updatedAt: Date()
+    )
+    try test.database.moments.insert(copy)
+    let row = try #require(try test.database.moments.rowID(for: copy.id))
+    var launched = ShareFilter(bundleIDs: ["com.apple.Safari"])
+    launched.windowCopies = WindowCopyRange(after: row - 1, through: row, newest: copy.id)
+    let database = test.database.hiding(launched)
+    #expect(try database.moments.rowID(for: copy.id) == row)
+    let queries = RecallQueries(
+        database: database,
+        searcher: ServiceSearch(database: database, engine: nil),
+        control: test.queries.recordingControl,
+        dataDirectory: test.folder
+    )
+    try? FileManager.default.removeItem(
+        at: test.folder.appendingPathComponent(UserSettings.fileName)
+    )
+    let shared = try queries.refreshingClaudeFilter().database.moments
+        .moments(from: .distantPast, to: .distantFuture)
+    #expect(
+        !shared.contains { $0.bundleID == OwnApp.bundleID || $0.bundleID == "com.apple.Safari" }
+    )
+    #expect(!shared.isEmpty)
+}
+
 @Test(arguments: [false, true])
 func timedHideReloadsAllExistingReaders(removedEarly: Bool) async throws {
     let test = try await TestServer.start()

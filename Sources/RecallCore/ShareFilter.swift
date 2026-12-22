@@ -1,10 +1,22 @@
 import Foundation
 
+public struct WindowCopyRange: Equatable, Codable, Sendable {
+    public var after: Int64
+    public var through: Int64
+    public var newest: UUID
+
+    public init(after: Int64, through: Int64, newest: UUID) {
+        self.after = after
+        self.through = through
+        self.newest = newest
+    }
+}
+
 public struct ShareFilter: Equatable, Codable, Sendable {
     public var bundleIDs: [String]
     public var hosts: [String]
     public var intervals: [AppHideInterval]
-    public var windowCopiesShownAfter: Int64?
+    public var windowCopies: WindowCopyRange?
 
     public init(bundleIDs: [String] = [], hosts: [String] = [], intervals: [AppHideInterval] = []) {
         self.intervals = intervals
@@ -40,11 +52,6 @@ public struct ShareFilter: Equatable, Codable, Sendable {
         (bundleIDs + intervals.map(\.bundleID)).contains {
             $0.isEmpty || OwnApp.bundleID.hasPrefix($0.lowercased())
         }
-    }
-
-    public func showsWindowCopy(row: Int64) -> Bool {
-        guard let after = windowCopiesShownAfter, !hidesRecallItself else { return false }
-        return row > after
     }
 
     private func hidesSite(_ url: String?) -> Bool {

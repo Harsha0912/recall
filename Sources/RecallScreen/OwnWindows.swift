@@ -3,6 +3,7 @@ import Foundation
 public final class OwnWindows: @unchecked Sendable {
     public static let shared = OwnWindows()
     public static let longestWait: Duration = .seconds(4)
+    static let longestTail: TimeInterval = 2
 
     private struct Shown {
         var windowID: UInt32
@@ -15,6 +16,8 @@ public final class OwnWindows: @unchecked Sendable {
 
     private let lock = NSLock()
     private var shown: Shown?
+    private var seen: [UUID: [UInt32: Date]] = [:]
+    private var seenOrder: [UUID] = []
     private var changed: (@Sendable () -> Void)?
     private var saved: (@Sendable (UUID) -> [UUID])?
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -37,7 +40,8 @@ public final class OwnWindows: @unchecked Sendable {
     @discardableResult
     public func approve(_ token: UUID) -> Bool {
         let tell: (@Sendable () -> Void)?? = lock.withLock {
-            guard shown?.token == token else { return .none }
+            guard let current = shown, current.token == token else { return .none }
+            guard !current.approved else { return .some(nil) }
             shown?.approved = true
             shown?.approvedAt = now()
             shown?.streams = true
@@ -53,14 +57,6 @@ public final class OwnWindows: @unchecked Sendable {
             guard shown?.token == token else { return }
             shown?.approved = false
             shown?.since = now()
-        }
-    }
-
-    public func resume(_ token: UUID) {
-        lock.withLock {
-            guard shown?.token == token, shown?.streams == true else { return }
-            shown?.approved = true
-            shown?.approvedAt = now()
         }
     }
 
@@ -120,6 +116,18 @@ public final class OwnWindows: @unchecked Sendable {
             })
         else { return [:] }
         return [current.windowID: current.token]
+    }
+
+    func saw(_ token: UUID, on displayID: UInt32, at time: Date) {
+        lock.withLock {
+            if seen[token] == nil { seenOrder.append(token) }
+            seen[token, default: [:]][displayID] = time
+            while seenOrder.count > 256 { seen[seenOrder.removeFirst()] = nil }
+        }
+    }
+
+    func lastSaw(_ token: UUID, on displayID: UInt32) -> Date? {
+        lock.withLock { seen[token]?[displayID] }
     }
 
     package func copies(of token: UUID) -> [UUID] {

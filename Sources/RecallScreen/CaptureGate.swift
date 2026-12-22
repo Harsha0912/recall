@@ -17,23 +17,50 @@ final class CaptureGate: @unchecked Sendable {
     private let listWindows: @Sendable () -> [OnScreenWindow]
     private let ownWindows: OwnWindows
     private let now: @Sendable () -> ContinuousClock.Instant
+    private let date: @Sendable () -> Date
     private var ownPlace: OwnPlace?
+    private var ownPast: [OwnMove] = []
     private var pictured: UUID?
-    private var ownPast: [(place: OwnPlace, until: ContinuousClock.Instant)] = []
+    private var displayFrames: [UInt32: CGRect] = [:]
+    private var owed: [UInt32: ContinuousClock.Instant] = [:]
     static let ownFramesInFlight: Duration = .seconds(2)
 
-    private struct OwnPlace: Equatable {
+    private struct OwnPlace {
         var frame: CGRect
         var token: UUID?
+        var seen: ContinuousClock.Instant
+        var seenAt: Date
+    }
+
+    private struct OwnMove {
+        var from: OwnPlace
+        var to: CGRect?
+        var found: ContinuousClock.Instant
+
+        func crosses(_ display: CGRect) -> Bool {
+            guard let to else { return from.frame.intersects(display) }
+            return WindowPath.crosses(display, from: from.frame, to: to)
+        }
+
+        func isNear(_ display: CGRect) -> Bool {
+            to.map { from.frame.union($0).intersects(display) } ?? false
+        }
+    }
+
+    private enum OwnTrace {
+        case none, late
+        case marked(UUID?, seenAt: Date)
     }
 
     init(
         exclusions: ExclusionList,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         ownWindows: OwnWindows = .shared,
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        date: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.now = now
+        self.date = date
         self.exclusions = exclusions
         self.listWindows = listWindows
         self.ownWindows = ownWindows
@@ -95,6 +122,8 @@ final class CaptureGate: @unchecked Sendable {
             everLocalOnly = []
             ownPlace = nil
             ownPast = []
+            displayFrames = [:]
+            owed = [:]
         }
     }
 
@@ -115,27 +144,90 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     private func leaveOwnPlaceLocked() {
-        let left = ownPlace ?? OwnPlace(frame: .infinite)
-        ownPast.append((left, now() + Self.ownFramesInFlight))
+        let time = now()
+        let left = ownPlace ?? OwnPlace(frame: .infinite, seen: time, seenAt: date())
+        ownPast.append(OwnMove(from: left, found: time))
         ownPlace = nil
+        for displayID in displayFrames.keys { owed[displayID] = time }
     }
 
     private func seeOwnWindow(at frame: CGRect, token: UUID?) {
         lock.withLock {
+            let time = now()
             if let last = ownPlace, last.frame != frame {
-                let crossed = OwnPlace(frame: last.frame.union(frame), token: last.token)
-                ownPast.append((crossed, now() + Self.ownFramesInFlight))
+                ownPast.append(OwnMove(from: last, to: frame, found: time))
             }
-            ownPlace = OwnPlace(frame: frame, token: token)
+            ownPlace = OwnPlace(frame: frame, token: token, seen: time, seenAt: date())
         }
     }
 
-    private func recentOwnPlace(on displayFrame: CGRect) -> OwnPlace? {
+    private func ownTrace(on displayFrame: CGRect) -> OwnTrace {
         lock.withLock {
             let time = now()
-            ownPast.removeAll { $0.until < time }
-            return ownPast.last { $0.place.frame.intersects(displayFrame) }?.place
+            ownPast.removeAll { $0.found + Self.ownFramesInFlight < time }
+            guard let move = ownPast.last(where: { $0.crosses(displayFrame) }) else {
+                return .none
+            }
+            guard time - move.from.seen <= Self.ownFramesInFlight else { return .late }
+            return .marked(move.from.token, seenAt: move.from.seenAt)
         }
+    }
+
+    func mayShowOwnWindow(
+        on displayID: UInt32,
+        at displayFrame: CGRect,
+        drawn: ContinuousClock.Instant
+    ) -> Bool {
+        lock.withLock {
+            let near = ownPast.contains { drawn <= $0.found && $0.isNear(displayFrame) }
+            if near { owed[displayID] = now() }
+            return near
+        }
+    }
+
+    func lookForOwnWindow() {
+        let (plan, displays) = lock.withLock { (self.plan, displayFrames) }
+        guard let plan, !plan.ownWindows.isEmpty else { return }
+        for window in listWindows()
+        where window.processID == plan.ownProcessID && plan.ownWindows[window.windowID] != nil {
+            let token = ownWindows.admitted(window.windowID)
+            seeOwnWindow(at: window.frame, token: token)
+            guard let token else { continue }
+            for (displayID, frame) in displays where window.frame.intersects(frame) {
+                ownWindows.saw(token, on: displayID, at: date())
+            }
+        }
+    }
+
+    func owesPicture(on displayID: UInt32) -> Bool {
+        lock.withLock { owed[displayID] != nil }
+    }
+
+    func released(_ frames: [ScreenFrame]) {
+        lock.withLock {
+            for frame in frames where frame.ownWindow == nil {
+                guard let since = owed[frame.displayID], frame.earliestCapture > since else {
+                    continue
+                }
+                owed[frame.displayID] = nil
+            }
+        }
+    }
+
+    private func noteRefusal(on displayID: UInt32) {
+        lock.withLock {
+            guard ownPlace != nil || !ownPast.isEmpty else { return }
+            owed[displayID] = now()
+            pictured = nil
+        }
+    }
+
+    private func noteOwnWindow(in admitted: Admitted, on displayID: UInt32) {
+        guard let token = admitted.ownWindow else { return }
+        if let seenAt = admitted.ownWindowSeenAt {
+            ownWindows.saw(token, on: displayID, at: seenAt)
+        }
+        lock.withLock { owed[displayID] = now() }
     }
 
     enum Verdict: Equatable, Sendable {
@@ -152,6 +244,7 @@ final class CaptureGate: @unchecked Sendable {
         var browserProcessIDs: Set<Int32> = []
         var outsidePlan: Set<Int32> = []
         var ownWindow: UUID?
+        var ownWindowSeenAt: Date?
     }
 
     enum Admission: Equatable, Sendable {
@@ -186,6 +279,7 @@ final class CaptureGate: @unchecked Sendable {
 
     func admission(onDisplay displayID: UInt32, at displayFrame: CGRect) -> Admission {
         let snapshot = lock.withLock {
+            displayFrames[displayID] = displayFrame
             if listedLocalOnly[displayID] == nil {
                 listedLocalOnly[displayID] = []
                 for window in everLocalOnly {
@@ -197,7 +291,11 @@ final class CaptureGate: @unchecked Sendable {
         guard let (plan, exclusions) = snapshot else { return .filterChanging }
         let windows = listWindows()
         let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
-        guard case .allowed(var admitted) = judged else { return judged }
+        guard case .allowed(var admitted) = judged else {
+            if judged == .filterChanging { noteRefusal(on: displayID) }
+            return judged
+        }
+        noteOwnWindow(in: admitted, on: displayID)
         let listed: Set<UInt32> =
             switch admitted.visibility {
             case .eligible: []
@@ -263,6 +361,7 @@ final class CaptureGate: @unchecked Sendable {
         var judged: [OnScreenWindow] = []
         var localOnly: Set<UInt32> = []
         var ownWindow: UUID?
+        var ownWindowSeenAt: Date?
         let own = windows.filter { $0.processID == plan.ownProcessID }
         for windowID in plan.ownWindows.keys {
             guard let window = own.first(where: { $0.windowID == windowID }) else {
@@ -270,10 +369,7 @@ final class CaptureGate: @unchecked Sendable {
             }
             let token = ownWindows.admitted(windowID)
             seeOwnWindow(at: window.frame, token: token)
-            guard
-                window.frame.intersects(displayFrame)
-                    || recentOwnPlace(on: displayFrame) != nil
-            else { continue }
+            guard window.frame.intersects(displayFrame) else { continue }
             guard let token else { return .filterChanging }
             guard
                 !own.contains(where: {
@@ -281,10 +377,16 @@ final class CaptureGate: @unchecked Sendable {
                 })
             else { return .unjudgedWindow }
             ownWindow = token
+            ownWindowSeenAt = date()
         }
-        if ownWindow == nil, let recent = recentOwnPlace(on: displayFrame) {
-            guard let token = recent.token else { return .filterChanging }
-            ownWindow = token
+        if ownWindow == nil {
+            switch ownTrace(on: displayFrame) {
+            case .none: break
+            case .late, .marked(nil, _): return .filterChanging
+            case .marked(let token?, let seenAt):
+                ownWindow = token
+                ownWindowSeenAt = seenAt
+            }
         }
         for window in windows where window.frame.intersects(displayFrame) {
             if plan.ownWindows[window.windowID] != nil {
@@ -326,7 +428,8 @@ final class CaptureGate: @unchecked Sendable {
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
                 outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
-                ownWindow: ownWindow
+                ownWindow: ownWindow,
+                ownWindowSeenAt: ownWindowSeenAt
             )
         )
     }
@@ -350,6 +453,29 @@ final class CaptureGate: @unchecked Sendable {
             departed[display] = departed[display]?.compactMapValues { $0 > 1 ? $0 - 1 : nil }
             return marked.isEmpty ? .eligible : .localOnly(windowIDs: marked)
         }
+    }
+}
+
+enum WindowPath {
+    static func crosses(_ display: CGRect, from start: CGRect, to end: CGRect) -> Bool {
+        var first = 0.0
+        var last = 1.0
+        for (before, after) in [
+            (display.maxX - start.minX, display.maxX - end.minX),
+            (start.maxX - display.minX, end.maxX - display.minX),
+            (display.maxY - start.minY, display.maxY - end.minY),
+            (start.maxY - display.minY, end.maxY - display.minY),
+        ] {
+            let change = after - before
+            if change == 0 {
+                guard before > 0 else { return false }
+            } else if change > 0 {
+                first = max(first, -before / change)
+            } else {
+                last = min(last, -before / change)
+            }
+        }
+        return first < last
     }
 }
 

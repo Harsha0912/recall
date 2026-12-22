@@ -19,7 +19,7 @@ public enum ConfigFile {
             var config =
                 try read(fileURL).map { try UserSettings.decode(from: $0).applied(to: defaults) }
                 ?? defaults
-            config.claudeHidden.windowCopiesShownAfter = WindowCopyRules.shownAfter(
+            config.claudeHidden.windowCopies = WindowCopyRules.shown(
                 config,
                 in: dataDirectory
             )
@@ -35,7 +35,7 @@ public enum ConfigFile {
         guard let data = try read(url(in: directory)) else { return nil }
         let defaults = RecallConfig(dataDirectory: directory)
         var config = try UserSettings.decode(from: data).applied(to: defaults)
-        config.claudeHidden.windowCopiesShownAfter = WindowCopyRules.shownAfter(
+        config.claudeHidden.windowCopies = WindowCopyRules.shown(
             config,
             in: directory
         )

@@ -8,6 +8,8 @@ public struct WindowCopyRules: Codable, Equatable, Sendable {
 
     var rules: String
     var row: Int64
+    var through: Int64
+    var newest: UUID
 
     static func fingerprint(_ config: RecallConfig) throws -> String {
         let exclusions = config.exclusions
@@ -36,24 +38,32 @@ public struct WindowCopyRules: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(WindowCopyRules.self, from: data)
     }
 
-    package static func shownAfter(_ config: RecallConfig, in directory: URL) -> Int64? {
-        guard let saved = read(in: directory), saved.row >= 0,
+    package static func shown(_ config: RecallConfig, in directory: URL) -> WindowCopyRange? {
+        guard let saved = read(in: directory), saved.row >= 0, saved.row < saved.through,
             let current = try? fingerprint(config), saved.rules == current
         else { return nil }
-        return saved.row
+        return WindowCopyRange(after: saved.row, through: saved.through, newest: saved.newest)
     }
 
-    static func settle(_ config: RecallConfig, in directory: URL, database: RecallDatabase) throws {
-        let newest = try database.moments.newestRowID()
+    static func note(
+        _ copy: UUID,
+        under config: RecallConfig,
+        in directory: URL,
+        database: RecallDatabase
+    ) throws -> String {
         let current = try fingerprint(config)
-        if let saved = read(in: directory), saved.rules == current,
-            (0...newest).contains(saved.row)
+        guard let row = try database.moments.rowID(for: copy) else { throw WindowCopyGone() }
+        var after = row - 1
+        if let saved = read(in: directory), saved.rules == current, saved.row >= 0,
+            let last = try database.moments.newestCopy(before: row), last.id == saved.newest,
+            last.row == saved.through
         {
-            return
+            after = min(saved.row, after)
         }
         let file = url(in: directory)
-        try JSONEncoder().encode(WindowCopyRules(rules: current, row: newest))
-            .write(to: file, options: .atomic)
+        let rules = WindowCopyRules(rules: current, row: after, through: row, newest: copy)
+        try JSONEncoder().encode(rules).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return current
     }
 }

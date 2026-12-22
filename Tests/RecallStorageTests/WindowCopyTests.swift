@@ -241,11 +241,22 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
     try video("copy", from: 101, to: 112, frames: [105, 110], showing: [copy], in: database)
     try video("other", display: 2, from: 0, to: 200, frames: [5, 105, 150], in: database)
     var filter = ShareFilter(bundleIDs: ["com.example.Vault"])
-    filter.windowCopiesShownAfter = 2
+    let row = try #require(try database.moments.rowID(for: copy))
+    filter.windowCopies = WindowCopyRange(after: row, through: row + 1, newest: copy)
     let hidden = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(hidden.map(\.capturedAt) == [at(5), at(105), at(150)])
     #expect(hidden.allSatisfy { $0.displayID == 2 })
-    filter.windowCopiesShownAfter = 1
+    for wrong in [
+        WindowCopyRange(after: row - 1, through: row - 1, newest: copy),
+        WindowCopyRange(after: row - 1, through: row, newest: UUID()),
+        WindowCopyRange(after: row - 1, through: row + 1, newest: copy),
+    ] {
+        filter.windowCopies = wrong
+        #expect(try titles(database.hiding(filter)) == ["work", "next"])
+        #expect(try !database.showsWindowCopy(row: row, under: filter))
+    }
+    filter.windowCopies = WindowCopyRange(after: row - 1, through: row, newest: copy)
+    #expect(try database.showsWindowCopy(row: row, under: filter))
     let shared = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(shared.count == 5)
     #expect(try titles(database.hiding(filter)) == ["work", "copy", "next"])
