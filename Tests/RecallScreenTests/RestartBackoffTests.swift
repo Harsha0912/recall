@@ -181,6 +181,21 @@ private struct Harness {
     #expect(await run.source.running == 0)
 }
 
+@Test func picturesComeBackAfterEveryInterruptionHoweverMany() async throws {
+    let run = try Harness()
+    try await run.frames.start()
+    for count in 1...25 {
+        try await run.keepAFrame()
+        try await run.stopAndRestart("macOS dropped the capture")
+        #expect(await run.source.starts == count + 1)
+    }
+    try await run.keepAFrame()
+    #expect(run.steps.requested.max() == 8)
+    #expect(await run.frames.frameCounts().segmentsSaved == 25)
+    #expect(await run.source.mostRunning == 1)
+    await run.frames.stop()
+}
+
 @Test func shortProductiveRunsUseAShorterCapThanRepeatedImmediateFailures() async throws {
     let run = try Harness(longest: 60)
     try await run.frames.start()

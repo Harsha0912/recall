@@ -24,6 +24,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
     private var updates = 0
     private var callbacks: [@Sendable (AudioSamples) -> Void] = []
     private var stops: [@Sendable (String) -> Void] = []
+    private var filters: [SystemAudioFilter] = []
 
     init(
         apps: [ListedApp],
@@ -84,6 +85,7 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
             starts += 1
             callbacks.append(onSamples)
             stops.append(onStop)
+            filters.append(filter)
             return stallsStarts
         }
         if stalls { await stall(listing: false) }
@@ -128,6 +130,8 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
             listingsLeft = .max
         }
     }
+
+    var startFilters: [SystemAudioFilter] { lock.withLock { filters } }
 
     func stallNewStarts() { lock.withLock { stallsStarts = true } }
 
@@ -187,8 +191,17 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
 private final class SilenceAnswer: @unchecked Sendable {
     private let lock = NSLock()
     private var bundleIDs: Set<String> = []
+    private var everything = false
 
-    var current: AudioSilence { lock.withLock { AudioSilence(bundleIDs: bundleIDs) } }
+    var current: AudioSilence {
+        lock.withLock {
+            AudioSilence(bundleIDs: bundleIDs, everything: everything, reason: "a private window")
+        }
+    }
+
+    func leaveOutEverything(_ value: Bool) {
+        lock.withLock { everything = value }
+    }
 
     func leaveOut(_ ids: Set<String>) {
         lock.withLock { bundleIDs = ids }
@@ -575,6 +588,48 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
             let due = calls.giveUp(at: now)
             #expect(due)
         }
+    }
+
+    @Test func soundComesBackAfterEveryInterruptionHoweverMany() async throws {
+        let source = StallingSource(apps: [caller, browser])
+        let recorder = try systemRecorder(systemInput(source))
+        try await recorder.start()
+        await recorder.apply(RecordingState(callMode: true))
+        for count in 1...25 {
+            #expect(
+                await eventually(within: 10) {
+                    await recorder.statusLine().hasPrefix("system recording")
+                }
+            )
+            #expect(source.startCount == count)
+            source.interrupt()
+            #expect(await eventually(within: 10) { source.startCount == count + 1 })
+        }
+        #expect(source.listingCount == 26)
+        await recorder.stop()
+    }
+
+    @Test func eachRestartAfterAnInterruptionFollowsTheNewestPrivacyCheck() async throws {
+        let source = StallingSource(apps: [caller, browser])
+        let silence = SilenceAnswer()
+        let input = systemInput(source, silence: silence)
+        let recorder = try systemRecorder(input)
+        try await recorder.start()
+        await recorder.apply(RecordingState(callMode: true))
+        #expect(await eventually(within: 5) { source.startCount == 1 })
+
+        silence.leaveOut([browser.bundleID])
+        source.interrupt()
+        #expect(await eventually(within: 10) { source.startCount == 2 })
+        silence.leaveOutEverything(true)
+        source.interrupt()
+        #expect(await eventually(within: 10) { source.startCount == 3 })
+        #expect(
+            source.startFilters == [
+                .leavingOut([]), .leavingOut([browser.processID]), .hearingNothing,
+            ]
+        )
+        await recorder.stop()
     }
 
     @Test func aFilterUpdateThatKeepsFailingRestartsTheStreamWithAFreshSurvey() async throws {
