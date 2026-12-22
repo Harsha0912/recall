@@ -84,7 +84,7 @@ extension AppDelegate {
         appUpdater.tick()
     }
 
-    private func updateAppHides() {
+    func updateAppHides() {
         do {
             try appHideClock.check(dataDirectory: dataDirectory)
         } catch {
