@@ -88,6 +88,7 @@ struct MomentDetail: View {
                 audio: audio
             )
         }
+        .task(id: identity) { await model.watch(item: item, context: context) }
         .task(id: model.scrubRevision) { [revision = model.scrubRevision] in
             guard let revision, revision == model.scrubRevision, model.frame != nil, canAccess()
             else { return }
