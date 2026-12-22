@@ -126,6 +126,8 @@ extension AppDelegate {
             end: review.end,
             noticed: review.noticed,
             app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },

@@ -66,7 +66,7 @@ import Testing
     )
     var draft = MeetingNotesDraft()
     let invite = MeetingInvite(title: "Original", invited: ["Guest"])
-    #expect(!draft.context(range: range, app: .zoom).contains("Guest"))
+    #expect(!draft.context(range: range, micOnly: true).contains("Guest"))
     draft.accept(invite)
     #expect(draft.title == "Original")
     #expect(draft.participants == "Guest")
@@ -74,7 +74,7 @@ import Testing
     draft.notes = "Private draft"
     draft.participants = "Edited guest"
     draft.accept(invite)
-    let context = draft.context(range: range, app: .zoom)
+    let context = draft.context(range: range, micOnly: true)
     #expect(context.contains("unverified Calendar invitation"))
     #expect(context.contains("Edited guest"))
     #expect(context.contains("only microphone transcript"))
@@ -96,7 +96,7 @@ import Testing
     var draft = MeetingNotesDraft()
     draft.participants = "My label"
     draft.accept(MeetingInvite(title: "Title", invited: ["Guest"]))
-    let context = draft.context(range: range, app: .teams)
+    let context = draft.context(range: range, micOnly: false)
     #expect(context.contains("My label"))
     #expect(!context.contains("Calendar"))
     #expect(!draft.export.contains("Guest"))
@@ -121,15 +121,20 @@ import Testing
         endedAt: range.end,
         text: "Remote"
     )
-    let zoom = try MeetingNotesPreview.preview([system, mic], range: range, app: .zoom, hidden: [])
+    let zoom = try MeetingNotesPreview.preview(
+        [system, mic],
+        range: range,
+        micOnly: true,
+        hidden: []
+    )
     #expect(zoom.lines.map(\.quote) == ["Local"])
-    let empty = try MeetingNotesPreview.preview([system], range: range, app: .zoom, hidden: [])
+    let empty = try MeetingNotesPreview.preview([system], range: range, micOnly: true, hidden: [])
     #expect(empty.lines.isEmpty)
     #expect(!empty.partial)
     let page = try MeetingNotesPreview.preview(
         Array(repeating: system, count: 501),
         range: range,
-        app: .webex,
+        micOnly: false,
         hidden: []
     )
     #expect(page.partial)

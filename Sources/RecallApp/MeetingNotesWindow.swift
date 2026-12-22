@@ -26,6 +26,8 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         end: Date,
         noticed: Date?,
         app: MeetingApp,
+        microphoneOnly: Bool,
+        soundLost: Bool,
         isIncomplete: @escaping @MainActor () -> Bool,
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -38,6 +40,8 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             range: range,
             app: app,
             noticed: noticed,
+            microphoneOnly: microphoneOnly,
+            soundLost: soundLost,
             isIncomplete: isIncomplete,
             canAccess: canAccess
         )
@@ -91,6 +95,8 @@ final class MeetingNotesModel: ObservableObject {
     let range: MeetingNotesRange
     let app: MeetingApp
     private let noticed: Date?
+    let microphoneOnly: Bool
+    let soundLost: Bool
     @Published var draft = MeetingNotesDraft()
     private var edited = false
 
@@ -122,6 +128,8 @@ final class MeetingNotesModel: ObservableObject {
         range: MeetingNotesRange,
         app: MeetingApp,
         noticed: Date? = nil,
+        microphoneOnly: Bool = false,
+        soundLost: Bool = false,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -131,6 +139,8 @@ final class MeetingNotesModel: ObservableObject {
         self.range = range
         self.app = app
         self.noticed = noticed
+        self.microphoneOnly = microphoneOnly
+        self.soundLost = soundLost
         self.canAccess = canAccess
     }
 
@@ -161,12 +171,12 @@ final class MeetingNotesModel: ObservableObject {
         if !edited { draft.notes = "" }
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, app, noticed] in
+        task = Task { [weak self, range, microphoneOnly, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
-                    app: app,
+                    micOnly: microphoneOnly,
                     noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
@@ -234,17 +244,25 @@ final class MeetingNotesModel: ObservableObject {
     }
 
     var source: String {
-        switch app {
-        case .zoom: "Microphone only. May include unrelated speech."
-        case .meet:
-            "Microphone only. Google Meet’s sound isn’t recorded yet, so the other people may be missing. May include unrelated speech."
-        case .teams, .webex: "Microphone and system audio may include unrelated speech."
+        guard microphoneOnly else {
+            return "Microphone and system audio may include unrelated speech."
         }
+        let missing =
+            app == .meet
+            ? "Google Meet’s sound isn’t recorded yet" : "\(app.displayName)’s sound wasn’t added"
+        return
+            "Microphone only. \(missing), so other people may be missing. May include unrelated speech."
+    }
+
+    var gap: String {
+        soundLost
+            ? "Coverage is incomplete. \(app.displayName)’s sound stopped during this call, so other people may be missing."
+            : Self.incompleteNote
     }
 
     var contextText: String {
-        let text = draft.context(range: range, app: app)
-        return missesTheEnd ? text + "\n" + Self.incompleteNote : text
+        let text = draft.context(range: range, micOnly: microphoneOnly)
+        return missesTheEnd ? text + "\n" + gap : text
     }
 
     func copy(notes: Bool) {
@@ -347,7 +365,7 @@ private struct MeetingNotesView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 188)
                 if model.missesTheEnd {
-                    Label(MeetingNotesModel.incompleteNote, systemImage: "exclamationmark.triangle")
+                    Label(model.gap, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
                 Text(model.status).font(.caption).foregroundStyle(.secondary)
