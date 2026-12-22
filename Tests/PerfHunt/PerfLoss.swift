@@ -1,3 +1,4 @@
+import CoreVideo
 import Foundation
 import RecallCore
 
@@ -86,6 +87,45 @@ final class LossSound: AudioInput, @unchecked Sendable {
     func stop() async { lock.withLock { stopped = true } }
 }
 
+final class LossFrames: FrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var send: (@Sendable (ScreenFrame) -> Void)?
+    private var stopped = false
+    private var count = 0
+
+    var sent: Int { lock.withLock { count } }
+
+    func start(
+        settings: FrameSourceSettings,
+        onFrame: @escaping @Sendable (ScreenFrame) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        let first = lock.withLock {
+            defer { send = onFrame }
+            return send == nil
+        }
+        guard first else { return }
+        Thread.detachNewThread { [self] in
+            var number = 0
+            while !lock.withLock({ stopped }) {
+                let left = number % 2 == 0
+                let buffer = PixelBuffers.make(width: 1_280, height: 800) { context in
+                    context.setFillColor(CGColor(gray: left ? 1 : 0.1, alpha: 1))
+                    context.fill(CGRect(x: left ? 0 : 640, y: 0, width: 640, height: 800))
+                }
+                if let buffer, let send = lock.withLock({ send }) {
+                    send(ScreenFrame(pixelBuffer: buffer, capturedAt: Date(), displayID: 1))
+                    lock.withLock { count += 1 }
+                }
+                number += 1
+                usleep(1_000_000)
+            }
+        }
+    }
+
+    func stop() async { lock.withLock { stopped = true } }
+}
+
 struct LossHandler: AudioChunkHandler {
     func handle(_ chunk: AudioChunk) async throws {}
 }
@@ -145,11 +185,18 @@ enum Loss {
             timing: .standard,
             isAway: { false }
         )
+        let frames = LossFrames()
+        let pictures = FrameRecorder(
+            context: Perf.context(serve.database, serve.folder),
+            source: frames,
+            frontWindow: NoFrontWindowCheck()
+        )
         let from = Date()
         let queue = ChunkQueue(handler: LossHandler())
         let beat = LossBeat()
         try await source.start()
         await recorder.turnOn(sendingTo: queue)
+        try await pictures.start()
         beat.start()
         try await Task.sleep(for: .seconds(4))
         let peak = ServePeak()
@@ -181,6 +228,7 @@ enum Loss {
         let worst = beat.stop()
         await source.stop()
         await recorder.turnOff(keepingOpenChunk: true)
+        await pictures.stop()
         queue.finish()
         let highest = peak.finish()
         let titles = Set(
@@ -191,14 +239,17 @@ enum Loss {
             ).map(\.windowTitle).filter { $0.hasPrefix(name + " screen") }
         )
         let kept = try serve.database.audioSegments.segments(
-            from: from.addingTimeInterval(-1),
+            from: from,
             to: Date().addingTimeInterval(60)
-        ).reduce(0.0) { $0 + $1.endedAt.timeIntervalSince($1.startedAt) }
+        ).reduce(0.0) { $0 + max(0, $1.endedAt.timeIntervalSince(max($1.startedAt, from))) }
+        let images = try serve.database.video.frames(from: from, to: Date().addingTimeInterval(1))
+            .count
         print(
             String(
                 format:
-                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\ttasks late by %.1f s\tMB %.0f to %.0f",
-                name as NSString, busy, waits.line as NSString, shown, titles.count, gap, sound.seconds, kept, worst,
+                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f",
+                name as NSString, busy, waits.line as NSString, shown, titles.count, gap, sound.seconds, kept,
+                frames.sent, images, worst,
                 before, highest
             )
         )
