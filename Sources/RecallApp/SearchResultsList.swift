@@ -525,12 +525,15 @@ final class SearchRowsView: NSView {
         SearchRowElement.Entry(id: marks.rows.ids[index], time: marks.rows.items[index].time)
     }
 
-    fileprivate func index(of element: SearchRowElement) -> Int? {
-        let index = element.index
-        guard canInteract(), elements.indices.contains(index), elements[index] === element,
-            marks.rows.ids.indices.contains(index), entry(at: index) == element.entry
-        else { return nil }
-        return index
+    fileprivate func holds(_ element: ObjectIdentifier, at index: Int) -> Bool {
+        canInteract() && elements.indices.contains(index)
+            && ObjectIdentifier(elements[index]) == element
+            && marks.rows.ids.indices.contains(index)
+            && entry(at: index) == elements[index].entry
+    }
+
+    private func index(of element: SearchRowElement) -> Int? {
+        holds(ObjectIdentifier(element), at: element.index) ? element.index : nil
     }
 
     private func returnToTop() {
@@ -868,9 +871,9 @@ final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
     private func onRow<Value: Sendable>(
         _ body: @MainActor (SearchRowsView, Int) -> Value
     ) -> Value? {
-        MainActor.assumeIsolated {
-            guard let list, let row = list.index(of: self) else { return nil }
-            return body(list, row)
+        MainActor.assumeIsolated { [list, index, element = ObjectIdentifier(self)] in
+            guard let list, list.holds(element, at: index) else { return nil }
+            return body(list, index)
         }
     }
 
