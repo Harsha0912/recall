@@ -6,6 +6,7 @@ struct SetAside {
         let segment: AudioSegment
         var tries = 0
         var failures = 0
+        var unread = false
     }
 
     private struct Held {
@@ -63,9 +64,17 @@ struct SetAside {
         return true
     }
 
-    mutating func put(_ segment: AudioSegment, _ identity: AudioSegment.Identity) {
-        clips[identity, default: Clip(segment: segment)].failures += 1
+    mutating func put(
+        _ segment: AudioSegment,
+        _ identity: AudioSegment.Identity,
+        unread: Bool
+    ) {
+        var clip = clips[identity] ?? Clip(segment: segment)
+        clip.failures += 1
+        clip.unread = unread
+        clips[identity] = clip
         held[identity] = nil
+        if unread { release(identity) }
     }
 
     mutating func hold(_ segment: AudioSegment, behind blocker: AudioSegment.Identity) {
@@ -99,7 +108,8 @@ struct SetAside {
 
     func blocker(of segment: AudioSegment) -> AudioSegment? {
         clips.values.filter { clip in
-            clip.tries < Self.mostTries && clip.segment.startedAt < segment.startedAt
+            !clip.unread && clip.tries < Self.mostTries
+                && clip.segment.startedAt < segment.startedAt
                 && Self.leads(clip.segment, to: segment.startedAt)
         }.map(\.segment).max { $0.endedAt < $1.endedAt }
     }

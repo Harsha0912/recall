@@ -71,6 +71,9 @@ extension StreamWorker {
         } catch {
             if Self.modelFailure(error) != nil {
                 noteModelFailure(error, segment: identity)
+            } else if isGone(segment) {
+                settled(identity, succeeded: false)
+                return true
             } else {
                 putAside(segment, failure: error, wasDeferred: wasDeferred, unread: false)
             }

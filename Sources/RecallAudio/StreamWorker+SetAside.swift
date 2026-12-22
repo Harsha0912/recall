@@ -29,14 +29,17 @@ extension StreamWorker {
         guard let identity = segment.identity else { return }
         if wasDeferred { deferredSegments.insert(identity) }
         let isRepeat = setAside.clips[identity] != nil
-        setAside.put(segment, identity)
+        setAside.put(segment, identity, unread: unread)
         if lastHeard == identity {
             setAside.release(identity)
         } else {
             setAside.round?.failed.insert(identity)
         }
         if !unread { setAside.round?.failuresInARow += 1 }
-        if setAside.round == nil { needsCatchUp = true }
+        if setAside.round == nil {
+            setAside.retriesNext = true
+            needsCatchUp = true
+        }
         recordOnce(
             failure: failure.localizedDescription,
             segment: identity,
@@ -47,6 +50,15 @@ extension StreamWorker {
     func settled(_ identity: AudioSegment.Identity?, succeeded: Bool = true) {
         if let identity { setAside.remove(identity) }
         if succeeded { noteSuccess() }
+    }
+
+    func isGone(_ segment: AudioSegment) -> Bool {
+        do {
+            try saver.requireSource(segment)
+            return false
+        } catch {
+            return error is TranscriptSaver.SourceChanged
+        }
     }
 
     func noteModelFailure(_ error: any Error, segment: AudioSegment.Identity?) {

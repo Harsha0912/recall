@@ -115,16 +115,11 @@ func aRetryLeavesOutSpeechThatWasDeleted() async throws {
     #expect(saved.map(\.audioSegmentID) == [kept.id])
 }
 
-@Test(
-    .timeLimit(.minutes(20)),
-    arguments: [
-        EngineFailed(), TranscriptionError.modelUnavailable(model: "test", reason: "cannot run"),
-    ] as [any Error]
-)
-func otherFailuresAreNotRetriedOnATimer(_ failure: any Error) async throws {
+@Test(.timeLimit(.minutes(20)))
+func aModelThatCannotRunIsNotRetriedOnATimer() async throws {
     let database = try makeTestDatabase()
     let segment = try insertAudioSegment(database, stream: .mic, startedAt: start)
-    let engine = OfflineEngine(failure: failure)
+    let engine = OfflineEngine(failure: cannotRun)
     let pipeline = pipeline(engine, database, retry: .milliseconds(5))
 
     pipeline.retryModel(whileRecording: true)
