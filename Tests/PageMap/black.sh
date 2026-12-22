@@ -8,6 +8,8 @@ finish() { echo "TOGETHER FINISHED $1 AT $(date +%s)"; exit "$1"; }
 mkdir -p "$work/apps" || finish 20
 echo "START $(date +%s) MACOS $(sw_vers -productVersion) TOOLS $(git -C "$here" rev-parse HEAD)"
 xcrun swiftc -O -swift-version 5 "$here/map.swift" -o "$work/tool" 2>&1 | grep error: && finish 25
+xcrun swiftc -O -swift-version 5 "$here/bare.swift" -o "$work/bare" 2>&1 | grep error: && finish 25
+/usr/bin/python3 -B "$here/black.py" "$work" first 2>&1 || finish 9
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" && cd "$work/app" || finish 20
 for commit in "$first" "$second"; do
     git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21

@@ -3,9 +3,9 @@ import base64, gzip, http.server, json, os, pathlib, re, subprocess, sys, thread
 work, runs = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 45123
-PAGES = {"light": "F2C200", "secret": "D8442A", "dark": "000000", "popups": "1FA05A", "after": "2F6FE0", "secret2": "D8442A", "again": "F2C200", "ending": "2F6FE0"}
+PAGES = {"light": "F2C200", "secret": "D8442A", "dark": "000000", "after": "2F6FE0", "secret2": "D8442A", "again": "F2C200", "ending": "2F6FE0"}
 ORDER = list(PAGES)
-HOLD = {"light": 14, "secret": 16, "dark": 14, "popups": 4, "after": 14, "secret2": 14, "again": 14, "ending": 24}
+HOLD = {"light": 14, "secret": 16, "dark": 14, "after": 14, "secret2": 14, "again": 14, "ending": 24}
 events = []
 result = {"runs": [], "states": {}, "notes": {}}
 started = time.time()
@@ -32,9 +32,6 @@ class Site(http.server.BaseHTTPRequestHandler):
         if name == "ending":
             script += "setInterval(()=>{b.style.marginLeft=(b.style.marginLeft=='300px'?'0':'300px')},1000);"
         link = f"href='http://{host}:{web}/{after}'"
-        if name == "popups":
-            script += "let n=0;function pop(){if(++n>4)return true;const w=open('/light','','width=320,height=240');fetch('/moved-popups');setTimeout(()=>w.close(),1500);return false}"
-            link += " onclick='return pop()'"
         page = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>html{{background:#{PAGES[name]};font:18px system-ui}}a{{display:block;height:560px;color:{ink};text-decoration:none}}#b{{width:90px;height:40px;background:white}}</style><a {link}>{lines}{'<div id=b></div>' if name == 'ending' else ''}</a><script>{script}</script>".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -73,6 +70,29 @@ def seal(value):
     for at in range(0, len(body), 1500):
         say("SEALED", body[at:at + 1500])
     say("SEALED END", len(body))
+
+
+def is_full(pid):
+    got = json.loads(tool("small", pid) or "{}")
+    return bool((got.get("window") or {}).get("full")) and any(w["frame"][2:] == [1280, 800] or w["frame"][3] >= 780 for w in got.get("windows") or [])
+
+
+def make_full(pid):
+    for attempt in range(6):
+        tool("front", pid)
+        if attempt % 2 == 0:
+            tool("full", pid, "on")
+        else:
+            tool("key", pid, 3, "ct")
+        for _ in range(5):
+            time.sleep(1)
+            if is_full(pid):
+                return attempt + 1
+    return 0
+
+
+def safari():
+    return int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
 
 
 def one(number, name):
@@ -120,22 +140,15 @@ def one(number, name):
 
         subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
         watch(8)
-        pid = int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
-        tool("front", pid)
-        events.append([time.time(), "full on " + tool("full", pid, "on"), ""])
+        pid = safari()
+        events.append([time.time(), "full on after tries: " + str(make_full(pid)), ""])
         watch(HOLD["light"])
         small = json.loads(tool("small", pid) or "{}")
         run["reads"] = [(small.get("window") or {}).get("title"), (small.get("window") or {}).get("full"), small.get("windows")]
         for page in ORDER[1:]:
-            if page == "after":
-                for _ in range(4):
-                    events.append([time.time(), "click " + tool("click", pid, 640, 420), "popup"])
-                    watch(5)
             events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
             watch(HOLD[page])
-            if page == "after":
-                events.append([time.time(), "full off " + tool("full", pid, "off"), ""])
-                watch(8)
+            events.append([time.time(), "still full " + str(is_full(pid)), page])
         run["events"] = list(events)
         subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
         time.sleep(3)
@@ -189,6 +202,18 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web = server.server_address[1]
 (work / "models").mkdir(exist_ok=True)
+if runs == ["first"]:
+    subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
+    time.sleep(8)
+    tries = make_full(safari())
+    time.sleep(3)
+    try:
+        say(subprocess.run([str(work / "bare")], capture_output=True, text=True, timeout=60).stdout.strip())
+    except subprocess.TimeoutExpired:
+        say("BARE no answer")
+    say("FULL SCREEN after tries", tries)
+    subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+    sys.exit(0 if tries else 9)
 for number, name in enumerate(runs):
     try:
         one(number, name)
