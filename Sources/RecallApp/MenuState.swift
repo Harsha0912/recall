@@ -47,6 +47,7 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var screenIsHeld = false
     var stillClosing: [String] = []
     var isPausing = false
     var showsVideoRemoval: Bool {

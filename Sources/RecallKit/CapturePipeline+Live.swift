@@ -13,19 +13,20 @@ extension VerificationLaunch {
 extension CapturePipeline {
     public static func live(
         config: RecallConfig,
+        exclusions: LiveExclusions,
         store: MomentStore? = nil,
         frames: RecentFrames? = nil,
         shortestUpdateGap: TimeInterval = 0
     ) throws -> CapturePipeline {
         var reader = AccessibilityReader(
-            exclusions: config.exclusions,
+            live: exclusions,
             detection: BrowserDetection(config: config)
         )
         reader.verification = frames?.verification
         return CapturePipeline(
             provider: reader,
             store: try store ?? openMoments(in: config.dataDirectory),
-            exclusions: config.exclusions,
+            live: exclusions,
             ocr: frames.map { OCRFallback(pixels: $0) },
             shortestUpdateGap: shortestUpdateGap
         )

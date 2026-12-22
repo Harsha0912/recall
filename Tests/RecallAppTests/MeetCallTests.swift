@@ -430,16 +430,17 @@ struct MeetCallTests {
             try write("{}")
             #expect(source() == "com.google.Chrome")
         }
-        var app = fixture.context
-        app.config.exclusions.bundleIDs.insert("com.google.Chrome")
-        var site = fixture.context
-        site.config.exclusions.hosts.append("meet.google.com")
-        for context in [app, site] {
-            #expect(
-                MeetingAccess.soundSource(of: meet, bundleID: "com.google.Chrome", in: context)
-                    == nil
-            )
-        }
+        let defaults = ExclusionList.defaults
+        fixture.context.exclusions.replace(
+            bundleIDs: defaults.bundleIDs.union(["com.google.Chrome"]),
+            hosts: defaults.hosts
+        )
+        #expect(source() == nil)
+        fixture.context.exclusions.replace(
+            bundleIDs: defaults.bundleIDs,
+            hosts: defaults.hosts + ["meet.google.com"]
+        )
+        #expect(source() == nil)
     }
 
     private final class Turns: @unchecked Sendable {

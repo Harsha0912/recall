@@ -965,3 +965,23 @@ func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
     #expect(state.menuWarning == nil)
     #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
 }
+
+@Test func theMenuSaysThatAStuckListChangeStopsTheWholeScreen() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    state.sourceLines = ["Screen text: paused", "Visual record: not answering after 10 s"]
+    #expect(state.videoNote == ["Video may not be saved right now.", ifThisStays])
+    state.screenIsHeld = true
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    #expect(state.menuStatus == "Recording Limited")
+    state.control.visualRecordEnabled = false
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    #expect(state.menuStatus == "Recording Limited")
+    state.control.visualRecordEnabled = true
+    state.sourceLines = ["Screen text: stop still running", "Visual record: recording"]
+    #expect(state.videoNote == ["Your screen isn’t being recorded right now.", ifThisStays])
+    state.sourceLines = ["Screen text: recording", "Visual record: recording, 4 frames kept"]
+    #expect(state.videoNote.isEmpty)
+    #expect(state.menuStatus == "Recording")
+}

@@ -56,6 +56,7 @@ public actor FrameRecorder: CaptureSource {
     var state = RecordingState()
     private var newest = NewestChange()
     var trialInEffect = VisualTrial.off
+    var listInEffect = 0
     var started = false
     var capturing = false
     var inbox: FrameInbox?
@@ -93,6 +94,7 @@ public actor FrameRecorder: CaptureSource {
             source: ScreenCaptureFrameSource(detection: detection),
             frontWindow: AccessibilityFrontWindowCheck(
                 exclusions: context.config.exclusions,
+                live: context.exclusions,
                 detection: detection
             ),
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
