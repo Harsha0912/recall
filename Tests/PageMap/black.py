@@ -146,6 +146,9 @@ def one(number, name):
         small = json.loads(tool("small", pid) or "{}")
         run["reads"] = [(small.get("window") or {}).get("title"), (small.get("window") or {}).get("full"), small.get("windows")]
         for page in ORDER[1:]:
+            subprocess.run(["/usr/bin/pkill", "-x", "NotificationCenter"])
+            time.sleep(1)
+            tool("front", pid)
             events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
             watch(HOLD[page])
             if not any(e[1] == "loaded" and e[2] == page for e in events):
