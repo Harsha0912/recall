@@ -137,6 +137,11 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(app.hideNotice(.untilTomorrow).contains("local midnight"))
     #expect(app.hideNotice(.always).contains("until removed"))
     #expect(app.hideNotice(nil).contains("Removed"))
+    let kept = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(
+        app.keptNotice(until: kept)
+            .contains("until \(kept.formatted(date: .abbreviated, time: .standard))")
+    )
     let details = FrontApp.sharingScope
     #expect(details.contains("forever, even after removal"))
     #expect(details.contains("Always hides past and future screen data while active"))
@@ -218,6 +223,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
         timed,
         duration: nil,
         dataDirectory: folder,
+        latest: LatestRecord(before: .distantFuture, time: nil),
         replacing: model.hiddenApps.first
     )
     model.refresh()
