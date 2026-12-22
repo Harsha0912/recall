@@ -35,7 +35,7 @@ If the history disappears while Recall opens or upgrades it, Recall stops instea
 - If a recording or a database copy was made while the Mac's clock was far ahead, the new history gets that late date. The menu warning and the database copies then stay longer.
 - On a drive that can't set a file's creation date, Recall may not start a new history while there are recordings. Nothing is deleted then.
 - They still fill the disk. When little space is left, Recall stops growing, and that can come sooner because of them. A cleanup then deletes about as much old history as Recall added since the last one.
-- A wrong clock can still cost recordings, as before. If it is far ahead, everything looks past its time limit, these included. Recordings made while it was far behind look old once it is put right. A clock more than 30 days ahead also ends the protection of the database copies.
+- When the clock is far ahead, cleanup waits or asks first, for these recordings too: see `2026-12-22-keep-recordings-when-the-date-jumps.md`. A wrong clock can still cost recordings in another way. Recordings made while it was far behind look old once it is put right. A clock more than 30 days ahead also ends the protection of the database copies.
 - If the sound or video folder is a link to another place, Recall counts only the files its history lists there. It doesn't list or delete any others, because they may not be Recall's.
 - If a folder can't be read, Recall doesn't mention the older recordings in it until it can.
 - With Google Drive on, only Delete Recent or `recall delete` frees their space, and only for the last 7 days.
