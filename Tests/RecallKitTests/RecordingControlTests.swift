@@ -129,8 +129,10 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
     let end = try #require(message.range(of: "}", range: start.upperBound..<message.endIndex))
 
     try Data(message[start.upperBound..<end.upperBound].utf8).write(to: control.fileURL)
-    let repaired = RecordingState(paused: true, visualRecordEnabled: false)
-    #expect(try control.read() == repaired)
+    let repaired = try control.read()
+    #expect(repaired.paused && !repaired.pauseIsUnknown)
+    #expect(!repaired.visualRecordEnabled && repaired.videoIsUnknown)
+    #expect(!repaired.callMode)
 }
 
 @Test func anObserverSeesAChangeFromAnotherWriterWithinASecond() async throws {
