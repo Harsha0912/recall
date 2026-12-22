@@ -2,9 +2,9 @@
 
 This extends [A pause drops the microphone clip still being saved](2026-12-21-a-pause-drops-the-mic-clip-being-saved.md) to all system audio: manual Call Mode, sound recorded during a detected call, and the last clip saved as a call ends.
 
-Those saves already checked for a pause. None of them checked for `recall delete`. If the database was busy when the delete arrived, the save could still add its row afterwards. In Call Mode it could also leave a recovery note that brought the clip back.
+A pause already stopped those saves. None of them checked for `recall delete`. If the database was busy when the delete arrived, the save could still add its row afterwards. In Call Mode it could also leave a recovery note that brought the clip back.
 
-`AudioSaveGate`, which was `MicSaveGate`, now guards every save, on top of the permission each kind of audio already had. A clip that started before an unanswered delete is refused, and so is one that was being saved when a pause or a delete arrived.
+`AudioSaveGate`, which was `MicSaveGate`, now guards every save, on top of the permission each kind of audio already had. `recall delete` rounds its time down to a whole second, so the gate counts that whole second as before the delete. A clip that started before an unanswered delete is refused, and so is one that was being saved when a pause or a delete arrived.
 
 ## The last clip of a call
 
@@ -24,8 +24,8 @@ Turning Call Mode off, locking, sleeping and quitting treat a clip as before. Ho
 
 ## Limits
 
-The limits in the microphone note apply here too. A clip goes whole, so a delete also removes words spoken just after it if they are in the same clip.
+The limits in the microphone note apply here too. A clip goes whole, so a delete also removes words spoken just after it if they are in the same clip. The microphone hears of a delete first. If it is busy saving, system audio waits for that attempt to end, usually up to five seconds, and new system audio from that wait is dropped too.
 
 A call's last clip that was fully saved before a delete is removed by the delete itself. The recorder does not report on it again.
 
-Tests use generated audio through the full recorder, not the app. `PauseDuringSaveTests.swift` covers the microphone and Call Mode. `MeetingEndTests.swift` covers calls. No test covers a delete answered between a clip being held back and the ending starting.
+Tests use generated audio through the full recorder, not the app. `PauseDuringSaveTests.swift` covers the microphone and Call Mode. `MeetingEndTests.swift` covers calls.

@@ -110,10 +110,13 @@ private struct SaveRig {
         let words = TestAudio.syllables(seconds: seconds)
         guard stream == .system else { return mic.push(words, startingAt: start) }
         #expect(source.isRunning)
-        let from = clock.now
-        source.push(words, startingAt: from)
-        clock.set(from + seconds + 2)
-        await system.refreshFilter()
+        let betweenSurveys = 5 * AudioChunk.transcriptionSampleRate
+        for offset in stride(from: 0, to: words.count, by: betweenSurveys) {
+            let piece = Array(words[offset..<min(offset + betweenSurveys, words.count)])
+            source.push(piece, startingAt: clock.now)
+            clock.set(clock.now + Double(piece.count) / TestAudio.rate)
+            await system.refreshFilter()
+        }
     }
 
     func rows() throws -> [AudioSegment] {
@@ -307,8 +310,9 @@ struct PauseDuringSaveTests {
         let rig = try SaveRig(.system)
         defer { rig.remove() }
         try await rig.begin()
-        rig.source.push(TestAudio.syllables(seconds: 10), startingAt: rig.clock.now)
-        rig.clock.set(rig.clock.now + 12)
+        rig.source.push(TestAudio.syllables(seconds: 5), startingAt: rig.clock.now)
+        rig.clock.set(rig.clock.now + 6)
+        #expect(rig.system.heldSeconds > 0)
         let missed = rig.clock.now
         rig.recorder.saveGate.discardSaves()
         await rig.recorder.apply(rig.state())
