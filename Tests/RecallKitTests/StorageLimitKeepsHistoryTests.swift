@@ -333,7 +333,7 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     #expect(report.budget?.videoSegments.isEmpty == true)
 }
 
-@Test func onlyAFinishedCleanupMovesTheMark() {
+@Test func theMarkMovesUnlessACleanupHadNoPlan() {
     var schedule = RetentionSchedule()
     let first = Date(timeIntervalSince1970: 1_800_000_000)
     let later = first.addingTimeInterval(21_600)
@@ -345,9 +345,8 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     schedule.finished(report, startedAt: first)
     #expect(schedule.mark == CleanupMark(at: first, used: 80))
 
-    report.budget?.errors = ["database or disk is full"]
-    schedule.finished(report, startedAt: later)
     report.budget = BudgetReport(budget: 90, before: 0, after: 0, deletesOldText: false)
+    report.budget?.errors = ["database or disk is full"]
     schedule.finished(report, startedAt: later)
     report.budget = nil
     schedule.finished(report, startedAt: later)
@@ -357,10 +356,34 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     schedule.finished(report, startedAt: later)
     #expect(schedule.mark == CleanupMark(at: later, used: 80))
 
-    var stuck = RetentionSchedule()
     report.budget?.errors = ["an old copy could not be deleted"]
-    stuck.finished(report, startedAt: first)
-    #expect(stuck.mark == CleanupMark(at: first, used: 80))
+    report.budget?.leftOver = 5
+    schedule.finished(report, startedAt: later.addingTimeInterval(60))
+    #expect(
+        schedule.mark
+            == CleanupMark(at: later.addingTimeInterval(60), used: 80, leftOver: 5)
+    )
+}
+
+@Test func aLastingErrorAndAWrongSizeCostNoMoreThanWasRecorded() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 10)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+    var schedule = RetentionSchedule()
+    var first = try history.clean(at: 0, free: gigabyte)
+    first.budget?.after = gigabyte
+    first.budget?.errors = ["an old copy could not be deleted"]
+    schedule.finished(first, startedAt: history.date(0))
+    #expect(schedule.mark?.used == gigabyte)
+
+    for run in 1...4 {
+        try history.addVideo(at: Double(run * 6) - 3)
+        var report = try history.clean(at: Double(run * 6), after: schedule.mark, free: gigabyte)
+        report.budget?.errors = ["an old copy could not be deleted"]
+        schedule.finished(report, startedAt: history.date(Double(run * 6)))
+    }
+
+    #expect((3...4).contains(before.subtracting(try history.videoFiles()).count))
 }
 
 @Test func whatIsWrittenDuringACleanupCostsNothing() throws {
