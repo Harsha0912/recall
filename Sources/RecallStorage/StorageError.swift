@@ -22,6 +22,17 @@ public enum StorageError: Error, Equatable {
         guard case .sqlite(let code, _) = self else { return false }
         return code & 0xff == SQLITE_FULL
     }
+
+    package var canClear: Bool {
+        switch self {
+        case .sqlite(let code, _):
+            [SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_CANTOPEN]
+                .contains(code & 0xff)
+        case .databaseInUseDuringUpgrade, .lockWaitTimedOut: true
+        case .keyLockFailed(_, let code): code == ENOSPC
+        default: false
+        }
+    }
 }
 
 extension StorageError: CustomStringConvertible {
