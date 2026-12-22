@@ -88,16 +88,20 @@ struct PlainProblemTests {
 
     @Test(arguments: [errSecUserCanceled, errSecAuthFailed])
     func denyingTheKeySaysHowToBeAskedAgain(status: OSStatus) {
-        let state = opening(StorageError.keychain(status: status))
+        var state = opening(StorageError.keychain(status: status))
         let words =
             "Recall stopped: it needs its key in Keychain to open your history. "
-            + "Your history is safe. Choose Retry in the Recall menu. When macOS asks, type "
-            + "your Mac’s login password and choose Always Allow."
+            + "Nothing was deleted. Choose Retry in the Recall menu. When macOS asks, type "
+            + "your Mac’s login password and choose Always Allow if it’s offered."
         #expect(StatusIconModel(state: state).tooltip == words)
-        #expect(state.historyUnavailable == words)
+        let advice =
+            words + " If you moved to a new Mac, check that your old data folder is in place first."
+        #expect(state.historyUnavailable == advice)
         #expect(state.menuStatus == "Keychain Access Needed")
         #expect(state.menuWarning?.action == .retry)
         #expect(state.appStatus.message == "Keychain error \(status).")
+        state.quitCleanupPending = true
+        #expect(state.historyUnavailable == advice)
     }
 
     @Test func otherKeychainErrorsDoNotBlameDeny() {
