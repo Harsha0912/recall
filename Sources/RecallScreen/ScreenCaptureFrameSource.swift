@@ -254,7 +254,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     private func startFailed(_ error: any Error) {
         guard error as? FrameSourceError == .notAnswering else { return }
-        isInterrupted = true
+        isInterrupted = !streams.isEmpty
         quickStarts = max(0, quickStarts - 1)
     }
 
