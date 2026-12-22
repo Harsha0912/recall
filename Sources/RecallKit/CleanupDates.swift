@@ -53,12 +53,15 @@ public final class CleanupDates: @unchecked Sendable {
     static let wait: TimeInterval = day
     static let small: TimeInterval = 60 * 60
     static let settling: TimeInterval = 10 * 60
+    static let rested = wait - settling
+    static let awake: TimeInterval = 5 * 60
     static let saveEvery: TimeInterval = 9 * 60
 
     struct Saved: Codable, Equatable {
         var version = 1
         var expected: Date
         var shown: Date?
+        var waited: TimeInterval?
 
         var clock: Date { shown ?? expected }
     }
@@ -77,8 +80,11 @@ public final class CleanupDates: @unchecked Sendable {
             let passed = max(0, (instant - steady) / .seconds(1))
             let moved = now.timeIntervalSince(shown.addingTimeInterval(passed))
             expected.addTimeInterval(passed)
-            let rested = CleanupDates.wait - CleanupDates.settling
-            waited = waited < rested ? min(waited + passed, rested) : waited + passed
+            if waited < CleanupDates.rested {
+                waited = min(waited + passed, CleanupDates.rested)
+            } else if passed <= CleanupDates.awake {
+                waited += passed
+            }
             if passed > CleanupDates.allowed {
                 slept = (passed, instant + .seconds(CleanupDates.settling))
             }
@@ -185,7 +191,7 @@ public final class CleanupDates: @unchecked Sendable {
                     shown: now,
                     steady: steady,
                     since: shown,
-                    waited: min(off, wait - settling)
+                    waited: min(max(0, saved?.waited ?? 0) + off, rested)
                 )
             }
         }
@@ -196,14 +202,15 @@ public final class CleanupDates: @unchecked Sendable {
     private func remember(_ next: Seen, asks: Bool) {
         seen = next
         let differs = abs(next.ahead) > Self.allowed
-        let back = asks || !differs ? 0 : -next.waited
         let saved = Saved(
-            expected: next.expected.addingTimeInterval(back),
-            shown: differs ? next.shown.addingTimeInterval(back) : nil
+            expected: next.expected,
+            shown: differs ? next.shown : nil,
+            waited: differs && !asks && next.waited > 0 ? next.waited : nil
         )
         if let onDisk, (onDisk.shown == nil) == (saved.shown == nil),
             abs(onDisk.expected.timeIntervalSince(saved.expected)) < Self.saveEvery,
-            abs(onDisk.clock.timeIntervalSince(saved.clock)) < Self.saveEvery
+            abs(onDisk.clock.timeIntervalSince(saved.clock)) < Self.saveEvery,
+            abs((onDisk.waited ?? 0) - (saved.waited ?? 0)) < Self.saveEvery
         {
             return
         }

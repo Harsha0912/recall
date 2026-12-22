@@ -16,7 +16,7 @@ Recall keeps the date it expects. While it runs, it measures how much time reall
 - **The question** is one line in the menu, "Old Recordings Kept: Check the Date…", and a note in Settings > Storage that counts what would go. "Date Is Right, Delete Old Recordings" cleans up at once. "Keep Everything for Now" hides the menu line. The line comes back if the date jumps again or Recall restarts, because the choice isn't saved.
 - **An answer counts only for the jump it was asked about.**
 - **The wait ends by itself** when the date is back to what Recall expects.
-- **The last 10 minutes of a wait** always pass with the Mac awake and Recall open, so a date that's wrong on waking can still be put right.
+- **The last 10 minutes of a wait** always pass with the Mac awake and Recall open, so a date that's wrong on waking can still be put right. A gap of more than 5 minutes between two checks doesn't count towards them.
 - **After more than 2 days asleep,** the cleanup waits 10 minutes, so a date that's wrong on waking can be put right first. It asks nothing.
 - **A date that's behind** isn't believed for a day either. So a clock that's wrong for a minute at startup normally asks nothing afterwards.
 
@@ -31,9 +31,9 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 ## The saved file
 
-`cleanup-dates.json` holds the date Recall expects and, when the Mac's date differs, the date the Mac showed at that moment. Nothing else is saved.
+`cleanup-dates.json` holds the date Recall expects. When the Mac's date differs, it also holds the date the Mac showed at that moment, and during a one-day wait how long Recall has waited. Nothing else is saved.
 
-Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart, also one for a macOS update, it can't measure how long it was closed, so that time counts as a jump. A gap of up to 2 days is normal, and counts as waiting. A longer one is added to what the date is already ahead, also during a wait. So one wrong date after a real weekend off can't pass as time that was waited.
+Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart, also one for a macOS update, it can't measure how long it was closed, so that time counts as a jump. A gap of up to 2 days is normal, and counts as waiting, also if the date is wrong by that much. A longer one is added to what the date is already ahead, also during a wait. So a wrong date by more than 2 days after a real weekend off can't pass as time that was waited.
 
 - **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened, also one from an earlier history that this database doesn't list. For those it uses the start of the recording, because a file copied without its dates only tells the day.
 - **From a newer version:** it reads the fields it knows.
@@ -45,7 +45,7 @@ Recall checks and saves the date 10 minutes after it opens, then once an hour. W
 - After more than 2 days with the Mac switched off, or Recall closed, recordings past their limit stay up to a day longer. After more than a week they stay until someone answers.
 - While it waits, Recall can grow past its storage limit. Video still stops below 5 GB free.
 - If the clock was behind for more than a day, or wrong for days with the Mac switched off in between, Recall may still ask once after it's right.
-- A Mac that's switched on for a few hours once a week is asked about every other week. With a limit under 14 days, it's asked each time. We first let that Mac clean up without asking, but then one wrong date could delete a week of recordings early.
+- A Mac that's regularly off for more than 2 days is asked now and then, because those gaps add up until a wait ends. One that's switched on for a few hours once a week is asked about every other week. With a limit under 14 days, it's asked each time. We first let that Mac clean up without asking, but then one wrong date could delete a week of recordings early.
 - If the Mac's own clock goes wrong while it hibernates, macOS may report that as sleep. Recall then waits only 10 minutes.
 
 ## What it doesn't cover

@@ -211,6 +211,14 @@ struct ClockApp {
         return true
     }
 
+    mutating func minutes(_ count: Int, from clock: Date) throws -> Bool {
+        var ran = false
+        for minute in 1...count {
+            if try timer(clock: clock + Double(minute) * 60, after: 60) { ran = true }
+        }
+        return ran
+    }
+
     mutating func answer(_ asked: DateJump, clock: Date, after passed: TimeInterval = 5) -> Bool {
         steady += .seconds(passed)
         let accepted = dates.confirm(asked, now: clock, steady: steady)
@@ -396,7 +404,7 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     }
     #expect(try history.left() == before)
     try app.timer(clock: history.at(6), after: hour)
-    let ran = try app.timer(clock: history.at(6) + 600, after: 600)
+    let ran = try app.minutes(10, from: history.at(6))
 
     #expect(ran)
     #expect(app.jump == nil)
@@ -435,7 +443,7 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
         let ran = try app.timer(clock: history.at(day))
         #expect(ran == (day > 4))
         #expect(app.jump?.asks != true)
-        let ranLater = try app.timer(clock: history.at(day) + 600, after: 600)
+        let ranLater = try app.minutes(10, from: history.at(day))
         #expect(ranLater == (day == 3.6))
     }
 }
@@ -503,11 +511,14 @@ func aWrongDateAfterARealGapAsks(limit: Int, off: Double, wrong: Double) throws 
     let awake = history.at(6.5)
     let ranAtOnce = try app.timer(clock: awake, after: 1.5 * clockDay)
     let ranSoon = try app.timer(clock: awake + 540, after: 540)
-    #expect(!ranAtOnce && !ranSoon)
+    let again = awake + 540 + 3_600
+    let ranAfterAnHour = try app.timer(clock: again, after: 3_600)
+    let ranTooSoon = try app.minutes(9, from: again)
+    #expect(!ranAtOnce && !ranSoon && !ranAfterAnHour && !ranTooSoon)
     #expect(app.jump?.wait == .aDay)
     #expect(try history.left() == before)
 
-    let ran = try app.timer(clock: awake + 600, after: 60)
+    let ran = try app.minutes(1, from: again + 540)
     #expect(ran)
 }
 
@@ -553,7 +564,7 @@ func aWrongDateAfterARealGapAsks(limit: Int, off: Double, wrong: Double) throws 
 
     let ranAfterHours = try app.timer(clock: corrected + 23 * hour, after: 23 * hour - 60)
     try app.timer(clock: corrected + 25 * hour, after: 2 * hour)
-    let ranAfterADay = try app.timer(clock: corrected + 25 * hour + 600, after: 600)
+    let ranAfterADay = try app.minutes(10, from: corrected + 25 * hour)
     #expect(!ranAfterHours && ranAfterADay)
 }
 
@@ -580,7 +591,7 @@ func aQuestionLeftOpenDuringALongSleepStillWaitsADay(restarts: Bool) throws {
     #expect(try history.left() == before)
 
     try app.timer(clock: awake + 25 * hour, after: 25 * hour - 900)
-    let ranAfterADay = try app.timer(clock: awake + 25 * hour + 600, after: 600)
+    let ranAfterADay = try app.minutes(10, from: awake + 25 * hour)
     #expect(ranAfterADay)
 }
 
@@ -738,7 +749,28 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
     #expect(try history.left() == before)
 }
 
-@Test func theFileHoldsTwoDatesAndNothingElse() throws {
+@Test func aDayOffDuringTheWaitAsksNothing() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let policy = RetentionPolicy(videoDays: 7, audioDays: 30, textDays: 90)
+    var app = history.app(policy)
+    try app.timer(clock: history.truth)
+    app = try history.restartedApp(policy)
+    let monday = history.at(2.6)
+    let ranOnMonday = try app.minutes(480, from: monday)
+    #expect(!ranOnMonday)
+    #expect(app.jump?.wait == .aDay)
+
+    app = try history.restartedApp(policy)
+    let wednesday = monday + 2 * clockDay + 3_600
+    let ranAtOnce = try app.minutes(9, from: wednesday)
+    #expect(!ranAtOnce)
+    #expect(app.jump?.wait == .aDay)
+    let ran = try app.minutes(3, from: wednesday + 540)
+    #expect(ran)
+}
+
+@Test func theFileHoldsTwoDatesAndTheTimeWaited() throws {
     let history = try ClockHistory()
     defer { history.remove() }
     var app = history.app()
@@ -748,9 +780,14 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
     }
     try app.timer(clock: history.truth)
     #expect(try Set(saved().keys) == ["version", "expected"])
+    try app.timer(clock: history.at(5), after: 0)
+    _ = try app.minutes(30, from: history.at(5))
+    #expect(try Set(saved().keys) == ["version", "expected", "shown", "waited"])
+    try app.timer(clock: history.truth + 1_800, after: 0)
+    #expect(try Set(saved().keys) == ["version", "expected"])
     try app.timer(clock: history.at(30), after: 0)
     #expect(try Set(saved().keys) == ["version", "expected", "shown"])
-    #expect(try saved()["expected"] as? String == history.truth.ISO8601Format())
+    #expect(try saved()["expected"] as? String == (history.truth + 1_800).ISO8601Format())
     #expect(try saved()["shown"] as? String == history.at(30).ISO8601Format())
 }
 
