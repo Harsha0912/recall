@@ -75,6 +75,7 @@ func write(_ fd: Int32, _ data: Data) { _ = data.withUnsafeBytes { send(fd, $0.b
             try test.database.moments.insert(Moment(timestamp: test.now.addingTimeInterval(-Double(i) * 10), appName: "App\(i % 20)", bundleID: "com.example.app\(i % 20)", windowTitle: "Window \(i % 300)", text: "budget line \(i) with several words about project \(i % 77) and review notes", source: .accessibility))
         }
         Probe.line("clients start")
+        let started = Date()
         let stop = Date().addingTimeInterval(ServerNight.seconds ?? 30)
         final class Tally: @unchecked Sendable {
             let lock = NSLock(); var ok = 0; var bad: [String: Int] = [:]; var slowest = 0.0; var writes = 0; var writeErrors = 0; var slowWrite = 0.0
@@ -105,6 +106,9 @@ func write(_ fd: Int32, _ data: Data) { _ = data.withUnsafeBytes { send(fd, $0.b
                         let reply = (try? await RawHTTP.send(request, port: test.port)) ?? "connect failed"
                         let took = Date().timeIntervalSince(began)
                         let good = reply.hasPrefix("HTTP/1.1 200") && !reply.contains("\"isError\":true")
+                        if took > 2.5 || !good {
+                            print("SLOWAT \(Int(began.timeIntervalSince(started))) kind \(turn % calls.count) took \(String(format: "%.1f", took)) \(good ? "answered" : reply.isEmpty ? "EMPTY" : "BAD")")
+                        }
                         tally.lock.withLock {
                             tally.slowest = max(tally.slowest, took)
                             if good { tally.ok += 1 } else { tally.bad[String(reply.prefix(60)) + "|" + String(body.prefix(110).suffix(50)) + (reply.isEmpty ? "EMPTY" : String(reply.suffix(120))), default: 0] += 1 }

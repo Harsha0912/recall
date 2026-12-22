@@ -23,6 +23,18 @@ enum Night {
         }
         return Int(info.phys_footprint / 1_048_576)
     }
+    static func open() -> String {
+        var seen: [String: Int] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? [] {
+            guard let fd = Int32(name) else { continue }
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            let found = fcntl(fd, F_GETPATH, &path) == 0
+            let last = found ? URL(fileURLWithPath: String(cString: path)).lastPathComponent : "not a file"
+            let exists = found && access(path, F_OK) == 0
+            seen[last + (found && !exists ? " (deleted)" : ""), default: 0] += 1
+        }
+        return seen.sorted { $0.key < $1.key }.map { "\($0.value)x \($0.key)" }.joined(separator: ", ")
+    }
     static func handles() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? -1 }
 }
 
@@ -343,6 +355,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
             sessions += 1
             windows += one.windows
             problems += one.problems
+            print("NIGHT OPEN \(Night.open())")
             print("NIGHT SESSION seed \(seed) windows \(one.windows) busy \(one.busy) failed starts \(one.failures) problems \(one.problems) memory \(Night.megabytes()) MB handles \(Night.handles())")
             seed &+= 1
         }
