@@ -102,6 +102,58 @@ struct PerfSplit {
         }
     }
 
+    func questions() async throws {
+        let words = PerfText.words
+        let kinds: [(String, [String])] = [
+            ("one common word", (0..<10).map { words[5 + $0 * 3] }),
+            ("two words that match", (0..<10).map { "\(words[60 + $0 * 7]) \(words[140 + $0 * 11])" }),
+            (
+                "five words, one wrong",
+                (0..<10).map {
+                    "\(words[20 + $0]) \(words[90 + $0 * 5]) \(words[300 + $0 * 9]) zzqx\($0) "
+                        + words[700 + $0 * 17]
+                }
+            ),
+        ]
+        let search = ServiceSearch(database: database, engine: PerfEngine())
+        _ = try await search.search(SearchRequest(query: words[33], limit: 10))
+        for limit in [10, 40] {
+            for (name, queries) in kinds {
+                var times: [Double] = []
+                var found = 0
+                let cpu = Self.cpu()
+                for query in queries + queries {
+                    let start = ContinuousClock.now
+                    let reply = try await search.search(SearchRequest(query: query, limit: limit))
+                    times.append((ContinuousClock.now - start) / .milliseconds(1))
+                    found += reply.results.count
+                }
+                let used = (Self.cpu() - cpu) / Double(times.count)
+                let sorted = times.sorted()
+                let title = "\(name), \(limit) results"
+                print(
+                    String(
+                        format: "OP\t%@\t%.1f\t%.1f\t%.1f\t%.1f\t",
+                        title as NSString,
+                        sorted[sorted.count * 9 / 10],
+                        sorted[sorted.count / 2],
+                        sorted[0],
+                        sorted[sorted.count - 1]
+                    )
+                )
+                print(
+                    String(
+                        format: "OP\t%@, CPU\t%.1f\t%.1f\t0\t0\t",
+                        title as NSString,
+                        used,
+                        used
+                    )
+                )
+                print("FOUND\t\(title)\t\(found)")
+            }
+        }
+    }
+
     func run() async throws {
         let hidden = database.hiding(Self.rules)
         let engine = PerfEngine()
