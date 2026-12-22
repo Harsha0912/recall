@@ -2,6 +2,26 @@ import Darwin
 import Foundation
 import SQLCipher
 
+struct SafetyCopy: Equatable, Sendable {
+    let url: URL
+    private let inode: UInt64
+
+    init(at url: URL) throws {
+        self.url = url
+        inode = try Self.inode(of: url)
+    }
+
+    var isStillThere: Bool { (try? Self.inode(of: url)) == inode }
+
+    private static func inode(of url: URL) throws -> UInt64 {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return info.st_ino
+    }
+}
+
 extension RecallDatabase {
     func copyForBackup(to target: URL, key: Data) throws
         -> (schema: Int, line: BackupLine?)
@@ -24,42 +44,69 @@ extension RecallDatabase {
         }
     }
 
-    func keepSafetyCopy(key: Data, now: Date, settled: () throws -> Void = {}) throws {
+    @discardableResult
+    func keepSafetyCopy(
+        key: Data,
+        now: Date,
+        through staging: BackupStaging,
+        reached: (HistoryBackup.Step) throws -> Void = { _ in }
+    ) throws -> SafetyCopy? {
         guard !hasPendingPurge else { throw HistoryBackupError.deletionUnfinished }
         let (line, schema) = try Self.blamingThisMac {
             try database.locked {
                 (try BackupLine.read(from: database), try Schema.version(of: database))
             }
         }
-        guard line == nil else { return }
+        guard line == nil else { return nil }
         let name =
             RecallDatabase.fileName + DatabaseUpgrade.backupInfix + DatabaseUpgrade.stamp(now)
         let target = directory.appendingPathComponent(name)
+        let draft = staging.url("safety-copy")
         let journal = URL(fileURLWithPath: fileURL.path + "-wal")
-        guard !FileManager.default.fileExists(atPath: target.path) else {
-            throw CocoaError(.fileWriteFileExists)
-        }
+        var placed: SafetyCopy?
         do {
             try Self.blamingThisMac {
                 try database.inTransaction {
-                    try Self.clone(fileURL, to: target)
-                    if FileManager.default.fileExists(atPath: journal.path) {
-                        try Self.clone(journal, to: URL(fileURLWithPath: target.path + "-wal"))
+                    guard !hasPendingPurge, try BackupRetirement.pending(in: database) == nil else {
+                        throw HistoryBackupError.deletionUnfinished
                     }
-                    try Self.settle(target, key: key)
+                    try Self.clone(fileURL, to: draft)
+                    try reached(.databaseCloned)
+                    if FileManager.default.fileExists(atPath: journal.path) {
+                        try Self.clone(journal, to: URL(fileURLWithPath: draft.path + "-wal"))
+                    }
+                    try reached(.journalCloned)
+                    try Self.settle(draft, key: key)
+                    try DurableFile.sync(draft)
+                    try reached(.copySettled)
+                    guard renamex_np(draft.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+                        let code = errno
+                        guard code != EEXIST else { throw CocoaError(.fileWriteFileExists) }
+                        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                    }
+                    placed = try SafetyCopy(at: target)
+                    try DurableFile.sync(directory)
                 }
-                try settled()
+                try reached(.copyPlaced)
                 let copy = try Database(url: target, key: key)
                 guard try Schema.version(of: copy) == schema else {
                     throw HistoryBackupError.incomplete
                 }
                 try Self.checkWhole(copy)
             }
-            try DurableFile.sync(target)
-            try DurableFile.sync(directory)
+            try reached(.copyChecked)
+            return placed
         } catch {
-            try? DatabaseUpgrade.removeBackup(named: name, in: directory)
+            if placed != nil { try? DatabaseUpgrade.removeBackup(named: name, in: directory) }
             throw error
+        }
+    }
+
+    func requireKey(_ key: Data) throws {
+        do {
+            _ = try Schema.version(of: Database(url: fileURL, key: key))
+        } catch StorageError.wrongKey {
+            throw HistoryBackupError.keysDoNotMatch
         }
     }
 

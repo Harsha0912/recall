@@ -50,6 +50,13 @@ do {
         )
     case "open-many-databases":
         openManyDatabasesAtOnce(in: dataDirectory, count: 16)
+    case "back-up", "turn-off":
+        try backUpOrTurnOff(
+            arguments[1],
+            in: dataDirectory,
+            keyStore: keyStore,
+            environment: environment
+        )
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)

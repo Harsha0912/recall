@@ -95,16 +95,40 @@ struct BackupLine: Equatable, Sendable {
 }
 
 extension RecallDatabase {
-    func backupLine() throws -> BackupLine {
+    func backupLine(
+        mayStart: () throws -> Void = {},
+        added: () throws -> Void = {}
+    ) throws -> BackupLine {
         try inTransaction {
             let line = try BackupLine.read(from: database)
             if let line, try line.place == BackupLine.place(of: fileURL) { return line }
-            return try startLine(after: line)
+            if line == nil { try mayStart() }
+            let started = try startLine(after: line)
+            try added()
+            return started
+        }
+    }
+
+    func removeBackupTables(dropped: () throws -> Void = {}) throws {
+        try inTransaction {
+            try database.execute(
+                """
+                DROP TABLE IF EXISTS backup_line;
+                DROP TABLE IF EXISTS backup_started;
+                DROP TABLE IF EXISTS backup_deletions;
+                """
+            )
+            try dropped()
         }
     }
 
     func leaveSharedLine() throws -> BackupLine {
-        try inTransaction { try startLine(after: BackupLine.read(from: database)) }
+        try inTransaction {
+            guard let line = try BackupLine.read(from: database) else {
+                throw StorageError.corruptRow("backup line")
+            }
+            return try startLine(after: line)
+        }
     }
 
     @discardableResult
@@ -146,6 +170,18 @@ extension RecallDatabase {
 
     func startedBackups() throws -> [UUID] {
         try database.locked { try readStartedBackups() }
+    }
+
+    func finishedBackups() throws -> [UUID] {
+        try database.locked { try readStartedBackups(where: "deletions >= 0") }
+    }
+
+    func backupsThatMayBeWhole() throws -> [UUID] {
+        try database.locked { try readStartedBackups(where: "deletions IS NOT NULL") }
+    }
+
+    func noteManifestIsNext(_ id: UUID) throws {
+        try noteBackupFinished(id, covering: -1)
     }
 
     func forgetBackups(except kept: Set<UUID>) throws {
@@ -190,7 +226,7 @@ extension RecallDatabase {
         let row = try database.prepare(
             """
             SELECT id, deletions FROM backup_started
-            WHERE deletions IS NOT NULL ORDER BY position DESC LIMIT 1
+            WHERE deletions >= 0 ORDER BY position DESC LIMIT 1
             """
         )
         guard try row.step() else { return nil }
@@ -200,8 +236,10 @@ extension RecallDatabase {
         return (id, row.int(at: 1))
     }
 
-    private func readStartedBackups() throws -> [UUID] {
-        let rows = try database.prepare("SELECT id FROM backup_started ORDER BY position")
+    private func readStartedBackups(where condition: String = "1") throws -> [UUID] {
+        let rows = try database.prepare(
+            "SELECT id FROM backup_started WHERE \(condition) ORDER BY position"
+        )
         var ids: [UUID] = []
         while try rows.step() {
             guard let id = rows.string(at: 0).flatMap(UUID.init) else {

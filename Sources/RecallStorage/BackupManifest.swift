@@ -90,6 +90,7 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
     case noReadableKeyFile
     case incomplete
     case cannotRemoveOldFiles
+    case backupNotFound
     case damaged
     case madeByNewerRecall
     case historyAlreadyHere
@@ -124,6 +125,9 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
         case .noBackup: "There is no finished Recall backup here."
         case .cannotRemoveOldFiles:
             "Recall could not remove its older backup files, so it did not add another one."
+        case .backupNotFound:
+            "Recall could not find a backup it made. If it is on a disk, connect that disk and "
+                + "try again."
         case .incomplete: "Part of this backup is missing."
         case .damaged: "This backup is damaged."
         case .madeByNewerRecall: "A newer Recall made this backup. Update Recall to restore it."

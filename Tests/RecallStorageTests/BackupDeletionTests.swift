@@ -955,6 +955,29 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         #expect(try await !old.files().contains { $0.contains("/deletions/") })
     }
 
+    @Test func aDeletionReachesABackupThatFinishedUnnoticedAndWasOutOfSight() async throws {
+        let old = try OldMac()
+        await #expect(throws: BackupStop.self) {
+            _ = try await old.backup(to: DropsAfterManifestStore(inner: old.store)).run(now: day)
+        }
+        let away = old.root.appendingPathComponent("away", isDirectory: true)
+        try FileManager.default.moveItem(at: old.store.folder, to: away)
+        _ = try old.database.deleteRecords(from: at(3), to: at(6))
+        _ = try await old.backup().run(now: at(60))
+        #expect(try old.database.hasDeletionsWaitingForBackup())
+        await #expect(throws: HistoryBackupError.backupNotFound) {
+            _ = try await old.backup().turnOff()
+        }
+
+        try FileManager.default.removeItem(at: old.store.folder)
+        try FileManager.default.moveItem(at: away, to: old.store.folder)
+        try await old.backup().sendDeletions()
+        let (result, new) = try await restored(old)
+        #expect(result.madeAt == day)
+        #expect(result.deletionsReplayed == 1)
+        try expectSame(new, as: old.database)
+    }
+
     @Test func aBackupFromANewerRecallDoesNotHoldBackADeletion() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)

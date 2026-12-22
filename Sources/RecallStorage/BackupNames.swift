@@ -12,7 +12,11 @@ struct BackupNames: Hashable, Sendable {
     let line: UUID
 
     init(owner fingerprint: Data, line: UUID) {
-        owner = Self.owner(fingerprint)
+        self.init(owner: Self.owner(fingerprint), line: line)
+    }
+
+    init(owner: String, line: UUID) {
+        self.owner = owner
         self.line = line
     }
 
@@ -58,6 +62,12 @@ struct BackupNames: Hashable, Sendable {
         }
         guard rest.count == 2 else { return (number, nil) }
         return UUID(uuidString: rest[0]).map { (number, $0) }
+    }
+
+    func backupID(ofFile name: String) -> UUID? {
+        guard holds(name, as: .history) else { return nil }
+        return Self.parts(of: String(name.dropFirst(folder(.history).count))).first
+            .flatMap(UUID.init)
     }
 
     func backupID(ofManifest name: String) -> UUID? {

@@ -9,6 +9,11 @@ public struct BackupReceipt: Equatable, Sendable {
 }
 
 public struct HistoryBackup: Sendable {
+    package enum Step: String, CaseIterable, Sendable {
+        case databaseCloned, journalCloned, copySettled, copyPlaced, copyChecked
+        case tablesAdded, tablesSaved, tablesDropped
+    }
+
     public static let partBytes = 64 * 1024 * 1024
 
     let database: RecallDatabase
@@ -17,6 +22,7 @@ public struct HistoryBackup: Sendable {
     let lockedKeys: Data
     let store: any BackupStore
     let partBytes: Int
+    package var reached: @Sendable (Step) throws -> Void = { _ in }
 
     public init(
         database: RecallDatabase,
@@ -43,8 +49,16 @@ public struct HistoryBackup: Sendable {
         defer { staging.finish() }
         if try database.recordedLine() != nil { _ = try await sendDeletions(through: staging) }
         let settings = try readSettings()
-        try database.keepSafetyCopy(key: keys.database, now: now)
-        let (names, before, sent) = try await sendDeletions(through: staging)
+        let safetyCopy = try database.keepSafetyCopy(
+            key: keys.database,
+            now: now,
+            through: staging,
+            reached: reached
+        )
+        let (names, before, sent) = try await sendDeletions(
+            through: staging,
+            safetyCopy: safetyCopy
+        )
         let copy = staging.url(RecallDatabase.fileName)
         let (schema, copied) = try database.copyForBackup(to: copy, key: keys.database)
         guard let line = copied, line.id == names.line else {
@@ -89,6 +103,7 @@ public struct HistoryBackup: Sendable {
         }
         try await requireNothingDeleted(since: line, staging: staging)
         let sealed = try manifest.sealed(with: keys)
+        try database.noteManifestIsNext(id)
         try await put(sealed, as: names.manifest(id), through: staging)
 
         let after = try await store.list()
@@ -103,7 +118,10 @@ public struct HistoryBackup: Sendable {
             after.map(\.name).filter { names.holds($0, as: .keys) && $0 != keysName }
         )
         if let source = line.restoredFrom {
-            let old = try await removeSource(source)
+            let old = try await remove(
+                [source.backup],
+                of: BackupNames(owner: keys.fingerprint, line: source.line)
+            )
             if old.isEmpty { try database.forgetRestoredBackup() }
             receipt.leftovers += old
         }
@@ -127,14 +145,91 @@ public struct HistoryBackup: Sendable {
         guard try database.recordedLine() != nil else { return }
         let staging = try BackupStaging(in: directory)
         defer { staging.finish() }
+        guard try database.recordedLine() != nil else { return }
         _ = try await sendDeletions(through: staging)
     }
 
-    private func sendDeletions(through staging: BackupStaging) async throws
-        -> (names: BackupNames, files: [BackupFile], sent: Int)
-    {
+    public func turnOff(evenIfNotFound: Bool = false) async throws -> Int {
+        let staging = try BackupStaging(in: directory)
+        defer { staging.finish() }
+        guard let line = try database.recordedLine() else {
+            return Self.countBackups(in: try await store.list())
+        }
+        try database.requireKey(keys.database)
+        let left = try await removeEverything(of: line, evenIfNotFound: evenIfNotFound)
+        try database.removeBackupTables { try reached(.tablesDropped) }
+        return Self.countBackups(in: left)
+    }
+
+    private func removeEverything(
+        of line: BackupLine,
+        evenIfNotFound: Bool
+    ) async throws -> [BackupFile] {
+        let wasReachable = (try? await store.requireReachable()) != nil
+        let files = try await store.list()
+        let lines = Set(files.compactMap { BackupNames(containing: $0.name) })
+        var mine = [line.id: Set(try database.startedBackups())]
+        if let source = line.restoredFrom {
+            mine[source.line, default: []].insert(source.backup)
+        }
+        var missing = mine
+        for file in files {
+            guard let names = BackupNames(containing: file.name),
+                let id = names.backupID(ofFile: file.name)
+            else { continue }
+            missing[names.line]?.remove(id)
+        }
+        if lines.contains(where: { $0.line == line.id }) {
+            missing[line.id]?.formIntersection(try database.backupsThatMayBeWhole())
+        }
+        guard evenIfNotFound || missing.values.allSatisfy(\.isEmpty) else {
+            throw HistoryBackupError.backupNotFound
+        }
+        if try line.place != BackupLine.place(of: database.fileURL) {
+            let whole = lines.filter { $0.line == line.id }.flatMap { names in
+                files.compactMap { names.backupID(ofManifest: $0.name) }
+            }
+            mine[line.id]?.subtract(Set(whole).subtracting(try database.finishedBackups()))
+        }
+        let isMine: (BackupFile) -> Bool = { file in
+            guard let names = BackupNames(containing: file.name),
+                let id = names.backupID(ofFile: file.name)
+            else { return false }
+            return mine[names.line]?.contains(id) == true
+        }
+        guard await remove(files.filter(isMine).map(\.name)).isEmpty else {
+            throw HistoryBackupError.cannotRemoveOldFiles
+        }
+        let rest = try await store.list().map(\.name)
+        for names in lines where mine[names.line] != nil {
+            let unused = rest.filter { $0.hasPrefix(names.base) }
+            guard !unused.contains(where: { names.holds($0, as: .history) }) else { continue }
+            guard await remove(unused).isEmpty else {
+                throw HistoryBackupError.cannotRemoveOldFiles
+            }
+        }
+        let left = try await store.list()
+        if wasReachable || !files.isEmpty { try await store.requireReachable() }
+        guard !left.contains(where: isMine) else { throw HistoryBackupError.cannotRemoveOldFiles }
+        return left
+    }
+
+    private static func countBackups(in files: [BackupFile]) -> Int {
+        Set(
+            files.compactMap { file in
+                BackupNames(containing: file.name).flatMap { names in
+                    names.backupID(ofFile: file.name).map(names.backup)
+                }
+            }
+        ).count
+    }
+
+    private func sendDeletions(
+        through staging: BackupStaging,
+        safetyCopy: SafetyCopy? = nil
+    ) async throws -> (names: BackupNames, files: [BackupFile], sent: Int) {
         while true {
-            let (line, files) = try await ownLine(staging: staging)
+            let (line, files) = try await ownLine(staging: staging, safetyCopy: safetyCopy)
             let names = BackupNames(owner: keys.fingerprint, line: line.id)
             let waiting = try database.deletionsWaitingForBackup()
             if try await send(waiting, names: names, files: files, staging: staging) {
@@ -194,9 +289,10 @@ public struct HistoryBackup: Sendable {
         throw HistoryBackupError.deletedMeanwhile
     }
 
-    private func ownLine(staging: BackupStaging) async throws
-        -> (line: BackupLine, files: [BackupFile])
-    {
+    private func ownLine(
+        staging: BackupStaging,
+        safetyCopy: SafetyCopy?
+    ) async throws -> (line: BackupLine, files: [BackupFile]) {
         let files = try await store.list()
         if let recorded = try database.recordedLine() {
             let names = BackupNames(owner: keys.fingerprint, line: recorded.id)
@@ -210,7 +306,17 @@ public struct HistoryBackup: Sendable {
             .filter { started.contains($0.id) }
             _ = try noteNewestComplete(of: mine, names: names, in: files)
         }
-        let line = try database.backupLine()
+        let line = try database.backupLine(
+            mayStart: {
+                guard safetyCopy?.isStillThere == true,
+                    try BackupRetirement.pending(in: database.database) == nil
+                else {
+                    throw HistoryBackupError.deletedMeanwhile
+                }
+            },
+            added: { try reached(.tablesAdded) }
+        )
+        try reached(.tablesSaved)
         let names = BackupNames(owner: keys.fingerprint, line: line.id)
         let mine = Set(try database.startedBackups())
         let stored = files.compactMap { names.backupID(ofManifest: $0.name) }
@@ -328,20 +434,26 @@ public struct HistoryBackup: Sendable {
         in files: [BackupFile]
     ) async throws -> [String] {
         let started = Set(try database.startedBackups())
-        let old = Dictionary(grouping: files.map(\.name)) { name in
-            started.first { $0 != kept && name.hasPrefix(names.backup($0)) }
+        let stored = Dictionary(grouping: files.map(\.name)) { name in
+            started.first { name.hasPrefix(names.backup($0)) }
         }
-        let leftovers = await remove(old.filter { $0.key != nil }.flatMap(\.value))
+        let old = stored.filter { $0.key != nil && $0.key != kept }
+        let leftovers = await remove(old.flatMap(\.value))
         if leftovers.isEmpty {
-            try database.forgetBackups(except: started.subtracting(old.keys.compactMap { $0 }))
+            let seen = Set(stored.keys.compactMap { $0 })
+            let whole = Set(try database.backupsThatMayBeWhole())
+            let isInSight = !whole.isEmpty && whole.isSubset(of: seen)
+            let gone = Set(old.keys.compactMap { $0 })
+                .union(isInSight ? started.subtracting(seen) : [])
+            try database.forgetBackups(except: started.subtracting(gone))
         }
         return leftovers
     }
 
-    private func removeSource(_ source: BackupLine.Source) async throws -> [String] {
-        let names = BackupNames(owner: keys.fingerprint, line: source.line)
-        let history = try await store.list().map(\.name).filter {
-            $0.hasPrefix(names.backup(source.backup))
+    private func remove(_ backups: [UUID], of names: BackupNames) async throws -> [String] {
+        let folders = backups.map(names.backup)
+        let history = try await store.list().map(\.name).filter { name in
+            folders.contains(where: name.hasPrefix)
         }
         let leftovers = await remove(history)
         guard leftovers.isEmpty else { return leftovers }

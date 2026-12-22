@@ -169,6 +169,14 @@ final class OldMac: @unchecked Sendable {
         )
     }
 
+    func keepSafetyCopy(key: Data, placed: () throws -> Void) throws {
+        let staging = try BackupStaging(in: folder)
+        defer { staging.finish() }
+        try database.keepSafetyCopy(key: key, now: backupDay, through: staging) { step in
+            if step == .copyPlaced { try placed() }
+        }
+    }
+
     func names() throws -> BackupNames {
         BackupNames(
             owner: try RecoveryKeys(from: keys).fingerprint,
