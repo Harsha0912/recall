@@ -82,7 +82,7 @@ struct SearchPanelView: View {
                 MomentDetail(
                     item: item,
                     context: context,
-                    request: model.completed,
+                    request: model.opened ?? model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
                     offloaded: model.search?.offloaded,
@@ -314,7 +314,7 @@ struct SearchPanelView: View {
             message("History unavailable", guidance, "lock")
         } else if model.search == nil && model.completed == nil {
             ProgressView("Opening history…").controlSize(.small)
-        } else if model.loading {
+        } else if model.searching {
             ProgressView().controlSize(.small).accessibilityLabel("Searching history")
         } else if let error = model.error {
             message("Search unavailable", error, "exclamationmark.circle")
@@ -378,10 +378,10 @@ struct SearchPanelView: View {
                     },
                     open: { index in
                         guard model.detail == nil, model.timeline == nil else { return }
-                        model.selection = index
+                        model.pick(index)
                         model.open()
                     },
-                    focus: { model.selection = $0 },
+                    focus: { model.pick($0) },
                     reachedRow: { index in
                         model.reachedRow(index)
                         actions.reachedRow(index)
@@ -446,12 +446,12 @@ struct SearchPanelView: View {
                 Label(issue, systemImage: "keyboard.badge.exclamationmark")
                     .lineLimit(1).help(issue)
             }
-            if let note = model.note, !model.loading, !model.items.isEmpty {
+            if let note = model.note, !model.searching, !model.items.isEmpty {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
-            let marking = !marks.selection.isEmpty && !model.loading
-            if !model.items.isEmpty && !model.loading {
+            let marking = !marks.selection.isEmpty && !model.searching
+            if !model.items.isEmpty && !model.searching {
                 hint("↑ ↓", "Select")
                 hint("⇧ ↑ ↓", "Extend")
                 hint("↩", "Open")

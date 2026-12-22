@@ -1,0 +1,311 @@
+import Foundation
+import RecallCore
+import RecallEmbeddings
+import RecallKit
+import RecallServer
+import RecallStorage
+import RecallTestSupport
+import Testing
+
+@testable import RecallApp
+
+private actor Gate {
+    private var asked: Set<String> = []
+    private var open: Set<String> = []
+
+    func pass(_ text: String) async throws {
+        asked.insert(text)
+        while !open.contains(text) { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    func release(_ text: String) { open.insert(text) }
+
+    func waitUntilAsked(_ text: String) async throws {
+        for _ in 0..<5_000 where !asked.contains(text) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try #require(asked.contains(text))
+    }
+}
+
+private struct GatedEngine: EmbeddingEngine {
+    let gate: Gate
+    let hashing = HashingEmbeddingEngine()
+    var modelID: String { hashing.modelID }
+    var dimensions: Int { hashing.dimensions }
+    var maxCharacters: Int { hashing.maxCharacters }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        if purpose == .query { for text in texts { try await gate.pass(text) } }
+        return try await hashing.embed(texts, as: purpose)
+    }
+}
+
+@MainActor
+private final class Typing {
+    let fixture: PanelSearchFixture
+    let gate = Gate()
+    let model = SearchPanelModel()
+    let search: PanelSearch
+    private var tasks: [Task<Void, Never>] = []
+
+    init() async throws {
+        fixture = try PanelSearchFixture()
+        for index in 0..<6 {
+            try fixture.context.database.moments.insert(
+                Moment(
+                    timestamp: fixture.start.addingTimeInterval(Double(index) * 3_600),
+                    appName: "Notes",
+                    bundleID: "com.example.notes",
+                    windowTitle: "Page \(index)",
+                    text: "violet invoice \(index)",
+                    source: .accessibility
+                )
+            )
+        }
+        let engine = GatedEngine(gate: gate)
+        let later = fixture.start.addingTimeInterval(86_400)
+        _ = try await EmbeddingIndexer(
+            database: fixture.context.database,
+            engine: engine,
+            battery: .never
+        ).indexAll(now: { later })
+        search = PanelSearch(
+            context: fixture.context,
+            search: ServiceSearch(database: fixture.context.database, engine: engine)
+        )
+    }
+
+    func type(_ words: String, pause: Duration = .zero) {
+        model.typingPause = pause
+        tasks.last?.cancel()
+        model.request.query = words
+        let input = model.request
+        tasks.append(Task { [model, search] in await model.refresh(input, using: search) })
+    }
+
+    func waitFor(_ done: () -> Bool) async throws {
+        for _ in 0..<5_000 where !done() { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(done())
+    }
+
+    func show(_ words: String) async throws {
+        type(words)
+        await gate.release(words)
+        try await waitFor { model.completed == model.request }
+        #expect(!model.items.isEmpty)
+    }
+
+    func end() async {
+        model.stopSearching()
+        for task in tasks {
+            task.cancel()
+            await task.value
+        }
+        fixture.clean()
+    }
+}
+
+@MainActor @Test func resultsShowWhileTypingAndTheLastListIsTheWholeAnswer() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("vio")
+    try await typing.gate.waitUntilAsked("vio")
+    typing.type("violet", pause: .seconds(60))
+    #expect(model.searching)
+    await typing.gate.release("vio")
+    try await typing.waitFor { model.completed?.query == "vio" }
+
+    #expect(model.loading)
+    #expect(!model.searching)
+    #expect(!model.items.isEmpty)
+    #expect(model.listTitle == "Top matches for “vio”")
+
+    try await typing.gate.waitUntilAsked("violet")
+    #expect(!model.searching)
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.completed?.query == "violet" }
+    #expect(!model.loading)
+    #expect(model.listTitle == "Top matches · Any time")
+    let whole = try await typing.search.results(model.request).items
+    #expect(model.items == whole)
+    await typing.end()
+}
+
+@MainActor @Test func anOlderSearchThatEndsLateNeverReplacesANewerOne() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("vio")
+    try await typing.gate.waitUntilAsked("vio")
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.completed?.query == "violet" }
+    let shown = model.items
+
+    await typing.gate.release("vio")
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(model.completed?.query == "violet")
+    #expect(model.items == shown)
+    await typing.end()
+}
+
+@MainActor @Test func clearingOrReplacingTheWordsHidesTheListAtOnce() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("violet")
+    model.request.query = "violet i"
+    #expect(!model.searching)
+    model.request.query = ""
+    #expect(model.searching)
+    model.request.query = "violet"
+    #expect(!model.searching)
+    model.request.query = "orange"
+    #expect(model.searching)
+    model.request.query = "violet"
+    model.request.app = "Notes"
+    #expect(model.searching)
+    await typing.end()
+}
+
+@MainActor @Test func aSearchForClearedWordsNeverShows() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    typing.type("")
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.completed == model.request }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.completed?.query == "")
+    #expect(model.listTitle.hasPrefix("Latest moments"))
+    await typing.end()
+}
+
+@MainActor @Test func anEarlySearchThatFindsNothingKeepsTheListBeforeIt() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    model.request.app = "Nowhere"
+    model.request.query = "vio"
+    let kept = try await typing.search.context.database.moments.search("violet").map {
+        SearchItem(source: .screen($0.moment), snippet: "", score: 1, foundBy: [.keyword])
+    }
+    model.accept(SearchResponse(items: kept, mode: .hybrid), for: model.request)
+    typing.type("viol")
+    try await typing.gate.waitUntilAsked("viol")
+    typing.type("violet", pause: .seconds(60))
+    await typing.gate.release("viol")
+    try await typing.gate.waitUntilAsked("violet")
+    #expect(model.completed?.query == "vio")
+    #expect(model.items == kept)
+    #expect(!model.searching)
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.items.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test func whatWasDeletedWhileTypingIsNotInTheNextList() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("vio")
+    let kept = typing.fixture.start.addingTimeInterval(4 * 3_600)
+    #expect(model.items.contains { $0.time < kept })
+    _ = try typing.fixture.context.database.deleteRecords(from: .distantPast, to: kept)
+    typing.type("viol")
+    try await typing.gate.waitUntilAsked("viol")
+    typing.type("violet", pause: .seconds(60))
+    await typing.gate.release("viol")
+    try await typing.waitFor { model.completed?.query == "viol" }
+    #expect(!model.items.isEmpty)
+    #expect(model.items.allSatisfy { $0.time >= kept })
+    await typing.end()
+}
+
+@MainActor @Test func aListNeverChangesUnderAPressedPointer() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("violet")
+    let shown = model.items
+    typing.type("violet invoice")
+    try await typing.gate.waitUntilAsked("violet invoice")
+    model.marks.pointerDown(row: 1, modifiers: [])
+    await typing.gate.release("violet invoice")
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(model.completed?.query == "violet")
+    #expect(model.items == shown)
+    #expect(model.marks.pointerUp(row: 1) == .open(1))
+    model.pick(1)
+    model.open()
+    #expect(model.detail == shown[1])
+    try await typing.waitFor { !model.loading }
+    #expect(model.detail == shown[1])
+    #expect(model.opened?.query == "violet")
+    await typing.end()
+}
+
+private func row(_ name: String) -> SearchItem {
+    SearchItem(
+        source: .screen(
+            Moment(
+                timestamp: Date(timeIntervalSince1970: 1_800_000_000),
+                appName: name,
+                bundleID: "test.typing",
+                windowTitle: name,
+                text: name,
+                source: .accessibility
+            )
+        ),
+        snippet: name,
+        score: 1,
+        foundBy: [.keyword]
+    )
+}
+
+@MainActor @Test func aPickedRowStaysPickedOrTheChoiceClears() {
+    let model = SearchPanelModel()
+    let (first, second, third) = (row("first"), row("second"), row("third"))
+    func list(_ words: String, _ items: [SearchItem]) {
+        model.request.query = words
+        model.accept(SearchResponse(items: items, mode: .hybrid), for: model.request)
+    }
+    list("vio", [first, second])
+    model.move(1)
+    list("viol", [third, first, second])
+    #expect(model.selection == 2)
+
+    list("viole", [first, third])
+    #expect(model.selection == -1)
+    model.open()
+    #expect(model.detail == nil)
+
+    model.accept(SearchResponse(items: [third, first], mode: .hybrid), for: model.request)
+    #expect(model.selection == -1)
+    model.move(1)
+    #expect(model.selection == 0)
+
+    list("orange", [first, second, third])
+    #expect(model.selection == 0)
+    model.move(1)
+    list("vio", [second, first])
+    #expect(model.selection == 0)
+}
+
+@MainActor @Test func returnOpensTheRowThatIsShownNotOneThatComesLater() {
+    let model = SearchPanelModel()
+    let (old, new) = (row("old"), row("new"))
+    model.request.query = "vio"
+    model.accept(SearchResponse(items: [old], mode: .hybrid), for: model.request)
+    model.request.query = "violet"
+    model.open()
+    #expect(model.detail == old)
+    #expect(model.opened?.query == "vio")
+    model.accept(SearchResponse(items: [new], mode: .hybrid), for: model.request)
+    #expect(model.detail == old)
+    model.back()
+    #expect(model.selection == -1)
+    #expect(model.detail == nil)
+}

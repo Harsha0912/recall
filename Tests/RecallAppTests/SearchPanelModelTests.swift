@@ -82,7 +82,7 @@ private func panelItem(_ name: String) -> SearchItem {
     #expect(request.until == nil)
 }
 
-@MainActor @Test func panelReturnWhileTypingOpensOnlyThePendingQuery() {
+@MainActor @Test func panelReturnWithNothingShownOpensOnlyThePendingQuery() {
     let model = SearchPanelModel()
     model.request.query = "spr"
     let first = model.request
@@ -91,6 +91,8 @@ private func panelItem(_ name: String) -> SearchItem {
     model.accept(result, for: first)
     #expect(model.detail == result.items.first)
     model.back()
+    model.request.query = "winter"
+    model.accept(SearchResponse(items: [], mode: .keyword), for: model.request)
     model.request.query = "spri"
     model.open()
     model.request.query = "spring"

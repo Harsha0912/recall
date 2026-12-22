@@ -256,7 +256,7 @@ final class SearchRowsView: NSView {
         trailerHost?.isHidden = !interactive
         arrange()
         if replaced, primed {
-            revealing = false
+            revealing = cursor > 0
             scroll(to: 0)
         } else if moved || !primed {
             revealing = true
