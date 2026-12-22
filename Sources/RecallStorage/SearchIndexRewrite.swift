@@ -37,7 +37,7 @@ struct SearchIndexRewrite {
             return nil
         }
         let merging = now.merges.flatMap { $0 }
-        guard now.merges.count <= 1, now.segments.count == merging.count + 1 else {
+        guard now.merges.count <= 1, now.segments.count <= merging.count + 1 else {
             try rewriteAtOnce()
             return nil
         }
