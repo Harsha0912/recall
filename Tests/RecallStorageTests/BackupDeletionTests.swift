@@ -287,6 +287,162 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         }
     }
 
+    @Test func aRecordedRecallWindowDoesNotOutliveWhatItShowed() async throws {
+        let old = try OldMac(moments: 0)
+        let hour: Double = 3_600
+        let kept = page("kept", from: 0.5 * hour, to: 0.6 * hour)
+        let page = page("page", from: hour, to: 1.6 * hour)
+        try old.database.moments.insert(kept)
+        try old.database.moments.insert(page)
+        let early = try recordWindow("early", from: 0.7 * hour, in: old.database)
+        let shown = try recordWindow("shown", from: 1.5 * hour, in: old.database)
+        _ = try await old.backup().run(now: day)
+        var longer = page
+        longer.updatedAt = at(2.5 * hour)
+        #expect(try old.database.moments.update(longer, replacing: page))
+
+        _ = try old.database.deleteRecords(from: at(2 * hour), to: at(3 * hour))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        for database in [old.database, new] {
+            let left = try database.moments.moments(from: .distantPast, to: .distantFuture)
+            #expect(Set(left.map(\.id)) == [kept.id, early])
+            #expect(!left.map(\.id).contains(shown))
+            #expect(try windowVideos(in: database) == ["media/video/day/early.mp4.enc"])
+        }
+    }
+
+    @Test func aRecordedRecallWindowThatGrewAfterTheBackupGoesToo() async throws {
+        let old = try OldMac(moments: 0)
+        let copy = try recordWindow("grew", from: 100, in: old.database)
+        _ = try await old.backup().run(now: day)
+        let saved = try #require(
+            try old.database.moments.moments(from: .distantPast, to: .distantFuture).first
+        )
+        var longer = saved
+        longer.updatedAt = at(140)
+        #expect(try old.database.moments.update(longer, replacing: saved))
+        try old.database.moments.insert(page("deleted", from: 130, to: 135))
+
+        _ = try old.database.deleteRecords(from: at(129), to: at(136))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        for database in [old.database, new] {
+            let left = try database.moments.moments(from: .distantPast, to: .distantFuture)
+            #expect(!left.map(\.id).contains(copy))
+            #expect(try windowVideos(in: database).isEmpty)
+        }
+    }
+
+    @Test func aRecordedRecallWindowGoesWithVideoTheBackupNeverHeld() async throws {
+        let old = try OldMac(moments: 0)
+        let copy = try recordWindow("shown", from: 117, in: old.database)
+        _ = try await old.backup().run(now: day)
+        _ = try old.database.insertVideo(windowVideo("screen", from: 115, to: 125), frames: [])
+
+        _ = try old.database.deleteRecords(from: at(122), to: at(180))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        for database in [old.database, new] {
+            let left = try database.moments.moments(from: .distantPast, to: .distantFuture)
+            #expect(!left.map(\.id).contains(copy))
+            #expect(try windowVideos(in: database).isEmpty)
+        }
+    }
+
+    @Test func aRecallWindowThatCleanupRemovedDoesNotBringADeletedPageBack() async throws {
+        let old = try OldMac(moments: 0)
+        let page = page("page", from: 1_000, to: 1_100)
+        try old.database.moments.insert(page)
+        try old.database.moments.insert(self.page("other", from: 5_000, to: 5_100))
+        let early = try recordWindow("early", from: 500, in: old.database)
+        try recordWindow("shown", from: 8_000, in: old.database)
+        _ = try await old.backup().run(now: day)
+        _ = try old.database.deleteCopies(from: at(7_000), to: forever)
+        var longer = page
+        longer.updatedAt = at(2_000)
+        #expect(try old.database.moments.update(longer, replacing: page))
+
+        _ = try old.database.deleteRecords(from: at(1_900), to: at(1_950))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        for database in [old.database, new] {
+            let left = try database.moments.moments(from: .distantPast, to: .distantFuture)
+            #expect(Set(left.map(\.windowTitle)) == ["early", "other"])
+            #expect(left.contains { $0.id == early })
+            #expect(try windowVideos(in: database) == ["media/video/day/early.mp4.enc"])
+        }
+    }
+
+    @Test func aDeletionThatTouchesNothingInTheBackupLeavesItsRecallWindows() async throws {
+        let old = try OldMac(moments: 0)
+        try old.database.moments.insert(page("page", from: 1_000, to: 1_100))
+        try recordWindow("shown", from: 1_500, in: old.database)
+        _ = try await old.backup().run(now: day)
+
+        _ = try old.database.deleteRecords(from: at(1_200), to: at(1_300))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        try expectSame(new, as: old.database)
+        #expect(try windowVideos(in: new) == ["media/video/day/shown.mp4.enc"])
+    }
+
+    private func page(_ title: String, from start: Double, to end: Double) -> Moment {
+        Moment(
+            timestamp: at(start),
+            appName: "Notes",
+            bundleID: "com.example.notes",
+            windowTitle: title,
+            text: "harbor \(title)",
+            source: .accessibility,
+            updatedAt: at(end)
+        )
+    }
+
+    private func windowVideo(_ name: String, from start: Double, to end: Double) -> VideoSegment {
+        VideoSegment(
+            displayID: 1,
+            file: "media/video/day/\(name).mp4.enc",
+            startedAt: at(start),
+            endedAt: at(end),
+            bytes: 10,
+            width: 64,
+            height: 36
+        )
+    }
+
+    private func windowVideos(in database: RecallDatabase) throws -> [String] {
+        try database.video.segments(from: .distantPast, to: .distantFuture).map(\.file)
+            .filter { $0.hasPrefix("media/video/day/") }
+    }
+
+    @discardableResult
+    private func recordWindow(_ name: String, from start: Double, in database: RecallDatabase)
+        throws -> UUID
+    {
+        let copy = Moment(
+            timestamp: at(start),
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: name,
+            text: "harbor \(name)",
+            source: .accessibility,
+            updatedAt: at(start + 2)
+        )
+        try database.moments.insert(copy)
+        _ = try database.insertVideo(
+            windowVideo(name, from: start, to: start + 2),
+            frames: [PendingFrame(capturedAt: at(start + 1), offsetMilliseconds: 1_000)],
+            showing: [copy.id]
+        )
+        return copy.id
+    }
+
     @Test func whateverADeletionTakesAlongIsGoneFromTheBackupToo() async throws {
         let old = try OldMac()
         try old.database.pins.insert(Pin(time: at(9_000), app: "Notes", title: "Far"))
