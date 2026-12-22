@@ -25,6 +25,8 @@ fi
 grep -E '^(RECALL ENDED|NOT RECORDING|INTERIM|LOST)' "$work/main.log" | tail -2 | cut -c1-300
 next=$((wait * 3 / 2))
 [ "$next" -gt 600 ] && next=600
+lost=$(tail -1 "$work/.aborted" 2>/dev/null || echo 0)
+[ $(($(date +%s) - ${lost:-0})) -lt 1800 ] && [ "$next" -gt 80 ] && next=80
 echo "$next" > "$work/.wait"
 rm -f "$work/.open"
 echo "LOOKED for $wait s, aborted so far $(wc -l < "$work/.aborted" 2>/dev/null | tr -d ' '), log lines $(wc -l < "$work/main.log" | tr -d ' ')"
