@@ -133,7 +133,8 @@ package final class RemoteMCP: Sendable {
     }
 
     package func start(port: UInt16) async throws -> UInt16 {
-        let listener = HTTPListener { [weak self] request in
+        let listener = HTTPListener(refusal: { [weak self] in self?.refusal(of: $0) }) {
+            [weak self] request in
             guard let self else { return HTTPResponse(status: 503) }
             return await self.respond(request)
         }
@@ -202,7 +203,7 @@ package final class RemoteMCP: Sendable {
         return Session(server: MCPServer(queries: queries, visual: channel), connection: connection)
     }
 
-    func respond(_ request: HTTPRequest) async -> HTTPResponse {
+    func refusal(of request: HTTPRequest) -> HTTPResponse? {
         let headers = request.headers
         guard request.path == "/mcp", request.query.isEmpty else {
             return HTTPResponse(status: 404)
@@ -217,6 +218,12 @@ package final class RemoteMCP: Sendable {
         else {
             return HTTPResponse(status: 401, headers: ["WWW-Authenticate": "Bearer"])
         }
+        return nil
+    }
+
+    func respond(_ request: HTTPRequest) async -> HTTPResponse {
+        if let refused = refusal(of: request) { return refused }
+        let headers = request.headers
         let epoch = refreshControl()
         guard available() else { return HTTPResponse(status: 503) }
         let supplied = headers["mcp-session-id"]
