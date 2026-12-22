@@ -648,6 +648,27 @@ private final class ListView {
     await typing.end()
 }
 
+@MainActor @Test func aScrolledListStaysHeldWhenAnArrowKeyMovesIt() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    let list = ListView(model)
+    list.wheel(to: 80)
+    model.move(4)
+    list.draw()
+    #expect(list.offset > 80)
+
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.held == .scrolled }
+    #expect(model.loading)
+
+    list.wheel(to: 0)
+    try await typing.waitFor { !model.loading }
+    list.close()
+    await typing.end()
+}
+
 @MainActor @Test func anAnswerHeldForLongIsLookedUpAgain() async throws {
     let typing = try await Typing()
     let model = typing.model

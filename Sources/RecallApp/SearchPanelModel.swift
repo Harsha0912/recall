@@ -117,7 +117,7 @@ final class SearchPanelModel: ObservableObject {
     var longestEarlySearch: Duration = .milliseconds(250)
     private var shownEarly = false
     private var hasLeft = false
-    private var typedOver: (viewport: CGFloat?, marks: SearchSelection) = (nil, SearchSelection())
+    private var typedOver = SearchSelection()
     var longestHeldAnswer: Duration = .seconds(3)
     @Published private(set) var held: Hold?
     private var cursor: PanelCursor?
@@ -351,13 +351,8 @@ final class SearchPanelModel: ObservableObject {
 
     private var holding: Hold? {
         guard loading, showsEarlierWords else { return nil }
-        if let viewport = marks.viewport, viewport >= 1, viewport != typedOver.viewport,
-            viewport != marks.placed
-        {
-            return .scrolled
-        }
-        let isMarked =
-            !marks.selection.isEmpty && marks.selection.marks != typedOver.marks.marks
+        if let viewport = marks.viewport, !marks.isPlaced(viewport) { return .scrolled }
+        let isMarked = !marks.selection.isEmpty && marks.selection.marks != typedOver.marks
         return isMarked ? .marked : nil
     }
 
@@ -365,7 +360,8 @@ final class SearchPanelModel: ObservableObject {
         typedAt = .now
         typedUnderTimeline = timeline != nil
         if typedUnderTimeline { uncover() }
-        typedOver = (marks.viewport, marks.selection)
+        marks.placed = marks.viewport
+        typedOver = marks.selection
         if held != nil { held = nil }
         if let completed {
             if completed == request {
@@ -481,7 +477,7 @@ final class SearchPanelModel: ObservableObject {
         shownEarly = input.mode != request.mode
         hasLeft = false
         items = result.items
-        typedOver = (nil, SearchSelection())
+        typedOver = SearchSelection()
         note = result.note
         error = nil
         if let kept {

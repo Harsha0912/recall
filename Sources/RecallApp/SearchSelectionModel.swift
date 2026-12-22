@@ -96,6 +96,8 @@ final class SearchSelectionModel: ObservableObject {
 
     func startOver() { scope = nil }
 
+    func isPlaced(_ viewport: CGFloat) -> Bool { viewport < 1 || viewport == placed }
+
     func settle(items: [SearchItem], scope request: SearchRequest) {
         sync(items: items, scope: request)
         guard withdrawn > 0, rejected > 0 else { return }

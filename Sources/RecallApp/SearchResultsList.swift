@@ -410,7 +410,9 @@ final class SearchRowsView: NSView {
             )
             if frame.size != size {
                 let lowest = max(0, size.height - clip.bounds.height)
-                if clip.bounds.minY > lowest { marks.placed = lowest }
+                if clip.bounds.minY > lowest, marks.isPlaced(clip.bounds.minY) {
+                    marks.placed = lowest
+                }
                 setFrameSize(size)
             }
         }
@@ -480,7 +482,7 @@ final class SearchRowsView: NSView {
         guard let scroll = enclosingScrollView else { return }
         let clip = scroll.contentView
         let target = min(max(0, frame.height - clip.bounds.height), max(0, y))
-        marks.placed = target
+        if marks.isPlaced(clip.bounds.minY) { marks.placed = target }
         guard target != clip.bounds.minY else { return }
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
         scroll.reflectScrolledClipView(clip)
