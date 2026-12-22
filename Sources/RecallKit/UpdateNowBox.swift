@@ -74,13 +74,16 @@ package struct UpdateNowBox: Sendable {
         let temporary = path(request.id, Self.partial)
         let descriptor = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard descriptor >= 0 else { throw Self.failure() }
+        errno = 0
         let written = data.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
-        let synced = fsync(descriptor) == 0
+        let saved =
+            written == data.count && fsync(descriptor) == 0
+            && rename(temporary, path(request.id, Self.posted)) == 0
+        let failure = Self.failure()
         close(descriptor)
-        guard written == data.count, synced, rename(temporary, path(request.id, Self.posted)) == 0
-        else {
+        guard saved else {
             unlink(temporary)
-            throw POSIXError(.EIO)
+            throw failure
         }
     }
 
