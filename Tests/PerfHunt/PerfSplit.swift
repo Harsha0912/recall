@@ -118,10 +118,10 @@ struct PerfSplit {
         let last = try database.moments.recentMoments(
             from: .distantPast,
             to: .distantFuture,
-            app: nil,
-            before: nil,
-            limit: 1
-        ).first!.timestamp.addingTimeInterval(120)
+            limit: 5
+        ).map(\.timestamp).max()!.addingTimeInterval(120)
+        try addRepeats(words, before: last)
+        let repeated = ["garden studio", "garden", "caf\u{E9}", "cafe", "\u{5EAD}", "budget 500", "ga"]
         let hidden = database.hiding(Self.rules)
         for (place, source) in [("own", database), ("hidden", hidden)] {
             let panel = Perf.panel(source, folder)
@@ -131,7 +131,7 @@ struct PerfSplit {
                 control: RecordingControl(dataDirectory: folder),
                 dataDirectory: folder
             )
-            for (name, list) in kinds {
+            for (name, list) in kinds + [("repeated pages", repeated)] {
                 for mode in [SearchMode.hybrid, .keyword] {
                     var rows: [String] = []
                     for query in list {
@@ -163,6 +163,33 @@ struct PerfSplit {
                     Self.report("\(place), AI app, \(mode), \(name)", rows)
                 }
             }
+        }
+    }
+
+    private func addRepeats(_ words: [String], before last: Date) throws {
+        let endings = [
+            "ready, today", "ready today", "ready  today.", "Ready\u{A0}today", "ready: today",
+            "caf\u{E9} budget 500", "cafe\u{301} budget 500", "cafe budget 500", "budget 501",
+            "\u{5EAD}\u{306E}\u{8A2D}\u{8A08}", "\u{5EAD}\u{306E}\u{5199}\u{771F}", "",
+        ]
+        for index in 0..<960 {
+            let page = index % 24
+            let body = (0..<14).map { "garden studio line \($0) \(words[page * 14 + $0])" }
+            let app = ["Safari", "Slack", "Hidden", "Notes"][page % 4]
+            let time = last.addingTimeInterval(-60 - Double(960 - index) * (page < 12 ? 40 : 1_900))
+            try database.moments.insert(
+                Moment(
+                    id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!,
+                    timestamp: time,
+                    appName: app,
+                    bundleID: "test.\(app)",
+                    windowTitle: "Page \(page)",
+                    url: app == "Safari" ? "https://example.test/\(page)" : nil,
+                    text: (body + [endings[(index / 24) % endings.count]]).joined(separator: "\n"),
+                    source: .accessibility,
+                    updatedAt: time.addingTimeInterval(20)
+                )
+            )
         }
     }
 
