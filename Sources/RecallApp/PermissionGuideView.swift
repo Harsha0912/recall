@@ -203,11 +203,15 @@ final class PermissionGuideDragView: NSView, NSDraggingSource {
         onBegin()
     }
 
+    static func operations(for context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
     func draggingSession(
         _ session: NSDraggingSession,
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
-        context == .outsideApplication ? .copy : []
+        Self.operations(for: context)
     }
 
     func draggingSession(

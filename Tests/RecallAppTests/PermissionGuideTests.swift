@@ -1,5 +1,7 @@
 import AppKit
 import RecallKit
+import RecallTestSupport
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -401,4 +403,82 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
     let reopen = try #require(model.detail.range(of: "quit Recall and open it again"))
     let remove = try #require(model.detail.range(of: "click −"))
     #expect(reopen.lowerBound < remove.lowerBound)
+}
+
+@Test func theTileCanOnlyBeCopiedIntoOtherApps() {
+    #expect(PermissionGuideDragView.operations(for: .outsideApplication) == .copy)
+    #expect(PermissionGuideDragView.operations(for: .withinApplication).isEmpty)
+}
+
+@MainActor
+@Test(arguments: [PermissionGuidePlacement.Side.below, .right])
+func thePanelIsAsTallDuringADragAsBeforeIt(side: PermissionGuidePlacement.Side) {
+    let heights = [PermissionGuideModel.Stage.drag, .dragging].map { stage in
+        let model = guideModel().sample(at: stage)
+        model.side = side
+        return NSHostingView(
+            rootView: PermissionGuideView(
+                model: model,
+                width: PermissionGuidePlacement.width(for: side),
+                onDragEnd: { _, _ in },
+                onClose: {}
+            )
+        ).fittingSize.height
+    }
+    #expect(heights[0] > 100 && heights[0] == heights[1])
+}
+
+@MainActor
+@Test func askingForTheSameListAgainGivesThePanelItsFullTime() {
+    let desk = Desk()
+    desk.guide.open(.accessibility)
+    for _ in 0..<14 { desk.pass(60) }
+    desk.guide.open(.accessibility)
+    for _ in 0..<14 { desk.pass(60) }
+    #expect(desk.guide.isOpen)
+}
+
+@MainActor
+@Test(arguments: [LoginItemStatus.enabled, .requiresApproval])
+func thePanelEndsWhenLoginItemsOpensInstead(after: LoginItemStatus) {
+    var ended = 0
+    let welcome = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService(afterRegister: after)),
+        check: { Permissions.none },
+        endGuide: { ended += 1 }
+    )
+    welcome.setStartsAtLogin(true)
+    #expect(ended == (after == .requiresApproval ? 1 : 0))
+    ended = 0
+    let settings = SettingsModel(
+        login: LoginItem(service: FakeLoginItemService(afterRegister: after)),
+        check: { Permissions.none },
+        dataDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-guide-\(UUID().uuidString)"),
+        usage: { nil },
+        handle: { _ in }
+    )
+    settings.endGuide = { ended += 1 }
+    settings.setLogin(true)
+    #expect(ended == (after == .requiresApproval ? 1 : 0))
+}
+
+@MainActor
+@Test func thePanelEndsWithTheWelcomeWindow() {
+    var ended = 0
+    let welcome = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { Permissions.none },
+        endGuide: { ended += 1 }
+    )
+    welcome.stopPolling()
+    #expect(ended == 1)
+}
+
+extension Permissions {
+    fileprivate static let none = PermissionReport(
+        accessibility: .denied,
+        screenRecording: .denied,
+        microphone: .denied
+    )
 }

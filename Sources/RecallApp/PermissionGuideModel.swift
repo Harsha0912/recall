@@ -76,10 +76,10 @@ final class PermissionGuideModel {
     var detail: String {
         switch stage {
         case .drag, .dragging:
-            "This is for \(permission.title). "
-                + (permission == .screenRecording
-                    ? "If you see two lists, use the first one. " : "")
-                + "Already there? Turn on its switch."
+            permission == .screenRecording
+                ? "This is for \(permission.title). If you see two lists, use the first one. "
+                    + "Already there? Turn on its switch, then quit and reopen \(name)."
+                : "This is for \(permission.title). Already there? Turn on its switch."
         case .dropped:
             "macOS may ask for your password first. \(stuck)"
         case .steps:

@@ -39,7 +39,11 @@ final class PermissionGuide {
         guard let url = permission.settingsURL else { return }
         openSettings(url)
         guard Self.guided.contains(permission), !isGranted(permission) else { return close() }
-        if model?.permission == permission { return }
+        if model?.permission == permission {
+            opened = now()
+            lastSeen = opened
+            return
+        }
         close()
         let name = FileManager.default.displayName(atPath: bundle.path)
         model = PermissionGuideModel(
