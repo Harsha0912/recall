@@ -2,11 +2,8 @@ import SwiftUI
 
 struct StorageSummary: View {
     let measure: @Sendable () async throws -> StorageSnapshot
-<<<<<<< 37c4df2b2aeb2a2f56bb76d5c332246247648094
     var limitNote: String?
-=======
     var mark: SettingsMark?
->>>>>>> 1275e58479fbfea71277f10fe49291ce4934a416
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
