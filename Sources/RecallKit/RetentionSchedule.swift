@@ -36,14 +36,13 @@ public struct RetentionSchedule: Equatable, Sendable {
 
     public mutating func finished(_ report: RetentionReport, startedAt date: Date) {
         deletion = report.budget?.deletionNote(calendar: .current, locale: .current) ?? deletion
-        limitNote = deletion.flatMap(report.withAdvice) ?? limitNote
-        guard let budget = report.budget, budget.after > 0,
-            budget.errors.isEmpty || mark == nil
-        else { return }
+        guard let budget = report.budget, budget.after > 0 else { return }
+        limitNote = deletion.flatMap(report.withAdvice)
+        guard budget.errors.isEmpty || mark == nil else { return }
         mark = CleanupMark(
             at: date,
             used: min(budget.after, budget.budget),
-            leftOver: budget.keepsHistory ? max(0, budget.after - budget.budget) : 0
+            leftOver: budget.leftOver
         )
     }
 }

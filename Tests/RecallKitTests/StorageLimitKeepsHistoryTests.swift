@@ -428,6 +428,34 @@ func whatIsLeftOverCountsTowardTheNextCleanup(added: Int64, runs: Int, lost: Int
     #expect(try history.used() <= used + history.pieceBytes + 5_000_000)
 }
 
+@Test func onlyWhatWasPlannedIsLeftOverWhenTheSizeChangesDuringACleanup() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    let used = try history.used()
+    let before = try history.videoFiles()
+    var schedule = RetentionSchedule()
+    var report = RetentionReport(policy: automatic(), dryRun: false)
+    report.budget = BudgetReport(
+        budget: used / 2,
+        before: used / 2 + 400_000_000,
+        after: used,
+        deletesOldText: false
+    )
+    report.budget?.keepsHistory = true
+    report.budget?.leftOver = 50_000_000
+    schedule.finished(report, startedAt: history.date(0))
+    #expect(
+        schedule.mark
+            == CleanupMark(at: history.date(0), used: used / 2, leftOver: 50_000_000)
+    )
+
+    try history.addVideo(at: 5)
+    let next = try history.clean(&schedule, at: 6, free: gigabyte)
+
+    #expect(before.subtracting(try history.videoFiles()).count == 1)
+    #expect(next.budget?.leftOver == 50_000_000)
+}
+
 @Test func aBigImportOrAClockChangeCostsNoMoreThanWasRecorded() throws {
     let history = try History(videoPerDay: 2_800_000_000, days: 11)
     defer { history.remove() }
@@ -486,6 +514,15 @@ func whatIsLeftOverCountsTowardTheNextCleanup(added: Int64, runs: Int, lost: Int
     let low = try history.clean(&schedule, at: 6, free: gigabyte)
     #expect(try note(low) == expected(low, "free up space, or ", above: 37))
 
+    #expect(schedule.limitNote?.contains("To keep more, free up space, or set") == true)
+    var failed = low
+    failed.budget = BudgetReport(
+        budget: 50 * gigabyte,
+        before: 0,
+        after: 0,
+        deletesOldText: false
+    )
+    schedule.finished(failed, startedAt: history.date(7))
     #expect(schedule.limitNote?.contains("To keep more, free up space, or set") == true)
     try history.clean(&schedule, at: 12, free: 200 * gigabyte)
     #expect(schedule.limitNote?.contains("deleted video from") == true)

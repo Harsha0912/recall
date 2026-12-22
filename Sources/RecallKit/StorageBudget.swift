@@ -73,6 +73,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var backups: [String] = []
     public var newestDeleted: Date?
     public var keepsHistory = false
+    public var leftOver: Int64 = 0
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -151,10 +152,12 @@ public struct BudgetReport: Equatable, Sendable {
         after = plan.sizes.total
         shortfall = plan.shortfall
         keepsHistory = plan.keepsHistory
+        leftOver = plan.keepsHistory ? max(0, plan.sizes.total - plan.budget) : 0
     }
 
-    mutating func noteDeleted(_ date: Date) {
+    mutating func noteDeleted(_ date: Date, bytes: Int64) {
         newestDeleted = max(newestDeleted ?? date, date)
+        leftOver = max(0, leftOver - bytes)
     }
 
     static func localOnlyText(_ count: Int) -> String {
@@ -394,7 +397,7 @@ public struct StorageBudget: Sendable {
                 })
             else { continue }
             report.videoSegments.append(deleted)
-            report.noteDeleted(deleted.startedAt)
+            report.noteDeleted(deleted.startedAt, bytes: Int64(deleted.bytes))
             deleteFile(deleted.file, into: &report)
         }
     }
@@ -408,7 +411,9 @@ public struct StorageBudget: Sendable {
         do {
             let expiry = try coverage.expire(endedBefore: cutoff)
             report.localOnly += expiry.removed
-            if expiry.removed > 0 { report.noteDeleted(newest ?? cutoff) }
+            if expiry.removed > 0 {
+                report.noteDeleted(newest ?? cutoff, bytes: expiry.bytes)
+            }
             report.errors += expiry.errors
         } catch {
             report.errors.append("local-only: \(error)")
@@ -423,7 +428,7 @@ public struct StorageBudget: Sendable {
                 })
             else { continue }
             report.audioSegments.append(deleted)
-            report.noteDeleted(deleted.startedAt)
+            report.noteDeleted(deleted.startedAt, bytes: Int64(deleted.bytes))
             deleteFile(deleted.file, into: &report)
         }
     }
@@ -443,7 +448,7 @@ public struct StorageBudget: Sendable {
         let deleted = try database.deleteRecords(from: .distantPast, to: end)
         let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
-        if report.textRecords > 0 { report.noteDeleted(end) }
+        if report.textRecords > 0 { report.noteDeleted(end, bytes: excess) }
         report.videoSegments += video
         report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments
