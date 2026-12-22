@@ -517,7 +517,118 @@ func theBestMatchesAreTheSameAsBefore(query: String) throws {
     }
 }
 
-@Test func theNewestListLeavesOutAHiddenSite() async throws {
+private struct Narrowed {
+    var app: String?
+    var minutesAgo: Double?
+    var untilMinutesAgo: Double?
+    var words: [String] = []
+    var speaker: String?
+
+    func date(_ minutes: Double?, before now: Date) -> Date? {
+        minutes.map { now.addingTimeInterval(-$0 * 60) }
+    }
+
+    static let each = [
+        Narrowed(),
+        Narrowed(app: "chat"),
+        Narrowed(app: "Recall"),
+        Narrowed(minutesAgo: 30),
+        Narrowed(untilMinutesAgo: 30),
+        Narrowed(words: ["group 1", "team"]),
+        Narrowed(speaker: "ME"),
+        Narrowed(
+            app: "chat",
+            minutesAgo: 60 * 24 * 12,
+            untilMinutesAgo: 10,
+            words: ["group 1", "team"],
+            speaker: "ME"
+        ),
+    ]
+}
+
+@Test(
+    arguments: [
+        ("ottilie", false), ("ott*", false), ("ottilie fence", false), ("ot* fence", false),
+        ("zoe", false), ("the \"ottilie", false), ("nothing", false),
+        ("ottilie said", true), ("zoe and", true),
+    ]
+)
+func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.pagesFromJustNow()
+    try history.page(["Ottilie secret"], title: "Private", app: "Vault", minutesAgo: 5)
+    for number in 0..<45 {
+        try history.page(
+            ["Zo\u{EB} and Ottilie: hello \(number)"],
+            title: number % 9 == 0 ? "Letters" : "Team",
+            app: "Chat",
+            minutesAgo: 50 - Double(number)
+        )
+        try history.fixture.addTranscript(
+            "Ottilie said \(number) about the fence",
+            speaker: number % 2 == 0 ? "me" : "speaker 2",
+            minutes: -40 + Double(number) / 2
+        )
+    }
+    let whole = history.fixture.database
+    try whole.moments.insert(
+        Moment(
+            timestamp: history.now.addingTimeInterval(-60),
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "Search",
+            text: "Ottilie and the fence in an earlier search",
+            source: .accessibility
+        )
+    )
+    let hiding = whole.hiding(ShareFilter(bundleIDs: ["com.example.vault"]))
+
+    for database in [whole, hiding] {
+        for (best, newest) in [(3, 2), (20, 10), (120, 40)] {
+            for narrowed in Narrowed.each {
+                let since = narrowed.date(narrowed.minutesAgo, before: history.now)
+                let until = narrowed.date(narrowed.untilMinutesAgo, before: history.now)
+                let pages = try [true, false].map { inOnePass in
+                    try database.moments.bestAndNewest(
+                        query,
+                        best: best,
+                        newest: newest,
+                        app: narrowed.app,
+                        since: since,
+                        until: until,
+                        mentioning: narrowed.words,
+                        phrase: phrase,
+                        inOnePass: inOnePass
+                    )
+                }
+                let lines = try [true, false].map { inOnePass in
+                    try database.transcripts.bestAndNewest(
+                        query,
+                        best: best,
+                        newest: newest,
+                        since: since,
+                        until: until,
+                        speaker: narrowed.speaker,
+                        phrase: phrase,
+                        inOnePass: inOnePass
+                    )
+                }
+
+                #expect(pages[0].best == pages[1].best)
+                #expect(pages[0].newest == pages[1].newest)
+                #expect(lines[0].best == lines[1].best)
+                #expect(lines[0].newest == lines[1].newest)
+            }
+        }
+    }
+    let found = try whole.moments.bestAndNewest("ottilie", best: 20, newest: 10, inOnePass: false)
+    #expect(!found.newest.isEmpty)
+    #expect(!found.newest.contains { $0.moment.bundleID == OwnApp.bundleID })
+}
+
+@Test(arguments: ["ottilie", "ottilie*"])
+func theNewestListLeavesOutAHiddenSite(query: String) async throws {
     let history = try NameHistory()
     try history.ordinaryWeeks()
     for (site, minute) in [("bank.example", 5.0), ("garden.example", 6.0)] {
@@ -536,8 +647,8 @@ func theBestMatchesAreTheSameAsBefore(query: String) throws {
     }
     let shared = history.fixture.database.hiding(ShareFilter(hosts: ["bank.example"]))
 
-    let own = try history.fixture.database.moments.bestAndNewest("ottilie", best: 60, newest: 10)
-    let found = try shared.moments.bestAndNewest("ottilie", best: 60, newest: 10)
+    let own = try history.fixture.database.moments.bestAndNewest(query, best: 60, newest: 10)
+    let found = try shared.moments.bestAndNewest(query, best: 60, newest: 10)
     let titles = (found.best + found.newest).map(\.moment.windowTitle)
 
     #expect(own.newest.contains { $0.moment.windowTitle == "bank.example" })
