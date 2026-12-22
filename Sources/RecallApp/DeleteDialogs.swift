@@ -35,31 +35,59 @@ enum DeleteDialogs {
         return alert
     }
 
-    static func showResult(_ text: String, failed: Bool) {
-        show(resultAlert(text, failed: failed))
-    }
-
-    static func resultAlert(_ text: String, failed: Bool) -> NSAlert {
+    static func showResult(_ report: DeletionReport) {
+        guard !report.hasFailures else { return showProblem(report) }
         let alert = NSAlert()
-        alert.alertStyle = failed ? .critical : .informational
-        alert.messageText = failed ? "Recall could not delete everything" : "Deletion result"
-        alert.informativeText = text
+        alert.alertStyle = .informational
+        alert.messageText = "Deletion result"
+        alert.informativeText = report.summary
         alert.addButton(withTitle: "OK")
-        return alert
+        show(alert)
     }
 
     static func showControlProblem(_ error: any Error) {
-        show(controlProblemAlert(error))
+        ProblemAlert.show(
+            controlProblemTitle,
+            message: controlProblemMessage(error),
+            details: "\(error)"
+        )
     }
 
-    static func controlProblemAlert(_ error: any Error) -> NSAlert {
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "Recall could not save that change"
-        alert.informativeText =
-            "Try again. The Recall menu shows whether Recall is recording.\n\n\(error)"
-        alert.addButton(withTitle: "OK")
-        return alert
+    static let controlProblemTitle = "Recall could not save that change"
+
+    static func controlProblemMessage(_ error: any Error) -> String {
+        ProblemAlert.advice(for: error)
+            + " The Recall menu shows whether Recall is recording."
+    }
+
+    static func showProblem(_ report: DeletionReport) {
+        ProblemAlert.show(
+            problemTitle,
+            message: problemMessage(report),
+            details: report.errorDetails.joined(separator: "\n")
+        )
+    }
+
+    static func showProblem(_ error: any Error) {
+        ProblemAlert.show(
+            problemTitle,
+            message: "Some recordings may remain. " + ProblemAlert.advice(for: error),
+            details: "\(error)"
+        )
+    }
+
+    static let problemTitle = "Recall could not delete everything"
+
+    static func problemMessage(_ report: DeletionReport) -> String {
+        var message = report.plainSummary
+        if report.fileErrors.count > (report.driveCopiesMayRemain ? 1 : 0) {
+            message += " Some files could not be removed. Copy Details lists them."
+        }
+        if report.driveCopiesMayRemain {
+            message +=
+                " Recall could not ask Google Drive to remove its copies, so they may still be there."
+        }
+        return message
     }
 
     @discardableResult
