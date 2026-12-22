@@ -86,8 +86,12 @@ public struct ServerStartError: Error, CustomStringConvertible {
     public var port: UInt16
     var underlying: NWError
 
+    public var portInUse: Bool {
+        if case .posix(.EADDRINUSE) = underlying { true } else { false }
+    }
+
     public var description: String {
-        if case .posix(.EADDRINUSE) = underlying {
+        if portInUse {
             return "Port \(port) on 127.0.0.1 is already in use by another program. "
                 + "Quit that program, or pick another port with \"server\": {\"port\": ...} "
                 + "in config.json."
