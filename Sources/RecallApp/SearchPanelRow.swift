@@ -131,9 +131,9 @@ struct SearchPanelRow: View {
     }
 
     private var fill: Color {
-        if marked { return Color.accentColor.opacity(selected ? 0.36 : 0.27) }
+        if marked { return RecallPalette.selection.opacity(selected ? 0.36 : 0.27) }
         return selected
-            ? Color.accentColor.opacity(0.16) : Color.primary.opacity(hovered ? 0.06 : 0)
+            ? RecallPalette.selection.opacity(0.16) : Color.primary.opacity(hovered ? 0.06 : 0)
     }
 
     var body: some View {

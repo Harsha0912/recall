@@ -144,6 +144,7 @@ struct SearchPanelView: View {
     }
 
     private var header: some View {
+<<<<<<< 4a5082042e3ec2faf9b4c68c7701a323ad2111b7
         HStack(spacing: PanelMetrics.gap) {
             ZStack {
                 Image(systemName: "magnifyingglass")
@@ -165,6 +166,13 @@ struct SearchPanelView: View {
                 try? await Task.sleep(for: .milliseconds(250))
                 if !Task.isCancelled { slow = true }
             }
+=======
+        HStack(spacing: 14) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(focused ? RecallPalette.accent : .secondary)
+                .accessibilityHidden(true)
+>>>>>>> 35774730d6b05158f8de0e39fe9be44c4b3c3850
             TextField("Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
@@ -252,7 +260,7 @@ struct SearchPanelView: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(model.period == .all ? Color.secondary : Color.accentColor)
+            .foregroundStyle(model.period == .all ? Color.secondary : RecallPalette.accent)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -292,10 +300,15 @@ struct SearchPanelView: View {
                 systemName: model.filtered
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
+<<<<<<< 4a5082042e3ec2faf9b4c68c7701a323ad2111b7
             .font(.system(size: 16, weight: .medium))
             .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .contentShape(Rectangle())
+=======
+            .font(.system(size: 21))
+            .foregroundStyle(model.filtered ? RecallPalette.accent : .secondary)
+>>>>>>> 35774730d6b05158f8de0e39fe9be44c4b3c3850
         }
         .pickerStyle(.menu)
         .menuStyle(.borderlessButton)
@@ -343,7 +356,7 @@ struct SearchPanelView: View {
                 Image(systemName: "xmark").font(.caption2)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .background(RecallPalette.selection.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
         .help("Remove \(name) filter")
@@ -716,8 +729,13 @@ struct KeepOpenToggle: NSViewRepresentable {
             systemSymbolName: on ? "pin.fill" : "pin.slash",
             accessibilityDescription: nil
         )?
+<<<<<<< 4a5082042e3ec2faf9b4c68c7701a323ad2111b7
         .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+=======
+        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        view.contentTintColor = on ? RecallPalette.accentColor : .secondaryLabelColor
+>>>>>>> 35774730d6b05158f8de0e39fe9be44c4b3c3850
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
         view.toolTip =
