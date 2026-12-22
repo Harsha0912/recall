@@ -39,6 +39,7 @@ final class PeakWatch: @unchecked Sendable {
     private var running = true
 
     init() {
+        guard ProcessInfo.processInfo.environment["PERF_NOWATCH"] == nil else { return }
         Thread.detachNewThread { [self] in
             while lock.withLock({ running }) {
                 let now = Usage.of().footprint

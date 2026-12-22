@@ -152,6 +152,13 @@ for n, c in busy.most_common(400):
 for n, c in own.most_common(25): print("OWN", f"{100 * c / total:.1f}%", n)
 PY
       done;;
+    calls)
+      voices
+      r call 1 2 "$p"/v*.aiff
+      for n in 1 2; do for w in 4 1 1 4; do
+        echo "WINDOWS $w"; PERF_NOWATCH=1 PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff
+      done; done
+      echo WATCHED; for w in 4 1; do echo "WINDOWS $w"; PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff; done;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff

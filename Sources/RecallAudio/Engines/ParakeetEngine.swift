@@ -4,7 +4,7 @@ import RecallCore
 
 public actor ParakeetEngine: TranscriptionEngine {
     public static let retryDelay: TimeInterval = 60
-    static let windowsAtOnce = 1
+    static let windowsAtOnce = Int(ProcessInfo.processInfo.environment["PERF_WINDOWS"] ?? "") ?? 1
     package static let minimumSamples = ASRConstants.minimumRequiredSamples(
         forSampleRate: AudioChunk.transcriptionSampleRate
     )
