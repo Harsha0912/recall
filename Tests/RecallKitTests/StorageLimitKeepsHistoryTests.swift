@@ -1,0 +1,390 @@
+import Foundation
+import RecallCore
+import Testing
+
+@testable import RecallKit
+@testable import RecallStorage
+
+private let gigabyte: Int64 = 1_000_000_000
+
+private struct History {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-limit-keeps-\(UUID().uuidString)")
+    let database: RecallDatabase
+    let media: MediaFolder
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let pieceBytes: Int64
+
+    init(videoPerDay: Int64, days: Int) throws {
+        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        media = MediaFolder(dataDirectory: folder)
+        pieceBytes = videoPerDay / 8
+        for day in 0..<days {
+            for piece in 0..<8 { try addVideo(at: Double(-day * 24 - piece - 1)) }
+            try addAudio(at: Double(-day * 24) - 1.5)
+            try addText(at: Double(-day * 24 - 2), "generated note from day \(day)")
+        }
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: folder) }
+
+    func date(_ hours: Double) -> Date { start.addingTimeInterval(hours * 3_600) }
+
+    private func sparse(_ kind: MediaKind, _ date: Date, _ bytes: Int64, _ type: String) throws
+        -> String
+    {
+        let path = media.newRelativePath(kind: kind, date: date, fileExtension: type)
+        let url = try media.url(for: path)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(bytes))
+        try file.close()
+        return path
+    }
+
+    func addVideo(at hours: Double) throws {
+        _ = try database.video.insertSegment(
+            VideoSegment(
+                displayID: 1,
+                file: try sparse(.video, date(hours), pieceBytes, "mov"),
+                startedAt: date(hours),
+                endedAt: date(hours).addingTimeInterval(300),
+                bytes: Int(pieceBytes),
+                width: 2,
+                height: 2
+            )
+        )
+    }
+
+    func addAudio(at hours: Double) throws {
+        let segment = try database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: try sparse(.audio, date(hours), 9_000_000, "m4a"),
+                startedAt: date(hours),
+                endedAt: date(hours).addingTimeInterval(20),
+                bytes: 9_000_000
+            )
+        )
+        _ = try database.transcripts.insert(
+            TranscriptRecord(
+                audioSegmentID: segment.id,
+                stream: .mic,
+                startedAt: segment.startedAt,
+                endedAt: segment.endedAt,
+                text: "generated words"
+            )
+        )
+    }
+
+    func addText(at hours: Double, _ text: String) throws {
+        try database.moments.insert(
+            Moment(
+                timestamp: date(hours),
+                appName: "Notes",
+                bundleID: "com.apple.Notes",
+                windowTitle: "Generated",
+                text: text,
+                source: .accessibility
+            )
+        )
+    }
+
+    func videoFiles() throws -> Set<String> {
+        let files = try database.video.segments(from: .distantPast, to: .distantFuture).map(\.file)
+        return try Set(
+            files.filter { FileManager.default.fileExists(atPath: try media.url(for: $0).path) }
+        )
+    }
+
+    func audioCount() throws -> Int {
+        try database.audioSegments.segments(from: .distantPast, to: .distantFuture).count
+    }
+
+    func textCount() throws -> Int {
+        try database.moments.moments(from: .distantPast, to: .distantFuture).count
+    }
+
+    func used() throws -> Int64 {
+        _ = try database.purgeDeletedContent(textDeleted: false)
+        return try StorageUsage.measure(
+            dataDirectory: folder,
+            database: database,
+            now: start,
+            growth: false
+        ).sizes.total
+    }
+
+    @discardableResult
+    func clean(
+        _ policy: RetentionPolicy = automatic(),
+        at hours: Double = 0,
+        after mark: CleanupMark? = nil,
+        free: Int64?
+    ) throws -> RetentionReport {
+        try RetentionJob(
+            database: database,
+            mediaFolder: media,
+            policy: policy,
+            lastCleanup: mark,
+            freeSpace: { _ in free }
+        ).run(now: date(hours))
+    }
+
+    @discardableResult
+    func clean(
+        _ schedule: inout RetentionSchedule,
+        _ policy: RetentionPolicy = automatic(),
+        at hours: Double,
+        free: Int64?
+    ) throws -> RetentionReport {
+        let report = try clean(policy, at: hours, after: schedule.mark, free: free)
+        schedule.finished(report, startedAt: date(hours))
+        return report
+    }
+}
+
+private func automatic(oldText: Bool? = nil) -> RetentionPolicy { policy(nil, oldText: oldText) }
+
+private func policy(_ limitGB: Double?, oldText: Bool? = nil) -> RetentionPolicy {
+    var config = RecallConfig(
+        dataDirectory: FileManager.default.temporaryDirectory,
+        transcriptionTier: .heavy
+    )
+    config.storage.budgetGB = limitGB
+    config.storage.deleteOldTextWhenFull = oldText
+    return .resolve(config: config, hardware: .heavy)
+}
+
+@Test(arguments: [30, 5, 1, 0])
+func aLowDiskDoesNotDeleteTheHistoryAlreadyThere(freeGB: Int64) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    try history.clean(free: freeGB * gigabyte)
+
+    #expect(try history.videoFiles() == before)
+    #expect(try history.audioCount() == 13)
+    #expect(try history.textCount() == 13)
+}
+
+@Test func aDiskThatIsFullForAnHourCostsNothing() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: 200 * gigabyte)
+    try history.clean(&schedule, at: 6, free: gigabyte)
+    try history.clean(&schedule, at: 12, free: 200 * gigabyte)
+
+    #expect(try history.videoFiles() == before)
+}
+
+@Test func aDiskThatStaysFullDoesNotWearTheHistoryAway() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 12)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    var schedule = RetentionSchedule()
+    for run in 0..<5 { try history.clean(&schedule, at: Double(run * 6), free: gigabyte) }
+
+    #expect(try history.videoFiles() == before)
+}
+
+@Test func onALowDiskRecallStopsGrowing() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let before = try history.videoFiles()
+    let used = try history.used()
+    var added = 0
+
+    for run in 1...4 {
+        for piece in 0..<2 {
+            try history.addVideo(at: Double(run * 6 - piece - 1))
+            added += 1
+        }
+        try history.clean(&schedule, at: Double(run * 6), free: gigabyte)
+        #expect(try history.used() <= used + history.pieceBytes / 10)
+    }
+
+    let lost = before.subtracting(try history.videoFiles()).count
+    #expect(before.count == 88)
+    #expect(lost >= added && lost <= added + 4)
+}
+
+@Test func textThatCannotBeDeletedDoesNotCostTheVideo() throws {
+    let history = try History(videoPerDay: 160_000_000, days: 13)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let before = try history.videoFiles()
+    let used = try history.used()
+    #expect(before.count == 104)
+    var random = SystemRandomNumberGenerator()
+    for note in 0..<100 {
+        let words = (0..<8_000).map { _ in String(random.next() as UInt32, radix: 36) }
+        try history.addText(at: 1 + Double(note) / 100, words.joined(separator: " "))
+    }
+    let added = try history.used() - used
+    #expect(added > 5_000_000)
+
+    try history.clean(&schedule, at: 6, free: gigabyte)
+
+    let lost = Int64(before.subtracting(try history.videoFiles()).count) * history.pieceBytes
+    #expect(lost <= added + history.pieceBytes)
+    #expect(try history.textCount() == 113)
+}
+
+@Test func oldTextAlsoStaysOnALowDiskWhenItMayBeDeleted() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    try history.clean(automatic(oldText: true), free: gigabyte)
+
+    #expect(try history.videoFiles() == before)
+    #expect(try history.textCount() == 13)
+}
+
+@Test func aLowDiskStillKeepsTheLargestAutomaticLimit() throws {
+    let history = try History(videoPerDay: 4_800_000_000, days: 13)
+    defer { history.remove() }
+
+    try history.clean(free: gigabyte)
+
+    let used = try history.used()
+    #expect(used <= 50 * gigabyte && used > 50 * gigabyte - history.pieceBytes)
+}
+
+@Test(arguments: [200, 1])
+func aLimitSetByHandIsFollowedWhateverTheFreeSpace(freeGB: Int64) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    try history.clean(policy(50), free: freeGB * gigabyte)
+    #expect(try history.videoFiles() == before)
+
+    try history.clean(policy(20), free: freeGB * gigabyte)
+    let used = try history.used()
+    #expect(used <= 20 * gigabyte && used > 20 * gigabyte - history.pieceBytes)
+}
+
+@Test func whatIsPastItsDateStillGoesOnALowDisk() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 16)
+    defer { history.remove() }
+
+    try history.clean(free: gigabyte)
+
+    #expect(try history.videoFiles().count == 14 * 8)
+}
+
+@Test func aRestartOnALowDiskDeletesNothing() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
+    let before = try history.videoFiles()
+
+    try history.clean(at: 6, free: gigabyte)
+
+    #expect(try history.videoFiles() == before)
+}
+
+@Test(arguments: [(0.0, 0), (40, 0), (-40, 17)])
+func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    try history.clean(
+        at: 6,
+        after: CleanupMark(at: history.date(hours), used: 1),
+        free: gigabyte
+    )
+
+    #expect(before.subtracting(try history.videoFiles()).count == lost)
+}
+
+@Test func whatExpiredMakesRoomForWhatWasAdded() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 14)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    for piece in 0..<4 { try history.addVideo(at: Double(23 - piece)) }
+
+    let report = try history.clean(&schedule, at: 24, free: gigabyte)
+
+    #expect(report.videoSegments.count == 8)
+    #expect(report.budget?.videoSegments.isEmpty == true)
+}
+
+@Test func onlyAFinishedCleanupMovesTheMark() {
+    var schedule = RetentionSchedule()
+    let first = Date(timeIntervalSince1970: 1_800_000_000)
+    let later = first.addingTimeInterval(21_600)
+    var report = RetentionReport(policy: automatic(), dryRun: false)
+    schedule.finished(report, startedAt: first)
+    #expect(schedule.mark == nil)
+
+    report.budget = BudgetReport(budget: 90, before: 80, after: 80, deletesOldText: false)
+    schedule.finished(report, startedAt: first)
+    #expect(schedule.mark == CleanupMark(at: first, used: 80))
+
+    report.budget?.errors = ["database or disk is full"]
+    schedule.finished(report, startedAt: later)
+    report.budget = BudgetReport(budget: 90, before: 0, after: 0, deletesOldText: false)
+    schedule.finished(report, startedAt: later)
+    report.budget = nil
+    schedule.finished(report, startedAt: later)
+    #expect(schedule.mark == CleanupMark(at: first, used: 80))
+
+    report.budget = BudgetReport(budget: 80, before: 95, after: 95, deletesOldText: false)
+    schedule.finished(report, startedAt: later)
+    #expect(schedule.mark == CleanupMark(at: later, used: 80))
+}
+
+@Test func upgradeCopiesStillGoFirstOnALowDisk() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+    let copy = history.folder.appendingPathComponent(
+        "recall.db-backup-" + backupStamp(history.date(-24))
+    )
+    try Data(repeating: 1, count: 1_000_000).write(to: copy)
+
+    let report = try history.clean(free: gigabyte)
+
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+    #expect(report.budget?.backups == [copy.lastPathComponent])
+    #expect(report.summary.contains("Deleted 1 database copy from before an upgrade"))
+    #expect(try history.videoFiles() == before)
+}
+
+@Test func theNoteSaysWhatTheLimitDeletedAndHowNew() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    func note(_ report: RetentionReport) -> String? {
+        report.budget?.deletionNote(calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+
+    #expect(note(try history.clean(free: gigabyte)) == nil)
+    let report = try history.clean(policy(20), free: gigabyte)
+    let newest = try #require(report.budget?.videoSegments.map(\.startedAt).max())
+    let day = calendar.component(.day, from: newest)
+    #expect(
+        note(report)
+            == "Recall reached its storage limit and deleted video from January \(day) and earlier."
+    )
+}

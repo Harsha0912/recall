@@ -242,7 +242,9 @@ struct SettingsView: View {
                     firstSearch
                     AgentInstructionsView()
                 }
-                if model.section == .storage { StorageSummary(measure: model.storage) }
+                if model.section == .storage {
+                    StorageSummary(measure: model.storage, limitNote: model.state.storageLimitNote)
+                }
                 ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                     switch row {
                     case .entry(.info(let text)):

@@ -69,6 +69,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var shortfall: BudgetShortfall?
     public var errors: [String] = []
     public var backups: [String] = []
+    public var newestDeleted: Date?
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -82,14 +83,17 @@ public struct BudgetReport: Equatable, Sendable {
     public var summary: String {
         let failures =
             errors.isEmpty ? "" : " It stopped on an error: \(errors.joined(separator: "; "))."
-        guard before > budget else {
-            return "Disk use \(Bytes.text(before)) is under the \(Bytes.text(budget)) budget."
-                + failures
-        }
-        let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
         let copies =
             "\(backups.count) database \(backups.count == 1 ? "copy" : "copies") from before "
             + "an upgrade"
+        guard before > budget else {
+            let gone =
+                backups.isEmpty
+                ? "" : " \(dryRun ? "Would delete" : "Deleted") \(copies) to free up space."
+            return "Disk use \(Bytes.text(before)) is within the \(Bytes.text(budget)) budget."
+                + gone + failures
+        }
+        let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
         if let shortfall {
             let start =
                 backups.isEmpty
@@ -122,6 +126,24 @@ public struct BudgetReport: Equatable, Sendable {
         return line + " Still over budget." + failures
     }
 
+    public func deletionNote(calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        var kinds: [String] = []
+        if !videoSegments.isEmpty || localOnly > 0 { kinds.append("video") }
+        if !audioSegments.isEmpty { kinds.append("sound") }
+        if textRecords > 0 { kinds.append("text") }
+        guard !dryRun, !kinds.isEmpty, let newestDeleted else { return nil }
+        var style = Date.FormatStyle.dateTime.month(.wide).day().locale(locale)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        let list = kinds.count == 3 ? "video, sound and text" : kinds.joined(separator: " and ")
+        return "Recall reached its storage limit and deleted \(list) from "
+            + "\(newestDeleted.formatted(style)) and earlier."
+    }
+
+    mutating func noteDeleted(_ date: Date) {
+        newestDeleted = max(newestDeleted ?? date, date)
+    }
+
     static func localOnlyText(_ count: Int) -> String {
         "\(count) local-only video \(count == 1 ? "record" : "records")"
     }
@@ -133,17 +155,20 @@ public struct StorageBudget: Sendable {
     let database: RecallDatabase
     let mediaFolder: MediaFolder
     let budget: Int64
+    let backupBudget: Int64
     let deletesOldText: Bool
 
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
         budget: Int64,
+        backupBudget: Int64? = nil,
         deletesOldText: Bool
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
         self.budget = budget
+        self.backupBudget = min(budget, backupBudget ?? budget)
         self.deletesOldText = deletesOldText
     }
 
@@ -220,7 +245,7 @@ public struct StorageBudget: Sendable {
         do {
             var plan = try plan(now: now, sizes: settled(now: now), leaving: Leaving())
             report.before = plan.sizes.total
-            if plan.isOver, plan.sizes.backups > 0 {
+            if plan.sizes.total > backupBudget, plan.sizes.backups > 0 {
                 let backups = DatabaseUpgrade.removeAllBackups(in: mediaFolder.dataDirectory)
                 report.backups = backups.removed
                 report.errors += backups.errors
@@ -235,7 +260,11 @@ public struct StorageBudget: Sendable {
                 plan.videoSegments = []
                 plan.audioSegments = []
             }
-            expireLocalOnly(before: plan.localOnlyCutoff, into: &report)
+            expireLocalOnly(
+                before: plan.localOnlyCutoff,
+                newest: plan.localOnly.map(\.endedAt).max(),
+                into: &report
+            )
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
             var sizes = try settled(now: now)
@@ -267,7 +296,7 @@ public struct StorageBudget: Sendable {
             let measured = try measure(now: now)
             var plan = try plan(now: now, sizes: measured, leaving: gone)
             report.before = plan.sizes.total
-            if plan.isOver, plan.sizes.backups > 0 {
+            if plan.sizes.total > backupBudget, plan.sizes.backups > 0 {
                 report.backups = DatabaseUpgrade.backups(in: mediaFolder.dataDirectory).map(\.name)
                 var sizes = measured
                 sizes.backups = 0
@@ -328,15 +357,21 @@ public struct StorageBudget: Sendable {
                 })
             else { continue }
             report.videoSegments.append(deleted)
+            report.noteDeleted(deleted.startedAt)
             deleteFile(deleted.file, into: &report)
         }
     }
 
-    private func expireLocalOnly(before cutoff: Date?, into report: inout BudgetReport) {
+    private func expireLocalOnly(
+        before cutoff: Date?,
+        newest: Date?,
+        into report: inout BudgetReport
+    ) {
         guard let cutoff else { return }
         do {
             let expiry = try coverage.expire(endedBefore: cutoff)
             report.localOnly += expiry.removed
+            if expiry.removed > 0 { report.noteDeleted(newest ?? cutoff) }
             report.errors += expiry.errors
         } catch {
             report.errors.append("local-only: \(error)")
@@ -351,6 +386,7 @@ public struct StorageBudget: Sendable {
                 })
             else { continue }
             report.audioSegments.append(deleted)
+            report.noteDeleted(deleted.startedAt)
             deleteFile(deleted.file, into: &report)
         }
     }
@@ -370,6 +406,7 @@ public struct StorageBudget: Sendable {
         let deleted = try database.deleteRecords(from: .distantPast, to: end)
         let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
+        if report.textRecords > 0 { report.noteDeleted(end) }
         report.videoSegments += video
         report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments
