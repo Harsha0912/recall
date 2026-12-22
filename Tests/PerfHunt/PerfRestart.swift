@@ -177,5 +177,22 @@ enum Restart {
         try await cycle(serve, "every core busy", times: 15)
         try await cycle(serve, "every core busy, 24 apps", times: 2, apps: ordinary, count: 24)
         burning.stop()
+        let working = RestartFlag()
+        for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 2) {
+            Task.detached(priority: .medium) {
+                var value = 1.0
+                while working.isOn {
+                    let end = ContinuousClock.now + .milliseconds(100)
+                    while ContinuousClock.now < end { value = (value + 1).squareRoot() }
+                    await Task.yield()
+                }
+                if value < 0 { print(value) }
+            }
+        }
+        try await cycle(serve, "Recall's shared threads busy", times: 15)
+        try await cycle(
+            serve, "Recall's shared threads busy, 24 apps", times: 2, apps: ordinary, count: 24
+        )
+        working.stop()
     }
 }
