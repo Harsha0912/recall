@@ -495,12 +495,9 @@ final class SearchRowsView: NSView {
         if elements.count != count {
             reachedVisible = nil
             reachedDrag = nil
-            if elements.count > count { elements.removeLast(elements.count - count) }
-            while elements.count < count {
-                elements.append(SearchRowElement(index: elements.count, list: self))
-            }
             settleSoon()
         }
+        matchElements()
         if marks.phase == .idle { endGesture() } else if !marks.isDragging { stopAutoscroll() }
         arrange()
         if topRequests != marks.topRequests {
@@ -508,6 +505,35 @@ final class SearchRowsView: NSView {
             revealing = false
             returnToTop()
         }
+    }
+
+    private func matchElements() {
+        let entries = marks.rows.ids.indices.map(entry)
+        guard elements.map(\.entry) != entries else { return }
+        var known: [SearchRowElement.Entry: SearchRowElement] = [:]
+        for element in elements where element.entry.id != nil { known[element.entry] = element }
+        elements = entries.enumerated().map { index, entry in
+            guard let element = known.removeValue(forKey: entry) else {
+                return SearchRowElement(entry: entry, index: index, list: self)
+            }
+            element.index = index
+            return element
+        }
+    }
+
+    private func entry(at index: Int) -> SearchRowElement.Entry {
+        SearchRowElement.Entry(id: marks.rows.ids[index], time: marks.rows.items[index].time)
+    }
+
+    fileprivate func holds(_ element: ObjectIdentifier, at index: Int) -> Bool {
+        canInteract() && elements.indices.contains(index)
+            && ObjectIdentifier(elements[index]) == element
+            && marks.rows.ids.indices.contains(index)
+            && entry(at: index) == elements[index].entry
+    }
+
+    private func index(of element: SearchRowElement) -> Int? {
+        holds(ObjectIdentifier(element), at: element.index) ? element.index : nil
     }
 
     private func returnToTop() {
@@ -778,7 +804,9 @@ final class SearchRowsView: NSView {
 
     override func setAccessibilitySelectedChildren(_ children: [Any]?) {
         guard canInteract() else { return }
-        let wanted = Set((children ?? []).compactMap { ($0 as? SearchRowElement)?.index })
+        let wanted = Set(
+            (children ?? []).compactMap { ($0 as? SearchRowElement).flatMap(index(of:)) }
+        )
         for index in marks.rows.ids.indices { marks.setMarked(wanted.contains(index), at: index) }
     }
 
@@ -824,81 +852,70 @@ final class SearchRowMenuItem: NSMenuItem {
 }
 
 final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
-    let index: Int
+    struct Entry: Hashable {
+        let id: SearchEntryID?
+        let time: Date
+    }
+
+    let entry: Entry
+    fileprivate(set) var index: Int
     private weak var list: SearchRowsView?
 
-    init(index: Int, list: SearchRowsView) {
+    init(entry: Entry, index: Int, list: SearchRowsView) {
+        self.entry = entry
         self.index = index
         self.list = list
         super.init()
     }
 
-    private var availableList: SearchRowsView? {
-        MainActor.assumeIsolated { [list] in
-            guard let list, list.canInteract() else { return nil }
-            return list
+    private func onRow<Value: Sendable>(
+        _ body: @MainActor (SearchRowsView, Int) -> Value
+    ) -> Value? {
+        MainActor.assumeIsolated { [list, index, element = ObjectIdentifier(self)] in
+            guard let list, list.holds(element, at: index) else { return nil }
+            return body(list, index)
         }
     }
 
-    override func isAccessibilityElement() -> Bool { availableList != nil }
+    override func isAccessibilityElement() -> Bool { onRow { _, _ in true } ?? false }
 
-    override func accessibilityParent() -> Any? { availableList }
+    override func accessibilityParent() -> Any? {
+        let parent: SearchRowsView? = onRow { list, _ in list }
+        return parent
+    }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
     override func accessibilityIdentifier() -> String { "recall.search.row.\(index)" }
 
-    override func accessibilityLabel() -> String? {
-        MainActor.assumeIsolated { [list = availableList, index] in list?.label(index) }
-    }
+    override func accessibilityLabel() -> String? { onRow { $0.label($1) } ?? nil }
 
-    override func accessibilityFrame() -> NSRect {
-        MainActor.assumeIsolated { [list = availableList, index] in
-            list?.screenFrame(index) ?? .zero
-        }
-    }
+    override func accessibilityFrame() -> NSRect { onRow { $0.screenFrame($1) } ?? .zero }
 
-    override func isAccessibilitySelected() -> Bool {
-        MainActor.assumeIsolated { [list = availableList, index] in list?.isSelected(index) ?? false
-        }
-    }
+    override func isAccessibilitySelected() -> Bool { onRow { $0.isSelected($1) } ?? false }
 
     override func setAccessibilitySelected(_ selected: Bool) {
-        MainActor.assumeIsolated { [list = availableList, index] in
-            list?.marks.setMarked(selected, at: index)
-        }
+        _ = onRow { $0.marks.setMarked(selected, at: $1) }
     }
 
-    override func accessibilityPerformPress() -> Bool {
-        MainActor.assumeIsolated { [list = availableList, index] in list?.press(index) ?? false }
-    }
+    override func accessibilityPerformPress() -> Bool { onRow { $0.press($1) } ?? false }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        guard let list = availableList else { return nil }
-        let marked = MainActor.assumeIsolated { [index] in list.marks.isMarked(index) }
+        guard let marked = onRow({ $0.marks.isMarked($1) }) else { return nil }
+        func action(
+            _ name: String,
+            _ body: @escaping @MainActor (SearchRowsView, Int) -> Bool
+        ) -> NSAccessibilityCustomAction {
+            NSAccessibilityCustomAction(name: name) { [weak self] in self?.onRow(body) ?? false }
+        }
         return [
-            NSAccessibilityCustomAction(
-                name: marked ? "Remove from selection" : "Add to selection"
-            ) { [weak list, index] in
-                MainActor.assumeIsolated {
-                    guard let list, list.canInteract() else { return false }
-                    list.marks.toggle(at: index)
-                    return true
-                }
+            action(marked ? "Remove from selection" : "Add to selection") { list, row in
+                list.marks.setMarked(!marked, at: row)
+                return true
             },
-            NSAccessibilityCustomAction(name: "Select through here") { [weak list, index] in
-                MainActor.assumeIsolated { list?.extend(to: index) ?? false }
-            },
-            NSAccessibilityCustomAction(name: "Show in Timeline") { [weak list, index] in
-                MainActor.assumeIsolated {
-                    list.map { $0.perform($0.commands.showInTimeline, index) } ?? false
-                }
-            },
-            NSAccessibilityCustomAction(name: "Copy text") { [weak list, index] in
-                MainActor.assumeIsolated {
-                    list.map { $0.perform($0.commands.copy, index) } ?? false
-                }
-            },
+            action("Select through here") { $0.extend(to: $1) },
+            action("Show in Timeline") { $0.perform($0.commands.showInTimeline, $1) },
+            action("Copy text") { $0.perform($0.commands.copy, $1) },
         ]
     }
 }
