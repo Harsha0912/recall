@@ -143,5 +143,6 @@ extension CaptureGate.Verdict {
     var found: [String] = []
     for seed in 1...16 { found.append(await behaviour(seed: seed)) }
     let before = ""
+    print("error: record \(found.joined(separator: " "))")
     #expect(found.joined(separator: " ") == before)
 }
