@@ -413,9 +413,14 @@ public final class LifecycleCoordinator {
     }
 
     private func endCallMode(because why: String) {
-        guard (try? control.read())?.callMode == true else { return }
+        guard (try? control.read()) != nil else { return }
+        var wasOn = false
         do {
-            try control.update { $0.callMode = false }
+            try control.update {
+                wasOn = wasOn || $0.callMode
+                $0.callMode = false
+            }
+            guard wasOn else { return }
             status.note = "call mode turned off because \(why)"
         } catch {
             status.note = "call mode could not be turned off: \(error)"

@@ -1,9 +1,12 @@
 import Foundation
 import RecallCore
+import RecallStorage
 import os
 
 public struct RecordingControl: Sendable {
     public static let fileName = "control.json"
+    static let lockWait: TimeInterval = 0.25
+    static let saveAttempts = 50
 
     public let dataDirectory: URL
 
@@ -16,10 +19,23 @@ public struct RecordingControl: Sendable {
     }
 
     public func read() throws -> RecordingState {
+        try decode(contents())
+    }
+
+    private func contents() throws -> Data? {
         do {
-            return try JSONDecoder().decode(RecordingState.self, from: Data(contentsOf: fileURL))
+            return try Data(contentsOf: fileURL)
         } catch CocoaError.fileReadNoSuchFile where controlIsMissing() {
-            return RecordingState()
+            return nil
+        } catch {
+            throw RecordingControlError(path: fileURL.path, reason: "\(error)")
+        }
+    }
+
+    private func decode(_ data: Data?) throws -> RecordingState {
+        guard let data else { return RecordingState() }
+        do {
+            return try JSONDecoder().decode(RecordingState.self, from: data)
         } catch {
             throw RecordingControlError(path: fileURL.path, reason: "\(error)")
         }
@@ -31,25 +47,121 @@ public struct RecordingControl: Sendable {
 
     @discardableResult
     public func update(_ change: (inout RecordingState) -> Void) throws -> RecordingState {
-        var state = try read()
-        change(&state)
-        try write(state)
-        return state
+        try update(reaching: { _ in }, change)
+    }
+
+    @discardableResult
+    package func update(
+        waitingUpTo lockWait: TimeInterval,
+        _ change: (inout RecordingState) -> Void
+    ) throws -> RecordingState {
+        try update(waitingUpTo: lockWait, reaching: { _ in }, change)
+    }
+
+    enum SaveStep {
+        case waiting, changed, saved
+    }
+
+    @discardableResult
+    func update(
+        waitingUpTo lockWait: TimeInterval = Self.lockWait,
+        reaching step: (SaveStep) -> Void,
+        _ change: (inout RecordingState) -> Void
+    ) throws -> RecordingState {
+        let asked = fileStamp()
+        _ = try read()
+        step(.waiting)
+        let saved: Result<RecordingState, any Error>
+        do {
+            saved = try ProcessLock.withControlLock(in: dataDirectory, timeout: lockWait) {
+                Result { try save(change, since: asked, reaching: step) }
+            }
+        } catch {
+            saved = Result { try save(change, since: asked, reaching: step, withoutLock: error) }
+        }
+        return try saved.get()
+    }
+
+    private func save(
+        _ change: (inout RecordingState) -> Void,
+        since asked: FileStamp?,
+        reaching step: (SaveStep) -> Void,
+        withoutLock lockError: (any Error)? = nil
+    ) throws -> RecordingState {
+        for _ in 0..<Self.saveAttempts {
+            let stamp = fileStamp()
+            let before = try contents()
+            let old = try decode(before)
+            var state = old
+            change(&state)
+            if state.recordsMore(than: old) {
+                if let lockError { throw notSaved(Self.reason(lockError)) }
+                guard stamp == asked else { throw notSaved(Self.overtaken) }
+            }
+            let data = try encode(state)
+            let staged = try stage(data)
+            defer { unlink(staged.path) }
+            step(.changed)
+            guard try contents() == before, fileStamp() == stamp else { continue }
+            try replaceFile(with: staged)
+            step(.saved)
+            if try contents() == data { return state }
+        }
+        throw notSaved(Self.busy)
+    }
+
+    private func notSaved(_ reason: String) -> RecordingControlError {
+        RecordingControlError(path: fileURL.path, reason: reason, isUnsavedChange: true)
+    }
+
+    private static let overtaken = "It was changed again at the same moment. Try again."
+    private static let busy = "Another Recall process is changing it. Try again."
+
+    private static func reason(_ lockError: any Error) -> String {
+        switch lockError {
+        case StorageError.keyLockFailed(_, EWOULDBLOCK), StorageError.lockWaitTimedOut: busy
+        default: "\(lockError)"
+        }
     }
 
     public func write(_ state: RecordingState) throws {
+        let staged = try stage(encode(state))
+        defer { unlink(staged.path) }
+        try replaceFile(with: staged)
+    }
+
+    private func encode(_ state: RecordingState) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(state)
+    }
+
+    private func stage(_ data: Data) throws -> URL {
         try FileManager.default.createDirectory(
             at: dataDirectory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(state).write(to: fileURL, options: .atomic)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: fileURL.path
-        )
+        let staged = dataDirectory.appendingPathComponent(".\(Self.fileName).\(UUID().uuidString)")
+        let descriptor = open(staged.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Self.fileError() }
+        defer { close(descriptor) }
+        do {
+            try FileHandle(fileDescriptor: descriptor).write(contentsOf: data)
+            guard fsync(descriptor) == 0 else { throw Self.fileError() }
+        } catch {
+            unlink(staged.path)
+            throw error
+        }
+        return staged
+    }
+
+    private func replaceFile(with staged: URL) throws {
+        guard rename(staged.path, fileURL.path) == 0 else { throw Self.fileError() }
+    }
+
+    private static func fileError() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
     public func observe(
@@ -161,8 +273,10 @@ public final class RecordingObservation: Sendable {
 public struct RecordingControlError: Error, Equatable, CustomStringConvertible {
     public var path: String
     public var reason: String
+    public var isUnsavedChange = false
 
     public var description: String {
-        "Cannot read \(path): \(reason) Delete the file to go back to the defaults."
+        guard !isUnsavedChange else { return "Could not change \(path): \(reason)" }
+        return "Cannot read \(path): \(reason) Delete the file to go back to the defaults."
     }
 }

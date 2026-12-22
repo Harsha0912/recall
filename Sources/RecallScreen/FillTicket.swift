@@ -12,6 +12,7 @@ public struct FillTicket: Equatable, Sendable {
     let front: FrontWindowStamp
     let visibility: CaptureVisibility
     public let requestedAt: ContinuousClock.Instant
+    var ownWindow: UUID?
 
     func refusal(
         issuer: UUID,

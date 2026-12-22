@@ -80,7 +80,10 @@ extension AppDelegate {
                 return pasteboard.setString(command, forType: .string)
             }
         )
-        marker.onChange = { [weak self] in self?.statusItem.updateMarker($0) }
+        marker.onChange = { [weak self] in
+            self?.statusItem.updateMarker($0)
+            self?.ownWindowScene.setMarking($0 == .marking)
+        }
         marker.onCopied = { [weak self] in self?.statusItem.flash() }
         marker.requestFrames = { [weak self] bounds, current in
             guard let self, let sources = self.sources, let context = self.context,

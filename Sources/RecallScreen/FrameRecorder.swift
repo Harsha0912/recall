@@ -45,6 +45,7 @@ public actor FrameRecorder: CaptureSource {
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
     var localOnlyDisplays: Set<UInt32> = []
+    var ownWindowDisplays: [UInt32: UUID] = [:]
 
     var state = RecordingState()
     var trialInEffect = VisualTrial.off

@@ -9,6 +9,7 @@ public actor AudioRecorder: CaptureSource {
     private let saver: AudioSegmentSaver
     private let recorders: [StreamRecorder]
     private nonisolated let systemInput: SystemAudioInput?
+    nonisolated let saveGate: AudioSaveGate
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -57,7 +58,8 @@ public actor AudioRecorder: CaptureSource {
             watchesSleep: watchesSleep,
             speechCheck: speechCheck,
             reportsStreamCounts: reportsStreamCounts,
-            isAway: isAway
+            isAway: isAway,
+            savedControl: savedControl
         )
     }
 
@@ -72,15 +74,20 @@ public actor AudioRecorder: CaptureSource {
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
         replayCut: ReplayCutRules = .standard,
+        busyRetry: BusyRetry = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
+        let saveGate = AudioSaveGate(savedControl: savedControl)
+        self.saveGate = saveGate
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
             workFolder: workFolder
-                ?? AudioSegmentSaver.defaultWorkFolder(for: context.dataDirectory)
+                ?? AudioSegmentSaver.defaultWorkFolder(for: context.dataDirectory),
+            busyRetry: busyRetry
         )
         self.saver = saver
         self.chunkHandler = chunkHandler ?? TranscribingChunkHandler(context: context)
@@ -93,6 +100,7 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules, replayCut: replayCut),
                 timing: timing,
                 speechCheck: speechCheck,
+                saveGate: saveGate,
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
@@ -177,6 +185,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func start() async throws {
         saver.removeLeftovers()
+        saveGate.handleSavedDelete()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
         asleep = false
@@ -208,9 +217,11 @@ public actor AudioRecorder: CaptureSource {
 
     public func discardBuffered() async {
         meetingEnd = nil
+        saveGate.discardSaves()
+        saveGate.handleSavedDelete()
         queue?.discardWaiting()
         for recorder in recorders {
-            await recorder.discardOpenChunk()
+            await recorder.discardOpenChunk(answering: saveGate.discardRequests)
         }
         await chunkHandler.discardBuffered()
         saver.forgetMicEnd()
@@ -235,6 +246,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
+        if state.paused { saveGate.discardSaves() }
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
@@ -288,7 +300,7 @@ public actor AudioRecorder: CaptureSource {
         meeting.useManual(state.callMode)
         if let queue = activeQueue(for: .system) {
             streamsOn.insert(.system)
-            await recorder.turnOn(sendingTo: queue)
+            await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
         } else if streamsOn.remove(.system) != nil {
             queue?.finishStretches()
         }
@@ -314,13 +326,16 @@ public actor AudioRecorder: CaptureSource {
             }
             if let queue = activeQueue(for: recorder.stream) {
                 streamsOn.insert(recorder.stream)
-                await recorder.turnOn(sendingTo: queue)
+                await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
             } else {
                 if streamsOn.remove(recorder.stream) != nil { ended = true }
                 let discards =
                     recorder.stream == .system && systemInput?.meeting.isManual == false
                     && systemInput?.meeting.isEnding == false
-                await recorder.turnOff(keepingOpenChunk: !state.paused && !discards)
+                await recorder.turnOff(
+                    keepingOpenChunk: !state.paused && !discards,
+                    answering: saveGate.discardRequests
+                )
             }
         }
         if state.paused, let queue {
@@ -330,6 +345,8 @@ public actor AudioRecorder: CaptureSource {
                 meetingEnd.report(false)
             }
             saver.forgetMicEnd()
+        } else {
+            saver.finishDeletes()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
     }

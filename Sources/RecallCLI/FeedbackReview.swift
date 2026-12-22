@@ -407,6 +407,7 @@ struct FeedbackReview: Equatable, Sendable {
             $0.timestamp <= captured + allowance && seenUntil($0) >= captured - allowance
         }
         for moment in window + [linked] {
+            if OwnApp.isRecall(moment.bundleID) { return .failure(.hiddenFromAI) }
             if policy.exclusions.exclusionReason(
                 bundleID: moment.bundleID,
                 windowTitle: moment.windowTitle,

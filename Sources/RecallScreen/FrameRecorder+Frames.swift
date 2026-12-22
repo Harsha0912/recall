@@ -50,6 +50,9 @@ extension FrameRecorder {
         if localOnlyDisplays.contains(frame.displayID) != localOnly {
             keeper.forgetThumbnail(displayID: frame.displayID)
         }
+        if ownWindowDisplays[frame.displayID] != frame.ownWindow {
+            keeper.forget(displayID: frame.displayID)
+        }
         let changed = keeper.changedFraction(thumbnail, displayID: frame.displayID)
         guard keeper.shouldKeep(changed: changed, displayID: frame.displayID, at: frame.capturedAt)
         else {
@@ -62,6 +65,7 @@ extension FrameRecorder {
             guard try await append(frame, localOnly: localOnly), discardCount == discardsBefore
             else { return }
             keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+            ownWindowDisplays[frame.displayID] = frame.ownWindow
             if localOnly {
                 localOnlyDisplays.insert(frame.displayID)
                 recentFrames?.forget(displayID: frame.displayID)

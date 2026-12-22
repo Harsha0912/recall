@@ -33,6 +33,17 @@ struct MeetingJourneyTests {
         try insert(.mic, 20, "We agreed to discuss the hidden mockup.")
         try insert(.system, 39, "A later conversation")
         try fixture.screen(20, app: "Hidden")
+        try context.database.moments.insert(
+            Moment(
+                timestamp: start.addingTimeInterval(3),
+                appName: OwnApp.name,
+                bundleID: OwnApp.bundleID,
+                windowTitle: "Quick Search",
+                text: "shown words",
+                source: .accessibility,
+                updatedAt: start.addingTimeInterval(14)
+            )
+        )
         try ConfigFile.setAppHide(
             "test.Hidden",
             duration: .always,

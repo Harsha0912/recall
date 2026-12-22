@@ -12,6 +12,7 @@ public final class RecallDatabase: @unchecked Sendable {
     let fileURL: URL
     let purgeMarker: URL
     let purgeRunning = NSLock()
+    var rewrittenMark: Data?
 
     static let walCheckpointPages = 256
     static let walSizeLimitBytes = 1_048_576

@@ -1,9 +1,22 @@
 import Foundation
 
+public struct WindowCopyRange: Equatable, Codable, Sendable {
+    public var after: Int64
+    public var through: Int64
+    public var newest: UUID
+
+    public init(after: Int64, through: Int64, newest: UUID) {
+        self.after = after
+        self.through = through
+        self.newest = newest
+    }
+}
+
 public struct ShareFilter: Equatable, Codable, Sendable {
     public var bundleIDs: [String]
     public var hosts: [String]
     public var intervals: [AppHideInterval]
+    public var windowCopies: WindowCopyRange?
 
     public init(bundleIDs: [String] = [], hosts: [String] = [], intervals: [AppHideInterval] = []) {
         self.intervals = intervals
@@ -20,6 +33,7 @@ public struct ShareFilter: Equatable, Codable, Sendable {
     }
 
     public func hides(bundleID: String, url: String?, at: Date, through: Date? = nil) -> Bool {
+        if !isEmpty, OwnApp.isRecall(bundleID) { return true }
         let wanted = bundleID.lowercased()
         func matches(_ hidden: String) -> Bool {
             let lowered = hidden.lowercased()
@@ -31,6 +45,12 @@ public struct ShareFilter: Equatable, Codable, Sendable {
         let last = max(at, through ?? at)
         return intervals.contains {
             $0.start <= last && at < $0.end && (wanted.isEmpty || matches($0.bundleID))
+        }
+    }
+
+    public var hidesRecallItself: Bool {
+        (bundleIDs + intervals.map(\.bundleID)).contains {
+            $0.isEmpty || OwnApp.bundleID.hasPrefix($0.lowercased())
         }
     }
 
