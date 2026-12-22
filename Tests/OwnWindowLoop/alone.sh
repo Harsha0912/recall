@@ -26,7 +26,7 @@ PY
     sleep 3
     echo "STARTED ALONE $(date +%s)"; head -3 "$out" ;;
 look)
-    for _ in $(seq 100); do
+    for _ in $(seq 32); do
         grep -q "^OWN WINDOW LOOP FINISHED" "$out" && { cat "$out"; exit 0; }
         pgrep -f "$here/run.sh" > /dev/null || { sleep 3; grep -q "^OWN WINDOW LOOP FINISHED" "$out" && continue; cat "$out"; echo "LOOP GONE WITHOUT ITS LAST LINE $(date +%s)"; exit 0; }
         sleep 2
