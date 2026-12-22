@@ -117,6 +117,24 @@ case "colors":
         let found = shares(path, wanted).filter { $0.value >= 0.12 }
         print(path, found.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value * 100))" }.joined(separator: " "))
     }
+case "about":
+    var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
+    var index = 0
+    var found: [[String: String]] = []
+    while index < queue.count, index < 3000 {
+        let item = queue[index]
+        index += 1
+        queue += attribute(item, "AXChildren") as? [AXUIElement] ?? []
+        guard args[3...].contains(words(item, "AXSubrole") ?? "") || args[3...].contains(words(item, "AXRole") ?? "") else { continue }
+        var names: CFArray?
+        AXUIElementCopyAttributeNames(item, &names)
+        var row: [String: String] = [:]
+        for name in names as? [String] ?? [] where name != "AXChildren" {
+            row[name] = attribute(item, name).map { String("\($0)".prefix(160)) } ?? "none"
+        }
+        found.append(row)
+    }
+    print(String(data: try! JSONSerialization.data(withJSONObject: found, options: [.sortedKeys]), encoding: .utf8)!)
 case "press":
     var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0

@@ -181,6 +181,7 @@ try:
     go("/plain")
     launch(web + "/paper.pdf")
     look("paper", 4)
+    result["notes"]["paper about"] = tool("about", "AXPDFPluginSubrole", "AXPage", "AXTextField", "AXWindow", "AXImage")
     launch(web + "/plain")
     look("two pages open", 3)
     if not safari:
