@@ -324,6 +324,13 @@ actor StreamRecorder {
         } catch {
             continuation.finish()
             guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else { return }
+            if error is SurveyStillRunning,
+                input.savePermission(generation: inputGeneration).automatic
+            {
+                phase = .waiting("\(error)")
+                scheduleRetry(after: timing.afterInterruption)
+                return
+            }
             failuresInARow += 1
             phase = .waiting("\(error)")
             scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
