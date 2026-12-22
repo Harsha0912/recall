@@ -48,6 +48,26 @@ private func recorder(
     #expect(await source.stopCount == 1)
 }
 
+@Test func anOldChangeNeverTurnsCaptureBackOnButAnOldPauseStillCounts() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let frames = recorder(test, source: source)
+    await frames.apply(RecordingState(), order: 1)
+    try await frames.start()
+    #expect(await source.startCount == 1)
+
+    await frames.apply(RecordingState(paused: true), order: 3)
+    await frames.apply(RecordingState(), order: 2)
+    #expect(await source.startCount == 1)
+    #expect(await frames.statusLine() == "paused")
+
+    await frames.apply(RecordingState(), order: 5)
+    #expect(await source.startCount == 2)
+    await frames.apply(RecordingState(paused: true), order: 4)
+    #expect(await frames.statusLine() == "paused")
+    await frames.stop()
+}
+
 private func name(_ source: any CaptureSource) -> String { source.name }
 
 @Test func framesFromTheSourceAreSavedEncryptedAtStop() async throws {

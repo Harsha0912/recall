@@ -105,7 +105,7 @@ final class GeneratedInput: AudioInput, @unchecked Sendable {
     }
 }
 
-private struct QuietHandler: AudioChunkHandler {
+struct QuietHandler: AudioChunkHandler {
     func handle(_ chunk: AudioChunk) async throws {}
 }
 
@@ -129,7 +129,7 @@ private final class SteppedClock: Sendable {
     func advance(_ step: Duration) { offset.withLock { $0 += step } }
 }
 
-private struct AudioRig {
+struct AudioRig {
     let control: RecordingControl
     let gate = AwayGate()
     let input: GeneratedInput

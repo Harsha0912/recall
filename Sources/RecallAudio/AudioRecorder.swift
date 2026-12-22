@@ -14,6 +14,7 @@ public actor AudioRecorder: CaptureSource {
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
     private var state = RecordingState()
+    private var newest = NewestChange()
     private var started = false
     private var asleep = false
     private var queue: ChunkQueue?
@@ -259,6 +260,11 @@ public actor AudioRecorder: CaptureSource {
             return true
         }
         return false
+    }
+
+    public func apply(_ state: RecordingState, order: Int) async {
+        guard newest.allows(state, order: order) else { return }
+        await apply(state)
     }
 
     public func apply(_ state: RecordingState) async {
