@@ -49,6 +49,7 @@ soak=$!
 sleep 20
 "$bin/SoakRun" client "$work" $port $start $(awk "BEGIN{print $minutes - 0.6}") $scale $profile > "$work/client.log" 2>&1 &
 client=$!
+[ "$profile" = noclient ] && kill $client
 unset MallocStackLogging
 who() {
   heap -addresses='NSDictionary.*|__NSDictionary.*|_NSDictionary.*' $soak > "$work/dicts.txt" 2>&1
@@ -84,7 +85,7 @@ while kill -0 $soak 2>/dev/null; do
   sleep 5
   i=$((i + 5))
   [ "$trace" = 1 ] && [ $i = 660 ] && who
-  if [ $((i % 3600)) = 600 ]; then
+  if [ $((i % 1800)) = 600 ]; then
     heap -s $soak > "$work/heap/$i.txt" 2>&1
     vmmap -summary $soak > "$work/heap/$i.vm.txt" 2>&1
     growth 12

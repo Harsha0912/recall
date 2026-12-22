@@ -49,6 +49,7 @@ final class Soak {
         let config = RecallConfig(
             dataDirectory: folder,
             transcriptionTier: profile == "small" ? .heavy : .light,
+            visualRecord: VisualRecordSettings(enabled: profile != "novideo"),
             server: ServerSettings(enabled: true, port: port)
         )
         database = try RecallDatabase.open(in: folder, keyStore: keys)
@@ -67,7 +68,7 @@ final class Soak {
         mic = SoundFeed(day: day, stream: "mic", voice: voice, offset: 0)
         system = SoundFeed(day: day, stream: "system", voice: voice, offset: voice.count / 2)
 
-        let scripted = profile == "scripted"
+        let scripted = profile == "scripted" || profile == "nospeech"
         transcription = scripted
             ? TranscriptionPipeline(
                 engine: ScriptedEngine(tier: .light), makeDiarizer: { _ in nil }, database: database,
@@ -81,7 +82,7 @@ final class Soak {
         let away: @Sendable () -> Bool = { [gate] in gate.isAway }
         let pipeline = CapturePipeline(
             provider: text, store: database.moments, exclusions: config.exclusions,
-            ocr: OCRFallback(pixels: screen), shortestUpdateGap: 30
+            ocr: ["novideo", "noocr"].contains(profile) ? nil : OCRFallback(pixels: screen), shortestUpdateGap: 30
         )
         let screenText = ScreenTextSource(
             pipeline: pipeline, interval: config.captureInterval, isTrusted: { true }, isAway: away,
@@ -343,6 +344,13 @@ final class Soak {
     }
 
     private func finish(_ minute: Int) async throws {
+        try await measure(minute + 1)
+        let kept = Usage.of().footprint
+        let inUse = mallocMB()
+        let freed = malloc_zone_pressure_relief(nil, 0)
+        try await Task.sleep(for: .seconds(5))
+        say("RELIEF footprint \(f(kept)) to \(f(Usage.of().footprint)) MB, heap in use \(f(inUse)) to \(f(mallocMB())) MB, malloc says \(f(Double(freed) / 1_048_576)) MB returned")
+        try await measure(minute + 2)
         say("ending, sources stop")
         let stopping = Date()
         coordinator.stopSources()
@@ -351,7 +359,7 @@ final class Soak {
         await transcription.waitUntilIdle()
         try await Task.sleep(for: .seconds(20))
         await housekeeping()
-        try await measure(minute + 1)
+        try await measure(minute + 3)
         await detail()
         let files = try audit.files(in: folder)
         say("FILES all \(files.all) without_row \(files.orphans) rows_without_file \(files.missing)")
