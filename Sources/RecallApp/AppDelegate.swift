@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         PermissionGuide.shared.close()
+        appUpdater.isQuitting = true
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
@@ -149,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let stopped = await closing.value
             NSApp.reply(toApplicationShouldTerminate: stopped)
             if !stopped {
+                appUpdater.isQuitting = false
                 controller.update {
                     $0.quitCleanupPending = true
                     $0.sourceLines = []

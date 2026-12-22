@@ -43,6 +43,7 @@ The guard only puts back the exact app it runs from itself, so another program c
 - If someone installs a Recall by hand during the watch that is older than the rule about missing answers, the guard may open it once, and it would read a missing answer as recording.
 - Quitting Recall on purpose ends the watch, also when its library didn't open. The person may be copying their history to safety then, and nothing should open it meanwhile. That version isn't replaced afterwards.
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
+- If only the connection to Sparkle's installer breaks, Recall takes the update as fallen through and ends the watch. The installer may still install it when Recall quits. That one isn't watched.
 - If the guard can't start, or refuses to watch, the update goes ahead without it. The log says so.
 - A copy left behind, for example after an update that installed when Recall quit, is deleted the next time Recall starts.
 - If the data folder and the app are on different disks, a power cut right after going back could leave a damaged app. History isn't affected.

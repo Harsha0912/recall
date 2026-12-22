@@ -29,7 +29,7 @@ struct UpdateGuardCommand: ParsableCommand {
                 logger.log("the update guard is done: \(ending, privacy: .public)")
             }
         } catch {
-            logger.error("the update guard stopped: \(error, privacy: .public)")
+            logger.error("the update guard stopped: \(String(describing: error), privacy: .public)")
             throw ExitCode.failure
         }
     }
