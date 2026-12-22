@@ -249,7 +249,10 @@ private struct Harness {
     await run.frames.stop()
 }
 
-@Test func aDisplayChangeRestartsSoonWithoutAddingToTheFailures() async throws {
+@Test(arguments: [
+    ScreenCaptureFrameSource.displaysChanged, ScreenCaptureFrameSource.filterWayChanged,
+])
+func aDisplayChangeRestartsSoonWithoutAddingToTheFailures(reason: String) async throws {
     let run = try Harness()
     try await run.frames.start()
     try await run.keepAFrame()
@@ -257,7 +260,7 @@ private struct Harness {
     try await run.keepAFrame()
     try await run.stopAndRestart()
     try await run.keepAFrame()
-    try await run.stopAndRestart(ScreenCaptureFrameSource.displaysChanged)
+    try await run.stopAndRestart(reason)
     try await run.keepAFrame()
     try await run.stopAndRestart()
 
