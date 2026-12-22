@@ -801,3 +801,19 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     #expect(ahead.timestamp > Date())
     #expect(try !rig.review.allows(rig.view([ahead])))
 }
+
+@Test(arguments: [false, true])
+func anOpenWindowIsSavedOnceWithOrWithoutASettingsFile(hasFile: Bool) async throws {
+    let rig = try Rig(config: hasFile ? ["server": ["enabled": false]] : [:])
+    defer { rig.remove() }
+    let exists = ConfigFile.exists(in: rig.folder)
+    #expect(exists == hasFile)
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.becomes(true))
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try rig.copies().count == 1)
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let row = try #require(try rig.database.moments.rowID(for: rig.copies()[0].id))
+    #expect(config.claudeHidden.showsWindowCopy(row: row))
+}

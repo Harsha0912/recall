@@ -16,8 +16,9 @@ public enum ConfigFile {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
         do {
-            guard let data = try read(fileURL) else { return defaults }
-            var config = try UserSettings.decode(from: data).applied(to: defaults)
+            var config =
+                try read(fileURL).map { try UserSettings.decode(from: $0).applied(to: defaults) }
+                ?? defaults
             config.claudeHidden.windowCopiesShownAfter = WindowCopyRules.shownAfter(
                 config,
                 in: dataDirectory
