@@ -586,9 +586,9 @@ struct MomentTimeline: View {
                     .accessibilityIdentifier("recall.search.timeline.live")
                 switch player.captureState {
                 case .paused:
-                    Text("recording paused").font(.caption).foregroundStyle(.orange)
+                    Text("recording paused").font(.caption)
                 case .screenOff:
-                    Text("screen recording off").font(.caption).foregroundStyle(.orange)
+                    Text("screen recording off").font(.caption)
                 case .recording, nil:
                     if let age = player.frameAge(at: now), age >= RecentReplay.savingLag {
                         Text("screen \(TimelineClock.elapsed(age)) old")
@@ -613,12 +613,15 @@ struct MomentTimeline: View {
     @ViewBuilder
     private func recentNote(_ recent: RecentReplay, at now: Date) -> some View {
         if let stale = player.staleSince {
-            Label(
-                "Recall could not check for changes since \(stale.formatted(date: .omitted, time: .standard)). Showing what was already loaded.",
-                systemImage: "exclamationmark.arrow.triangle.2.circlepath"
-            )
+            Label {
+                Text(
+                    "Recall could not check for changes since \(stale.formatted(date: .omitted, time: .standard)). Showing what was already loaded."
+                )
+            } icon: {
+                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                    .foregroundStyle(.orange)
+            }
             .font(.caption)
-            .foregroundStyle(.orange)
             .accessibilityIdentifier("recall.search.timeline.recent.stale")
         } else if !player.hasRecentContent {
             HStack(spacing: 8) {
