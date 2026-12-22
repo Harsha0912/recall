@@ -14,9 +14,8 @@ struct OwnWindowSettings: View {
                 ForEach(OwnWindowRecording.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .accessibilityIdentifier("recall.settings.ownWindows")
-            Text(OwnWindowRecording.settingsNote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        } footer: {
+            SettingsNote(OwnWindowRecording.settingsNote)
         }
     }
 }

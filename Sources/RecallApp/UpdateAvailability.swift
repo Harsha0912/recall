@@ -35,6 +35,15 @@ enum UpdateAvailability: Equatable, Sendable {
             }
         }
 
+        var settingsExplanation: String {
+            switch self {
+            case .notConfigured, .unsafeConfiguration: "This copy can’t update itself."
+            case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
+                .failedToStart:
+                explanation
+            }
+        }
+
         var nextStep: String? {
             switch self {
             case .notConfigured, .unsafeConfiguration:
