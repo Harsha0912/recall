@@ -232,7 +232,7 @@ func aSaveStuckBehindTheDatabaseIsNoticedByTheRealTimer() async throws {
     let stops = AsyncStream.makeStream(of: QuietStop.Part?.self)
     let watch = QuietWatch(isAway: { false }) { stops.continuation.yield($0?.part) }
     watch.use(
-        limits: .init(looking: .milliseconds(300), check: .milliseconds(300)),
+        limits: .init(looking: .seconds(1), check: .milliseconds(300)),
         pictures: nil
     )
     let source = ScreenTextSource(
