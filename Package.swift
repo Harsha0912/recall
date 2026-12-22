@@ -128,6 +128,12 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "ReadHunt",
+            dependencies: ["RecallCore", "RecallKit", "RecallScreen", "RecallStorage"],
+            path: "Tests/ReadHunt"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
