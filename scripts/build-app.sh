@@ -11,6 +11,10 @@ CONTENTS="$APP/Contents"
 
 source scripts/lib/build-identity.sh
 source scripts/lib/build-signing.sh
+source scripts/release-values.sh
+source scripts/lib/release-values.sh
+check_release_values Sources/RecallCore/RecallVersion.swift
+use_release_feed_key
 check_release_inputs
 SOURCE_REVISION="$(clean_source_revision || true)"
 if shipping_build && [[ -z "$SOURCE_REVISION" ]]; then
@@ -90,7 +94,7 @@ cat >"$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleVersion</key>
     <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>$RELEASE_MINIMUM_MACOS</string>
     <!-- A menu bar app: no Dock icon, no app menu. -->
     <key>LSUIElement</key>
     <true/>
@@ -117,7 +121,11 @@ else
     if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
         eval "$(tr -d '\r' <google-oauth.env)"
     fi
-    if [[ -n "${RECALL_GOOGLE_CLIENT_ID:-}" && -n "${RECALL_GOOGLE_CLIENT_SECRET:-}" ]]; then
+    google_client=0
+    adds_google_client || google_client=$?
+    if [[ $google_client == 2 ]]; then
+        exit 1
+    elif [[ $google_client == 0 ]]; then
         echo "==> Adding the Google Drive sign-in client"
         /usr/libexec/PlistBuddy \
             -c "Add :RecallGoogleClientID string $RECALL_GOOGLE_CLIENT_ID" \
@@ -151,7 +159,8 @@ fi
 stamp_update_channel "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY" "${RECALL_VERIFICATION_ONLY-0}"
 stamp_update_feed "$SOURCE_REVISION" "$CONTENTS/Info.plist" "$IDENTITY"
 if shipping_build; then
-    echo "==> Shipping build: updates come from ${RECALL_FEED_URL-$RECALL_DEFAULT_FEED_URL}"
+    echo "==> Shipping build $VERSION for macOS $RELEASE_MINIMUM_MACOS or newer, Google Drive $RELEASE_GOOGLE_DRIVE"
+    echo "==> Updates come from ${RECALL_FEED_URL-$RECALL_DEFAULT_FEED_URL}, update key $RECALL_FEED_PUBLIC_KEY"
 fi
 
 sign() {
