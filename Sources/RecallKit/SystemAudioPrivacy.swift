@@ -17,6 +17,10 @@ public enum SystemAudioPrivacy {
         )
     }
 
+    static func exclusions(_ list: ExclusionList, hearsBrowser: Bool) -> ExclusionList {
+        hearsBrowser ? list.leavingOutPrivateWindows : list
+    }
+
     static func silence(from privacy: AudioPrivacy) -> AudioSilence {
         var whilePlaying: [PlaybackSilence] = []
         var covered = Set<AudioDoubt>()

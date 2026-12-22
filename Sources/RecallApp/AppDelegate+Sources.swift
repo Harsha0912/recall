@@ -39,6 +39,7 @@ extension AppDelegate {
             savedControl: { [control = controller.control] in
                 control.currentOrPaused()
             },
+            hearsBrowser: { MeetCall.shared.hearsBrowser },
             frames: frames,
             liveCoverage: coverage
         ).map { source -> any StatusSource in
