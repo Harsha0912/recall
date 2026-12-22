@@ -352,7 +352,8 @@ struct SettingsView: View {
                 StorageSummary(
                     measure: model.storage,
                     mark: model.mark,
-                    limitNote: model.state.storageLimitNote
+                    limitNote: model.state.storageLimitNote,
+                    earlierNote: model.state.earlierRecordings?.text
                 )
             }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in

@@ -185,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
                 }
+                findEarlierRecordings()
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))

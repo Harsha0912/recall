@@ -61,12 +61,15 @@ public struct MediaSweep: Sendable {
         let all = Set(paths)
         let settled = paths.filter { !isPending($0, among: all) }
         let known = try database.mediaFilePaths()
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
         try beforeRemoving()
         for path in settled {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
-            remove(mediaFolder.root.appendingPathComponent(path), olderThan: cutoff, &report) {
+            let url = mediaFolder.root.appendingPathComponent(path)
+            guard !earlier.holds(url, path: path) else { continue }
+            remove(url, olderThan: cutoff, &report) {
                 guard !isPartial else { return true }
                 let note = PendingMediaRows.sidecarPath(for: relative)
                 guard PendingMediaRows.isAbsent(note, in: mediaFolder) else { return false }
@@ -83,6 +86,7 @@ public struct MediaSweep: Sendable {
             .reap(
                 keeping: known,
                 olderThan: now.addingTimeInterval(-CoverageFiles.inFlightAllowance),
+                isEarlier: earlier.holds,
                 isSaved: database.isMediaSaved
             )
         report.removed += coverage.removed

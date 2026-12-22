@@ -80,7 +80,7 @@ The installer builds and checks the replacement first. If the installed app is r
 
 A change to the database layout needs extra care. Follow the instructions for that release and close every older reader before opening the new library. Signed installs with different layout stamps require a separately reviewed upgrade. If the menu says **Database Unavailable** because another process still has the database open, close the old reader and choose **Retry**.
 
-Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, and `recall status` shows the backups until then. Restoring an older backup discards everything recorded since that backup. Before restoring, stop Recall and every command using the data folder and keep a separate copy of the current data. Put the older build back without launching it. Remove `recall.db-wal` and `recall.db-shm` if present before restoring the backup as `recall.db`.
+Before it changes the layout, Recall checkpoints `recall.db` and copies it, with `-wal` and `-shm` if they are there, to `recall.db-backup-YYYYMMDD-HHMMSS` in the same folder. The copy is still encrypted with the same key. If the copy fails, for example because the disk is full, Recall changes nothing and stops with a message saying how much space it needs. The retention run deletes each backup once it is 7 days old, or up to 30 days after `recall.db` went missing, and `recall status` shows the backups until then. Restoring an older backup discards everything recorded since that backup. Before restoring, stop Recall and every command using the data folder and keep a separate copy of the current data. Put the older build back without launching it. Remove `recall.db-wal` and `recall.db-shm` if present before restoring the backup as `recall.db`.
 
 While the upgrade runs, the menu shows a percentage. Recording starts when it finishes. `recall status` shows upgrade progress, and other `recall` commands wait for the upgrade and say so. On this Mac the upgrade to shared text blocks took 30 seconds for 100,000 made-up moments of about 3,000 characters each (a 1.2 GB database, so a 1.2 GB backup), measured with a debug build; a release build is faster.
 
@@ -238,7 +238,7 @@ recall delete --last 15m --yes   # deletes screen text, transcripts, audio, vide
 recall delete --last 1d --yes    # deletes the last 24 hours
 ```
 
-`--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole.
+`--last` takes any whole number of minutes (`m`), hours (`h`) or days (`d`), up to a week. A recording that only partly falls in the range is deleted whole. If `recall.db` is missing or empty, the command deletes nothing and says so.
 
 Recall.app holds some recordings in memory before it saves them: the audio chunk in progress, chunks waiting for transcription, and the 5-minute video file in progress. A delete drops those first, then deletes what is saved, so the deleted minutes cannot be saved a moment later.
 
@@ -560,7 +560,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
 - `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time. `recall.db-purge.lock` does the same for scrubbing deleted text.
-- `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
+- `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days. If `recall.db` went missing after that, it stays for 30 days, because it may hold the only text.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
@@ -577,6 +577,8 @@ One catch about backups: the login keychain is an ordinary file, and Time Machin
 If the database or the media files exist but their key is gone, Recall stops with an error instead of making a new key, because a new key can never open old files. Recall never replaces a saved key either: saving is add-only, and a program that loses the race to make a key reads the winner's.
 
 Recall removes leftover files on its own: media files no recording points at (for example when deleting a file failed), half-written files from a crash, and decrypted playback copies in the temp folder. It does this at launch and with each retention run, and it never touches a file changed in the last 15 minutes.
+
+**If `recall.db` goes missing or is emptied,** Recall starts a new history the next time it opens, but it keeps the sound and video from before. They aren't in the new history, so Recall can't show them. The menu says so for a week, and Settings and `recall status` say how many there are and how much space they use. They stay until your time limit for sound and video, don't count toward the storage limit, and Delete Recent still removes the ones from the time you choose. If the sound or video folder is a link to another place, Recall leaves them alone there. They still fill the disk, so when space is low, Recall can stop growing sooner. While Google Drive is on, they stay on this Mac. To get them back, stop Recall and every command using the data folder, and copy the whole folder somewhere safe. Remove `recall.db-wal` and `recall.db-shm` if present, then put back a `recall.db` from a backup. That replaces the new history, and **Recall then deletes the sound and video recorded after that backup was made**, because the older file doesn't list them. Your copy of the folder still has them.
 
 ARCHITECTURE.md shows the order in which the privacy steps run.
 

@@ -200,7 +200,10 @@ public struct StorageBudget: Sendable {
     }
 
     public func plan(now: Date, sizes measured: StoreSizes? = nil) throws -> BudgetPlan {
-        try plan(now: now, sizes: measured, leaving: Leaving())
+        let sizes = try measured.map {
+            try Self.leavingOutEarlier($0, in: database, mediaFolder: mediaFolder, now: now)
+        }
+        return try plan(now: now, sizes: sizes, leaving: Leaving())
     }
 
     func plan(now: Date, sizes measured: StoreSizes?, leaving gone: Leaving) throws -> BudgetPlan {
@@ -370,12 +373,45 @@ public struct StorageBudget: Sendable {
     }
 
     private func measure(now: Date) throws -> StoreSizes {
-        try StorageUsage.measure(
+        var sizes = try StorageUsage.measure(
             dataDirectory: mediaFolder.dataDirectory,
             database: database,
             now: now,
             growth: false
         ).sizes
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
+        let files = try earlier.files()
+        sizes.audio = files.audioBytes
+        sizes.video = files.videoBytes
+        if Self.keepsCopies(earlier, now: now) {
+            sizes.backups = 0
+        }
+        return sizes
+    }
+
+    private static func keepsCopies(_ earlier: EarlierHistory, now: Date) -> Bool {
+        DatabaseUpgrade.backups(in: earlier.dataDirectory).contains {
+            earlier.keepsBackup(from: $0.date, now: now)
+        }
+    }
+
+    package static func leavingOutEarlier(
+        _ measured: StoreSizes,
+        in database: RecallDatabase,
+        mediaFolder: MediaFolder,
+        now: Date
+    ) throws -> StoreSizes {
+        var sizes = measured
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
+        let recordings = try earlier.recordings()
+        for recording in recordings {
+            switch recording.kind {
+            case .audio: sizes.audio = max(0, sizes.audio - recording.bytes)
+            case .video: sizes.video = max(0, sizes.video - recording.bytes)
+            }
+        }
+        if keepsCopies(earlier, now: now) { sizes.backups = 0 }
+        return sizes
     }
 
     private func textCutoff(keepAfter: Date) throws -> Date {
