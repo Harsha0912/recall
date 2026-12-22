@@ -103,7 +103,9 @@ extension SearchDragTests {
             if expanded {
                 let drag = NSPoint(x: strip.minX + 12, y: strip.midY)
                 try #require(target(at: drag) === grip)
-                try click(NSPoint(x: center.x + 26, y: center.y))
+                try click(
+                    NSPoint(x: host.bounds.minX + PanelMetrics.backCorner + 4, y: center.y)
+                )
                 try #require(model.timeline === session)
                 try click(drag)
                 try #require(model.timeline === session)
