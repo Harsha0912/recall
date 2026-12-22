@@ -28,6 +28,11 @@ private final class DisplayReference: @unchecked Sendable {
     }
 }
 
+private struct SurveyedScreen: @unchecked Sendable {
+    let content: SCShareableContent
+    let plan: CaptureFilterPlan
+}
+
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
@@ -54,11 +59,21 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private(set) var lastSurveyAt = ContinuousClock.now
     private var surveyPace = SurveyPace()
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
+    private var reportStop: (@Sendable (String) -> Void)?
+    private let deadline: CaptureDeadline
+    private var session: UUID?
+    private var isInterrupted = false
+    private var quickStarts = 0
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
 
     public init(detection: BrowserDetection = .shared) {
+        self.init(detection: detection, deadline: CaptureDeadline())
+    }
+
+    init(detection: BrowserDetection = .shared, deadline: CaptureDeadline) {
         self.detection = detection
+        self.deadline = deadline
     }
 
     public func leftOutNote() async -> String? {
@@ -96,11 +111,31 @@ public actor ScreenCaptureFrameSource: FrameSource {
         recordingEvidence = settings.trial != .off
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
-        let (content, plan) = try await survey()
+        let surveyed: SurveyedScreen
+        do {
+            surveyed = try await deadline.run(within: startLimit) {
+                try await self.surveyScreen()
+            }
+        } catch {
+            if opening == token {
+                startFailed(error)
+                records = WindowRecords()
+            }
+            throw error
+        }
+        let (content, plan) = (surveyed.content, surveyed.plan)
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        let stopped: @Sendable (String) -> Void = { reason in
+            Task {
+                if reason != Self.displaysChanged { await self.interrupted(token) }
+                onStop(reason)
+            }
+        }
         deliver = onFrame
+        reportStop = stopped
+        session = token
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
@@ -128,12 +163,13 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     settings: settings,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
                     onFrame: gated(flow: flow, displayFrame: displayFrame),
-                    onStop: onStop
+                    onStop: stopped
                 )
                 try await startDisplay(stream)
             }
             guard opening == token else { throw CancellationError() }
-            watchForChanges(flow: flow, onStop: onStop)
+            quickStarts = 0
+            watchForChanges(flow: flow, onStop: stopped)
         } catch {
             if opening == token { await stop() }
             throw error
@@ -148,11 +184,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams.append(display)
         do {
-            try await display.start()
+            try await deadline.run(within: startLimit) { try await display.start() }
             try Task.checkCancellation()
             guard streams.contains(where: { $0 === display }) else { throw CancellationError() }
         } catch {
-            if streams.contains(where: { $0 === display }) { await stop() }
+            if streams.contains(where: { $0 === display }) {
+                startFailed(error)
+                await stop()
+            }
             throw error
         }
     }
@@ -179,6 +218,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let previous = flow
         flow = nil
         deliver = nil
+        reportStop = nil
         for stream in closing { stream.retire() }
         if previous != nil { OwnWindows.shared.onChange(nil) }
         refreshTask?.cancel()
@@ -196,17 +236,65 @@ public actor ScreenCaptureFrameSource: FrameSource {
         windowEvents?.stop()
         windowEvents = nil
         records = WindowRecords()
+        let stopLimit = isInterrupted ? deadline.stopAfterInterruption : deadline.stop
+        isInterrupted = false
+        session = nil
         let task = Task {
             await previous?.stopped()
             await withTaskGroup(of: Void.self) { group in
                 for stream in closing {
-                    group.addTask { await stream.stop() }
+                    group.addTask { await self.close(stream, within: stopLimit) }
                 }
             }
             shutdown = nil
         }
         shutdown = task
         await task.value
+    }
+
+    private var startLimit: Duration {
+        let limits = deadline.startsAfterInterruption
+        guard quickStarts > 0, quickStarts <= limits.count else { return deadline.start }
+        return limits[limits.count - quickStarts]
+    }
+
+    private func startFailed(_ error: any Error) {
+        guard error as? FrameSourceError == .notAnswering else { return }
+        isInterrupted = !streams.isEmpty
+        quickStarts = max(0, quickStarts - 1)
+    }
+
+    func interrupted(_ stopped: UUID?) {
+        guard stopped == session else { return }
+        isInterrupted = true
+        quickStarts = deadline.startsAfterInterruption.count
+    }
+
+    private nonisolated func close(
+        _ stream: any CapturedDisplay,
+        within limit: Duration
+    ) async {
+        let answer: Void? = try? await deadline.run(within: limit) { await stream.stop() }
+        if answer == nil {
+            Logger(subsystem: "io.github.harsha0912.recall", category: "visual").error(
+                "gave up on stopping a display stream that macOS did not answer"
+            )
+        }
+    }
+
+    private func surveyScreen() async throws -> SurveyedScreen {
+        let (content, plan) = try await survey()
+        return SurveyedScreen(content: content, plan: plan)
+    }
+
+    func reportStops(to handler: @escaping @Sendable (String) -> Void) {
+        reportStop = handler
+    }
+
+    private func stoppedAnswering(_ flow: FrameFlow) {
+        guard self.flow === flow, let report = reportStop else { return }
+        reportStop = nil
+        report(FrameSourceError.notAnswering.description)
     }
 
     private func refresh(for flow: FrameFlow) async {
@@ -241,6 +329,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard !Task.isCancelled, flow != nil, resting != streamsResting else { return }
         streamsResting = resting
         let current = flow
+        let late = current.map { flow in
+            deadline.watch(within: deadline.refresh) { [weak self] in
+                await self?.stoppedAnswering(flow)
+            }
+        }
+        defer { late?.cancel() }
         for reference in streams.map(DisplayReference.init) {
             guard flow === current, !Task.isCancelled else { return }
             await reference.display?.rest(resting)
@@ -311,6 +405,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.begin(afterWaiting: !streamsResting && received - receivedAtLastSurvey >= 2)
         receivedAtLastSurvey = received
         defer { watch.finish() }
+        let late = deadline.watch(within: deadline.refresh) { [weak self] in
+            await self?.stoppedAnswering(flow)
+        }
+        defer { late.cancel() }
         let surveyResult = await repeatSurvey(for: flow) { source in
             try await survey(source, watch)
         }
