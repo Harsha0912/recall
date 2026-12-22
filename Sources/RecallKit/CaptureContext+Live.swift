@@ -26,7 +26,8 @@ extension CaptureContext {
             mediaFolder: MediaFolder(dataDirectory: config.dataDirectory),
             mediaFiles: mediaFiles
         )
-        DispatchQueue.global(qos: .utility).async { _ = try? sweep.run() }
+        let spared = CleanupDates.unsure(in: config.dataDirectory)
+        DispatchQueue.global(qos: .utility).async { _ = try? sweep.run(sparing: spared) }
         return CaptureContext(
             config: config,
             hardware: HardwareTier.current(),
