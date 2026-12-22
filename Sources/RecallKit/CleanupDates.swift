@@ -129,10 +129,11 @@ public final class CleanupDates: @unchecked Sendable {
                     asksAfter: asksAfter,
                     newestRecording: newestRecording
                 )
+            let asked = next.ahead > asksAfter
             next.move(to: now, steady)
             let asks = next.ahead > asksAfter
+            if asks || asked { next.waited = 0 }
             if abs(next.ahead) <= Self.small || !asks && next.waited >= Self.wait { next.trust() }
-            if asks { next.waited = 0 }
             remember(next, asks: asks)
             func waits(_ time: TimeInterval, for wait: DateJump.Wait) -> DateJump {
                 DateJump(days: Int((time / Self.day).rounded()), since: next.since, wait: wait)

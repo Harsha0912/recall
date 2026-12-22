@@ -31,7 +31,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 `cleanup-dates.json` holds the date Recall expects and, when the Mac's date differs, the date the Mac showed at that moment. Nothing else is saved.
 
-Recall checks and saves the date 10 minutes after it opens, then once an hour, and every minute while it waits. After a restart it can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
+Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart it can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
 
 - **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened.
 - **From a newer version:** it reads the fields it knows.

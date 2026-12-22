@@ -453,6 +453,32 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     #expect(!ranAfterHours && ranAfterADay)
 }
 
+@Test(arguments: [false, true])
+func aQuestionLeftOpenDuringALongSleepStillWaitsADay(restarts: Bool) throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    let wrong = history.at(7) + 1_200
+    try app.timer(clock: wrong)
+    #expect(app.jump?.asks == true)
+    if restarts {
+        app = try history.restartedApp()
+        app.dates.launched(now: wrong + 1.2 * clockDay)
+    }
+
+    let awake = wrong + 1.2 * clockDay - 1_800
+    let ran = try app.timer(clock: awake, after: restarts ? 60 : 1.2 * clockDay)
+    let ranSoon = try app.timer(clock: awake + 900, after: 900)
+    #expect(!ran && !ranSoon)
+    #expect(app.jump?.wait == .aDay)
+    #expect(try history.left() == before)
+
+    let ranAfterADay = try app.timer(clock: awake + 25 * hour, after: 25 * hour - 900)
+    #expect(ranAfterADay)
+}
+
 @Test func aSecondJumpStartsTheWaitAgain() throws {
     let history = try ClockHistory()
     defer { history.remove() }
