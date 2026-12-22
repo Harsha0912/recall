@@ -11,6 +11,20 @@ extension AppController {
         update { $0.openFailure = nil }
         start()
     }
+
+    func retryStartup(after recovery: StartupRecovery?, _ start: () -> Void) {
+        guard recovery?.findsSameDatabase == true else { return }
+        retryStartup(start)
+    }
+
+    func retryStartupIfDue(
+        _ recovery: StartupRecovery?,
+        now: Date = Date(),
+        _ start: () -> Void
+    ) {
+        guard state.canRetryStartup, recovery?.isDue(now: now) == true else { return }
+        start()
+    }
 }
 
 extension AppDelegate {
