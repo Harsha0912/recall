@@ -97,7 +97,7 @@ public final class TranscriptStore: @unchecked Sendable {
         withTextOnly: Bool,
         micOnly: Bool = false
     ) throws -> [TranscriptRecord] {
-        try database.locked {
+        try database.reading { database in
             let order = newestFirst ? "started_at DESC" : "started_at"
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments "
@@ -152,7 +152,7 @@ public final class TranscriptStore: @unchecked Sendable {
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         let excerpt = snippets ? "snippet(transcripts_fts, 0, ?1, ?2, '…', 12)" : "''"
-        return try database.locked {
+        return try database.reading { database in
             let statement = try database.prepare(
                 """
                 SELECT t.id, t.audio_segment_id, t.stream, t.started_at, t.ended_at,

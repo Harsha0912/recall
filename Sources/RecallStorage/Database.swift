@@ -12,10 +12,14 @@ final class Database {
 
     private var afterCommit: [() -> Void] = []
 
+    private let writer = WritingThread()
+    var readers: ReadConnections?
+
     init(
         url: URL,
         key: Data,
         exclusive: Bool = false,
+        queryOnly: Bool = false,
         busyMilliseconds: Int32 = busyTimeoutMilliseconds
     ) throws {
         guard key.count == DatabaseKey.byteCount else {
@@ -26,7 +30,8 @@ final class Database {
             throw StorageError.sqlite(code: started, message: "SQLCipher did not start")
         }
         var connection: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let creates = queryOnly ? 0 : SQLITE_OPEN_CREATE
+        let flags = SQLITE_OPEN_READWRITE | creates | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
         guard status == SQLITE_OK, let connection else {
             let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
@@ -44,6 +49,9 @@ final class Database {
         }
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA secure_delete = ON")
+        if queryOnly {
+            try execute("PRAGMA query_only = ON")
+        }
     }
 
     deinit {
@@ -91,9 +99,16 @@ final class Database {
         return try body()
     }
 
+    func reading<Result>(_ body: (Database) throws -> Result) throws -> Result {
+        guard let readers, !writer.isCurrent else { return try locked { try body(self) } }
+        return try readers.use(body)
+    }
+
     func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try locked {
             try execute("BEGIN IMMEDIATE")
+            writer.begin()
+            defer { writer.end() }
             afterCommit = []
             do {
                 let result = try body()

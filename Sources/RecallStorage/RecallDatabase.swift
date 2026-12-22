@@ -85,6 +85,9 @@ public final class RecallDatabase: @unchecked Sendable {
             if found == 0 {
                 try Schema.markFreePagesScrubbed(database)
             }
+            database.readers = ReadConnections {
+                try Database(url: databaseURL, key: key, queryOnly: true)
+            }
             return database
         }
     }

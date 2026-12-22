@@ -27,7 +27,7 @@ extension MomentStore {
         before position: RecentPosition?,
         limit: Int
     ) throws -> [(position: RecentPosition, moment: Moment)] {
-        try database.locked {
+        try database.reading { database in
             let shown = try shownSQL("m.")
             let statement = try database.prepare(
                 """
@@ -65,7 +65,7 @@ extension TranscriptStore {
         before position: RecentPosition?,
         limit: Int
     ) throws -> [(position: RecentPosition, record: TranscriptRecord)] {
-        try database.locked {
+        try database.reading { database in
             let statement = try database.prepare(
                 """
                 SELECT \(Self.columns) FROM transcript_segments

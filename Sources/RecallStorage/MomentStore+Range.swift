@@ -9,7 +9,7 @@ extension MomentStore {
         newestFirst: Bool = false,
         withText: Bool = true
     ) throws -> [Moment] {
-        try database.locked {
+        try database.reading { database in
             let shown = try shownSQL("m.")
             let order = newestFirst ? "timestamp DESC" : "timestamp"
             let statement = try database.prepare(

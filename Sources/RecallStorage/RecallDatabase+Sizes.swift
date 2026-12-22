@@ -29,9 +29,9 @@ extension RecallDatabase {
     ]
 
     public func databaseBytes() throws -> DatabaseBytes {
-        try database.locked {
-            let used = try pragma("page_count") - pragma("freelist_count")
-            let total = Int64(used) * Int64(try pragma("page_size"))
+        try database.reading { database in
+            let used = try pragma("page_count", in: database) - pragma("freelist_count", in: database)
+            let total = Int64(used) * Int64(try pragma("page_size", in: database))
             let tree = try database.prepare(
                 "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = ? AND aggregate = TRUE"
             )
@@ -98,7 +98,7 @@ extension RecallDatabase {
         }
     }
 
-    private func pragma(_ name: String) throws -> Int {
+    private func pragma(_ name: String, in database: Database) throws -> Int {
         let statement = try database.prepare("PRAGMA \(name)")
         return try statement.step() ? statement.int(at: 0) : 0
     }

@@ -4,7 +4,7 @@ import RecallCore
 extension MomentStore {
     public func moments(rowIDs: [Int64]) throws -> [Int64: Moment] {
         guard !rowIDs.isEmpty else { return [:] }
-        return try database.locked {
+        return try database.reading { database in
             let shown = try shownSQL("m.")
             let placeholders = Array(repeating: "?", count: rowIDs.count).joined(separator: ", ")
             let statement = try database.prepare(
@@ -28,7 +28,7 @@ extension MomentStore {
 extension TranscriptStore {
     public func segments(ids: [Int64]) throws -> [Int64: TranscriptRecord] {
         guard !ids.isEmpty else { return [:] }
-        return try database.locked {
+        return try database.reading { database in
             let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments WHERE id IN (\(placeholders))"

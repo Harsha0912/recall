@@ -50,7 +50,7 @@ extension MomentStore {
         limit: Int,
         mentioning words: [String] = []
     ) throws -> [WindowVisit] {
-        try database.locked {
+        try database.reading { database in
             let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
@@ -83,7 +83,7 @@ extension MomentStore {
     }
 
     public func appNames(limit: Int) throws -> [String] {
-        try database.locked {
+        try database.reading { database in
             let shown = try shownSQL("")
             let statement = try database.prepare(
                 """
@@ -103,7 +103,7 @@ extension MomentStore {
 
 extension TranscriptStore {
     public func speakerNames(limit: Int) throws -> [String] {
-        try database.locked {
+        try database.reading { database in
             let statement = try database.prepare(
                 """
                 SELECT speaker FROM transcript_segments

@@ -149,7 +149,7 @@ extension EmbeddingStore {
     }
 
     public func counts(model: String) throws -> EmbeddingCounts {
-        try database.locked {
+        try database.reading { database in
             let statement = try database.prepare(
                 """
                 SELECT

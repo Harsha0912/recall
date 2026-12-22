@@ -124,8 +124,9 @@ public final class MomentStore: @unchecked Sendable {
         snippets: Bool = true
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
-        return try database.locked {
+        return try database.reading { database in
             try search(
+                in: database,
                 ftsQuery: ftsQuery,
                 phrase: phrase,
                 limit: limit,
@@ -139,6 +140,7 @@ public final class MomentStore: @unchecked Sendable {
     }
 
     private func search(
+        in database: Database,
         ftsQuery: String,
         phrase: Bool,
         limit: Int,
