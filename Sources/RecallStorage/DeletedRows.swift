@@ -140,22 +140,59 @@ extension RecallDatabase {
     func replay(_ deletion: BackupDeletion) throws {
         let (start, end) = deletion.range
         try inTransaction {
+            let kept = Set(deletion.rows.keptMoments)
+            let inside = try moments.ids(touching: start, end).filter { !kept.contains($0) }
             let shownFrom = [
-                try moments.earliest(overlapping: start, end),
-                try moments.earliestOriginal(of: deletion.rows.moments),
+                try moments.earliestOriginal(of: deletion.rows.moments + inside),
+                try earliestRecording(overlapping: start, end),
             ].compactMap(\.self).min()
             if let shownFrom { _ = try deleteCopies(from: shownFrom, to: .distantFuture) }
+            try removeVideo(ofCopies: deletion.rows.moments)
             try remove(deletion.rows)
             _ = try video.deleteFrames(from: start, to: end)
             _ = try video.deleteSegments(from: start, to: end)
-            let kept = Set(deletion.rows.keptMoments)
-            try moments.delete(try moments.ids(touching: start, end).filter { !kept.contains($0) })
+            try moments.delete(inside)
             try moments.cutAway(from: start, to: end)
             _ = try transcripts.delete(from: start, to: end)
             _ = try audioSegments.delete(from: start, to: end)
             _ = try pins.delete(from: start, to: end)
         }
         guard try purgeDeletedContent() else { throw HistoryBackupError.deletionUnfinished }
+    }
+
+    private func earliestRecording(overlapping start: Date, _ end: Date) throws -> Date? {
+        let find = try database.prepare(
+            """
+            SELECT min(first) FROM (
+                SELECT min(started_at) AS first FROM transcript_segments
+                    WHERE \(TimeRange.overlapsSQL)
+                UNION ALL SELECT min(started_at) FROM video_segments
+                    WHERE \(TimeRange.overlapsSQL)
+                UNION ALL SELECT min(started_at) FROM audio_segments
+                    WHERE \(TimeRange.overlapsSQL)
+            )
+            """
+        )
+        try TimeRange.bind(start, end, to: find)
+        guard try find.step(), !find.isNull(at: 0) else { return nil }
+        return find.date(at: 0)
+    }
+
+    private func removeVideo(ofCopies ids: [String]) throws {
+        let delete = try database.prepare(
+            """
+            DELETE FROM video_segments WHERE id IN (
+                SELECT frames.video_segment_id FROM frames
+                JOIN moments ON moments.rowid = frames.moment_rowid
+                WHERE moments.id = ? AND NOT (\(MomentStore.originalSQL("moments.")))
+            )
+            """
+        )
+        for id in ids {
+            try delete.reset()
+            try delete.bind(id, at: 1)
+            _ = try delete.step()
+        }
     }
 
     private func remove(_ rows: DeletedRows) throws {
