@@ -1,0 +1,52 @@
+#include <errno.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <unistd.h>
+static atomic_long inside, outside, readable, headers, plain, pages;
+static char where[1024];
+static void look(int fd, const void *b, size_t n) {
+  struct stat s;
+  int e = errno;
+  if (fstat(fd, &s) == 0 && S_ISREG(s.st_mode)) {
+    char p[1024] = "?";
+    fcntl(fd, F_GETPATH, p);
+    const char *r = getenv("HUNT_ROOT"), *k = getenv("HUNT_KILL");
+    int in = r && strstr(p, r) != 0;
+    atomic_fetch_add(in ? &inside : &outside, (long)n);
+    if (memmem(b, n, "plainmarkerzz", 13) && atomic_fetch_add(&readable, 1) == 0) strlcpy(where, p, sizeof where);
+    if (memmem(b, n, "SQLite format 3", 15)) atomic_fetch_add(&headers, 1);
+    if (n >= 1024) {
+      size_t same = 0;
+      const unsigned char *c = b;
+      for (size_t i = 0; i < n; i++) same += c[i] == 0 || c[i] == ' ' || c[i] == 'a';
+      atomic_fetch_add(&pages, 1);
+      if (same * 20 > n) atomic_fetch_add(&plain, 1);
+    }
+    if (k && atomic_load(&inside) + atomic_load(&outside) >= atol(k)) kill(getpid(), SIGKILL);
+  }
+  errno = e;
+}
+__attribute__((destructor)) static void report(void) {
+  const char *f = getenv("HUNT_AUDIT");
+  if (!f) return;
+  FILE *o = fopen(f, "w");
+  if (!o) return;
+  fprintf(o, "%ld MB in the data folder, %ld MB outside, large writes %ld, not random-looking %ld, readable writes %ld, plain headers %ld, first readable in %s\n",
+          atomic_load(&inside) / 1000000, atomic_load(&outside) / 1000000, atomic_load(&pages), atomic_load(&plain),
+          atomic_load(&readable), atomic_load(&headers), where[0] ? where : "none");
+  fclose(o);
+}
+ssize_t a_pwrite(int fd, const void *b, size_t n, off_t o) { look(fd, b, n); return pwrite(fd, b, n, o); }
+ssize_t a_write(int fd, const void *b, size_t n) { look(fd, b, n); return write(fd, b, n); }
+ssize_t a_writev(int fd, const struct iovec *v, int c) { for (int i = 0; i < c; i++) look(fd, v[i].iov_base, v[i].iov_len); return writev(fd, v, c); }
+ssize_t a_pwritev(int fd, const struct iovec *v, int c, off_t o) { for (int i = 0; i < c; i++) look(fd, v[i].iov_base, v[i].iov_len); return pwritev(fd, v, c, o); }
+extern ssize_t write_nc(int, const void *, size_t) __asm("_write$NOCANCEL");
+extern ssize_t pwrite_nc(int, const void *, size_t, off_t) __asm("_pwrite$NOCANCEL");
+#define I(r, o) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } i_##r##_##o = { (void *)r, (void *)o }
+I(a_pwrite, pwrite); I(a_write, write); I(a_write, write_nc); I(a_pwrite, pwrite_nc); I(a_writev, writev); I(a_pwritev, pwritev);
