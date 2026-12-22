@@ -95,6 +95,7 @@ public actor EmbeddingIndexer: CaptureSource {
 
     public static let attemptsPerRow = 3
     public static let faultStreak = 3
+    static let mostInterruptions = 20
     public static let probeText = "Recall checks that the embedding model answers."
 
     @discardableResult
@@ -103,10 +104,16 @@ public actor EmbeddingIndexer: CaptureSource {
         try await engine.prepare()
         try database.embeddings.deleteVectors(notFrom: engine.modelID)
         var embedded = 0
+        var interruptions = 0
         while true {
             let round = try await indexRound(engine: engine, now: now())
             embedded += round.embedded
-            if round.isEmpty {
+            guard round.isEmpty else {
+                interruptions = 0
+                continue
+            }
+            interruptions += 1
+            guard round.isInterrupted, interruptions < Self.mostInterruptions else {
                 return embedded
             }
         }
@@ -188,9 +195,12 @@ public actor EmbeddingIndexer: CaptureSource {
         where chrome[Self.appKey(pending[index].moment)]?.isEmpty == false {
             pending[index].chromeGeneration = generation
         }
-        let moments = try await index(
+        var moments = try await index(
             pending,
             engine: engine,
+            isStale: { row in
+                try row.chromeGeneration.map { try store.deletions() != $0 } ?? false
+            },
             plan: { row in
                 try Self.momentPlan(
                     row,
@@ -201,9 +211,8 @@ public actor EmbeddingIndexer: CaptureSource {
             },
             markFailed: { try store.markFailed($0, model: model) }
         )
-        if canRefresh, moments.isEmpty, !pending.isEmpty,
-            try store.queueGeneration() != generation
-        {
+        moments.isInterrupted = try !pending.isEmpty && store.deletions() != generation
+        if canRefresh, moments.isEmpty, moments.isInterrupted {
             return try await indexRound(engine: engine, now: now, canRefresh: false)
         }
         let transcripts = try await index(
@@ -237,7 +246,7 @@ public actor EmbeddingIndexer: CaptureSource {
 
     func cachedChrome(for pending: [PendingMoment], now: Date) throws -> [String: Set<String>] {
         guard !pending.isEmpty else { return [:] }
-        let generation = try database.embeddings.queueGeneration()
+        let generation = try database.embeddings.deletions()
         if generation != chromeGeneration {
             chromeCache.removeAll()
             chromeGeneration = generation
@@ -317,12 +326,14 @@ public actor EmbeddingIndexer: CaptureSource {
     private func index<Pending>(
         _ rows: [Pending],
         engine: any EmbeddingEngine,
+        isStale: (Pending) throws -> Bool = { _ in false },
         plan: (Pending) throws -> EmbedPlan?,
         markFailed: (Pending) throws -> Bool
     ) async throws -> IndexRound {
         var round = IndexRound()
         var streak: [Pending] = []
         for row in rows {
+            if try isStale(row) { continue }
             guard let work = try plan(row) else {
                 round.failed += try markFailed(row) ? 1 : 0
                 continue
@@ -446,11 +457,16 @@ struct EmbedPlan {
 struct IndexRound {
     var embedded = 0
     var failed = 0
+    var isInterrupted = false
 
     var isEmpty: Bool { embedded + failed == 0 }
 
     static func + (left: IndexRound, right: IndexRound) -> IndexRound {
-        IndexRound(embedded: left.embedded + right.embedded, failed: left.failed + right.failed)
+        IndexRound(
+            embedded: left.embedded + right.embedded,
+            failed: left.failed + right.failed,
+            isInterrupted: left.isInterrupted || right.isInterrupted
+        )
     }
 
     static func += (left: inout IndexRound, right: IndexRound) {

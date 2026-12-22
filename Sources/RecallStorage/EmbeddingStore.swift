@@ -11,7 +11,7 @@ public final class EmbeddingStore: @unchecked Sendable {
     }
 
     func matchesCurrentMoment(_ pending: PendingMoment) throws -> Bool {
-        if let generation = pending.chromeGeneration, try queueGeneration() != generation {
+        if let generation = pending.chromeGeneration, try deletions() != generation {
             return false
         }
         let current = try database.prepare(
@@ -87,16 +87,31 @@ public final class EmbeddingStore: @unchecked Sendable {
         }
     }
 
+    private func storedBlobs(kind: EmbeddedKind, ownerID: Int64, model: String) throws -> [Data] {
+        let stored = try database.prepare(
+            "SELECT vector FROM \(kind.table) WHERE \(kind.ownerColumn) = ? AND model = ? "
+                + "ORDER BY chunk"
+        )
+        try stored.bind(ownerID, at: 1)
+        try stored.bind(model, at: 2)
+        var blobs: [Data] = []
+        while try stored.step() { blobs.append(stored.data(at: 0)) }
+        return blobs
+    }
+
     private func replace(_ vectors: [[Float]], kind: EmbeddedKind, ownerID: Int64, model: String)
         throws
     {
+        let blobs = vectors.map(VectorBlob.encode)
+        guard try blobs.isEmpty || storedBlobs(kind: kind, ownerID: ownerID, model: model) != blobs
+        else { return }
         let delete = try database.prepare(
             "DELETE FROM \(kind.table) WHERE \(kind.ownerColumn) = ? AND model = ?"
         )
         try delete.bind(ownerID, at: 1)
         try delete.bind(model, at: 2)
         _ = try delete.step()
-        for (chunk, vector) in vectors.enumerated() {
+        for (chunk, blob) in blobs.enumerated() {
             let insert = try database.prepare(
                 "INSERT INTO \(kind.table) (\(kind.ownerColumn), model, chunk, vector) "
                     + "VALUES (?, ?, ?, ?)"
@@ -104,7 +119,7 @@ public final class EmbeddingStore: @unchecked Sendable {
             try insert.bind(ownerID, at: 1)
             try insert.bind(model, at: 2)
             try insert.bind(chunk, at: 3)
-            try insert.bind(VectorBlob.encode(vector), at: 4)
+            try insert.bind(blob, at: 4)
             _ = try insert.step()
         }
     }

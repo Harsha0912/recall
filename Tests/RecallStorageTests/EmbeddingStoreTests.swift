@@ -106,6 +106,44 @@ private func databaseWithOneMoment(_ text: String = "flight to new york") throws
     #expect(try store.counts(model: model).indexedMoments == 1)
 }
 
+@Test func savingTheSameResultTwiceDoesNotInterruptOtherIndexing() throws {
+    let (database, pending) = try databaseWithOneMoment()
+    let store = database.embeddings
+    let keys = ["one", "two"].map { EmbeddingStore.chunkKey(model: model, text: $0) }
+    let chunks = keys.map { ChunkVector(key: $0, vector: [1, 0]) }
+    #expect(try store.save(chunks, for: pending, model: model))
+    let before = try store.deletions()
+    #expect(try store.save(chunks, for: pending, model: model))
+    #expect(try store.deletions() == before)
+    #expect(try store.vectorCount() == 2)
+
+    #expect(try store.save([chunks[1]], for: pending, model: model))
+    #expect(try store.deletions() > before)
+    #expect(try store.vectorCount() == 1)
+}
+
+@Test func savingTheSameTranscriptResultTwiceDoesNotInterruptOtherIndexing() throws {
+    let (database, _) = try databaseWithOneMoment()
+    let store = database.embeddings
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let record = try database.transcripts.insert(
+        TranscriptRecord(
+            stream: .mic,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(5),
+            speaker: "me",
+            text: "flight to new york"
+        )
+    )
+    let pending = PendingTranscript(record: record)
+    #expect(try store.save([[1, 0]], for: pending, model: model))
+    let before = try store.deletions()
+    #expect(try store.save([[1, 0]], for: pending, model: model))
+    #expect(try store.deletions() == before)
+    #expect(try store.save([[0, 1]], for: pending, model: model))
+    #expect(try store.deletions() > before)
+}
+
 @Test func changingTheTextDropsTheVectorsSoTheRowIsEmbeddedAgain() throws {
     let (database, pending) = try databaseWithOneMoment("first words")
     try database.embeddings.save([[1, 0]], for: pending, model: model)

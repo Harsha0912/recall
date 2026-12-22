@@ -48,7 +48,24 @@ extension EmbeddingStore {
         }
     }
 
+    private func linkedKeys(of rowID: Int64, model: String) throws -> [Data] {
+        let linked = try database.prepare(
+            """
+            SELECT v.chunk_key FROM moment_embeddings AS e
+            JOIN embedding_vectors AS v ON v.id = e.vector_id
+            WHERE e.moment_rowid = ? AND e.model = ? ORDER BY e.chunk
+            """
+        )
+        try linked.bind(rowID, at: 1)
+        try linked.bind(model, at: 2)
+        var keys: [Data] = []
+        while try linked.step() { keys.append(linked.data(at: 0)) }
+        return keys
+    }
+
     private func link(_ chunks: [ChunkVector], to rowID: Int64, model: String) throws {
+        guard try chunks.isEmpty || linkedKeys(of: rowID, model: model) != chunks.map(\.key)
+        else { return }
         let clear = try database.prepare(
             "DELETE FROM moment_embeddings WHERE moment_rowid = ? AND model = ?"
         )

@@ -225,3 +225,72 @@ func retainedNoteKeepsItsBodyWhenSimilarNotesVanishDuringIndexing(
     #expect(count == 1)
     #expect(try database.embeddings.storedChunkKeys([key]) == [key])
 }
+
+private actor InterruptedEngine: EmbeddingEngine {
+    let modelID = "interrupted"
+    let dimensions = 2
+    let maxCharacters = 200
+    private var interruptions: Int
+    private let interrupt: @Sendable (Int) throws -> Void
+    private(set) var calls = 0
+
+    init(interruptions: Int, interrupt: @escaping @Sendable (Int) throws -> Void) {
+        self.interruptions = interruptions
+        self.interrupt = interrupt
+    }
+
+    func prepare() async throws {}
+
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) throws -> [[Float]] {
+        calls += 1
+        if interruptions > 0 {
+            try interrupt(interruptions)
+            interruptions -= 1
+        }
+        return texts.map { _ in [1, 0] }
+    }
+}
+
+private func interruptedIndex(interruptions: Int, batch: Int) async throws -> (
+    indexed: Int, calls: Int
+) {
+    let fixture = try MeaningFixture()
+    let database = fixture.database
+    let start = MeaningFixture.start
+    for index in 0..<6 {
+        try fixture.addMoment("File\nEdit\nnote \(index)", minutes: Double(index))
+    }
+    for index in 0..<interruptions {
+        try fixture.addMoment("mail \(index)", app: "Mail", minutes: Double(11 + index))
+    }
+    let engine = InterruptedEngine(interruptions: interruptions) { left in
+        let mail = start.addingTimeInterval(Double(10 + left) * 60)
+        _ = try database.deleteRecords(from: mail, to: mail.addingTimeInterval(1))
+    }
+    let indexer = EmbeddingIndexer(
+        database: database,
+        engine: engine,
+        battery: .never,
+        batchSize: batch
+    )
+    let indexed = try await indexer.indexAll { start.addingTimeInterval(420) }
+    return (indexed, await engine.calls)
+}
+
+@Test func indexingEverythingGoesOnAfterSeveralInterruptions() async throws {
+    let result = try await interruptedIndex(interruptions: 5, batch: 1)
+    #expect(result.indexed == 6)
+    #expect(result.calls == 11)
+}
+
+@Test func aBatchStopsEmbeddingOnceItsRepeatedLinesAreOutOfDate() async throws {
+    let result = try await interruptedIndex(interruptions: 1, batch: 16)
+    #expect(result.indexed == 6)
+    #expect(result.calls == 7)
+}
+
+@Test func indexingEverythingGivesUpWhenItIsAlwaysInterrupted() async throws {
+    let result = try await interruptedIndex(interruptions: 100, batch: 1)
+    #expect(result.indexed == 0)
+    #expect(result.calls == 2 * EmbeddingIndexer.mostInterruptions)
+}

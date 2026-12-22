@@ -90,18 +90,11 @@ extension EmbeddingStore {
         return (" NOT INDEXED", "\(column) > \(watermark) AND ")
     }
 
-    package func queueGeneration() throws -> Int64 {
-        try database.locked {
-            let queue = try database.prepare("SELECT generation FROM embedding_queue")
-            return try queue.step() ? queue.int64(at: 0) : 0
-        }
-    }
-
     public func watermark(model: String, from previous: PendingWatermark?) throws
         -> PendingWatermark
     {
         try database.locked {
-            let generation = try queueGeneration()
+            let generation = try deletions()
             let start = previous?.generation == generation ? previous : nil
             let floors = try database.prepare(
                 """
