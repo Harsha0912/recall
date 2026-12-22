@@ -98,11 +98,7 @@ struct ResultLists {
             now: now,
             lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1
         )
-        let ranked =
-            matches.map { ($0, newer.score($0, matching: $0.score)) }
-            .enumerated()
-            .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }
-            .map(\.element.0) + fused.filter { !hasEveryWord($0) }
+        let ranked = newer.ordered(matches) + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
         let grouped = groupingSpeech ? Diversify.groupSpeech(distinct) : distinct
         return Diversify.repeatsLast(
