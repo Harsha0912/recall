@@ -193,6 +193,25 @@ private func aSearchRightAfterADeleteLeavesItOut(_ removal: Removal) async throw
     #expect(sameCopies == shared)
 }
 
+@Test func aSearchWithHideRulesNeverFillsTheCopies() async throws {
+    let copies = try await Copies()
+    defer { copies.clean() }
+    let hidden = copies.database.hiding(ShareFilter(bundleIDs: ["com.example.Vault"], hosts: []))
+    let search = ServiceSearch(
+        database: hidden,
+        engine: copies.engine,
+        unavailableReason: { "Off." },
+        keptVectors: copies.vectors
+    )
+    for limit in [1, 20, 100, 200] {
+        let request = SearchRequest(query: "ledger page", mode: .meaning, limit: limit)
+        #expect(try await !search.search(request).results.isEmpty)
+        #expect(copies.vectors.isEmpty)
+    }
+    _ = try await copies.found()
+    #expect(!copies.vectors.isEmpty)
+}
+
 @Test func lockingOrQuittingDropsTheCopiesUntilRecallIsBack() async throws {
     let copies = try await Copies()
     defer { copies.clean() }
