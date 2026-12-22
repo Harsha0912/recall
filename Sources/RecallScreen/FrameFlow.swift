@@ -101,7 +101,7 @@ actor FrameFlow {
                 gate.mayShowOwnWindow(on: frame.displayID, at: displayFrame, drawn: drawn)
             {
                 witness.forget(frame.displayID)
-                ledger.dropped(.filterChanging)
+                ledger.dropped(.ownWindowUnchecked)
                 return false
             }
             if let token = admitted.ownWindow,
@@ -112,7 +112,7 @@ actor FrameFlow {
                 )
             {
                 witness.forget(frame.displayID)
-                ledger.dropped(.filterChanging)
+                ledger.dropped(.ownWindowUnchecked)
                 return false
             }
             let front = gate.frontWindow()
@@ -165,6 +165,10 @@ actor FrameFlow {
         case .filterChanging:
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
+            return false
+        case .ownWindowUnchecked:
+            witness.forget(frame.displayID)
+            ledger.dropped(.ownWindowUnchecked)
             return false
         case .unjudgedWindow:
             witness.forget(frame.displayID)

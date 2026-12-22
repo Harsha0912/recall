@@ -177,7 +177,6 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         }
         if !unnamedBackgroundProcesses.isDisjoint(with: shown.streamProcessIDs)
             || !shown.unnamedOnScreen.isSubset(of: unnamedOnScreen)
-            || shown.ownWindows != ownWindows
         {
             return .refreshesEvidence
         }
