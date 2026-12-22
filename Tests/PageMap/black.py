@@ -167,6 +167,11 @@ def one(number, name):
             for line in tool("colors", 1, wanted, *names).splitlines():
                 path, *found = line.split()
                 colors[pathlib.Path(path).stem] = found
+        for name in [n for n in names if int((run.get("light", {}).get(n.stem) or ["99"])[0]) < 12][:5]:
+            small = work / "small.jpg"
+            subprocess.run(["/usr/bin/sips", "-Z", "560", "-s", "format", "jpeg", "-s", "formatOptions", "50", str(name), "--out", str(small)], capture_output=True)
+            run.setdefault("shots", {})[name.stem] = base64.b64encode(small.read_bytes()).decode()
+        run["ids"] = {str(frame["id"]): frame.get("capturedAt") for frame in frames}
         run["frames"] = [[frame.get("capturedAt"), colors.get(str(frame["id"])), run.get("light", {}).get(str(frame["id"]))] for frame in frames]
         raw = ask("/v1/timeline", since=stamp(began - 60), until=stamp(time.time() + 60)).decode(errors="replace")
         run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (light|secret|dark|popups|after|again)", raw)][:20]
