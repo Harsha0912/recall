@@ -84,6 +84,7 @@ struct SearchResultsList: NSViewRepresentable {
     var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
     var pictures: SearchPictures?
+    var loadsPictures = true
     var commands = SearchRowCommands()
     var trailer: AnyView?
     var trailerHeight: CGFloat = 0
@@ -99,6 +100,7 @@ struct SearchResultsList: NSViewRepresentable {
         view.rows.reachedRow = reachedRow
         view.rows.commands = commands
         view.rows.pictures = pictures
+        view.rows.loadsPictures = loadsPictures
         view.rows.update(
             query: query,
             cursor: cursor,
@@ -170,6 +172,7 @@ final class SearchRowsView: NSView {
             pictures?.changed = { [weak self] in self?.arrange() }
         }
     }
+    var loadsPictures = true
     static let grace: TimeInterval = 0.25
     private var shifted: (ids: [SearchEntryID?], rest: CGFloat, jump: CGFloat, at: TimeInterval)?
     private var knownIDs: [SearchEntryID?] = []
@@ -279,8 +282,9 @@ final class SearchRowsView: NSView {
         place(trailer, height: trailerHeight)
         trailerHost?.isHidden = !interactive
         arrange()
+        if replaced { reachedVisible = nil }
         if replaced, primed {
-            revealing = false
+            revealing = cursor > 0
             returnToTop()
         } else if moved || !primed {
             revealing = true
@@ -542,7 +546,13 @@ final class SearchRowsView: NSView {
                 width: clip.bounds.width,
                 height: max(layout.height(rows.count), clip.bounds.height)
             )
-            if frame.size != size { setFrameSize(size) }
+            if frame.size != size {
+                let lowest = max(0, size.height - clip.bounds.height)
+                if clip.bounds.minY > lowest, marks.isPlaced(clip.bounds.minY) {
+                    marks.placed = lowest
+                }
+                setFrameSize(size)
+            }
         }
         trailerHost?.frame = NSRect(
             x: 0,
@@ -579,7 +589,7 @@ final class SearchRowsView: NSView {
                 addToolTip(layout.frame(index, width: bounds.width), owner: self, userData: nil)
             }
         }
-        if canInteract(), !onScreen.isEmpty {
+        if loadsPictures, canInteract(), !onScreen.isEmpty {
             pictures?.want(onScreen.map { rows.items[$0] })
         }
     }
@@ -633,6 +643,11 @@ final class SearchRowsView: NSView {
         guard let scroll = enclosingScrollView else { return }
         let clip = scroll.contentView
         let target = min(max(0, frame.height - clip.bounds.height), max(0, y))
+        if marks.isPlaced(clip.bounds.minY) { marks.placed = target }
+        if let rest = shifted?.rest, rest == clip.bounds.minY {
+            shifted?.jump += rest - target
+            shifted?.rest = target
+        }
         guard target != clip.bounds.minY else { return }
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
         scroll.reflectScrolledClipView(clip)
@@ -640,12 +655,14 @@ final class SearchRowsView: NSView {
 
     private func revealCursor() {
         guard revealing, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0,
-            marks.rows.ids.indices.contains(cursor)
+            !marks.rows.ids.isEmpty
         else { return }
         revealing = false
         if !restored, let viewport = marks.viewport {
             restored = true
+            let placed = marks.placed
             scroll(to: viewport)
+            marks.placed = placed
             return
         }
         restored = true

@@ -8,6 +8,7 @@ Command-C copies the text of the selected results. Text highlighted in the searc
 
 - Old rows stay visible, and dim, while a new search runs. They ignore clicks until the new rows arrive.
 - Arrow keys, Return and Command-R pressed during a search apply to its results. Typing again forgets them.
+- Since December 22, neither is true for a list that belongs to earlier letters of the same words. See 2026-12-22-show-results-while-typing.md.
 - For a quarter of a second after the list changes, for new moments or a new search, a click still hits the row that was under the pointer. If that row is gone, the click does nothing.
 - The second half of a double-click is dropped when the first half changed the screen. It can't press a button on the next screen or answer the question about playing sound.
 
