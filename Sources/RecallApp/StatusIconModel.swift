@@ -21,7 +21,10 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (glyph, words) = Self.picture(for: state)
+        let (glyph, picture) = Self.picture(for: state)
+        let words =
+            state.control.pauseIsUnknown && glyph == .paused
+            ? "Recall is paused because your saved choice was lost." : picture
         let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,

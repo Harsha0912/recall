@@ -27,6 +27,7 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if let notice = state.lostChoiceNotice { entries.append(notice) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,
@@ -330,6 +331,27 @@ extension MenuState {
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
         default: stateLine
+        }
+    }
+
+    var lostChoiceNotice: MenuEntry? {
+        switch (control.pauseIsUnknown, control.videoIsUnknown) {
+        case (false, false): nil
+        case (true, false): .info("Paused because your saved choice was lost")
+        case (true, true):
+            .button(
+                MenuButton(
+                    title: "Paused, Screen Video Off: Saved Choices Lost…",
+                    action: .settings(.recording)
+                )
+            )
+        case (false, true):
+            .button(
+                MenuButton(
+                    title: "Screen Video Is Off: Saved Choice Lost…",
+                    action: .settings(.recording)
+                )
+            )
         }
     }
 

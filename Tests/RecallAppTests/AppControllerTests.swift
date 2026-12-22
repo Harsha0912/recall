@@ -6,10 +6,12 @@ import Testing
 @testable import RecallApp
 
 @MainActor
-private func makeController() -> AppController {
+private func makeController(saved: RecordingState? = RecordingState()) -> AppController {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
-    return AppController(control: RecordingControl(dataDirectory: folder))
+    let control = RecordingControl(dataDirectory: folder)
+    if let saved { try? control.write(saved) }
+    return AppController(control: control)
 }
 
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -170,7 +172,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
 @MainActor
 @Test func theFirstLaunchPauseShowsResumeInTheMenu() throws {
-    let controller = makeController()
+    let controller = makeController(saved: nil)
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
 
     controller.pauseIfFirstLaunch(record: nil)
@@ -227,4 +229,41 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.show(.captured(.unchanged, momentCount: 1))
     controller.show(.captured(.nothingOnScreen, momentCount: 1))
     #expect(controller.state.lastScreenText == moment.updatedAt)
+}
+
+@MainActor
+@Test func theFirstLaunchKeepsScreenVideoOn() throws {
+    let controller = makeController(saved: nil)
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+
+    controller.pauseIfFirstLaunch(record: nil)
+
+    #expect(try controller.control.read() == RecordingState(paused: true))
+    #expect(controller.state.lostChoiceNotice == nil)
+}
+
+@MainActor
+@Test func lostChoicesShowOneNoticeAndResumingLeavesVideoOff() throws {
+    let controller = makeController(saved: nil)
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    controller.pauseIfFirstLaunch(record: OnboardingRecord(skipped: []))
+    func buttons() -> [MenuButton] {
+        MenuModel.entries(for: controller.state).compactMap { entry in
+            if case .button(let button) = entry { button } else { nil }
+        }
+    }
+
+    #expect(controller.state.phase == .paused(until: nil))
+    #expect(buttons().filter { $0.title.contains("Lost") }.count == 1)
+    #expect(buttons().first { $0.title.contains("Lost") }?.action == .settings(.recording))
+    #expect(buttons().contains { $0.action == .control(.resume) && $0.isEnabled })
+
+    try controller.perform(.resume)
+    let resumed = try controller.control.read()
+    #expect(!resumed.paused && !resumed.visualRecordEnabled)
+    #expect(buttons().filter { $0.title.contains("Lost") }.count == 1)
+
+    try controller.perform(.toggleVisualRecord)
+    #expect(try controller.control.read() == RecordingState())
+    #expect(controller.state.lostChoiceNotice == nil)
 }

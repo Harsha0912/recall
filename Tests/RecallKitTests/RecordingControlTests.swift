@@ -11,11 +11,11 @@ private final class Seen: @unchecked Sendable {
     var all: [RecordingState] { lock.withLock { states } }
 }
 
-@Test func noFileMeansTheDefaults() throws {
+@Test func noFileMeansTheSwitchesAreUnknown() throws {
     let state = try RecordingControl(dataDirectory: temporaryFolder()).read()
 
-    #expect(state == RecordingState())
-    #expect(!state.paused && !state.callMode && state.visualRecordEnabled)
+    #expect(state == .notSaved)
+    #expect(state.paused && !state.callMode && !state.visualRecordEnabled)
 }
 
 @Test func anInaccessibleControlFolderCannotResumeRecording() throws {
@@ -36,7 +36,7 @@ private final class Seen: @unchecked Sendable {
 @Test func aDanglingAncestorCannotResumeRecordingInAMissingSubfolder() throws {
     let ancestor = temporaryFolder()
     let control = RecordingControl(dataDirectory: ancestor.appendingPathComponent("a/b/data"))
-    #expect(try control.read() == RecordingState())
+    #expect(try control.read() == .notSaved)
 
     try FileManager.default.createSymbolicLink(at: ancestor, withDestinationURL: temporaryFolder())
     defer { try? FileManager.default.removeItem(at: ancestor) }
@@ -56,6 +56,7 @@ private final class Seen: @unchecked Sendable {
 @Test func changesAreSavedPrivately() throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
 
+    try control.write(RecordingState())
     try control.update { $0.paused = true }
     try control.update { $0.callMode = true }
 
@@ -75,7 +76,9 @@ private final class Seen: @unchecked Sendable {
     )
 
     try Data(#"{"paused": true}"#.utf8).write(to: control.fileURL)
-    #expect(try control.read() == RecordingState(paused: true))
+    let saved = try control.read()
+    #expect(saved.paused && !saved.pauseIsUnknown)
+    #expect(!saved.visualRecordEnabled && saved.videoIsUnknown)
 
     try Data("{not json".utf8).write(to: control.fileURL)
     #expect(throws: RecordingControlError.self) { try control.read() }
@@ -132,6 +135,7 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
 
 @Test func anObserverSeesAChangeFromAnotherWriterWithinASecond() async throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
+    try control.write(RecordingState())
     let seen = Seen()
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
@@ -145,6 +149,7 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
 @Test func anObserverSeesEachChangeWhetherTheFileIsReplacedOrRewritten() async throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
     defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState())
     let seen = Seen()
     let observation = control.observe(every: 0.1) { seen.add($0) }
     defer { observation.cancel() }
@@ -153,7 +158,7 @@ func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
     try await waitFor { seen.all.count == 1 }
 
     let size = try Data(contentsOf: control.fileURL).count
-    var rewrite = Data(#"{"paused": false}"#.utf8)
+    var rewrite = Data(#"{"paused": false, "visualRecordEnabled": true}"#.utf8)
     try #require(rewrite.count <= size)
     rewrite.append(Data(repeating: 0x20, count: size - rewrite.count))
     let file = try FileHandle(forWritingTo: control.fileURL)
@@ -212,7 +217,7 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
 
     try FileManager.default.removeItem(at: control.dataDirectory)
     try await waitFor(within: 2) { seen.all.count == 2 }
-    #expect(seen.all == [.unreadable, RecordingState()])
+    #expect(seen.all == [.unreadable, .notSaved])
 }
 
 @Test func anObserverPausesWhenADanglingLinkReplacesAMissingControl() async throws {
@@ -232,7 +237,7 @@ func anObserverPausesWhenAMissingFolderBecomesAnInvalidPath(danglingLink: Bool) 
 
     try Data("{}".utf8).write(to: target)
     try await waitFor(within: 2) { seen.all.count == 2 }
-    #expect(seen.all == [.unreadable, RecordingState()])
+    #expect(seen.all == [.unreadable, .notSaved])
 }
 
 @Test func aFailedInitialReadRecoversWithoutAControlFileWrite() async throws {
