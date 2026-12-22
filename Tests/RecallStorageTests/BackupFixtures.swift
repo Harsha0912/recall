@@ -128,6 +128,10 @@ final class OldMac: @unchecked Sendable {
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
+    func forgetEveryBackup() throws {
+        try database.database.execute("DELETE FROM backup_started")
+    }
+
     func addMoment(_ index: Int) throws {
         try database.moments.insert(
             Moment(

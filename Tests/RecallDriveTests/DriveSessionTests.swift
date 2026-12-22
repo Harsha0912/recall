@@ -151,3 +151,25 @@ private func tokens(_ access: String, refresh: String? = nil) -> String {
     #expect(box.stored == nil)
     await #expect(throws: DriveError.signedOut) { try await drive.accessToken() }
 }
+
+@Test func aPinnedTokenStopsWorkingWhenSomeoneSignsOut() async throws {
+    let answer = #"{"access_token":"a","expires_in":3600}"#
+    let box = Box(token: "refresh", answers: [(200, answer), (200, answer)])
+    let session = DriveSession(
+        client: GoogleClient(id: "id", secret: "secret"),
+        vault: box.vault,
+        transport: BoxTransport(box: box),
+        now: { box.clock }
+    )
+    let token = await session.pinnedToken()
+    #expect(try await token() == "a")
+    try await session.signOut()
+    box.vault.saveForTest("another account")
+    await #expect(throws: DriveError.accountChanged) { _ = try await token() }
+    let next = await session.pinnedToken()
+    #expect(try await next() == "a")
+}
+
+extension TokenVault {
+    fileprivate func saveForTest(_ token: String) { try? save(token) }
+}

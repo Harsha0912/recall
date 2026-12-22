@@ -47,7 +47,12 @@ public struct HistoryBackup: Sendable {
         }
         let staging = try BackupStaging(in: directory)
         defer { staging.finish() }
-        if try database.recordedLine() != nil { _ = try await sendDeletions(through: staging) }
+        if try database.recordedLine() == nil {
+            try await store.requireRoom(for: database.storedBytes())
+        } else {
+            try? await removeUnfinished(through: staging)
+            _ = try await sendDeletions(through: staging)
+        }
         let settings = try readSettings()
         let safetyCopy = try database.keepSafetyCopy(
             key: keys.database,
@@ -75,6 +80,8 @@ public struct HistoryBackup: Sendable {
             try await put(lockedKeys, as: keysName, through: staging)
         }
         let newest = try await newestNumber(in: before, names: names, staging: staging)
+        let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        try await store.requireRoom(for: Int64(size))
         let id = UUID()
         let number = try database.noteBackupStarted(id, after: newest)
         var manifest = BackupManifest(
@@ -159,6 +166,28 @@ public struct HistoryBackup: Sendable {
         let left = try await removeEverything(of: line, evenIfNotFound: evenIfNotFound)
         try database.removeBackupTables { try reached(.tablesDropped) }
         return Self.countBackups(in: left)
+    }
+
+    package func removeUnfinished() async throws {
+        let staging = try BackupStaging(in: directory)
+        defer { staging.finish() }
+        try await removeUnfinished(through: staging)
+    }
+
+    private func removeUnfinished(through staging: BackupStaging) async throws {
+        guard try database.recordedLine() != nil else { return }
+        let (line, files) = try await ownLine(staging: staging, safetyCopy: nil)
+        let names = BackupNames(owner: keys.fingerprint, line: line.id)
+        _ = try await newestNumber(in: files, names: names, staging: staging)
+    }
+
+    package func turnOffWithoutRemoving(mayStart: () throws -> Void = {}) throws {
+        let staging = try BackupStaging(in: directory)
+        defer { staging.finish() }
+        try mayStart()
+        guard try database.recordedLine() != nil else { return }
+        try database.requireKey(keys.database)
+        try database.removeBackupTables()
     }
 
     private func removeEverything(

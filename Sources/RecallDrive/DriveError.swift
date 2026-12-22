@@ -1,5 +1,7 @@
 public enum DriveError: Error, Equatable, Sendable, CustomStringConvertible {
     case signedOut
+    case accountChanged
+    case noAccount
     case driveFull
     case http(status: Int)
     case notHTTP
@@ -13,6 +15,8 @@ public enum DriveError: Error, Equatable, Sendable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .signedOut: "Google Drive needs you to sign in again."
+        case .accountChanged: "The Google account changed, so Recall stopped."
+        case .noAccount: "Google Drive did not say which account this is."
         case .driveFull: "Your Google Drive is full."
         case .http(let status): "Google Drive answered with HTTP \(status)."
         case .notHTTP: "Google Drive sent an answer that is not HTTP."

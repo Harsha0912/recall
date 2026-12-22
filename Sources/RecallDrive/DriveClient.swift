@@ -8,7 +8,7 @@ public struct DriveClient: Sendable {
     static let filesPath = "/drive/v3/files"
     static let uploadPath = "/upload/drive/v3/files"
     static let appFolder = "appDataFolder"
-    static let fileFields = "id,name,size,md5Checksum"
+    static let fileFields = "id,name,size,md5Checksum,createdTime"
 
     let transport: any DriveTransport
     let accessToken: TokenSource
@@ -108,7 +108,7 @@ public struct DriveClient: Sendable {
         var incompleteSearch: Bool?
     }
 
-    private func request(_ method: String, _ path: String, _ query: [String: String])
+    func request(_ method: String, _ path: String, _ query: [String: String])
         async throws -> URLRequest
     {
         var parts = URLComponents()
@@ -127,7 +127,7 @@ public struct DriveClient: Sendable {
         return request
     }
 
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (body, response) = try await transport.data(for: request)
         try Self.check(body, response)
         guard let http = response as? HTTPURLResponse else { throw DriveError.notHTTP }

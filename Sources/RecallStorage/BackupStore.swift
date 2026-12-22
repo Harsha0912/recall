@@ -18,10 +18,12 @@ public protocol BackupStore: Sendable {
     func get(_ name: String, to destination: URL) async throws
     func delete(_ name: String) async throws
     func requireReachable() async throws
+    func requireRoom(for bytes: Int64) async throws
 }
 
 extension BackupStore {
     public func requireReachable() async throws {}
+    public func requireRoom(for bytes: Int64) async throws {}
 }
 
 public struct FolderBackupStore: BackupStore {
@@ -90,7 +92,7 @@ public struct FolderBackupStore: BackupStore {
     }
 }
 
-enum DurableFile {
+package enum DurableFile {
     static func digest(of url: URL) throws -> Data {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
@@ -101,7 +103,7 @@ enum DurableFile {
         return Data(hash.finalize())
     }
 
-    static func sync(_ url: URL) throws {
+    package static func sync(_ url: URL) throws {
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(descriptor) }

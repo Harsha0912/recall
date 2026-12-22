@@ -4,6 +4,7 @@ public struct ProcessLock: Sendable {
     public let fileName: String
 
     package static let driveForget = ProcessLock(fileName: "google-drive-forget.lock")
+    package static let fullBackup = ProcessLock(fileName: "full-backup.json.lock")
     public static let keyCreation = ProcessLock(fileName: "recall.db-keys.lock")
     public static let schema = ProcessLock(fileName: "recall.db-schema.lock")
 

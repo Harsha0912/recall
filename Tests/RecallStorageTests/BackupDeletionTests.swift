@@ -930,6 +930,7 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         _ = try old.database.deleteRecords(from: at(3), to: at(6))
         _ = try await old.backup().run(now: at(60))
         #expect(try old.database.hasDeletionsWaitingForBackup())
+        #expect(try !old.database.hasDeletionsNewerThanLastBackup())
 
         if bothAreThere {
             for file in try await FolderBackupStore(folder: away).list()

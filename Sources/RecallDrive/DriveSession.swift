@@ -76,6 +76,18 @@ public actor DriveSession {
         return tokens.accessToken
     }
 
+    public func pinnedToken() -> DriveClient.TokenSource {
+        let started = generation
+        return { [self] in try await accessToken(whileStill: started) }
+    }
+
+    private func accessToken(whileStill started: Int) async throws -> String {
+        guard generation == started else { throw DriveError.accountChanged }
+        let token = try await accessToken()
+        guard generation == started else { throw DriveError.accountChanged }
+        return token
+    }
+
     public func signOut() throws {
         generation += 1
         cached = nil

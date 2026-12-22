@@ -462,7 +462,7 @@ private func tableCount(_ database: RecallDatabase) throws -> Int {
     @Test func aBackupThisDatabaseNeverKnewAboutStaysAndIsReported() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
-        try old.database.forgetBackups(except: [])
+        try old.forgetEveryBackup()
         #expect(try await old.backup().turnOff() == 1)
         #expect(try tableCount(old.database) == 0)
         let new = old.newMac()

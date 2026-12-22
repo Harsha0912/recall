@@ -12,7 +12,7 @@ public struct RestoredHistory: Equatable, Sendable {
 }
 
 public struct HistoryRestore: Sendable {
-    enum Step: CaseIterable, Sendable {
+    package enum Step: CaseIterable, Sendable {
         case downloaded, checked, replayed, settingsSaved, databasePlaced, mediaKeySaved,
             databaseKeySaved
     }
@@ -29,7 +29,10 @@ public struct HistoryRestore: Sendable {
     let directory: URL
     let keyStore: any KeyStore & Sendable
     var freeBytes: @Sendable (URL) -> Int64? = { DatabaseUpgrade.availableBytes(in: $0) }
-    var reached: @Sendable (Step) throws -> Void = { _ in }
+    package var reached: @Sendable (Step) throws -> Void = { _ in }
+    package var placing: @Sendable (URL, UUID, () throws -> Void) throws -> Void = { _, _, place in
+        try place()
+    }
 
     public init(
         store: any BackupStore,
@@ -401,7 +404,7 @@ public struct HistoryRestore: Sendable {
                 try save(settings)
             }
             try reached(.settingsSaved)
-            try place(staging.url(RecallDatabase.fileName))
+            try place(staging.url(RecallDatabase.fileName), from: manifest.id)
             try reached(.databasePlaced)
             try saveKeys(keys)
         }
@@ -448,7 +451,7 @@ public struct HistoryRestore: Sendable {
         guard saved == key else { throw HistoryBackupError.otherKeysHere }
     }
 
-    private func place(_ restored: URL) throws {
+    private func place(_ restored: URL, from backup: UUID) throws {
         let current = directory.appendingPathComponent(RecallDatabase.fileName)
         for suffix in ["-wal", "-shm", "-journal"] {
             let path = current.path + suffix
@@ -456,8 +459,10 @@ public struct HistoryRestore: Sendable {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         }
-        guard rename(restored.path, current.path) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        try placing(restored, backup) {
+            guard rename(restored.path, current.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         }
         try DurableFile.sync(directory)
     }

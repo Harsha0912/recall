@@ -527,6 +527,35 @@ private let day = backupDay
         try expectSame(try new.open(), as: old.database)
     }
 
+    @Test func aNumberIsNotUsedAgainAfterItsBackupWasDamagedAndRemoved() async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let first = try #require(try old.database.startedBackups().first)
+        let kept = old.root.appendingPathComponent("kept", isDirectory: true)
+        try FileManager.default.copyItem(at: old.store.folder, to: kept)
+        _ = try await old.backup().run(now: day.addingTimeInterval(60))
+        let second = try #require(try old.database.startedBackups().last)
+        let aside = old.root.appendingPathComponent("aside", isDirectory: true)
+        try FileManager.default.copyItem(at: old.store.folder, to: aside)
+        for file in try await FolderBackupStore(folder: kept).list() {
+            try await old.store.put(kept.appendingPathComponent(file.name), as: file.name)
+        }
+        try old.database.database.execute(
+            "INSERT INTO backup_started (position, id, deletions) VALUES (1, '\(first.uuidString)', 0)"
+        )
+        try old.damage(try old.names().manifest(second)) { $0[40] ^= 1 }
+        try old.addMoment(500)
+        _ = try await old.backup().run(now: day.addingTimeInterval(120))
+        for file in try await FolderBackupStore(folder: aside).list()
+        where file.name.contains("/history/") {
+            try await old.store.put(aside.appendingPathComponent(file.name), as: file.name)
+        }
+        let new = old.newMac()
+        let result = try await new.restore(from: old.store).run(code: old.code)
+        #expect(result.madeAt == day.addingTimeInterval(120))
+        try expectSame(try new.open(), as: old.database)
+    }
+
     @Test func aHelperThatStartsMeanwhileDoesNotKeepTheLock() throws {
         let folder = try makeTemporaryFolder("lock")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -775,7 +804,7 @@ private let day = backupDay
         let known = try old.database.startedBackups()
         try old.addMoment(300)
         _ = try await old.backup().run(now: day.addingTimeInterval(60))
-        try old.database.forgetBackups(except: [])
+        try old.forgetEveryBackup()
         for id in known { try old.database.noteBackupStarted(id) }
         _ = try await old.backup().run(now: day.addingTimeInterval(120))
         let choices = try await old.newMac().restore(from: old.store).choices(code: old.code)

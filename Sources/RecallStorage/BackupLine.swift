@@ -134,9 +134,7 @@ extension RecallDatabase {
     @discardableResult
     func noteBackupStarted(_ id: UUID, after newest: Int = 0) throws -> Int {
         try inTransaction {
-            let last = try database.prepare("SELECT max(position) FROM backup_started")
-            guard try last.step() else { throw StorageError.corruptRow("backup") }
-            let number = max(newest, last.int(at: 0)) + 1
+            let number = max(newest, try highestBackupNumber()) + 1
             let insert = try database.prepare(
                 "INSERT INTO backup_started (position, id) VALUES (?, ?)"
             )
@@ -144,6 +142,14 @@ extension RecallDatabase {
             try insert.bind(id.uuidString, at: 2)
             _ = try insert.step()
             return number
+        }
+    }
+
+    func highestBackupNumber() throws -> Int {
+        try database.locked {
+            let last = try database.prepare("SELECT max(position) FROM backup_started")
+            guard try last.step() else { throw StorageError.corruptRow("backup") }
+            return last.int(at: 0)
         }
     }
 
@@ -155,6 +161,13 @@ extension RecallDatabase {
             try update.bind(id.uuidString, at: 1)
             try update.bind(deletions, at: 2)
             _ = try update.step()
+        }
+    }
+
+    public func hasDeletionsNewerThanLastBackup() throws -> Bool {
+        try database.locked {
+            guard let newest = try deletionsWaitingForBackup().last else { return false }
+            return try newest.number > (lastFinishedBackup()?.deletions ?? 0)
         }
     }
 
@@ -186,16 +199,34 @@ extension RecallDatabase {
 
     func forgetBackups(except kept: Set<UUID>) throws {
         try inTransaction {
-            let delete = try database.prepare("DELETE FROM backup_started WHERE id = ?")
+            let highest = try highestBackupNumber()
+            let retire = try database.prepare(
+                "UPDATE backup_started SET deletions = NULL WHERE id = ?1 AND position = ?2"
+            )
+            let delete = try database.prepare(
+                "DELETE FROM backup_started WHERE id = ?1 AND position < ?2"
+            )
             for id in try readStartedBackups() where !kept.contains(id) {
-                try delete.reset()
-                try delete.bind(id.uuidString, at: 1)
-                _ = try delete.step()
+                for change in [retire, delete] {
+                    try change.reset()
+                    try change.bind(id.uuidString, at: 1)
+                    try change.bind(highest, at: 2)
+                    _ = try change.step()
+                }
             }
         }
     }
 
-    func forgetRestoredBackup() throws {
+    package func restoredBackup() throws -> UUID? { try recordedLine()?.restoredFrom?.backup }
+
+    package func storedBytes() -> Int64 {
+        ["", "-wal"].reduce(0) { total, suffix in
+            let found = try? FileManager.default.attributesOfItem(atPath: fileURL.path + suffix)
+            return total + ((found?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+    }
+
+    package func forgetRestoredBackup() throws {
         try inTransaction {
             try database.execute(
                 "UPDATE backup_line SET source_line = NULL, source_backup = NULL"
