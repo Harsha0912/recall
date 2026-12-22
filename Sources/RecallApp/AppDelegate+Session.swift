@@ -18,7 +18,7 @@ extension AppDelegate {
                 contextRange.refreshAvailability()
             }
         }
-        if status.asleep || awayGate.isAway { searchPanel.dismiss() }
+        if status.asleep || awayGate.isAway { searchPanel.sessionEnded() }
         updateRemoteAccess(controller.state, asleep: status.asleep)
         visualSharing.sessionChanged(locked: status.asleep || awayGate.isAway)
         let previous = statusWriter.lifecycle
