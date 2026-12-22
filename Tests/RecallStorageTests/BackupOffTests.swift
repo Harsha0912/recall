@@ -381,6 +381,47 @@ private func tableCount(_ database: RecallDatabase) throws -> Int {
         #expect(DatabaseUpgrade.backups(in: old.folder).isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func turningOffWaitsForADeletionThatIsStillRunning(undone: Bool) async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let other = try RecallDatabase.open(in: old.folder, keyStore: old.keys)
+        let isDeleting = AsyncStream.makeStream(of: Void.self)
+        let mayFinish = DispatchSemaphore(value: 0)
+        let end = day.addingTimeInterval(5)
+        let deletion = Task.detached {
+            try other.recordingForBackup(from: day, to: end, unless: false) {
+                let moments = try other.moments.delete(from: day, to: end)
+                isDeleting.continuation.finish()
+                mayFinish.wait()
+                if undone { throw BackupStop.now }
+                return DeletedRecords(moments: moments)
+            }
+        }
+        for await _ in isDeleting.stream {}
+        let backup = try old.backup()
+        let off = Task.detached { try await backup.turnOff() }
+        for _ in 0..<400 where try await !old.files().isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try await old.files().isEmpty)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try tableCount(old.database) == 3)
+        mayFinish.signal()
+
+        if undone {
+            await #expect(throws: BackupStop.self) { try await deletion.value }
+        } else {
+            #expect(try await deletion.value.moments == 5)
+        }
+        #expect(try await off.value == 0)
+        #expect(try tableCount(old.database) == 0)
+        #expect(try old.database.moments.count() == (undone ? 40 : 35))
+        let again = try other.deleteRecords(from: day.addingTimeInterval(10), to: .distantFuture)
+        #expect(again.moments > 0 && !again.backupRemovalPending)
+        #expect(try tableCount(other) == 0)
+    }
+
     private func copied(_ old: OldMac) throws -> (RecallDatabase, URL) {
         let folder = old.root.appendingPathComponent("moved", isDirectory: true)
         try FileManager.default.copyItem(at: old.folder, to: folder)
