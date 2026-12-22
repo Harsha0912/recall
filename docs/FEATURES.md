@@ -55,7 +55,7 @@ Limits you should know before you rely on it:
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Recording**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Recording**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Recording**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Only Teams and Webex can add app sound after confirmation. Zoom and Google Meet use the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.

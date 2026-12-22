@@ -87,7 +87,11 @@ struct MeetingNotesDraft: Equatable {
     }
 
     func context(range: MeetingNotesRange, app: MeetingApp) -> String {
-        range.context(participants: participants, invited: invitedNames, micOnly: app == .zoom)
+        range.context(
+            participants: participants,
+            invited: invitedNames,
+            micOnly: app.usesMicrophoneOnly
+        )
     }
 
     var export: String {
@@ -117,21 +121,25 @@ struct MeetingNotesPreview: Sendable {
     static let limit = 500
     let lines: [MeetingNotesLine]
     let partial: Bool
+    var endsMidSpeech = false
 
     @concurrent
-    static func load(context: CaptureContext, range: MeetingNotesRange, app: MeetingApp)
-        async throws -> Self
-    {
+    static func load(
+        context: CaptureContext,
+        range: MeetingNotesRange,
+        app: MeetingApp,
+        noticed: Date? = nil
+    ) async throws -> Self {
         try Task.checkCancellation()
         let filter = try TimelineLocalScreen.hidden(in: context)
         try Task.checkCancellation()
         let records = try context.database.transcripts.segments(
             startedFrom: range.start,
-            to: range.end,
+            to: max(range.end, noticed ?? range.end),
             speaker: nil,
             limit: limit + 1,
             withTextOnly: true,
-            micOnly: app == .zoom
+            micOnly: app.usesMicrophoneOnly
         )
         try Task.checkCancellation()
         let observations = try context.database.moments.windowObservations(
@@ -153,21 +161,28 @@ struct MeetingNotesPreview: Sendable {
                 else { return nil }
                 return DateInterval(start: moment.timestamp, end: end)
             } + filter.intervals.map { DateInterval(start: $0.start, end: $0.end) }
-        return try preview(records, range: range, app: app, hidden: hidden)
+        return try preview(
+            records,
+            range: range,
+            app: app,
+            hidden: hidden,
+            noticed: noticed
+        )
     }
 
     static func preview(
         _ records: [TranscriptRecord],
         range: MeetingNotesRange,
         app: MeetingApp,
-        hidden: [DateInterval]
+        hidden: [DateInterval],
+        noticed: Date? = nil
     ) throws -> Self {
         let redactor = Redactor()
         let lines = try records.prefix(limit).enumerated().compactMap {
             index,
             entry -> MeetingNotesLine? in
             try Task.checkCancellation()
-            guard app != .zoom || entry.stream == .mic,
+            guard !app.usesMicrophoneOnly || entry.stream == .mic,
                 range.permits(startedAt: entry.startedAt, endedAt: entry.endedAt, hidden: hidden)
             else { return nil }
             return MeetingNotesLine(
@@ -179,7 +194,19 @@ struct MeetingNotesPreview: Sendable {
             )
         }
         try Task.checkCancellation()
-        return Self(lines: lines, partial: records.count > limit)
+        let endsMidSpeech =
+            app.usesMicrophoneOnly
+            && records.contains { entry in
+                entry.stream == .mic && entry.startedAt >= range.start
+                    && entry.startedAt < max(range.end, noticed ?? range.end)
+                    && entry.endedAt > range.end
+                    && !hidden.contains { $0.start <= entry.endedAt && entry.startedAt <= $0.end }
+            }
+        return Self(
+            lines: lines,
+            partial: records.count > limit,
+            endsMidSpeech: endsMidSpeech
+        )
     }
 }
 
