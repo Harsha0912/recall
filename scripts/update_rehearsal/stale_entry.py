@@ -194,7 +194,7 @@ def main():
     both("workingAfterReopen", opened)
     install(two)
     r.run(APP / "Contents/MacOS/Perm", "clear", "accessibility", check=False)
-    r.say("refusedFromATool", now=json.loads(OUT.read_text()), unsigned=act("clear", "accessibility", "unsigned"))
+    r.say("refusedFromATool", now=json.loads(OUT.read_text()), unsigned=act("clear", "accessibility", "unsigned"), testCopy=act("clear", "accessibility", "testcopy"))
     stay()
     r.say("refusedWithASecondCopy", now=act("clear", "accessibility"))
     r.run("pkill", "-x", "Perm", check=False)

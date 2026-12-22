@@ -15,6 +15,7 @@ struct PermissionEntry: Sendable {
     ]
 
     var identifier: String?
+    var isTestCopy: @Sendable () -> Bool
     var isRelease: @Sendable () -> Bool
     var ownsItsRequests: @Sendable () -> Bool
     var isAlone: @Sendable () -> Bool
@@ -23,7 +24,11 @@ struct PermissionEntry: Sendable {
 
     static let live = PermissionEntry(
         identifier: Bundle.main.bundleIdentifier,
-        isRelease: { SignedUpdateIdentity.isRelease },
+        isTestCopy: { VerificationLaunch.marked },
+        isRelease: {
+            SignedUpdateIdentity.isRelease
+                && SignedUpdateIdentity.satisfiesDeveloperID(Bundle.main.bundleURL)
+        },
         ownsItsRequests: {
             openedByMacOS(
                 Bundle.main.bundleIdentifier,
@@ -51,11 +56,12 @@ struct PermissionEntry: Sendable {
         isStillWanted: @Sendable () -> Bool = { true }
     ) -> Outcome {
         guard let service = Self.services[permission], let identifier, !identifier.isEmpty,
-            isRelease()
+            !isTestCopy(), isRelease()
         else { return .refused }
         guard ownsItsRequests(), isAlone() else { return .openFromFinder }
         guard let allowed = freshCheck(permission) else { return .refused }
         if allowed { return .alreadyAllowed }
+        guard isAlone() else { return .openFromFinder }
         guard isStillWanted() else { return .refused }
         return reset(service, identifier) ? .cleared : .failed
     }
