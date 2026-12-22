@@ -12,6 +12,7 @@ public enum StorageError: Error, Equatable {
     case keychain(status: Int32)
     case corruptRow(String)
     case keyMissingForExistingDatabase(path: String)
+    case historyMissing(path: String)
     case keyNotSaved(name: String)
     case keyLockFailed(path: String, errno: Int32)
     case lockWaitTimedOut(path: String, seconds: Double)
@@ -21,6 +22,17 @@ public enum StorageError: Error, Equatable {
     package var isDiskFull: Bool {
         guard case .sqlite(let code, _) = self else { return false }
         return code & 0xff == SQLITE_FULL
+    }
+
+    package var canClear: Bool {
+        switch self {
+        case .sqlite(let code, _):
+            [SQLITE_BUSY, SQLITE_LOCKED, SQLITE_FULL, SQLITE_IOERR, SQLITE_CANTOPEN]
+                .contains(code & 0xff)
+        case .databaseInUseDuringUpgrade, .lockWaitTimedOut: true
+        case .keyLockFailed(_, let code): code == ENOSPC
+        default: false
+        }
     }
 }
 
@@ -46,6 +58,8 @@ extension StorageError: CustomStringConvertible {
             return "The database was made by a newer Recall (schema \(version)). Update Recall."
         case .sqlite(let code, let message):
             return "SQLite error \(code): \(message)"
+        case .historyMissing(let path):
+            return "The database at \(path) lost its history, so Recall did not go on by itself."
         case .keychain(let status):
             return "Keychain error \(status)."
         case .corruptRow(let id):
