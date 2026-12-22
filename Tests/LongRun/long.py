@@ -552,6 +552,8 @@ try:
         merge("config.json", {"server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
         made = subprocess.run([str(work / "seed"), str(data), "76000" if hours >= 1 else "5000"], env=env, capture_output=True, text=True, timeout=3600)
         say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
+        if made.returncode:
+            raise SystemExit("NO HISTORY")
     if arm == "served":
         merge("config.json", {"server": {"enabled": True, "port": PORT}})
     recall = start_recall(True)

@@ -64,7 +64,11 @@ final class Marks {
         }
         return "zq\(kind)\(letters)"
     }
-    func shown(_ mark: String, _ ok: Bool = true) { print("\(ok ? "SHOWN" : "NOTSHOWN") \(Int(Date().timeIntervalSince1970)) \(mark)") }
+    func shown(_ mark: String, in text: String) {
+        let ok = text.lowercased().contains(mark)
+        print("\(ok ? "SHOWN" : "NOTSHOWN") \(Int(Date().timeIntervalSince1970)) \(mark)")
+        if !ok { print("FIELD \(text.count) \(text.suffix(70).replacingOccurrences(of: "\n", with: "/"))") }
+    }
 }
 
 final class Hands {
@@ -147,7 +151,7 @@ func drive(_ kind: String, _ seconds: Double, _ base: String, _ flag: String, _ 
             for _ in 0..<11 where left() { hands.type(pick.word() + " ", pause: 170_000) }
             hands.key(36)
             usleep(200_000)
-            marks.shown(mark, field(editor).contains(mark))
+            marks.shown(mark, in: field(editor))
             rest(Double(1 + pick.next(4)))
             step += 1
         }
@@ -175,7 +179,7 @@ func drive(_ kind: String, _ seconds: Double, _ base: String, _ flag: String, _ 
                 let mark = marks.next("s")
                 hands.type(mark + " ", pause: 60_000)
                 usleep(200_000)
-                marks.shown(mark, field(editor).contains(mark))
+                marks.shown(mark, in: field(editor))
             }
             if turn == 1 { hands.scroll(-4) }
             step += 1

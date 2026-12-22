@@ -7,6 +7,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 finish() { echo "LONG FINISHED $1 AT $(date +%s)"; exit "$1"; }
 case "$arm" in default | served | steady) ;; *) finish 2 ;; esac
 mkdir -p "$work/models"
+for key in NSAutomaticCapitalizationEnabled NSAutomaticSpellingCorrectionEnabled NSAutomaticPeriodSubstitutionEnabled NSAutomaticTextCompletionEnabled NSAutomaticInlinePredictionEnabled; do
+    /usr/bin/defaults write -g "$key" -bool false
+done
 echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824)) FREE_GB $(df -g "$work" | awk 'NR==2{print $4}') MACOS $(sw_vers -productVersion)"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" && cd "$work/app" || finish 20
 git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
@@ -30,7 +33,9 @@ target = '        .executableTarget(name: "LongSeed", dependencies: ["RecallCore
 open(sys.argv[1], "w").write(text[:at] + target + text[at:])
 PATCH
     swift build --disable-keychain -c release --product LongSeed > "$work/seed.log" 2>&1 || { grep error: "$work/seed.log" | head; tail -3 "$work/seed.log"; finish 26; }
-    cp "$(swift build --disable-keychain -c release --show-bin-path)/LongSeed" "$work/seed" || finish 26
+    bin=$(swift build --disable-keychain -c release --show-bin-path)
+    printf '#!/bin/bash\nexec "%s/LongSeed" "$@"\n' "$bin" > "$work/seed" && chmod +x "$work/seed" || finish 26
+    "$work/seed" 2>&1 | grep -q "Only for cloud Macs" || { echo "THE HISTORY FILLER DOES NOT START"; "$work/seed" 2>&1 | head -c 600; finish 26; }
 fi
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o "$work/hands" 2>&1 | grep error: && finish 25
 bundle="$work/Call.app/Contents"
