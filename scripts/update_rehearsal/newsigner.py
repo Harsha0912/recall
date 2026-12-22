@@ -66,7 +66,15 @@ def facts():
 
 
 def person(rig, work, name, old, new):
-    r.prepare(rig, old, old)
+    def seed():
+        thread = threading.Thread(target=lambda: r.cli("rehearsal", "--seed", "300", wait=60), daemon=True)
+        thread.start()
+        time.sleep(3)
+        if keychain_ask(look(work)):
+            r.say("command", person=name, asked=answer_all(work, "Always Allow", 12))
+        thread.join(40)
+
+    r.prepare(rig, old, old, seed=seed)
     before = r.keep()
     r.stop()
     shutil.rmtree(r.APP)

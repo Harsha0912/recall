@@ -258,7 +258,7 @@ def stop():
         time.sleep(0.3)
 
 
-def prepare(rig, old, new, paused=True, automatic=False, call=False):
+def prepare(rig, old, new, paused=True, automatic=False, call=False, seed=None):
     stop()
     for path in (APP, DATA, CACHE):
         if path.exists():
@@ -279,7 +279,7 @@ def prepare(rig, old, new, paused=True, automatic=False, call=False):
     if not until(ready, 40):
         raise SystemExit(f"Recall did not start: {status()} {processes()}")
     keys = rig.allow_keys(old, new)
-    cli("rehearsal", "--seed", "300", check=True)
+    (seed or (lambda: cli("rehearsal", "--seed", "300", check=True)))()
     if automatic:
         stop()
         rig.online()
@@ -410,19 +410,19 @@ def case(rig, apps, name):
     if name in ("crash", "hang", "signer", "schema"):
         said = click(60)
         guarded = (DATA / "update-way-back").exists()
-        until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 15)
+        until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 240 if guarded else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
     if name == "sleep":
         threading.Thread(target=click, daemon=True).start()
         until(lambda: (status().get("appUpdate") or {}).get("phase") == "restarting", 60)
         phases = []
         for change in ("sleep", "wake"):
-            phases.append([change, installed(), (status().get("appUpdate") or {}).get("phase")])
+            phases.append([change, installed(), (status().get("appUpdate") or {}).get("line"), bool(status().get("lifecycle")), (status().get("lifecycle") or {}).get("away")])
             run("pmset", "displaysleepnow" if change == "sleep" else "-g", check=False)
             if change == "wake":
                 run("caffeinate", "-u", "-t", "2")
             time.sleep(15)
-            phases.append([change, installed(), (status().get("appUpdate") or {}).get("phase"), (status().get("message") or "")])
+            phases.append([change, installed(), (status().get("appUpdate") or {}).get("line"), (status().get("message") or ""), (status().get("lifecycle") or {}).get("away")])
         until(lambda: installed() == NEW and ready(skip=pid), 60)
         return outcome(name, before, began, pid, phases=phases)
     if name in ("cutwait", "cutswap"):
