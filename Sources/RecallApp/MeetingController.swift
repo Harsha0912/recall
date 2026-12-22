@@ -352,7 +352,7 @@ final class MeetingController {
                 guard let self else { return }
                 if self.savingEnd?.id == id { self.savingEnd = nil }
                 guard let review else { return }
-                if complete, !self.missesSound(review) {
+                if complete {
                     self.incompleteReviews.remove(review.id)
                 } else {
                     self.incompleteReviews.insert(review.id)

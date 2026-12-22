@@ -510,7 +510,6 @@ actor StreamRecorder {
 
     private func reportShortSpeech() {
         guard let range = chunker.takeSpeechTooShortToKeep() else { return }
-        incompleteMeeting = inputGeneration
         onLoss(range)
     }
 
