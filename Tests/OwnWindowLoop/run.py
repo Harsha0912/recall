@@ -273,6 +273,8 @@ def scene(name, how, script):
     this["status"] = (status().get("sources") or [])[:30]
     time.sleep(14)
     this["ended"] = time.time()
+    asking = [w["frame"] for w in drive("screen") or [] if w["owner"] == "UserNotificationCenter"]
+    say("QUESTION FROM MACOS ON SCREEN", name, asking or "none")
     changes = [json.loads(x) for x in (work / "filter-log.jsonl").read_text().splitlines()] if (work / "filter-log.jsonl").exists() else []
     for s in this["steps"]:
         if s["kind"] != "behind":
@@ -280,8 +282,12 @@ def scene(name, how, script):
     say("SCENE", name, how, "steps", len(this["steps"]), "seconds", round(this["ended"] - this["began"]))
 
 
-def normal(step):
-    for round_number, (first, rest) in enumerate([("copper", " lantern"), ("walnut", " ladder")]):
+def half(step):
+    normal(step, 1)
+
+
+def normal(step, rounds=2):
+    for first, rest in [("copper", " lantern"), ("walnut", " ladder")][:rounds]:
         step("open", open_search, 1.6, kind="empty", title="Quick Search", repeats=True)
         step("type " + first, lambda: drive("type", 0.17, first), 1.2, kind=first, query=first)
         step("type" + rest, lambda: drive("type", 0.17, rest), 2.2, kind=first, query=first + rest)
@@ -643,7 +649,7 @@ def collect(this, number):
         texts = [m for m in this["moments"] if "Search: " + gap["word"] in m["text"] or gap["from"] <= m["began"] < gap["to"]]
         display = [s for s in this["shots"] if not s["windowOnly"] and gap["from"] <= s["at"] < gap["to"]]
         printed.append(f"BREAK {gap['name']} started {gap['worked']} ended {gap['ended']} drawn pictures inside {len(during)} with its word {len(worded)} texts {len(texts)} screen pictures {len(display)}")
-    if this["name"] in ("normal", "dark"):
+    if this["name"] in ("normal", "half", "dark"):
         keep_pairs(this, number)
         printed.append(f"COVERED {this['name']} {this['mode']} pictures with words of a covered page: {len(covered(this))}")
     if this["name"] == "refused" or this["name"].startswith("list-"):
@@ -743,11 +749,11 @@ try:
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
-    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved, "resumes": resumes}
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved, "resumes": resumes, "half": half}
     for asked in [m for m in modes if m not in ("dark", "breaks")]:
         how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved", "resumes")])]:
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved", "resumes", "half")])]:
             usual = marking
             if name == "resumes":
                 marking = "always"
