@@ -213,3 +213,36 @@ private func fill(_ database: RecallDatabase) throws {
     #expect(Set(read).count == read.count)
     #expect(read == before.map(\.id).filter { left.contains($0) })
 }
+
+@Test func recordingsOfRecallsOwnWindowsAreLeftOutOnBothSidesOfTheStart() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let start = base.addingTimeInterval(600)
+    let end = base.addingTimeInterval(1_200)
+    for (offset, bundleID, title) in [
+        (-30.0, OwnApp.bundleID, "Recall before"), (-20, "com.apple.Terminal", "Terminal before"),
+        (20, OwnApp.bundleID, "Recall after"), (30, "com.apple.Terminal", "Terminal after"),
+    ] {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: start.addingTimeInterval(offset),
+                appName: bundleID == OwnApp.bundleID ? "Recall" : "Terminal",
+                bundleID: bundleID,
+                windowTitle: title,
+                text: "TypeError: \(title)",
+                source: .accessibility,
+                updatedAt: start.addingTimeInterval(offset + 50)
+            )
+        )
+    }
+    let scan = try test.queries.errorScan(from: start, to: end)
+    #expect(scan.moments.map(\.windowTitle) == ["Terminal after", "Terminal before"])
+
+    let answer = try test.queries.recentErrors(
+        QueryParameters(["since": start.ISO8601Format(), "until": end.ISO8601Format()])
+    )
+    #expect(answer.contains("TypeError: Terminal before"))
+    #expect(answer.contains("TypeError: Terminal after"))
+    #expect(!answer.contains("Recall before"))
+    #expect(!answer.contains("Recall after"))
+}
