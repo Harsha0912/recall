@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 struct PlainProblem: Equatable {
     let what: String
@@ -56,6 +57,13 @@ struct PlainProblem: Equatable {
                 help: "Don’t delete anything. Check Settings → Status."
             )
         }
+        if isKeyDenied(error) {
+            return PlainProblem(
+                what: "it needs its key in Keychain to open your history. Your history is safe.",
+                help: (canRetry ? "Choose Retry in the Recall menu. " : "Open Recall again. ")
+                    + "When macOS asks, type your Mac’s login password and choose Always Allow."
+            )
+        }
         if has("Keychain error ") {
             return PlainProblem(
                 what: "macOS didn’t let it use its key in Keychain.",
@@ -101,6 +109,11 @@ struct PlainProblem: Equatable {
         return nil
     }
 
+    static func isKeyDenied(_ error: String) -> Bool {
+        error == "Keychain error \(errSecUserCanceled)."
+            || error == "Keychain error \(errSecAuthFailed)."
+    }
+
     private static func sqlite(_ error: String) -> Int32? {
         error.firstMatch(of: /SQLite error (\d+)/).flatMap { Int32($0.1) }
     }
@@ -124,6 +137,8 @@ extension MenuState {
         else { return error }
         return "\(problem.sentence) Details: \(error)"
     }
+
+    var isKeyDenied: Bool { openFailure.map(PlainProblem.isKeyDenied) == true }
 
     private func isPlain(_ error: String) -> Bool {
         quitCleanupPending || databaseLost || initialPauseUnconfirmed
