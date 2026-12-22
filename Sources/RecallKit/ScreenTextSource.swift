@@ -29,7 +29,7 @@ public actor ScreenTextSource: CaptureSource {
     private var windowIsTooLong = false
 
     static let tooLongNote =
-        "Window in front is too long to read in full, so some of its text is not saved"
+        "Window in front is too long to read in full, so some of its text may not be saved"
 
     public init(
         pipeline: sending CapturePipeline,
@@ -64,6 +64,7 @@ public actor ScreenTextSource: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         paused = !state.recordsScreen
+        if paused { windowIsTooLong = false }
         if let request = state.discardBuffersRequestedAt, request != lastDiscard {
             lastDiscard = request
             pipeline.forgetLastSaved()

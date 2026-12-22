@@ -446,4 +446,12 @@ private final class FakeClock {
     let slow = TextWalker(limits: shortTime, now: FakeClock().tick).walkText(from: window)
     #expect(slow.stoppedEarly)
     #expect(!slow.isTooLong)
+
+    let address = "https://garden.example/board"
+    let area = FakeNode(role: "AXWebArea", url: address, children: [window])
+    let browser = FakeNode(role: "AXWindow", children: [area])
+    let long = TextWalker(limits: fewCharacters).browserText(from: browser, address: address)
+    let short = TextWalker(limits: roomyLimits).browserText(from: browser, address: address)
+    #expect(long.walk.isTooLong)
+    #expect(!short.walk.isTooLong)
 }
