@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallStorage
+import os
 
 public actor AudioRecorder: CaptureSource {
     public nonisolated let name = "Audio"
@@ -10,6 +11,8 @@ public actor AudioRecorder: CaptureSource {
     private let recorders: [StreamRecorder]
     private nonisolated let systemInput: SystemAudioInput?
     nonisolated let saveGate: AudioSaveGate
+    private nonisolated let microphoneLoss:
+        OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -82,6 +85,10 @@ public actor AudioRecorder: CaptureSource {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saveGate = AudioSaveGate(savedControl: savedControl)
         self.saveGate = saveGate
+        let microphoneLoss = OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>(
+            initialState: { _ in }
+        )
+        self.microphoneLoss = microphoneLoss
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -101,11 +108,20 @@ public actor AudioRecorder: CaptureSource {
                 timing: timing,
                 speechCheck: speechCheck,
                 saveGate: saveGate,
+                onLoss: { range in
+                    if stream == .mic { microphoneLoss.withLock { $0 }(range) }
+                },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
             )
         }
+    }
+
+    package nonisolated func onMicrophoneLoss(
+        _ report: @escaping @Sendable (ClosedRange<Date>) -> Void
+    ) {
+        microphoneLoss.withLock { $0 = report }
     }
 
     @discardableResult

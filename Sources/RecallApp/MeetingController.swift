@@ -82,6 +82,8 @@ final class MeetingController {
     private var lastSeen: Date?
     private var loop: Task<Void, Never>?
     private var closed = false
+    private var microphoneLosses: [ClosedRange<Date>] = []
+    private static let mostMicrophoneLosses = 64
     private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
 
     init(
@@ -275,6 +277,19 @@ final class MeetingController {
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
+    func microphoneLost(_ range: ClosedRange<Date>) {
+        microphoneLosses = microphoneLosses.suffix(Self.mostMicrophoneLosses - 1) + [range]
+        if let review = status.previous { markMicrophoneLoss(in: review) }
+    }
+
+    private func missesMicrophone(_ review: MeetingReview) -> Bool {
+        microphoneLosses.contains { $0.overlaps(review.start...review.end) }
+    }
+
+    private func markMicrophoneLoss(in review: MeetingReview) {
+        if missesMicrophone(review) { incompleteReviews.insert(review.id) }
+    }
+
     private func finishCall(_ review: MeetingReview?, app: MeetingApp) {
         guard let finishAudio else {
             endAudio()
@@ -286,7 +301,7 @@ final class MeetingController {
                 guard let self else { return }
                 if self.savingEnd?.id == id { self.savingEnd = nil }
                 guard let review else { return }
-                if complete {
+                if complete, !self.missesMicrophone(review) {
                     self.incompleteReviews.remove(review.id)
                 } else {
                     self.incompleteReviews.insert(review.id)
@@ -312,6 +327,7 @@ final class MeetingController {
                 let ended = MeetingReview(id: UUID(), app: active.app, start: start, end: end)
                 next.previous = ended
                 review = ended
+                markMicrophoneLoss(in: ended)
             }
             if active.app != .zoom {
                 if let review { incompleteReviews.insert(review.id) }
@@ -324,6 +340,7 @@ final class MeetingController {
         if next.active != consent.active { finishActive(callEnded: callEnded) }
         if forget {
             incompleteReviews = []
+            microphoneLosses = []
             next.previous = nil
             next.notice = nil
         }

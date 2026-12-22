@@ -34,7 +34,8 @@ struct AudioSegmentSaver: Sendable {
 
     func save(
         _ chunk: AudioChunk,
-        permission: AudioSavePermission = .standard
+        permission: AudioSavePermission = .standard,
+        onKept: () -> Void = {}
     ) throws -> AudioSegment {
         try permission.check()
         let store = try mediaFiles.store()
@@ -76,11 +77,12 @@ struct AudioSegmentSaver: Sendable {
                     try? store.delete(file)
                     throw CancellationError()
                 }
-                PendingMediaRows.keepOrRecordLoss(pending, in: store)
+                let kept = PendingMediaRows.keepOrRecordLoss(pending, in: store)
                 guard permission.allows() else {
                     try PendingMediaRows.discard(file, in: store)
                     throw CancellationError()
                 }
+                if kept { onKept() }
             } else {
                 try? store.delete(file)
             }

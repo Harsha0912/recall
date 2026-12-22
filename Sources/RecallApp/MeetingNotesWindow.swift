@@ -108,7 +108,7 @@ final class MeetingNotesModel: ObservableObject {
     private var canAccess: (@MainActor () -> Bool)?
     private let isIncomplete: @MainActor () -> Bool
     @Published private(set) var incomplete = false
-    static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
+    static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
 
