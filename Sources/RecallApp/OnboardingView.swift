@@ -15,7 +15,11 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
+                .font(.title2).bold()
+            if let summary = model.returnSummary {
+                Text(summary).fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(
