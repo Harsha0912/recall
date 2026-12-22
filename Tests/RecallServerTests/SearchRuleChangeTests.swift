@@ -78,6 +78,47 @@ func aHideRuleAddedDuringTheModelWaitAppliesToSharedAnswers(shared: Bool) async 
     #expect(Set(reply.results.map(\.app)) == (shared ? ["Garden"] : ["Garden", "Vault"]))
 }
 
+@Test(arguments: [true, false])
+func aHideRuleAddedDuringTheModelWaitAppliesToTheNewestMatches(shared: Bool) async throws {
+    let folder = temporaryFolder()
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let now = Date()
+    for number in 0..<320 {
+        try database.moments.insert(
+            Moment(
+                timestamp: now.addingTimeInterval(-86_400 * 30 - Double(number) * 60),
+                appName: "Garden",
+                bundleID: "com.example.Garden",
+                windowTitle: "Note \(number)",
+                text: "ledger note \(number)",
+                source: .accessibility
+            )
+        )
+    }
+    try database.moments.insert(
+        Moment(
+            timestamp: now.addingTimeInterval(-300),
+            appName: "Vault",
+            bundleID: "com.example.Vault",
+            windowTitle: "Vault",
+            text: String(repeating: "a long page about sheds and hedges\n", count: 30) + "ledger",
+            source: .accessibility
+        )
+    )
+    let own = RecallQueries(
+        database: database,
+        searcher: ServiceSearch(database: database, engine: HidingEngine(folder: folder)),
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+    let queries = shared ? try own.refreshingClaudeFilter() : own
+
+    let reply = try await queries.search(QueryParameters(["q": "ledger", "limit": "100"]))
+
+    #expect(reply.results.count == 100)
+    #expect(reply.results.contains { $0.app == "Vault" } == !shared)
+}
+
 @Test func aHideRuleAddedDuringTheModelWaitAppliesToRecallSearch() async throws {
     let folder = temporaryFolder()
     let database = try history(in: folder)
