@@ -84,7 +84,8 @@ quick() {
 }
 
 build() {
-  swift build --build-tests -Xswiftc -enable-incremental-file-hashing
+  swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
+    --disable-index-store -debug-info-format none
 }
 
 main_group() {
