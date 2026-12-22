@@ -68,19 +68,11 @@ public actor LiveSources {
     public init(
         sources: [any StatusSource],
         onDiscard: @escaping @Sendable (Date?) -> Void = { _ in },
-        stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        },
+        stopWait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds,
         now: @escaping @Sendable () -> Date = { Date() },
-        retryWait: @escaping @Sendable (TimeInterval) async -> Void = {
-            try? await Task.sleep(for: .seconds($0))
-        },
-        startRetryWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        },
-        answerWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        }
+        retryWait: @escaping @Sendable (TimeInterval) async -> Void = Waits.secondsUnlessCancelled,
+        startRetryWait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds,
+        answerWait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds
     ) {
         self.reporters = sources
         self.sources = sources.compactMap { $0 as? any CaptureSource }
