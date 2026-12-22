@@ -15,6 +15,7 @@ private struct CoverageRig {
     init() throws {
         folder = try makeTemporaryFolder("coverage")
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        try HistoryStart.mark(database.fileURL, at: Date(timeIntervalSince1970: 1_600_000_000))
         let store = try EncryptedFileStore(
             dataDirectory: folder,
             key: DatabaseKey.random(),

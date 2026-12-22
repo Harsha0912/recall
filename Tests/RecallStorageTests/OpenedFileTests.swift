@@ -150,3 +150,71 @@ func aHistoryThatLeavesWhileItOpensIsNotBroughtBack(
     #expect(opens == RecallDatabase.openAttempts)
     #expect(identity == nil)
 }
+
+@Test(arguments: [false, true], [RecallDatabase.OpenStep.measured, .opened])
+func aHistoryEmptiedWhileItOpensIsNotStartedAnew(
+    replaced: Bool,
+    step: RecallDatabase.OpenStep
+) throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory
+        .appendingPathComponent("recall-empty-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    _ = try RecallDatabase.open(in: folder, keyStore: keys)
+    let url = folder.appendingPathComponent(RecallDatabase.fileName)
+    var emptied = false
+    #expect(throws: (any Error).self) {
+        try RecallDatabase.connect(
+            databaseURL: url,
+            keyStore: keys,
+            during: { now in
+                guard now == step, !emptied else { return }
+                emptied = true
+                if replaced {
+                    try files.moveItem(at: url, to: folder.appendingPathComponent("aside"))
+                    try Data().write(to: url)
+                } else {
+                    try FileHandle(forWritingTo: url).truncate(atOffset: 0)
+                }
+            }
+        )
+    }
+    #expect(emptied)
+    #expect(try files.attributesOfItem(atPath: url.path)[.size] as? Int == 0)
+}
+
+@Test(arguments: [false, true])
+func onlyAnAutomaticTryStopsWhenTheHistoryIsSwapped(isAutomatic: Bool) throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("recall-auto-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: root) }
+    let keys = InMemoryKeyStore()
+    let folder = root.appendingPathComponent("history")
+    let other = root.appendingPathComponent("other")
+    try mark(RecallDatabase.open(in: other, keyStore: keys).database)
+    _ = try RecallDatabase.open(in: folder, keyStore: keys)
+    let url = folder.appendingPathComponent(RecallDatabase.fileName)
+    var swapped = false
+    func open() throws -> Database {
+        try RecallDatabase.connect(
+            databaseURL: url,
+            keyStore: keys,
+            creates: false,
+            needsHistory: true,
+            isAutomatic: isAutomatic,
+            during: { step in
+                guard step == .opened, !swapped else { return }
+                swapped = true
+                try files.moveItem(at: folder, to: root.appendingPathComponent("aside"))
+                try files.moveItem(at: other, to: folder)
+            }
+        ).0
+    }
+    if isAutomatic {
+        #expect(throws: StorageError.historyMissing(path: url.path)) { try open() }
+    } else {
+        #expect(try isMarked(open()))
+    }
+    #expect(swapped)
+}

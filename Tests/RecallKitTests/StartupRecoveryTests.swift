@@ -353,6 +353,7 @@ import Testing
                 keyStore: keys,
                 creates: false,
                 needsHistory: true,
+                isAutomatic: true,
                 during: { now in
                     guard now == step else { return }
                     tries += 1
