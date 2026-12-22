@@ -229,3 +229,64 @@ func textsWithOtherLettersHaveAnotherHash(first: String, second: String) {
     #expect(kept.map(\.text) == bars)
     #expect(kept.map(\.similar) == [1, 2, 1])
 }
+
+private func folded(_ text: String) -> String {
+    text.folding(options: .diacriticInsensitive, locale: nil)
+}
+
+@Test func textWithNothingToFoldStaysTheSameWhenFolded() throws {
+    var skipped = 0
+    for value in UInt32(0)...0x2FFFF {
+        guard let scalar = Unicode.Scalar(value) else { continue }
+        for text in ["\(scalar)", "a\(scalar)b", "e \(scalar) x"]
+        where TextBytes.hasNothingToFold(text) {
+            skipped += 1
+            #expect(folded(text).unicodeScalars.elementsEqual(text.unicodeScalars), "\(value)")
+        }
+    }
+
+    #expect(skipped == (128 + 32 + 48) * 3)
+    #expect(TextBytes.hasNothingToFold("“It’s late” – buy paint • today…"))
+    #expect(!TextBytes.hasNothingToFold("café"))
+    #expect(!TextBytes.hasNothingToFold("cafe\u{301}"))
+    #expect(!TextBytes.hasNothingToFold("Оттилие"))
+}
+
+@Test func readingLinesWithoutFoldingFindsTheSameLines() {
+    var random = SeededGenerator(seed: 41)
+    let pieces = [
+        "ottilie", "Ottilie", "OTTILIE’S", "Óttilie", "“ottilie”", "cafe", "café", "cafe\u{301}",
+        "it’s", "•", "–", "…", "\u{A0}", "½", "сад", "👍🏽", "❤️", "\n", "\n", "\r\n", "\u{2028}",
+    ]
+    var skipped = 0
+    for _ in 0..<4_000 {
+        let text = (0..<Int.random(in: 1...8, using: &random))
+            .map { _ in pieces.randomElement(using: &random) ?? "" }.joined(separator: " ")
+        guard TextBytes.hasNothingToFold(text) else { continue }
+        skipped += 1
+        for words in [["ottilie"], ["cafe", "it"], ["s"]] {
+            #expect(
+                TextBytes.lines(in: text, containing: words)
+                    == TextBytes.lines(in: folded(text), containing: words)
+            )
+        }
+    }
+
+    #expect(skipped > 500)
+}
+
+@Test func aNearCopyIsFoundWhenOnlyTheSearchHasAnAccent() {
+    let page = ["Ottilie came by"] + (1...30).map { "shopping item \($0)" }
+    let first = screen(page.joined(separator: "\n"))
+    let copy = screen((page.dropLast() + ["one new line"]).joined(separator: "\n"))
+    let other = screen("Ottilie wrote back", app: "Mail", title: "Inbox")
+
+    let kept = Diversify.repeatsLast(
+        [first, copy, other],
+        query: "óttilie",
+        limit: 10,
+        nearCopies: true
+    )
+
+    #expect(texts(kept) == texts([first, other, copy]))
+}

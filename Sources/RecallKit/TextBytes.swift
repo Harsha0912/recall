@@ -9,6 +9,26 @@ enum TextBytes {
         text.utf8.allSatisfy { $0 < 128 } ? text : folding(text)
     }
 
+    static func hasNothingToFold(_ text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { bytes in
+            var index = 0
+            while index < bytes.count {
+                switch bytes[index] {
+                case 0..<0x80:
+                    index += 1
+                case 0xC2 where bytes[index + 1] >= 0xA0:
+                    index += 2
+                case 0xE2 where bytes[index + 1] == 0x80 && bytes[index + 2] >= 0x90:
+                    index += 3
+                default:
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
     @inline(__always)
     static func kind(of bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> (Kind, width: Int) {
         let byte = bytes[index]

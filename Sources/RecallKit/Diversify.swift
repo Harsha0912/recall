@@ -78,9 +78,12 @@ public enum Diversify {
                 repeats.append(item)
                 continue
             }
-            let matching =
-                nearCopies && item.foundBy.contains(.keyword)
-                ? TextBytes.lines(in: fold(moment.text), containing: folded) : []
+            var matching: Set<String> = []
+            if nearCopies, item.foundBy.contains(.keyword) {
+                matching =
+                    words == folded && TextBytes.hasNothingToFold(moment.text)
+                    ? lines : TextBytes.lines(in: fold(moment.text), containing: folded)
+            }
             guard !matching.isEmpty else {
                 first.append(item)
                 continue
