@@ -11,6 +11,7 @@ struct CaptureSurvey: Sendable {
     var records = WindowRecords()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var processBundleID: String? = Bundle.main.bundleIdentifier
+    var ownWindows = OwnWindows.shared
 
     var ownBundleID: String {
         guard let processBundleID, !processBundleID.isEmpty else {
@@ -53,7 +54,8 @@ struct CaptureSurvey: Sendable {
             browserReads: reads,
             titleReads: titleReads,
             unreadAddress: unreadAddress,
-            recordingEvidence: recordingEvidence
+            recordingEvidence: recordingEvidence,
+            ownWindows: ownWindows.streamed(among: windows, ownProcessID: ownProcessID)
         )
     }
 

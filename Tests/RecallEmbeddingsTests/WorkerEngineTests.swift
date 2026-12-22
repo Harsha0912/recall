@@ -176,3 +176,150 @@ import Testing
 
     #expect(EmbeddingWorkerLaunch.recallBeside(app)?.lastPathComponent == "recall")
 }
+
+private let patience = Duration.seconds(300)
+
+private struct GatedWorker {
+    let script: FakeWorkerScript
+    let gate: Int32
+    let log: URL
+
+    init() throws {
+        script = try FakeWorkerScript(
+            body: """
+                while IFS= read -r line; do
+                  case "$line" in
+                    *'"text"'*)
+                      echo "$line" >> "$0.texts"
+                      read -r release < "$0.gate"
+                      echo '{"vector":[0.6,0.8]}' ;;
+                    *) echo '{"ready":true}' ;;
+                  esac
+                done
+                """
+        )
+        let path = script.executable.path + ".gate"
+        try #require(mkfifo(path, 0o600) == 0)
+        gate = open(path, O_RDWR | O_CLOEXEC)
+        try #require(gate >= 0)
+        log = URL(fileURLWithPath: script.executable.path + ".texts")
+    }
+
+    func engine() -> WorkerEmbeddingEngine {
+        script.engine(requestTimeout: patience)
+    }
+
+    func release(_ count: Int) {
+        for _ in 0..<count { _ = write(gate, "\n", 1) }
+    }
+
+    func texts() -> [String] {
+        let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        return lines.split(separator: "\n").compactMap { line in
+            ["first", "second", "third", "question"].first { line.contains($0) }
+        }
+    }
+
+    func close() {
+        Darwin.close(gate)
+        try? FileManager.default.removeItem(at: script.folder)
+    }
+}
+
+private func until(_ ready: () async -> Bool) async throws {
+    let end = ContinuousClock.now + patience
+    while await !ready() {
+        try #require(ContinuousClock.now < end)
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@Test func aSearchGetsItsTurnBeforeTheRestOfABatch() async throws {
+    let worker = try GatedWorker()
+    defer { worker.close() }
+    let engine = worker.engine()
+
+    async let batch = engine.embed(["first", "second", "third"], as: .document)
+    try await until { worker.texts() == ["first"] }
+    async let search = engine.embed(["question"], as: .query)
+    try await until { await engine.callsWaiting == 1 }
+    worker.release(4)
+
+    #expect(try await search.count == 1)
+    #expect(try await batch == [[0.6, 0.8], [0.6, 0.8], [0.6, 0.8]])
+    #expect(worker.texts() == ["first", "question", "second", "third"])
+    #expect(worker.script.launches() == 1)
+    await (engine as any EmbeddingEngine).stop()
+}
+
+@Test func aCancelledCallThatWasWaitingNeverReachesTheWorker() async throws {
+    let worker = try GatedWorker()
+    defer { worker.close() }
+    let engine = worker.engine()
+
+    async let first = engine.embed(["first"], as: .document)
+    try await until { worker.texts() == ["first"] }
+    let waiting = Task { try await engine.embed(["second"], as: .document) }
+    try await until { await engine.callsWaiting == 1 }
+    waiting.cancel()
+    worker.release(2)
+
+    #expect(try await first.count == 1)
+    await #expect(throws: CancellationError.self) { try await waiting.value }
+    #expect(worker.texts() == ["first"])
+    await (engine as any EmbeddingEngine).stop()
+}
+
+@Test func stoppingWhileABatchWaitsDoesNotStartTheWorkerAgain() async throws {
+    let worker = try GatedWorker()
+    defer { worker.close() }
+    let engine = worker.engine()
+
+    let search = Task { try await engine.embed(["question"], as: .query) }
+    try await until { worker.texts() == ["question"] }
+    let batch = Task { try await engine.embed(["first", "second"], as: .document) }
+    try await until { await engine.callsWaiting == 1 }
+    batch.cancel()
+    await (engine as any EmbeddingEngine).stop()
+
+    await #expect(throws: (any Error).self) { try await search.value }
+    worker.release(3)
+    await #expect(throws: CancellationError.self) { try await batch.value }
+    #expect(worker.script.launches() == 1)
+    #expect(await engine.workerProcessIdentifier == nil)
+}
+
+@Test func eachTextKeepsItsOwnVectorWhenCallsTakeTurns() async throws {
+    let script = try FakeWorkerScript(
+        body: """
+            while IFS= read -r line; do
+              case "$line" in
+                *'"text"'*)
+                  number=${line#*number-}
+                  number=${number%%-*}
+                  echo "{\\"vector\\":[$number,1]}" ;;
+                *) echo '{"ready":true}' ;;
+              esac
+            done
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: script.folder) }
+    let engine = script.engine(requestTimeout: patience)
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for caller in 0..<4 {
+            group.addTask {
+                let numbers = (0..<12).map { caller * 100 + $0 }
+                let vectors = try await engine.embed(
+                    numbers.map { "number-\($0)-" },
+                    as: .document
+                )
+                #expect(vectors == numbers.map { [Float($0), 1] })
+            }
+        }
+        try await group.waitForAll()
+    }
+
+    #expect(script.launches() == 1)
+    await (engine as any EmbeddingEngine).stop()
+}

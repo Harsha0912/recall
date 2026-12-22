@@ -59,6 +59,10 @@ public struct FrameKeeper: Sendable {
         lastKept[displayID]?.thumbnail = nil
     }
 
+    mutating func forget(displayID: UInt32) {
+        lastKept[displayID] = nil
+    }
+
     public mutating func reset() {
         lastKept = [:]
     }

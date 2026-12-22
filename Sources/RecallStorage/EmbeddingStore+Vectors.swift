@@ -26,6 +26,7 @@ extension EmbeddingStore {
                 WHERE e.model = ?1
                   AND (?2 IS NULL OR m.app_name = ?2 COLLATE NOCASE OR m.bundle_id = ?2)
                   AND \(bounds)
+                  AND (?2 IS NOT NULL OR \(MomentStore.originalSQL("m.")))
                   AND e.rowid > ?5 AND \(shown)
                 ORDER BY e.rowid
                 LIMIT ?6
