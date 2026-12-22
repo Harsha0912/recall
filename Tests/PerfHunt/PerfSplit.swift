@@ -3,7 +3,6 @@ import RecallCore
 import RecallEmbeddings
 @testable import RecallKit
 import RecallServer
-@testable import RecallApp
 
 @testable import RecallStorage
 
