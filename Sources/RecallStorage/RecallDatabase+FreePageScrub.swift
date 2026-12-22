@@ -46,12 +46,11 @@ extension RecallDatabase {
                 }
             }
             if rewritten { database.setBusyTimeout(milliseconds: 250) }
-            defer {
-                if rewritten {
-                    database.setBusyTimeout(milliseconds: Database.busyTimeoutMilliseconds)
-                }
+            let emptied = Result { try emptyJournal() }
+            if rewritten {
+                database.setBusyTimeout(milliseconds: Database.busyTimeoutMilliseconds)
             }
-            guard try emptyJournal() else { return .waitingForReaders }
+            guard try emptied.get() else { return .waitingForReaders }
             try Schema.markFreePagesScrubbed(database)
             return .done
         }
