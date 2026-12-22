@@ -1,3 +1,4 @@
+import datetime
 import json
 import pathlib
 import random
@@ -142,6 +143,22 @@ def show(rng, background, moment, at):
     return rows, max(clock, talk)
 
 
+def dated(rng, moment, at):
+    asked = [
+        question
+        for kind in ("vague", "detail", "other words", "words", "changed", "wrong detail", "typo")
+        for question in moment["questions"]
+        if question["kind"] == kind
+    ]
+    day = datetime.datetime.fromtimestamp(at, datetime.timezone.utc)
+    part = "morning" if day.hour < 12 else "afternoon" if day.hour < 17 else "evening"
+    when = rng.choice(
+        [f"on {day:%B} {day.day}", f"on {day:%A} {day:%B} {day.day}", f"the {part} of {day:%B} {day.day}"]
+    )
+    question = asked[0]
+    return question | {"kind": "with a time", "q": question["q"].rstrip("?. ") + " " + when}
+
+
 def like(rng, background, moment, at, days, windows):
     rows = []
     changed = any(question["kind"] == "changed" for question in moment["questions"])
@@ -177,7 +194,7 @@ def build(folder, days, seed, output, answers):
         fixed += rows
         shown.append((moment, at))
         windows.append((at - QUIET, end + QUIET))
-        for number, question in enumerate(moment["questions"]):
+        for number, question in enumerate(moment["questions"] + [dated(rng, moment, at)]):
             row = {"id": f"{moment['id']}-{number}", "m": moment["id"], "from": at, "to": end}
             key.append(row | question)
     for moment, at in shown:
