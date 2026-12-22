@@ -8,7 +8,7 @@ struct PermissionGuidePlacement: Equatable {
     static let gap: CGFloat = 10
     static let sidebarWidth: CGFloat = 215
     static let wide: CGFloat = 440
-    static let narrow: CGFloat = 220
+    static let narrow: CGFloat = 200
 
     let side: Side
     let frame: CGRect
