@@ -29,7 +29,17 @@ package enum SignedUpdateIdentity {
         return .eligible(team: build.team)
     }
 
-    static func satisfiesDeveloperID(_ bundle: URL) -> Bool {
+    package static let isRelease: Bool = {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+            SecRequirementCreateWithString(developerID as CFString, [], &requirement)
+                == errSecSuccess, let requirement
+        else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }()
+
+    package static func satisfiesDeveloperID(_ bundle: URL) -> Bool {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let flags = SecCSFlags(
