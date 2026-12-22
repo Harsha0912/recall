@@ -1,0 +1,48 @@
+# Keep old recordings when the Mac's date jumps
+
+Cleanup compares each recording's date with the Mac's clock. When the clock is suddenly far ahead, old recordings look too old before they are. A Mac that was switched off for that long looks exactly the same, so Recall can't tell which it is. It can only wait, or ask.
+
+## What we chose
+
+Recall keeps the date it expects. While it runs, it measures how much time really passes with a clock that the date setting doesn't change and that also counts sleep. So sleep is never mistaken for a jump, and small steps add up. When the date is later than expected:
+
+| Later by | What Recall does |
+|---|---|
+| up to 2 days | cleans up as before |
+| more than 2 days | keeps everything for a day, then cleans up |
+| more than 7 days | keeps everything until someone answers |
+
+- **It asks after 3 days, not 7, if any limit is under 14 days.** Smaller Macs keep 7 days of video.
+- **The question** is one line in the menu, "Old Recordings Kept: Check the Date…", and a note in Settings > Storage that counts what would go. "Date Is Right, Delete Old Recordings" cleans up at once. "Keep Everything for Now" hides the menu line. The line comes back if the date jumps again or Recall restarts, because the choice isn't saved.
+- **An answer counts only for the jump it was asked about.**
+- **The wait ends by itself** when the date is back to what Recall expects.
+- **After more than 2 days asleep,** the cleanup waits 10 minutes, so a date that's wrong on waking can be put right first. It asks nothing.
+- **A date that's behind** isn't believed for a day either. So a clock that's wrong for a minute at startup normally asks nothing afterwards.
+
+## What waits
+
+Everything Recall deletes by date or for space: the age limits, the storage limit, database copies from before an upgrade, and moving old files to Google Drive. `recall retention run` waits too, and says why. The app has to be open for the wait to end.
+
+- **Leftover files are still cleared** during the wait, such as those a delete couldn't remove. Files from around the jump stay, because one of them may still be in use. That includes decrypted copies made for playing, and the clearing at launch.
+- **Delete Recent and `recall delete` don't wait.** They never look at the saved date.
+- **On a disk that's nearly full,** the first cleanup after the wait still deletes no more for space than Recall added since the last one.
+
+## The saved file
+
+`cleanup-dates.json` holds the date Recall expects and, when the Mac's date differs, the date the Mac showed at that moment. Nothing else is saved.
+
+Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart, also one for a macOS update, it can't measure how long it was closed, so that time counts as a jump. A gap of up to 2 days is normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
+
+- **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened.
+- **From a newer version:** it reads the fields it knows.
+- **Can't be saved:** it waits in memory and tries again. If Recall also restarts and has already recorded under the wrong date, it can't notice the jump any more.
+- **An older Recall ran in between:** the expected date is old, so there may be one wait too many.
+
+## What this costs
+
+- After more than 2 days with the Mac switched off, or Recall closed, recordings past their limit stay up to a day longer. After more than a week they stay until someone answers.
+- While it waits, Recall can grow past its storage limit. Video still stops below 5 GB free.
+- If the clock was behind for more than a day, or wrong for days with the Mac switched off in between, Recall may still ask once after it's right.
+- With a limit under 14 days, a Mac that's switched on once a week is asked each time.
+
+Tests are in `ClockJumpGuardTests.swift`, `DateJumpMenuTests.swift` and `StorageLimitKeepsHistoryTests.swift`, all with made-up history.

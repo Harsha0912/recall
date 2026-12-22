@@ -37,6 +37,9 @@ struct MenuState: Equatable {
     var backupRemovalPending = false
     var deletionsRunning = 0
     var storageLimitNote: String?
+    var dateJump: DateJump?
+    var keptAfterJump: Date?
+    var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
