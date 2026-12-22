@@ -106,6 +106,34 @@ struct Clean {
         }
     }
 
+    func erasing() throws {
+        print("  SEGMENTS\t\(try segments())")
+        for (minutes, setting) in [(10.0, 1), (20.0, 0), (400.0, 1), (800.0, 0)] {
+            let start = ContinuousClock.now
+            let count = try database.inTransaction {
+                for index in Schema.searchIndexes {
+                    try database.database.execute(
+                        "INSERT INTO \(index)(\(index), rank) VALUES ('secure-delete', \(setting))"
+                    )
+                }
+                let from = now.addingTimeInterval(-minutes * 60)
+                let count = try database.moments.delete(from: from, to: .distantFuture)
+                    + database.transcripts.delete(from: from, to: .distantFuture)
+                for index in Schema.searchIndexes {
+                    try database.database.execute(
+                        "INSERT INTO \(index)(\(index), rank) VALUES ('merge', 1)"
+                    )
+                    try database.database.execute(
+                        "INSERT INTO \(index)(\(index), rank) VALUES ('secure-delete', 1)"
+                    )
+                }
+                return count
+            }
+            let took = (ContinuousClock.now - start) / .milliseconds(1)
+            print(String(format: "ERASE\tsetting %d\trecords %d\t%.0f ms", setting, count, took))
+        }
+    }
+
     func chunked(pages: Int) throws {
         print("  SEGMENTS\t\(try segments())")
         try database.inTransaction {

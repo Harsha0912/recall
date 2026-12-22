@@ -30,6 +30,7 @@ struct Perf {
         case "delete": try Clean(folder).deleteRecent()
         case "retain": try Clean(folder).retain()
         case "chunk": try Clean(folder).chunked(pages: Int(arguments[3])!)
+        case "erasing": try Clean(folder).erasing()
         case "residue": try Clean(folder).residue()
         case "sample": try await Ops(folder).sample(arguments[3], into: arguments[4])
         case "typing": try await Ops(folder).typing()
