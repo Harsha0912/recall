@@ -1,0 +1,469 @@
+import collections, json, os, pathlib, random, signal, subprocess, sys, time
+
+work, app, commit, plan, minutes = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4], float(sys.argv[5])
+WORK, HELPER, DISPLAY = str(work / "work"), str(work / "helper"), str(work / "display")
+CLI, APP = str(app / "Contents/MacOS/recall"), str(app / "Contents/MacOS/RecallApp")
+REPORTS = [pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")]
+LIMIT = 2.0
+seed = int(os.environ.get("CRASH_SEED") or int(time.time()))
+pick = random.Random(seed)
+history, problems, counts = collections.deque(maxlen=14), [], collections.Counter()
+children, seen, watch_logs = [], set(), []
+started_at = time.time()
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def problem(kind, text=""):
+    problems.append(kind)
+    say(f"PROBLEM {kind} at {time.time() - started_at:.0f} s {str(text)[:700]}")
+    say("  LAST " + " > ".join(history))
+
+
+def run(*command, limit=30, env=None):
+    try:
+        done = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
+        return done.returncode, (done.stdout + done.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return None, f"no answer in {limit} s"
+
+
+def spawn(*command, log=None):
+    out = open(log, "w") if log else subprocess.DEVNULL
+    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    children.append(child)
+    return child
+
+
+def reports():
+    return {path for folder in REPORTS if folder.is_dir() for path in folder.iterdir() if path.suffix in (".ips", ".hang", ".spin", ".diag", ".crash")}
+
+
+def read_reports():
+    for path in sorted(reports() - seen):
+        seen.add(path)
+        ours = path.name.lower().startswith(("recall", "perf"))
+        if not ours:
+            counts["other report " + path.name.split("-")[0].split("_")[0]] += 1
+            continue
+        try:
+            head, _, body = path.read_text(errors="replace").partition("\n")
+            data = json.loads(body)
+            thread = data["threads"][data.get("faultingThread", 0)]
+            images = data.get("usedImages", [])
+            frames = [f"{frame.get('symbol') or hex(frame.get('imageOffset', 0))} [{images[frame['imageIndex']].get('name', '?')}]" for frame in thread["frames"][:22]]
+            problem("CRASH REPORT", f"{path.name} {json.dumps(data.get('exception'))} {json.dumps(data.get('termination'))} {json.dumps(data.get('asi'))}")
+            for frame in frames:
+                say("   ", frame[:210])
+        except (ValueError, KeyError, IndexError, OSError) as error:
+            problem("REPORT", f"{path.name} {error}")
+
+
+def read_hangs(final=False):
+    for log in watch_logs:
+        text = pathlib.Path(log).read_text() if pathlib.Path(log).exists() else ""
+        for line in text.splitlines():
+            if (log, line) in seen:
+                continue
+            seen.add((log, line))
+            if line.startswith("HANG"):
+                problem("HANG", line)
+            elif line.startswith("WATCHED"):
+                counts["watched"] += 1
+                worst.append(float(line.split("worst ")[1].split()[0]))
+    for path in sorted(work.glob("hang-*.txt")):
+        if path in seen or (not final and time.time() - path.stat().st_mtime < 3):
+            continue
+        seen.add(path)
+        text = path.read_text(errors="replace")
+        say(f"  SAMPLE {path.name}")
+        for line in text.split("Call graph:", 1)[-1].splitlines()[1:34]:
+            say("   ", line.strip()[:170])
+
+
+worst = []
+
+
+class Recall:
+    def __init__(self, name, settings):
+        self.home = work / name
+        self.data = self.home / "data"
+        self.data.mkdir(parents=True)
+        self.data.chmod(0o700)
+        self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.{os.getpid()}.{name}", RECALL_TEST_HOOKS="1")
+        if settings:
+            file = self.data / "config.json"
+            file.write_text(json.dumps(settings))
+            file.chmod(0o600)
+        self.process, self.memory, self.starts = None, [], 0
+
+    def start(self, wait=8):
+        self.starts += 1
+        self.log = self.home / f"app-{self.starts}.log"
+        self.process = subprocess.Popen([APP], env=self.env, stdin=subprocess.DEVNULL, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        log = str(work / f"watch-{self.home.name}-{self.starts}.log")
+        watch_logs.append(log)
+        spawn(HELPER, "watch", str(self.process.pid), str(LIMIT), str(work), log=log)
+        time.sleep(wait)
+
+    def cli(self, *parts, limit=60):
+        code, text = run(CLI, *parts, limit=limit, env=self.env)
+        if code is None:
+            problem("NO ANSWER", "recall " + " ".join(parts))
+        elif code < 0:
+            problem("COMMAND CRASHED", f"recall {' '.join(parts)} signal {-code}")
+        return code, text
+
+    def alive(self):
+        return self.process is not None and self.process.poll() is None
+
+    def ended(self, expected):
+        code = self.process.returncode
+        if not expected:
+            tail = self.log.read_text(errors="replace").strip()[-500:].replace("\n", " | ")
+            problem("ENDED BY ITSELF", f"code {code} {tail}")
+
+    def quit(self, how="quit", limit=20):
+        began = time.time()
+        if how == "quit":
+            self.cli("quit")
+        elif how == "menu":
+            run(HELPER, "menu", str(self.process.pid), "Quit Recall")
+        else:
+            self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
+        try:
+            self.process.wait(limit)
+        except subprocess.TimeoutExpired:
+            run("/usr/bin/sample", str(self.process.pid), "1", "-file", str(work / f"hang-{self.process.pid}-quit.txt"))
+            problem("DID NOT QUIT", f"{how} after {limit} s")
+            self.process.kill()
+            self.process.wait()
+            return
+        code = self.process.returncode
+        if how != "kill" and code < 0 and not (how == "term" and code == -signal.SIGTERM):
+            problem("CRASHED WHILE QUITTING", f"{how} signal {-code}")
+        quits.append(time.time() - began)
+
+    def state(self):
+        try:
+            return json.loads((self.data / "app-status.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def rows(self):
+        code, text = self.cli("debug", "rows", "--from", "2020-01-01T00:00:00Z", "--to", "2040-01-01T00:00:00Z")
+        found = [int(word) for word in text.replace(",", "").split() if word.isdigit()]
+        return found if code == 0 and len(found) == 3 else None
+
+    def footprint(self):
+        text = run("/bin/ps", "-o", "rss=", "-p", str(self.process.pid))[1]
+        return int(text) / 1024 if text.isdigit() else 0
+
+
+    def handles(self):
+        pid = str(self.process.pid)
+        listed = run("/usr/sbin/lsof", "-nP", "-p", pid)[1].splitlines()
+        files = [line for line in listed if len(line.split()) > 3 and line.split()[3][:1].isdigit()]
+        media = sum("/media/" in line for line in files)
+        return len(files), media, max(0, len(run("/bin/ps", "-M", "-p", pid)[1].splitlines()) - 1)
+
+
+quits = []
+
+
+def resumed(recall):
+    for state in ("wake", "unlock", "display-wake"):
+        recall.cli("debug", "simulate", state)
+    recall.cli("resume")
+
+
+def health(recall, label):
+    resumed(recall)
+    before = recall.rows()
+    run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
+    time.sleep(1)
+    run(HELPER, "type", f"health check {pick.randrange(10**6)} budget garden ")
+    time.sleep(14)
+    after, state = recall.rows(), recall.state()
+    memory = recall.footprint()
+    recall.memory.append(memory)
+    files, media, threads = recall.handles()
+    if media > 12:
+        problem("RECORDINGS LEFT OPEN", f"{media} of {files} open files")
+    if threads > 150:
+        problem("MANY THREADS", threads)
+    say(f"HEALTH {label} at {time.time() - started_at:.0f} s state {state.get('state')} rows {before} to {after} memory {memory:.0f} MB, open files {files} of them recordings {media}, threads {threads}, run {recall.starts}")
+    if state.get("state") != "recording":
+        problem("NOT RECORDING", json.dumps({key: state.get(key) for key in ("state", "message", "sources")}))
+    elif before is None or after is None:
+        problem("CANNOT COUNT ROWS")
+    elif after[0] <= before[0]:
+        problem("NO NEW TEXT", json.dumps(state.get("sources")))
+    if after and after[1] <= 0:
+        problem("NO PICTURES AT ALL", json.dumps(state.get("sources")))
+
+
+def rate(recall):
+    before = recall.rows()
+    time.sleep(12)
+    after = recall.rows()
+    return [new - old for new, old in zip(after, before)] if before and after else None
+
+
+def search(recall):
+    run(HELPER, "menu", str(recall.process.pid), "Search Recall")
+    time.sleep(1)
+    run(HELPER, "type", pick.choice(["budget garden", "supplier", "delivery office price", "health check", "zzqx"]))
+    time.sleep(pick.uniform(0.2, 2))
+    run(HELPER, "keys", pick.choice(["return", "down,down,return", "down,return"]))
+
+
+def act(recall, name):
+    pid = str(recall.process.pid)
+    if name == "pause":
+        recall.cli("pause")
+        time.sleep(pick.choice([0, 0.05, 1, 4]))
+        recall.cli("resume")
+    elif name == "sleep":
+        recall.cli("debug", "simulate", "sleep")
+        time.sleep(pick.uniform(0, 4))
+        recall.cli("debug", "simulate", "wake")
+    elif name == "lock":
+        recall.cli("debug", "simulate", "lock")
+        time.sleep(pick.uniform(0, 4))
+        recall.cli("debug", "simulate", "unlock")
+    elif name == "screen off":
+        run("/usr/bin/pmset", "displaysleepnow")
+        time.sleep(pick.uniform(1, 8))
+        run("/usr/bin/caffeinate", "-u", "-t", "2")
+    elif name == "display":
+        spawn(DISPLAY, "add", str(pick.randint(2, 25)), log=str(work / "display.log"))
+        time.sleep(pick.uniform(0.5, 5))
+    elif name == "resolution":
+        counts[run(DISPLAY, "mode", str(pick.randrange(100)))[1][:40]] += 1
+    elif name == "call mode":
+        recall.cli("call-mode", "on")
+        run("/usr/bin/open", str(work / "Meeting.app"))
+        time.sleep(pick.uniform(3, 25))
+        run("/usr/bin/pkill", "-x", "Meeting")
+        recall.cli("call-mode", "off")
+    elif name == "search":
+        search(recall)
+        time.sleep(pick.uniform(0.5, 3))
+        run(HELPER, "keys", "escape,escape")
+    elif name == "settings":
+        run(HELPER, "menu", pid, "Settings")
+        time.sleep(1)
+        run(HELPER, "keys", "down,down,down,down")
+    elif name == "replay":
+        run(HELPER, "menu", pid, "Replay Last")
+        time.sleep(3)
+        run(HELPER, "keys", "escape")
+    elif name == "delete while open":
+        search(recall)
+        code, text = recall.cli("delete", "--last", pick.choice(["5m", "15m", "60m"]), "--yes", limit=180)
+        counts[f"delete exit {code}"] += 1
+        if code not in (0, None):
+            say("  DELETE", code, text[-300:].replace("\n", " | "))
+        run(HELPER, "keys", "down,return,escape,escape")
+    elif name == "delete cut short":
+        how = pick.choice(["kill delete", "quit app", "kill app", "pause", "search"])
+        deleting = subprocess.Popen([CLI, "delete", "--last", pick.choice(["5m", "60m"]), "--yes"], env=recall.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(pick.choice([0.02, 0.1, 0.4, 1.5]))
+        counts["delete cut short: " + how] += 1
+        if how == "kill delete":
+            deleting.kill()
+        elif how in ("quit app", "kill app"):
+            recall.quit(how.split()[0])
+        elif how == "pause":
+            recall.cli("pause")
+        else:
+            search(recall)
+        try:
+            code = deleting.wait(180)
+            if code < 0 and how != "kill delete":
+                problem("DELETE CRASHED", f"signal {-code} with {how}")
+        except subprocess.TimeoutExpired:
+            problem("DELETE NEVER ENDED", how)
+            deleting.kill()
+            deleting.wait()
+        if not recall.alive():
+            recall.start()
+        resumed(recall)
+    elif name == "started twice":
+        alone = rate(recall)
+        second = subprocess.Popen([APP], env=recall.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            counts[f"second copy ended with {second.wait(12)}"] += 1
+        except subprocess.TimeoutExpired:
+            both = rate(recall)
+            if not counts["second copy stayed open"]:
+                problem("SECOND COPY STAYED OPEN", f"new rows in 12 s, text pictures sound: alone {alone}, both {both}")
+            counts["second copy stayed open"] += 1
+            say(f"  TWO COPIES alone {alone} both {both}")
+            second.send_signal(pick.choice([signal.SIGTERM, signal.SIGKILL]))
+            try:
+                second.wait(20)
+            except subprocess.TimeoutExpired:
+                problem("SECOND COPY DID NOT END")
+                second.kill()
+                second.wait()
+    elif name == "capture service":
+        run("/usr/bin/pkill", "-9", "-x", "replayd")
+    elif name == "command line":
+        recall.cli(*pick.choice([("status",), ("search", "budget"), ("retention", "run"), ("index", "status")]), limit=120)
+    elif name.startswith("quit"):
+        how = name.split(" ", 1)[1]
+        if pick.random() < 0.4:
+            search(recall)
+        recall.quit(how)
+        read_reports()
+        if pick.random() < 0.5:
+            recall.start(wait=pick.uniform(0.1, 3))
+            if recall.alive():
+                recall.quit(pick.choice(["kill", "term", "quit"]))
+            else:
+                recall.ended(False)
+        recall.start()
+        resumed(recall)
+
+
+ACTIONS = {
+    "pause": 6, "sleep": 5, "lock": 4, "screen off": 3, "display": 6, "resolution": 4, "call mode": 3, "search": 7, "settings": 3, "replay": 3,
+    "delete while open": 4, "delete cut short": 4, "started twice": 2, "capture service": 2, "command line": 4, "quit quit": 2, "quit menu": 2, "quit term": 1, "quit kill": 2,
+}
+
+
+def stage():
+    (work / "note.txt").write_text("Planning notes\n\n")
+    site = work / "site"
+    site.mkdir()
+    for page in range(12):
+        (site / f"page{page}.html").write_text(f"<title>Page {page}</title><body style='font:18px system-ui'>" + "".join(f"<h2>Part {n}</h2><p>{'budget garden supplier delivery office travel ' * 12}</p>" for n in range(30)))
+    log = work / "site.log"
+    spawn("/usr/bin/python3", "-u", "-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", str(site), log=str(log))
+    for _ in range(50):
+        if " port " in log.read_text():
+            break
+        time.sleep(0.2)
+    base = "http://127.0.0.1:" + log.read_text().split(" port ")[1].split()[0]
+    script = work / "busy.command"
+    script.write_text("#!/bin/bash\nwhile true; do echo \"step $RANDOM budget garden $(date)\"; sleep 0.4; done\n")
+    script.chmod(0o755)
+    run("/usr/bin/open", "-a", "Terminal", str(script))
+    run("/usr/bin/open", "-a", "Safari", base + "/page0.html")
+    run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
+    return base
+
+
+def session(name, settings, fill, steady, length):
+    say(f"SESSION {name} seed {seed} minutes {length:.0f}")
+    recall = Recall(name, settings)
+    recall.start(wait=10)
+    for title in ("Start recording", "Done"):
+        say(" ", run(WORK, "press", str(recall.process.pid), title)[1])
+        time.sleep(3)
+    if fill or steady:
+        recall.quit()
+        if fill:
+            began = time.time()
+            say(" ", recall.cli("debug", "fill", str(fill), limit=1800)[1][-200:], f"in {time.time() - began:.0f} s")
+        if steady:
+            file = recall.data / "control.json"
+            state = json.loads(file.read_text())
+            state["visualTrial"] = {"steadySampling": True, "keepUnreadAddressLocally": False}
+            part = file.with_suffix(".part")
+            part.write_text(json.dumps(state))
+            part.chmod(0o600)
+            part.replace(file)
+        recall.start(wait=10)
+    health(recall, "first")
+    crowd = spawn(HELPER, "crowd", "40")
+    end, number = time.time() + length * 60, 0
+    names, weights = list(ACTIONS), list(ACTIONS.values())
+    driver = None
+    while time.time() < end:
+        if driver is None or driver.poll() is not None:
+            driver = spawn(WORK, "drive", pick.choice(["write", "web", "switch"]), "60", stage_base, str(work / "print-now"), str(work / "Meeting.app"))
+        if crowd.poll() is not None:
+            counts["crowd restarted"] += 1
+            crowd = spawn(HELPER, "crowd", str(pick.choice([20, 40, 80])))
+        name = pick.choices(names, weights)[0]
+        history.append(f"{name}@{time.time() - started_at:.0f}")
+        counts[name] += 1
+        number += 1
+        act(recall, name)
+        if not recall.alive():
+            recall.ended(False)
+            recall.start()
+            resumed(recall)
+        read_reports()
+        read_hangs()
+        if number % 25 == 0:
+            driver.terminate()
+            driver.wait()
+            health(recall, f"after {number}")
+        if len(problems) > 60:
+            say("TOO MANY PROBLEMS, stopping this session")
+            break
+        time.sleep(pick.choice([0, 0, 0.3, 1, 3]))
+    for child in (driver, crowd):
+        if child and child.poll() is None:
+            child.terminate()
+    time.sleep(3)
+    health(recall, "last")
+    for line in recall.state().get("sources") or []:
+        say("   ", line.replace("\n", " ")[:260])
+    if plan == "permissions":
+        permissions(recall)
+    recall.quit()
+    recall.start()
+    say("  REOPENED", recall.state().get("state"), "rows", recall.rows())
+    recall.quit()
+    if recall.memory:
+        say(f"MEMORY first {recall.memory[0]:.0f} highest {max(recall.memory):.0f} last {recall.memory[-1]:.0f} MB, starts {recall.starts}")
+
+
+def permissions(recall):
+    say(run(WORK, "access")[1])
+    for service in ("ScreenCapture", "Accessibility"):
+        history.append("remove " + service)
+        say(f"REMOVED {service}", run("/usr/bin/tccutil", "reset", service))
+        for wait in (3, 12, 45):
+            time.sleep(wait)
+            if not recall.alive():
+                recall.ended(False)
+                recall.start()
+            state = recall.state()
+            say(f"  AFTER {wait} s", json.dumps({key: state.get(key) for key in ("state", "message", "accessibilityTrusted", "screenRecording")})[:400])
+            for line in state.get("sources") or []:
+                say("   ", line.replace("\n", " ")[:200])
+        for name in ("pause", "sleep", "started twice", "command line"):
+            act(recall, name)
+        read_reports()
+        read_hangs()
+    say(run(WORK, "access")[1])
+
+
+BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
+PLANS = {"smoke": (None, 2000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False)}
+seen |= reports()
+settings, fill, steady = PLANS[plan]
+stage_base = stage()
+say("PLAN", plan, "COMMIT", commit, run(WORK, "access")[1])
+try:
+    session(plan, settings, fill, steady, minutes)
+finally:
+    time.sleep(8)
+    read_reports()
+    read_hangs(final=True)
+    for child in children:
+        if child.poll() is None:
+            child.terminate()
+    display = work / "display.log"
+    say("DISPLAY", display.read_text().strip()[-200:] if display.exists() else "never tried")
+    say("DID", json.dumps(dict(counts)))
+    say(f"QUITS {len(quits)} slowest {max(quits, default=0):.1f} s, slowest answer {max(worst, default=0):.2f} s, limit {LIMIT} s")
+    say("PROBLEMS", len(problems), json.dumps(dict(collections.Counter(problems))))
