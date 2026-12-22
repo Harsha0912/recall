@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallTestFolders
 import Security
 import Testing
 import os
@@ -326,7 +327,7 @@ private func helloSocket(_ data: URL, hello: String) throws -> Int32 {
 }
 
 private func folder() throws -> URL {
-    let url = URL(fileURLWithPath: "/tmp").resolvingSymlinksInPath()
+    let url = TestRunFolder.short.resolvingSymlinksInPath()
         .appendingPathComponent("peer-" + UUID().uuidString.prefix(8))
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
     return url
