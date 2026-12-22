@@ -202,7 +202,7 @@ private func title(_ item: SearchItem) -> String? {
     let history = try NameHistory()
     for minute in 0..<3 {
         try history.page(
-            ["Ottilie designs gardens", "visit \(minute)"],
+            ["Ottilie designs garden \(minute)"],
             title: "Garden studio",
             minutesAgo: 20 + Double(minute) * 90
         )
@@ -215,4 +215,42 @@ private func title(_ item: SearchItem) -> String? {
     #expect(answer.items.allSatisfy { $0.foundBy == [.meaning] })
     #expect(answer.items.map(title) == before.items.map(title))
     #expect(answer.items.prefix(3).allSatisfy { title($0) == "Garden studio" })
+}
+
+@Test func theFirstResultsStayPutWhileTheNameIsTyped() async throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.page(["Ottilie designs gardens"], title: "Garden studio", minutesAgo: 31)
+    try history.page(["Ottilie on the podcast"], title: "Garden podcast", minutesAgo: 36)
+    try await history.fixture.indexEverything()
+    var shown: [[String?]] = []
+
+    for typed in ["ott", "otti", "ottil", "ottili", "ottilie"] {
+        var request = SearchRequest(query: typed, limit: 40)
+        request.matchLastWordPrefix = true
+        request.newerFirst = NewerFirst.forPeople
+        request.askedAt = history.now
+        let answer = try await history.fixture.service().search(request)
+        shown.append(answer.items.prefix(2).map(title))
+    }
+
+    #expect(shown.allSatisfy { Set($0) == ["Garden studio", "Garden podcast"] })
+    #expect(Set(shown).count == 1)
+}
+
+@Test func aChosenTimeStillLimitsTheResults() async throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.page(["Ottilie designs gardens"], title: "Garden studio", minutesAgo: 31)
+    try await history.fixture.indexEverything()
+    var request = SearchRequest(query: "ottilie", limit: 40)
+    request.newerFirst = NewerFirst.forPeople
+    request.askedAt = history.now
+    request.since = history.now.addingTimeInterval(-10 * 86_400)
+    request.until = history.now.addingTimeInterval(-6 * 86_400)
+
+    let answer = try await history.fixture.service().search(request)
+
+    #expect(!answer.items.isEmpty)
+    #expect(answer.items.allSatisfy { $0.time >= request.since! && $0.time < request.until! })
 }
