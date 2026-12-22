@@ -16,7 +16,7 @@ Clicking another app keeps the search for five minutes. Locking, sleeping, Escap
 
 **Recording Recall's own windows**
 
-Search pictures are saved history, so each one keeps the saved frame it came from. The check that decides whether Quick Search may be recorded gets the frames of every row that is drawn, under the same rules as an opened memory. One picture of a hidden, excluded or deleted app, or one without a proven list of apps, leaves the whole window out. The recording stops before a picture appears and starts again only after a new check. Results are also left out while a picture is loading, and while older results stay on screen during a new search.
+Search pictures are saved history, so each one keeps the saved frame it came from. The check that decides whether Quick Search may be recorded gets the frames of every row that is drawn, under the same rules as an opened memory. One picture of a hidden, excluded or deleted app, or one without a proven list of apps, leaves the whole window out. The recording stops before a picture appears and starts again only after a new check. Results are also left out while a picture is loading, and while older results stay on screen during a new search, unless they're for earlier letters of the same words. Those are checked like any finished list.
 
 A Timeline opened around one result shows moments nobody chose, so the check gets all of them, not just the result. It's left out until they have been found.
 

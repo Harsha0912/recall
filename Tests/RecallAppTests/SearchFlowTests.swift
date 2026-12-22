@@ -258,6 +258,15 @@ struct SearchFlowTests {
         #expect(model.listTitle == "Latest moments")
     }
 
+    @Test func clearingAPhraseHidesTheOldRowsToo() {
+        let model = SearchPanelModel()
+        model.request.phrase = true
+        model.request.query = "plan"
+        model.accept(SearchResponse(items: rows, mode: .keyword), for: model.request)
+        model.request.query = ""
+        #expect(model.isCleared)
+    }
+
     @Test func aLateAnswerNeverReplacesTheCurrentSearch() {
         let model = searched(rows)
         let old = model.request
@@ -307,6 +316,24 @@ struct SearchFlowTests {
         model.retry()
         #expect(model.error == nil && model.loading && model.attempt == attempt + 1)
         #expect(model.request.query == "plan")
+    }
+
+    @Test func tryingAgainListensToTheKeysThoughTheFailureLostThePickedRow() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let model = SearchPanelModel()
+        model.request.mode = .meaning
+        model.request.query = "plan"
+        model.accept(SearchResponse(items: rows, mode: .meaning), for: model.request)
+        model.move(1)
+        model.request.query = "plan b"
+        await model.refresh(model.request, using: fixture.search)
+        try #require(model.error != nil)
+        model.retry()
+        model.move(1)
+        model.open()
+        model.accept(SearchResponse(items: rows, mode: .meaning), for: model.request)
+        #expect(model.detail == rows[1])
     }
 
     @Test func typingAfterAFailedSearchClearsTheOldError() async throws {
