@@ -16,6 +16,6 @@ for commit in "$first" "$second"; do
     cp -R build/Recall.app "$work/apps/$commit.app" || finish 23
     echo "BUILT $(git rev-parse HEAD) $(date +%s)"
 done
-if [ "$order" = one ]; then set -- "$first" "$second"; else set -- "$second" "$first"; fi
+if [ "$order" = one ] || [ "$order" = three ]; then set -- "$first" "$second"; else set -- "$second" "$first"; fi
 /usr/bin/python3 -B "$here/still.py" "$work" "$@" 2>&1
 finish $?

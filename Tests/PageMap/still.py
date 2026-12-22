@@ -3,7 +3,9 @@ import base64, gzip, http.server, json, os, pathlib, re, subprocess, sys, thread
 work, runs = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 45123
-PAGES = {"start": "E0218A", "first": "1FA05A", "mouse": "F2C200", "change": "2F6FE0", "last": "D8442A", "ending": "7A5C3E"}
+SHADES = ["1FA05A", "F2C200", "2F6FE0", "D8442A"]
+KINDS = {"start": 0, "still1": 28, "still2": 28, "change1": 28, "still3": 28, "still4": 28, "change2": 28, "quick1": 1.2, "quick2": 1.2, "quick3": 20, "ending": 24}
+PAGES = {name: SHADES[at % 4] for at, name in enumerate(KINDS)}
 ORDER = list(PAGES)
 events = []
 result = {"runs": [], "states": {}, "notes": {}}
@@ -14,7 +16,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = urllib.parse.unquote(self.path.strip("/"))
         kind, _, page_name = name.partition("-")
-        if kind in ("loaded", "moved") and page_name in PAGES:
+        if kind in ("loaded", "moved", "painted") and page_name in PAGES:
             events.append([time.time(), kind, page_name])
             self.send_response(204)
             return self.end_headers()
@@ -23,8 +25,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         events.append([time.time(), "asked", name])
         lines = "".join(f"<p>Entry {n} about the {name} page: the garden budget needs another look.</p>" for n in range(1, 9))
         script = f"addEventListener('load',()=>fetch('/loaded-{name}'));"
-        if name == "change":
-            script += "setTimeout(()=>{b.style.background='white';fetch('/moved-change')},15000);"
+        if name.startswith("change"):
+            script += f"setTimeout(()=>{{b.style.background='white';fetch('/moved-{name}');requestAnimationFrame(()=>requestAnimationFrame(()=>fetch('/painted-{name}')))}},15000);"
         if name == "ending":
             script += "setInterval(()=>{b.style.marginLeft=(b.style.marginLeft=='300px'?'0':'300px')},1000);"
         after = ORDER[(ORDER.index(name) + 1) % len(ORDER)]
@@ -109,7 +111,7 @@ def one(number, name):
             until = time.time() + seconds
             while time.time() < until:
                 run["looks"].append([time.time(), lines()])
-                time.sleep(2)
+                time.sleep(min(2, max(0.05, until - time.time())))
 
         subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/start"], check=True)
         watch(12)
@@ -120,10 +122,7 @@ def one(number, name):
         watch(4)
         for page in ORDER[1:]:
             events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
-            watch(15 if page == "mouse" else 28)
-            if page == "mouse":
-                events.append([time.time(), "mouse " + tool("move", pid, 700, 460), page])
-                watch(13)
+            watch(KINDS[page])
         run["events"] = list(events)
         subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
         time.sleep(3)
@@ -148,13 +147,13 @@ def one(number, name):
         colors = {}
         names = sorted(folder.glob("*.jpg"))
         if names:
-            wanted = ",".join(f"{name}={shade}" for name, shade in PAGES.items())
+            wanted = ",".join(f"{at}={shade}" for at, shade in enumerate(SHADES))
             for line in tool("colors", 1, wanted, *names).splitlines():
                 path, *found = line.split()
                 colors[pathlib.Path(path).stem] = found
         run["frames"] = [[frame.get("capturedAt"), colors.get(str(frame["id"]))] for frame in frames]
         raw = ask("/v1/timeline", since=stamp(began - 60), until=stamp(time.time() + 60)).decode(errors="replace")
-        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (start|first|mouse|change|last|ending)", raw)][:8]
+        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (still|change|quick)", raw)][:20]
     finally:
         try:
             subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
