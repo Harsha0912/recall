@@ -222,7 +222,7 @@ def look(view, only=None):
         "search": ask("/v1/search", q="entry", limit=100),
         "timeline": ask("/v1/timeline", **span),
         "transcript": ask("/v1/transcript", **span),
-        "digest": ask("/v1/digest"),
+        "digest": ask("/v1/digest", date="today"),
         "activity": ask("/v1/activity", limit=100, **span),
         "context": ask("/v1/context", at=stamp(time.time() - 60), span=60),
         "ai search": mcp("search", q="entry", limit=50),
