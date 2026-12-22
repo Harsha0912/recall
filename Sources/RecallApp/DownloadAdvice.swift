@@ -56,16 +56,17 @@ struct RecallCopy: Equatable {
 
     func age(against other: RecallCopy) -> Age {
         if let schema, let theirs = other.schema, schema > theirs { return .newer }
+        let canCompare = schema != nil && other.schema != nil
         switch versionOrder(against: other) {
         case .orderedDescending: return .newer
-        case .orderedAscending: return schema == nil ? .unknown : .older
+        case .orderedAscending: return canCompare ? .older : .unknown
         case .orderedSame: break
         }
         guard let commitDate, let theirs = other.commitDate, commitDate != theirs else {
             return .unknown
         }
         if commitDate > theirs { return .newer }
-        return schema == nil ? .unknown : .older
+        return canCompare ? .older : .unknown
     }
 
     func versionOrder(against other: RecallCopy) -> ComparisonResult {
@@ -197,8 +198,8 @@ enum DownloadAdvice: Equatable {
         case .install:
             return "This is the downloaded copy. Close it and drag Recall into Applications. "
                 + "Wait for the copy to finish.\(eject) \(open) Recall from there.\n\n"
-                + "Already have Recall in another folder? Drag this one into that folder and "
-                + "choose Replace, so you don’t end up with two."
+                + "Already have Recall in another folder? Don’t copy this one yet. Open yours "
+                + "first, then open this download again, and it can say what to do."
         case .replace:
             return "This is the downloaded copy. Your own Recall is in \(place).\n\n"
                 + "1. Close this copy. Quit Recall if it’s open, with Quit & Close AI "

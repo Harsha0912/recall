@@ -69,7 +69,11 @@ struct DownloadAdviceTests {
         let mac = Mac()
         defer { mac.remove() }
         #expect(try mac.advice() == .install)
-        #expect(says(.install).allSatisfy { $0.contains("in another folder") })
+        for text in says(.install) {
+            #expect(text.contains("in another folder"))
+            #expect(text.contains("Open yours first"))
+            #expect(!text.contains("Replace"))
+        }
         #expect(DownloadAdvice.install.text(for: .diskImage).contains("Eject"))
         #expect(!DownloadAdvice.install.text(for: .translocated).contains("Eject"))
     }
@@ -127,6 +131,23 @@ struct DownloadAdviceTests {
             #expect(text.contains("Keep the one you have."))
             #expect(!text.contains("choose Replace"))
         }
+    }
+
+    @Test func aDownloadWithoutAHistoryFormatIsNotCalledNewer() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let old = try mac.put(mac.main, version: "0.9.0")
+        #expect(try mac.advice(schema: nil) == .unsure(old))
+        try mac.put(mac.main)
+        #expect(try mac.advice(schema: nil) == .unsure(old))
+    }
+
+    @Test func theSameCommitFromAnotherSignerIsUnsure() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let same = try mac.put(mac.main, revision: "new", date: 1_700_000_100)
+        #expect(try mac.advice(sameRelease: false) == .unsure(same))
+        #expect(try mac.advice(sameRelease: true) == .keep(same))
     }
 
     @Test func aDateThatIsInTheFutureOrOddCountsAsMissing() throws {
