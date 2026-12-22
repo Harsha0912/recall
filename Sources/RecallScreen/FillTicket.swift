@@ -13,6 +13,7 @@ public struct FillTicket: Equatable, Sendable {
     let visibility: CaptureVisibility
     public let requestedAt: ContinuousClock.Instant
     var ownWindow: UUID?
+    var hasNothingToSee = false
 
     func refusal(
         issuer: UUID,

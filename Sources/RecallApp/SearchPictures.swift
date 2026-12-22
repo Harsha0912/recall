@@ -188,6 +188,8 @@ final class SearchPictures {
 }
 
 actor SearchPictureReader {
+    private static let darkestShown: UInt8 = 3
+
     private let context: CaptureContext
     private let movies = MomentMovieReader()
 
@@ -282,6 +284,17 @@ actor SearchPictureReader {
         else { return nil }
         canvas.interpolationQuality = .high
         canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return canvas.makeImage()
+        return isBlack(canvas) ? nil : canvas.makeImage()
+    }
+
+    private static func isBlack(_ canvas: CGContext) -> Bool {
+        guard let data = canvas.data else { return false }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        return (0..<canvas.height).allSatisfy { row in
+            (0..<canvas.width).allSatisfy { column in
+                let pixel = bytes + row * canvas.bytesPerRow + column * 4
+                return max(pixel[0], pixel[1], pixel[2]) <= darkestShown
+            }
+        }
     }
 }

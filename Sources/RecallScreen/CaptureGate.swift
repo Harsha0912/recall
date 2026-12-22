@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 
 final class CaptureGate: @unchecked Sendable {
+    let filters = ShownFilters()
     private let lock = NSLock()
     private var plan: CaptureFilterPlan?
     private var isUpdating = false
@@ -112,6 +113,7 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func reset() {
+        filters.reset()
         lock.withLock {
             resets += 1
             changes += 1
@@ -256,6 +258,7 @@ final class CaptureGate: @unchecked Sendable {
         var outsidePlan: Set<Int32> = []
         var ownWindow: UUID?
         var ownWindowSeenAt: Date?
+        var hasNothingToSee = false
     }
 
     enum Admission: Equatable, Sendable {
@@ -307,6 +310,8 @@ final class CaptureGate: @unchecked Sendable {
             return judged
         }
         noteOwnWindow(in: admitted, on: displayID)
+        admitted.hasNothingToSee =
+            admitted.ownWindow == nil && hasNothingToSee(windows, on: displayID, at: displayFrame)
         let listed: Set<UInt32> =
             switch admitted.visibility {
             case .eligible: []
@@ -326,7 +331,7 @@ final class CaptureGate: @unchecked Sendable {
     func allowsPicture(on displayID: UInt32) -> Bool {
         guard let frame = lock.withLock({ displayFrames[displayID] }) else { return false }
         return ticket(onDisplay: displayID, at: frame, requestedAt: now())
-            .map { $0.ownWindow == nil } ?? false
+            .map { $0.ownWindow == nil && !$0.hasNothingToSee } ?? false
     }
 
     func ticket(
@@ -359,8 +364,18 @@ final class CaptureGate: @unchecked Sendable {
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
             requestedAt: requestedAt,
-            ownWindow: admitted.ownWindow
+            ownWindow: admitted.ownWindow,
+            hasNothingToSee: admitted.ownWindow == nil
+                && hasNothingToSee(windows, on: displayID, at: displayFrame)
         )
+    }
+
+    private func hasNothingToSee(
+        _ windows: [OnScreenWindow],
+        on displayID: UInt32,
+        at displayFrame: CGRect
+    ) -> Bool {
+        filters.haveNothingToSee(among: windows, on: displayID, at: displayFrame, time: now())
     }
 
     private func judge(
@@ -502,11 +517,24 @@ struct OnScreenWindow: Equatable, Sendable {
     var title: String
     var frame: CGRect
     var layer = 0
+    var isClear = false
 
     var isNormal: Bool {
         (0...ScreenWindow.floatingLayer).contains(layer)
             && frame.width >= ScreenWindow.normalMinimumSide
             && frame.height >= ScreenWindow.normalMinimumSide
+    }
+
+    var mayHoldContent: Bool {
+        layer >= 0 && layer != Int(CGWindowLevelForKey(.dockWindow))
+            && frame.width >= ScreenWindow.normalMinimumSide
+            && frame.height >= ScreenWindow.normalMinimumSide
+    }
+
+    func isSeen(on display: CGRect) -> Bool {
+        let part = frame.intersection(display)
+        return !part.isNull && part.width >= min(frame.width, ScreenWindow.normalMinimumSide)
+            && part.height >= min(frame.height, ScreenWindow.normalMinimumSide)
     }
 
     @Sendable static func all() -> [OnScreenWindow] {
@@ -524,7 +552,8 @@ struct OnScreenWindow: Equatable, Sendable {
                 processID: owner,
                 title: info[kCGWindowName as String] as? String ?? "",
                 frame: frame,
-                layer: info[kCGWindowLayer as String] as? Int ?? 0
+                layer: info[kCGWindowLayer as String] as? Int ?? 0,
+                isClear: info[kCGWindowAlpha as String] as? Double == 0
             )
         }
     }
