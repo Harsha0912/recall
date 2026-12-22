@@ -342,6 +342,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self.received($0, session: current, away: isAway())
         }
         let stopped: @Sendable (String) -> Void = { [weak self] in
+            self?.interrupted(session: current)
             self?.reportStop($0, session: current)
         }
         let authorized: @Sendable () -> Bool = { [weak self] in
@@ -483,6 +484,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         return outcome
     }
 
+    private func interrupted(session current: Int) {
+        lock.withLock {
+            guard session == current else { return }
+            surveyCalls.interrupted()
+            sourceCalls.interrupted()
+        }
+    }
+
     private func sourceCallEnded(_ call: Int) {
         lock.withLock { _ = sourceCalls.end(call) }
     }
@@ -587,7 +596,8 @@ struct FilterUpdateCall {
 }
 
 struct OverdueCalls {
-    static let firstPatience: Duration = .seconds(5)
+    static let firstPatience: Duration = .seconds(20)
+    static let patienceAfterInterruption: Duration = .seconds(5)
     static let longestPatience: Duration = .seconds(120)
 
     private var last = 0
@@ -634,6 +644,10 @@ struct OverdueCalls {
         overdue.removeAll()
         patience = min(patience * 2, Self.longestPatience)
         return true
+    }
+
+    mutating func interrupted() {
+        patience = min(patience, Self.patienceAfterInterruption)
     }
 
     mutating func answered() {

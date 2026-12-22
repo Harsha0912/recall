@@ -4,8 +4,8 @@ macOS runs screen and sound capture in its own process, `replayd`. When that pro
 
 This replaces that part of `2026-12-18-system-audio-gives-up-on-a-stalled-capture-call.md`. The rest still holds.
 
-- **A late start, stop or window list is given up after 5 seconds.** That is on top of its own time limit. The next start is then allowed.
-- **Calls can't pile up.** Each time a call is given up without a good answer in between, the next one waits twice as long, up to 2 minutes. After a long outage, sound can therefore take about 3 minutes to come back. A good answer sets it back to 5 seconds. In tests on cloud Macs, new calls were answered at once within seconds of the restart while others made at the same moment never were, so waiting longer for the lost one only makes the gap longer. A Mac that is only slow gets more time with each try.
+- **A late start, stop or window list is given up after 20 seconds, or after 5 when macOS has just dropped the stream.** That is on top of its own time limit. The next start is then allowed.
+- **Calls can't pile up.** Each time a call is given up without a good answer in between, the next one waits twice as long, up to 2 minutes. After a long outage, sound can therefore take about 3 minutes to come back. A good answer sets it back to 20 seconds. In tests on cloud Macs, new calls were answered at once within seconds of the restart while others made at the same moment never were, so waiting longer for the lost one only makes the gap longer. A Mac that is only slow gets more time with each try.
 - **A running stream is replaced** when its window list is given up, because the stream may belong to a process that is gone.
 - **A filter change from an earlier stream stops blocking new ones after 45 seconds.** Within one stream there is still only one change at a time.
 
