@@ -5,6 +5,7 @@ struct OnboardingStep: Identifiable, Equatable {
     let permission: Permission
     let state: PermissionState
     var folder = "Applications"
+    var screenQuestion = OnboardingAccess.screenQuestion()
 
     var id: Permission { permission }
 
@@ -25,6 +26,8 @@ struct OnboardingStep: Identifiable, Equatable {
 
     var note: String? {
         switch permission {
+        case .screenRecording where isDone:
+            screenQuestion
         case .screenRecording:
             "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
                 + "\(folder). If macOS asks, choose Quit & Reopen."
