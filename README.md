@@ -316,7 +316,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 ]
 ```
 
-`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
+`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses. The "Switches" line says "recording" only while Recall.app reports it. While recording is paused it says "paused". Otherwise it says "not paused", and the line under it says why and what to do. A missing permission gets a line there too. `recall resume` prints the same.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
 
