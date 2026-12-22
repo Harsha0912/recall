@@ -10,8 +10,8 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
 4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
-5. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
-6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
+5. Look for **Welcome to Recall** and the Recall icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
+6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the Recall menu later.
 
 If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone. In newer copies the prompt also says whether to replace the Recall you already have, and in which folder.
 
@@ -21,7 +21,7 @@ The RC4 preview DMG is not an upgrade. To keep building from source, follow the 
 
 1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing.
 2. If you built Recall yourself, check the release notes for compatibility with your existing history before switching. A new signing identity can require fresh permission and Keychain approval. If the upgrade path is unclear, keep your working copy.
-3. Choose **Quit Recall** from the ring menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
+3. Choose **Quit Recall** from the Recall menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
 
 Once a Developer ID signed copy with signed updates is installed, later releases install with **Update Now** in the Recall menu, or with `recall update-now` when you ask your agent to run it.
