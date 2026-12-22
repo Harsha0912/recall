@@ -58,6 +58,7 @@ package struct CoverageFiles: Equatable, Sendable {
     package func discard(witnesses files: [String]) -> Int {
         var removed = 0
         for file in files {
+            defer { UnsavedMedia.settle(file) }
             let paths = [Self.pagePath(forWitness: file), Self.localPath(forWitness: file)]
             for path in paths.compactMap({ $0 }) {
                 guard let url = try? folder.url(for: path) else { continue }
@@ -67,21 +68,27 @@ package struct CoverageFiles: Equatable, Sendable {
         return removed
     }
 
-    func reap(keeping known: Set<String>, olderThan cutoff: Date) -> (
-        removed: Int, errors: [String]
-    ) {
+    func reap(
+        keeping known: Set<String>,
+        olderThan cutoff: Date,
+        isSaved: (String) throws -> Bool
+    ) -> (removed: Int, errors: [String]) {
         var removed = 0
         var errors: [String] = []
         let root = folder.root
         for path in MediaSweep.files(under: root) {
-            if let witness = Self.witness(forStored: path), known.contains(witness) { continue }
+            let witness = Self.witness(forStored: path)
+            if let witness, known.contains(witness) { continue }
             let url = root.appendingPathComponent(path)
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
             guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff else {
                 continue
             }
             do {
-                if try PendingMediaRows.unlinkPending(url) { removed += 1 }
+                let gone = try UnsavedMedia.removeIfLoose(url) {
+                    try witness.map { try !isSaved($0) } ?? true
+                }
+                if gone { removed += 1 }
             } catch {
                 errors.append("coverage file: \(error)")
             }
@@ -147,7 +154,7 @@ package struct CoverageStore: Sendable {
         )
     }
 
-    func write(_ page: CoveragePage) throws {
+    func write(_ page: CoveragePage, holdingFor witness: String? = nil) throws {
         var page = page.fittingWitnesses()
         try page.check()
         let encoder = JSONEncoder()
@@ -159,12 +166,12 @@ package struct CoverageStore: Sendable {
         }
         guard data.count <= CoverageLimits.maxPageBytes else { throw CoverageProblem.overLimit }
         try makeRoot()
-        try sealed.write(data, at: page.path)
+        try sealed.write(data, at: page.path, holdingFor: witness)
     }
 
-    func write(movie: Data, at path: String) throws {
+    func write(movie: Data, at path: String, holdingFor witness: String) throws {
         try makeRoot()
-        try sealed.write(movie, at: path)
+        try sealed.write(movie, at: path, holdingFor: witness)
     }
 
     private func makeRoot() throws {

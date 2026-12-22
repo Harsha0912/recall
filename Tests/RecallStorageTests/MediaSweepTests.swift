@@ -43,6 +43,8 @@ private struct SweepFixture {
             _ = try database.audioSegments.insert(
                 AudioSegment(stream: .mic, file: path, startedAt: now, endedAt: now, bytes: 5)
             )
+        } else {
+            UnsavedMedia.settle(path)
         }
         return path
     }
