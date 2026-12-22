@@ -54,14 +54,51 @@ private func image(rows: [[String]]) throws -> CGImage {
     return try #require(context.makeImage())
 }
 
+private struct ReadTookTooLong: Error {}
+
+private final class FirstAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<String, any Error>?
+
+    init(_ waiting: CheckedContinuation<String, any Error>) {
+        self.waiting = waiting
+    }
+
+    func send(_ answer: Result<String, any Error>) {
+        let first = lock.withLock {
+            defer { waiting = nil }
+            return waiting
+        }
+        first?.resume(with: answer)
+    }
+}
+
+private func onItsOwnQueue(
+    limit: TimeInterval = 120,
+    _ read: @escaping @Sendable () throws -> String
+) async throws -> String {
+    try await withCheckedThrowingContinuation { continuation in
+        let answer = FirstAnswer(continuation)
+        DispatchQueue(label: "recall.tests.read-picture").async {
+            answer.send(Result { try read() })
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit) {
+            answer.send(.failure(ReadTookTooLong()))
+        }
+    }
+}
+
 @Suite(.serialized) struct OCRTextReaderTests {
-    @Test func readsLinesTopToBottom() throws {
-        let text = try OCRTextReader.text(in: image(lines: ["Hello world", "Good morning"]))
+    @Test func readsLinesTopToBottom() async throws {
+        let text = try await onItsOwnQueue {
+            try OCRTextReader.text(in: image(lines: ["Hello world", "Good morning"]))
+        }
         #expect(text == "Hello world\nGood morning")
     }
 
-    @Test func blankImageGivesEmptyText() throws {
-        #expect(try OCRTextReader.text(in: image(lines: [])) == "")
+    @Test func blankImageGivesEmptyText() async throws {
+        let text = try await onItsOwnQueue { try OCRTextReader.text(in: image(lines: [])) }
+        #expect(text == "")
     }
 
     @Test(arguments: [(1, 1), (2, 2), (2, 50), (50, 2)])
@@ -70,8 +107,21 @@ private func image(rows: [[String]]) throws -> CGImage {
         #expect(try OCRTextReader.text(in: image) == "")
     }
 
-    @Test func readsARowLeftToRight() throws {
-        let text = try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
+    @Test func readsARowLeftToRight() async throws {
+        let text = try await onItsOwnQueue {
+            try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
+        }
         #expect(text == "Password: Hunter2secret")
+    }
+
+    @Test func aReadThatNeverEndsFailsAtItsLimit() async {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        await #expect(throws: ReadTookTooLong.self) {
+            try await onItsOwnQueue(limit: 0.1) {
+                release.wait()
+                return "late"
+            }
+        }
     }
 }
