@@ -13,6 +13,8 @@ public struct RetentionReport: Equatable, Sendable {
     public var fileErrors: [String] = []
     public var sweptFiles = 0
     public var unreadRecordings = 0
+    public var earlierRecordings = 0
+    public var earlierExpired = 0
     public var budget: BudgetReport?
     public var backups: [String] = []
     public var textRecords = 0
@@ -64,6 +66,26 @@ public struct RetentionReport: Equatable, Sendable {
             ? ""
             : " Kept \(unreadRecordings) \(unreadRecordings == 1 ? "recording" : "recordings") "
                 + "that could not be read yet, to try again later."
-        return ages + kept + removed + unread + (budget.map { " " + $0.summary } ?? "")
+        let earlierNote = Self.earlierNote(
+            expired: earlierExpired,
+            kept: earlierRecordings,
+            verb: verb
+        )
+        return ages + kept + removed + unread + earlierNote
+            + (budget.map { " " + $0.summary } ?? "")
+    }
+
+    private static func earlierNote(expired: Int, kept: Int, verb: String) -> String {
+        func recordings(_ count: Int) -> String {
+            count == 1 ? "1 recording" : "\(count) recordings"
+        }
+        var note = ""
+        if expired > 0 {
+            note += " \(verb) \(recordings(expired)) from an earlier history past that age."
+        }
+        if kept > 0 {
+            note += " Kept \(recordings(kept)) from an earlier history that this one doesn't list."
+        }
+        return note
     }
 }

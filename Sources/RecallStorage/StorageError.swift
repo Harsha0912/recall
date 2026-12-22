@@ -59,7 +59,7 @@ extension StorageError: CustomStringConvertible {
         case .sqlite(let code, let message):
             return "SQLite error \(code): \(message)"
         case .historyMissing(let path):
-            return "The database at \(path) lost its history, so Recall did not go on by itself."
+            return "The database at \(path) lost its history, so Recall stopped."
         case .keychain(let status):
             return "Keychain error \(status)."
         case .corruptRow(let id):

@@ -36,12 +36,24 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func newRelativePath(kind: MediaKind, date: Date, fileExtension: String) -> String {
+        let day = Self.day(of: date)
+        let name = "\(UUID().uuidString).\(fileExtension).\(EncryptedFileFormat.fileExtension)"
+        return [Self.folderName, kind.rawValue, day, name].joined(separator: "/")
+    }
+
+    static func day(of date: Date) -> String { dayFormatter().string(from: date) }
+
+    static func end(ofDay day: String) -> Date? {
+        dayFormatter().date(from: day).flatMap {
+            Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: $0)
+        }
+    }
+
+    private static func dayFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        let day = formatter.string(from: date)
-        let name = "\(UUID().uuidString).\(fileExtension).\(EncryptedFileFormat.fileExtension)"
-        return [Self.folderName, kind.rawValue, day, name].joined(separator: "/")
+        return formatter
     }
 
     func createFolders(for fileURL: URL) throws {
@@ -67,6 +79,14 @@ public struct MediaFolder: Equatable, Sendable {
     public func delete(_ relativePath: String) throws {
         defer { UnsavedMedia.settle(relativePath) }
         _ = try PendingMediaRows.unlinkPending(url(for: relativePath))
+    }
+
+    func newestFileDate() -> Date? {
+        [root, CoverageFiles(dataDirectory: dataDirectory).folder.root].flatMap { root in
+            MediaSweep.files(under: root).compactMap { path in
+                HistoryStart(of: root.appendingPathComponent(path))?.date
+            }
+        }.max()
     }
 
     public func hasFiles() -> Bool {
