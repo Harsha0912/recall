@@ -111,6 +111,12 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .executableTarget(
+            name: "LoseCheck",
+            dependencies: ["RecallCore", "RecallKit", "RecallStorage", "RecallKeychain"],
+            path: "Tests/LoseCheck"
+        ),
+
         .target(
             name: "RecallProcessTestSupport",
             path: "Tests/RecallProcessTestSupport"
