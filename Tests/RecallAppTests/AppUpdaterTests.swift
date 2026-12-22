@@ -553,6 +553,63 @@ struct AppUpdaterTests {
         #expect(rig.installs == 2)
     }
 
+    @Test(arguments: [true, false])
+    func aRestartWaitsUntilTheLastWordsOfACallAreSettled(saved: Bool) async throws {
+        let teams = MeetingEndpoint(app: .teams, pid: 12)
+        var reports: [@Sendable (Bool) -> Void] = []
+        let meetings = MeetingController(
+            preferences: [.teams: .always],
+            eligible: { true },
+            save: { _, _ in },
+            renew: { _, _ in true },
+            endAudio: {},
+            finishAudio: { report in
+                reports.append(report)
+                return {}
+            },
+            schedulesChecks: false
+        )
+        func see(_ signal: MeetingSignal) throws {
+            meetings.complete(try #require(meetings.beginCheck()), signal: signal)
+        }
+        let rig = Rig()
+        let updater = rig.make()
+        updater.appWait = {
+            UpdateWait.app(
+                callMode: meetings.status.inCall,
+                onCall: false,
+                savingCall: meetings.savingCallEnd,
+                backupRemoval: false,
+                libraryOpen: true,
+                libraryFailed: false,
+                workIdle: true
+            )
+        }
+        updater.setConsent(.automatic)
+        rig.idle = UpdateWait.quietInput
+        try see(.confirmed(teams))
+        try see(.confirmed(teams))
+        rig.download(updater)
+        updater.tick()
+        #expect(updater.waitingFor == .inCall)
+
+        try see(.none)
+        #expect(!meetings.status.inCall)
+        try #require(reports.count == 1)
+        updater.tick()
+        #expect(updater.waitingFor == .held(.recording))
+        #expect(updater.currentWait(requested: true) == .held(.recording))
+        #expect(rig.installs == 0)
+
+        reports[0](saved)
+        for _ in 0..<200 where meetings.savingCallEnd {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        updater.tick()
+        #expect(updater.waitingFor == nil)
+        #expect(rig.installs == 1)
+    }
+
     @Test func updateNowSkipsTheIdleWaitButNotSafety() {
         let rig = Rig()
         let updater = rig.make()
