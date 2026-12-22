@@ -106,17 +106,17 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
-        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
-        deleteFiles(of: &report)
-        report.videoSegments += oldText.videoSegments
-        report.frames += oldText.frames
-        report.filesDeleted += oldText.filesDeleted
-        report.fileErrors += oldText.fileErrors
         do {
             try DriveForgetList.addIfEnabled(copyFiles, in: directory)
         } catch {
             report.fileErrors.append("copies on Google Drive: \(error)")
         }
+        deleteFiles(of: &report)
+        report.videoSegments += oldText.videoSegments
+        report.frames += oldText.frames
+        report.filesDeleted += oldText.filesDeleted
+        report.fileErrors += oldText.fileErrors
+        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
         sweepLeftovers(into: &report)
         for name in report.backups {
             do {

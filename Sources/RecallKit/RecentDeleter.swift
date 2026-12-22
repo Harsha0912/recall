@@ -20,23 +20,19 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
-        let records = try database.deleteRecords(
+        var report = DeletionReport(records: DeletedRecords())
+        report.records = try database.deleteRecords(
             from: start,
             to: end,
-            discardPendingIn: mediaFolder
+            discardPendingIn: mediaFolder,
+            beforeScrub: { removeFiles(of: $0, into: &report) }
         )
-        var report = DeletionReport(records: records)
+        return report
+    }
+
+    private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
         report.filesDeleted = records.pendingFilesDeleted
         let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
-        for file in files {
-            do {
-                try mediaFolder.delete(file)
-                report.filesDeleted += 1
-            } catch {
-                report.fileErrors.append("\(file): \(error)")
-            }
-        }
-        report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder).errors
         do {
             report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
                 files,
@@ -46,7 +42,15 @@ public struct RecentDeleter: Sendable {
             report.fileErrors.append("copies on Google Drive: \(error)")
             report.driveCopiesMayRemain = true
         }
-        return report
+        for file in files {
+            do {
+                try mediaFolder.delete(file)
+                report.filesDeleted += 1
+            } catch {
+                report.fileErrors.append("\(file): \(error)")
+            }
+        }
+        report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder).errors
     }
 }
 

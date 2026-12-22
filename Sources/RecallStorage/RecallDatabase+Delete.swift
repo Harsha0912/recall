@@ -37,13 +37,15 @@ extension RecallDatabase {
     public func deleteRecords(
         from start: Date,
         to end: Date,
-        discardPendingIn folder: MediaFolder? = nil
+        discardPendingIn folder: MediaFolder? = nil,
+        beforeScrub: (DeletedRecords) -> Void = { _ in }
     ) throws -> DeletedRecords {
         try deleteRecords(
             from: start,
             to: end,
             discardPendingIn: folder,
-            removePending: PendingMediaRows.unlinkPending
+            removePending: PendingMediaRows.unlinkPending,
+            beforeScrub: beforeScrub
         )
     }
 
@@ -51,7 +53,8 @@ extension RecallDatabase {
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder?,
-        removePending: (URL) throws -> Bool
+        removePending: (URL) throws -> Bool,
+        beforeScrub: (DeletedRecords) -> Void = { _ in }
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
         var deleted = try inTransaction {
@@ -85,6 +88,7 @@ extension RecallDatabase {
             }
             return deleted
         }
+        beforeScrub(deleted)
         deleted.purged = (try? purgeDeletedContent()) ?? false
         do {
             let result = try BackupRetirement.finish(in: database, directory: directory)
