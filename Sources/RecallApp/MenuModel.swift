@@ -114,6 +114,19 @@ enum MenuModel {
                     )
                 }
             }
+            if state.phase == .recording, !state.control.callMode, state.meetingNeedsLock,
+                state.meeting.offer == nil, state.meeting.episode == nil,
+                state.meeting.notice == nil
+            {
+                entries.append(
+                    .button(
+                        MenuButton(
+                            title: "Meeting Notes: Lock Mac Once…",
+                            action: .settings(.recording)
+                        )
+                    )
+                )
+            }
             if let review = state.meeting.previous {
                 entries.append(
                     .button(
