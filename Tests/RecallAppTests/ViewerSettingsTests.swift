@@ -1,6 +1,7 @@
 import AppKit
 import RecallCore
 import RecallKit
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -27,6 +28,51 @@ struct ViewerSettingsTests {
         panel.present = { _ in }
         panel.restore = { _ in Issue.record("Unexpected app activation") }
         return panel
+    }
+
+    @Test func sidebarRowsAreTheSameHeight() async throws {
+        _ = NSApplication.shared
+        let page = settings(
+            in: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+        page.present(.advanced, state: MenuState())
+        let host = NSHostingView(rootView: SettingsView(model: page))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        var last: [CGFloat] = []
+        var steady = 0
+        func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView,
+                table.numberOfRows == SettingsSection.allCases.count
+            {
+                return table
+            }
+            for child in view.subviews {
+                if let table = table(in: child) { return table }
+            }
+            return nil
+        }
+        for _ in 0..<400 {
+            host.layoutSubtreeIfNeeded()
+            if let table = table(in: host) {
+                let heights = (0..<table.numberOfRows).map { table.rect(ofRow: $0).height }
+                steady = heights == last ? steady + 1 : 0
+                last = heights
+                if steady == 10 {
+                    #expect(heights.allSatisfy { abs($0 - heights[0]) < 0.5 }, "\(heights)")
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("The Settings sidebar never settled")
     }
 
     @Test func pinnedSettingsSurviveSectionAndAppSwitchesUntilCommandW() throws {

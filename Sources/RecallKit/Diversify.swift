@@ -1,8 +1,11 @@
 import Foundation
 import RecallCore
+import RecallStorage
 
 public enum Diversify {
     public static let nearDistance = 3
+    static let speechStartDifference: TimeInterval = 1
+    static let fewestSpeechWords = 4
 
     public static func apply(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
@@ -30,6 +33,50 @@ public enum Diversify {
             kept.append(item)
         }
         return kept
+    }
+
+    static func groupSpeech(_ items: [SearchItem]) -> [SearchItem] {
+        var kept: [SearchItem] = []
+        var speech: [String: [Int]] = [:]
+        for item in items {
+            guard case .audio(let record) = item.source else {
+                kept.append(item)
+                continue
+            }
+            let text = comparable(record.text)
+            guard text.split(whereSeparator: \.isWhitespace).count >= fewestSpeechWords else {
+                kept.append(item)
+                continue
+            }
+            if let match = speech[text]?.first(where: { index in
+                guard case .audio(let other) = kept[index].source else { return false }
+                return savedTogether(record, other)
+            }) {
+                kept[match] = original(of: kept[match], item)
+                continue
+            }
+            speech[text, default: []].append(kept.count)
+            kept.append(item)
+        }
+        return kept
+    }
+
+    private static func original(of first: SearchItem, _ second: SearchItem) -> SearchItem {
+        var shown = first
+        if case .audio(let left) = first.source, case .audio(let right) = second.source,
+            left.stream == .mic, right.stream == .system
+        {
+            shown.source = second.source
+            shown.snippet = second.snippet
+            shown.foundBy.formUnion(second.foundBy)
+        }
+        shown.similar += second.similar + 1
+        return shown
+    }
+
+    private static func savedTogether(_ left: TranscriptRecord, _ right: TranscriptRecord) -> Bool {
+        abs(left.startedAt.timeIntervalSince(right.startedAt)) <= speechStartDifference
+            && left.startedAt < right.endedAt && right.startedAt < left.endedAt
     }
 
     private static func comparable(_ text: String) -> String {

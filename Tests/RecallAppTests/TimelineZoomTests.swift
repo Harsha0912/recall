@@ -592,3 +592,12 @@ func timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments() async throws {
     let jumped = try #require(zoomed.following(from: zoomed.offset(x: 263), to: 0))
     #expect(TimelineViewport(selection: selection, width: 526, zoom: jumped).shows(0))
 }
+
+@MainActor @Test func timelinePatternMarksScreensWithoutPicturesAndUnavailableSound() {
+    let screen = TimelineSource.screen(UUID())
+    let voice = TimelineSource.speech(.mic, 1)
+    #expect(MomentTimelineTracks.isPatterned(screen, hasPictures: false, silent: []))
+    #expect(!MomentTimelineTracks.isPatterned(screen, hasPictures: true, silent: []))
+    #expect(MomentTimelineTracks.isPatterned(voice, hasPictures: true, silent: [voice]))
+    #expect(!MomentTimelineTracks.isPatterned(voice, hasPictures: false, silent: []))
+}

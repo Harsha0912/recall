@@ -18,13 +18,10 @@ public struct ClaudeSetup: Equatable, Sendable {
         return arguments + ["--", recall.path, "mcp"]
     }
 
-    public static let removeArguments = ["mcp", "remove", "--scope", "user", "recall"]
+    public static let serverName = "recall"
 
     public var command: String {
-        var parts = [
-            "claude mcp remove --scope user recall 2>/dev/null;",
-            "claude mcp add --scope user recall",
-        ]
+        var parts = ["claude mcp add --scope user \(Self.serverName)"]
         if let folder = customFolder {
             parts.append("-e \(Self.quoted("RECALL_DATA_DIR=" + folder))")
         }
@@ -38,7 +35,7 @@ public struct ClaudeSetup: Equatable, Sendable {
         return folder == standard ? nil : folder
     }
 
-    static func quoted(_ text: String) -> String {
+    package static func quoted(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 }
@@ -55,44 +52,34 @@ extension ClaudeSetup {
             + ["/opt/homebrew/bin", "/usr/local/bin"]
     }
 
-    public func connect(using claude: URL, output: FileHandle? = nil) throws -> Int32 {
-        try Self.replace(
-            using: claude,
-            remove: Self.removeArguments,
-            add: arguments,
-            output: output
-        )
-    }
-
-    static func replace(
+    public func connect(
         using claude: URL,
-        remove removal: [String],
-        add addition: [String],
-        output: FileHandle?
-    ) throws -> Int32 {
-        let remove = Process()
-        remove.executableURL = claude
-        remove.arguments = removal
-        remove.environment = environment(for: claude)
-        remove.standardError = FileHandle.nullDevice
-        remove.standardOutput = FileHandle.nullDevice
-        try remove.run()
-        remove.waitUntilExit()
-        let add = Process()
-        add.executableURL = claude
-        add.arguments = addition
-        add.environment = remove.environment
-        if let output {
-            add.standardOutput = output
-            add.standardError = output
-        }
-        try add.run()
-        add.waitUntilExit()
-        return add.terminationStatus
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        output: FileHandle? = nil,
+        mayReplace: (ClaudeEntry) -> Bool = { _ in false }
+    ) -> ClaudeConnection {
+        ClaudeEntryChange(
+            name: Self.serverName,
+            claude: claude,
+            environment: environment,
+            output: output
+        ).connect(adding: arguments, matches: matches, mayReplace: mayReplace)
     }
 
-    static func environment(for claude: URL) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+    func matches(_ entry: ClaudeEntry) -> Bool {
+        var variables = entry.variables
+        let folder = variables.removeValue(forKey: "RECALL_DATA_DIR")
+            .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let standard = RecallConfig.defaultDataDirectory.standardizedFileURL.path
+        return entry.runs(recall.path, ["mcp"]) && variables.isEmpty
+            && (folder == standard ? nil : folder) == customFolder
+    }
+
+    static func environment(
+        for claude: URL,
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var environment = base
         environment["PATH"] = ([claude.deletingLastPathComponent().path] + [environment["PATH"]])
             .compactMap { $0 }.joined(separator: ":")
         return environment

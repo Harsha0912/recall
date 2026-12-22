@@ -28,6 +28,9 @@ final class MomentDetailModel {
     var message: String?
     var previewMessage: String?
     var audioMessage: String?
+    private(set) var matches = SearchMatches()
+    private(set) var match: Int?
+    private(set) var matchJumps = 0
     private var playback: PreviewAudioGate.Playback?
     var playing: Bool { playback != nil }
     private(set) var sound = TimelinePlayerModel.Sound.muted
@@ -98,6 +101,7 @@ final class MomentDetailModel {
     func load(
         item: SearchItem,
         context: CaptureContext,
+        request: SearchRequest? = nil,
         offloaded: OffloadedMedia? = nil,
         canAccess: @escaping @MainActor () -> Bool = { true },
         audio: @escaping @MainActor () -> AudioCapture = { .unknown },
@@ -120,7 +124,9 @@ final class MomentDetailModel {
         audioMessage = nil
         do {
             let loaded = try await MomentDetailSnapshot.load(item: item, context: context)
+            let found = await Self.matches(for: item, request: request)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            matches = found
             snapshot = loaded
             loading = false
             switch item.source {
@@ -165,6 +171,30 @@ final class MomentDetailModel {
             loading = false
             message = "This moment is no longer available."
         }
+    }
+
+    private static func matches(for item: SearchItem, request: SearchRequest?) async
+        -> SearchMatches
+    {
+        guard let request, item.foundBy.contains(.keyword) else { return SearchMatches() }
+        let text =
+            switch item.source {
+            case .screen(let moment): moment.text
+            case .audio(let record): record.text
+            }
+        return await Task.detached(priority: .userInitiated) {
+            SearchMatches(of: request, in: text)
+        }.value
+    }
+
+    var canShowMatch: Bool { canShowDetails && momentID != nil && !matches.stops.isEmpty }
+
+    @discardableResult
+    func showNextMatch() -> Bool {
+        guard canShowMatch else { return false }
+        match = match.map { ($0 + 1) % matches.stops.count } ?? 0
+        matchJumps += 1
+        return true
     }
 
     func scrub(to index: Int) {
@@ -547,6 +577,8 @@ final class MomentDetailModel {
         sound = .muted
         soundSelection = nil
         image = nil
+        matches = SearchMatches()
+        match = nil
         snapshot = nil
     }
 }

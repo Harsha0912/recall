@@ -7,6 +7,7 @@ import SwiftUI
 struct MomentDetail: View {
     let item: RecallKit.SearchItem
     let context: CaptureContext
+    var request: SearchRequest?
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
     var offloaded: OffloadedMedia?
@@ -34,28 +35,33 @@ struct MomentDetail: View {
         VStack(spacing: 0) {
             header
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if model.loading {
-                        ProgressView("Opening moment…")
-                            .frame(maxWidth: .infinity, minHeight: 220)
-                    } else if let message = model.message {
-                        Label(message, systemImage: "clock.badge.exclamationmark")
-                            .foregroundStyle(.secondary)
-                    } else if model.canShowDetails {
-                        switch item.source {
-                        case .screen(let moment):
-                            screenPreview
-                            textSection("Captured text", text: moment.text)
-                        case .audio(let record):
-                            spokenScreen
-                            audioPlayer(record: record)
-                            textSection("Transcript", text: record.text)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if model.loading {
+                            ProgressView("Opening moment…")
+                                .frame(maxWidth: .infinity, minHeight: 220)
+                        } else if let message = model.message {
+                            Label(message, systemImage: "clock.badge.exclamationmark")
+                                .foregroundStyle(.secondary)
+                        } else if model.canShowDetails {
+                            switch item.source {
+                            case .screen(let moment):
+                                screenPreview
+                                textSection("Captured text", text: moment.text)
+                            case .audio(let record):
+                                spokenScreen
+                                audioPlayer(record: record)
+                                textSection("Transcript", text: record.text)
+                            }
+                            surrounding
                         }
-                        surrounding
                     }
+                    .padding(24)
                 }
-                .padding(24)
+                .onChange(of: model.matchJumps) {
+                    Task { proxy.scrollTo(MatchedText.mark, anchor: .center) }
+                }
             }
         }
         .tint(.blue)
@@ -70,6 +76,7 @@ struct MomentDetail: View {
             await model.load(
                 item: item,
                 context: context,
+                request: request,
                 offloaded: offloaded,
                 canAccess: canAccess,
                 audio: audio
@@ -114,6 +121,7 @@ struct MomentDetail: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if model.canShowMatch { matchButton }
                 Image(systemName: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -125,6 +133,30 @@ struct MomentDetail: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
+    }
+
+    private var matchButton: some View {
+        let count = model.matches.stops.count
+        return HStack(spacing: 8) {
+            if count > 1 {
+                Text(model.match.map { "\($0 + 1) of \(count)" } ?? "\(count) matches")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("recall.search.match.count")
+            }
+            Button {
+                model.showNextMatch()
+            } label: {
+                Text(model.match != nil && count > 1 ? "Next match ↩" : "Go to match ↩")
+            }
+            .controlSize(.small)
+            .help("Go to the words you searched for (Return)")
+            .accessibilityLabel(
+                model.match != nil && count > 1 ? "Next match" : "Go to match"
+            )
+            .accessibilityIdentifier("recall.search.match")
+        }
+        .fixedSize()
     }
 
     private var screenPreview: some View {
@@ -156,7 +188,7 @@ struct MomentDetail: View {
                     }
                 }
             }
-            .frame(height: model.waitingForFrames ? 76 : 232)
+            .frame(height: model.waitingForFrames && model.match == nil ? 76 : 232)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.06)))
             if let frames = model.snapshot?.frames, !frames.isEmpty {
@@ -315,11 +347,12 @@ struct MomentDetail: View {
     private func textSection(_ heading: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            Text(text.isEmpty ? "No text was captured for this moment." : text)
-                .font(.body)
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MatchedText(
+                text: text.isEmpty ? "No text was captured for this moment." : text,
+                matches: text.isEmpty ? SearchMatches() : model.matches,
+                current: model.match
+            )
+            .equatable()
         }
     }
 

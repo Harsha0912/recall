@@ -74,7 +74,7 @@ Choose **Check your first answer** after setup, or find it later in **Settings �
 
 Need help starting from a blank chat? Choose **Settings → AI Apps → Save Instructions…**. Attach the text file to your agent’s chat and ask it to guide you. The file contains only setup and test steps. Saving it leaves your clipboard and connections alone. Keep passwords, tokens and connection links out of chat.
 
-The agent should check for a working connection first. Leave custom or unreadable entries intact. Claude Code’s **Connect** replaces the user-level Recall entry, so skip it if one exists. For a new connection, review what you will share before confirming.
+The agent should check for a working connection first. Leave custom or unreadable entries intact. Claude Code’s **Connect** leaves a different Recall entry alone unless you choose **Replace Entry**. For a new connection, review what you will share before confirming.
 
 **Configured** means an entry exists. **Recent session** means the app started a session. Only the matching word, app and time verify this lookup. If a result is missing, check the selected client, start a fresh session and review **Hidden Apps**. You can keep using local search.
 
@@ -106,7 +106,7 @@ Close the TextEdit window first. Open **Delete Recent** in the menu and review t
 
 Deletion can also remove older database upgrade backups outside the chosen interval.
 
-Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
+Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
 
 On source installs, run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 
