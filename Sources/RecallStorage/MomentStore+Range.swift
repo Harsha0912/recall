@@ -152,13 +152,21 @@ extension MomentStore {
     public static let onScreenLimit: TimeInterval = 10 * 60
 
     public func rowID(atOrBefore date: Date) throws -> Int64? {
+        try rowID(atOrBefore: date, where: "1")
+    }
+
+    func originalRowID(atOrBefore date: Date) throws -> Int64? {
+        try rowID(atOrBefore: date, where: Self.originalSQL(""))
+    }
+
+    private func rowID(atOrBefore date: Date, where kept: String) throws -> Int64? {
         try database.locked {
             let shown = try HiddenFunction.shownSQL(hidden, table: "", alsoAt: "?1")
             let statement = try database.prepare(
                 """
                 SELECT moment_rowid FROM (
                     SELECT rowid AS moment_rowid, timestamp, updated_at, (\(shown)) AS visible FROM moments
-                    WHERE timestamp <= ?1 ORDER BY timestamp DESC LIMIT 1
+                    WHERE timestamp <= ?1 AND \(kept) ORDER BY timestamp DESC LIMIT 1
                 ) WHERE visible AND coalesce(updated_at, timestamp) >= ?2
                 """
             )

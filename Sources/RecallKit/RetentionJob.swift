@@ -32,21 +32,25 @@ public struct RetentionJob: Sendable {
     ) throws -> RetentionReport {
         let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
         let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
+        let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
         let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
         let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
+        var copyFiles: [String] = []
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
             let video = try database.video.segments(from: .distantPast, to: videoCutoff)
                 .filter { $0.endedAt < videoCutoff }
             if dryRun {
+                let copies = try database.copyVideo(endedBefore: copyVideoCutoff)
+                    .filter { $0.endedAt >= videoCutoff }
                 var report = RetentionReport(
                     policy: policy,
                     dryRun: true,
                     audioSegments: audio.filter { $0.startedAt < audioEnd },
-                    videoSegments: video.filter { !witnesses.holdsWitness(of: $0) }
+                    videoSegments: video.filter { !witnesses.holdsWitness(of: $0) } + copies
                 )
                 report.localOnly = expiring.count
                 if let textCutoff {
@@ -59,6 +63,9 @@ public struct RetentionJob: Sendable {
             if !keepsMedia {
                 let framesBefore = try database.video.frameCount()
                 report.videoSegments = try database.video.deleteSegments(endedBefore: videoCutoff)
+                let copies = try database.deleteCopyVideo(endedBefore: copyVideoCutoff)
+                report.videoSegments += copies
+                copyFiles = copies.map(\.file)
                 report.audioSegments = try database.audioSegments.delete(
                     from: .distantPast,
                     to: audioEnd
@@ -66,10 +73,16 @@ public struct RetentionJob: Sendable {
                 report.frames = framesBefore - (try database.video.frameCount())
             }
             if let textCutoff {
-                report.textRecords =
-                    try database.moments.delete(from: .distantPast, to: textCutoff)
-                    + database.transcripts.delete(from: .distantPast, to: textCutoff)
-                try database.pins.delete(from: .distantPast, to: textCutoff)
+                let kept = now.addingTimeInterval(
+                    -OwnWindowReview.copyLife(textDays: policy.textDays)
+                )
+                let expired = try database.deleteTextWithCopies(
+                    before: textCutoff,
+                    copiesBefore: kept
+                )
+                report.textRecords = expired.records
+                report.videoSegments += expired.videoSegments
+                copyFiles += expired.videoSegments.map(\.file)
             }
             return report
         }
@@ -93,6 +106,11 @@ public struct RetentionJob: Sendable {
             database.markPurgePending()
         }
         deleteFiles(of: &report)
+        do {
+            try DriveForgetList.addIfEnabled(copyFiles, in: directory)
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
+        }
         sweepLeftovers(into: &report)
         for name in report.backups {
             do {

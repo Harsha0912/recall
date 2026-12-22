@@ -141,8 +141,14 @@ struct SettingsView: View {
                     set: { if let section = $0 { model.section = section } }
                 )
             ) { section in
-                Label(section.rawValue, systemImage: section.symbol)
-                    .padding(.vertical, 4)
+                Label {
+                    Text(section.rawValue)
+                } icon: {
+                    Image(systemName: section.symbol)
+                        .frame(width: 24, height: 20)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 4)
             }
             .listStyle(.sidebar)
             .frame(width: 178)
@@ -153,7 +159,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.section.rawValue)
                     .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    .padding([.horizontal, .top], 20)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
                 Form {
                     if model.section == .general { login }
                     if model.section == .advanced, let shortcut = model.quickSearchShortcut {
@@ -168,6 +175,11 @@ struct SettingsView: View {
                             manual: model.state.control.callMode,
                             review: { model.handle(.reviewMeeting($0)) }
                         )
+                    }
+                    if model.section == .recording {
+                        OwnWindowSettings(choice: model.state.control.ownWindows) {
+                            model.handle(.control(.recordOwnWindows($0)))
+                        }
                     }
                     if model.section == .permissions { permissionRows }
                     if model.section == .aiApps {

@@ -14,6 +14,8 @@ package struct ClaudeSharing: Sendable {
         try lastFilter.withLock { previous in
             if let current = try ConfigFile.claudeFilter(in: directory) {
                 previous = current
+            } else {
+                previous?.windowCopies = nil
             }
             return previous
         }
@@ -49,7 +51,11 @@ public struct RecallQueries: Sendable {
     {
         do {
             let filter = try (session ?? sharing).current(in: dataDirectory)
-            return filter.map(hiding) ?? self
+            if let filter { return hiding(filter) }
+            var launched = database.sharingRules
+            guard launched.windowCopies != nil else { return self }
+            launched.windowCopies = nil
+            return hiding(launched)
         } catch {
             throw APIError(
                 status: 500,
@@ -73,9 +79,12 @@ public struct RecallQueries: Sendable {
         try await search(parameters, answerLines: answerLines, phrase: false)
     }
 
-    func search(_ parameters: QueryParameters, answerLines: Bool, phrase: Bool) async throws
-        -> SearchReply
-    {
+    func search(
+        _ parameters: QueryParameters,
+        answerLines: Bool,
+        phrase: Bool,
+        groupsRepeatedSpeech: Bool = false
+    ) async throws -> SearchReply {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
         )
@@ -109,6 +118,7 @@ public struct RecallQueries: Sendable {
         )
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
+        request.groupsRepeatedSpeech = groupsRepeatedSpeech
         return try await searcher.search(request)
     }
 

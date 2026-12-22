@@ -10,6 +10,7 @@ enum ControlAction: Equatable {
     case toggleVisualRecord
     case toggleSteadySampling
     case toggleKeepUnreadAddressLocally
+    case recordOwnWindows(OwnWindowRecording)
 }
 
 enum MenuAction: Equatable {

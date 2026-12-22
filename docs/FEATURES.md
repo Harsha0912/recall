@@ -31,7 +31,8 @@ Your history stays on the Mac by default. Recall encrypts the database and media
 | Password managers, Keychain Access, some banking and health sites | Excluded by default. Add your own with `excludedBundleIDs` and `excludedHosts` |
 | Private browser windows | Recall checks window titles. It can miss a private window. Only Chrome Incognito was checked on a real Mac |
 | Browser page whose address Recall cannot read | Skipped, because it cannot be checked against blocked sites |
-| Password fields and Recall’s own windows | Recall tries to exclude them. Visible text in a video frame can still reveal private information |
+| Password fields | Recall tries to exclude them. Visible text in a video frame can still reveal private information |
+| Recall’s own windows | Left out unless you choose While Marking or Always in **Settings… > Recording**. Menus, dialogs, approvals and Remote MCP are always left out |
 | Card numbers, PINs, API keys, private keys, passwords in text | Recognized patterns are masked as `[REDACTED:...]` in screen text and transcripts |
 | Local server | Off. When on, it listens on `127.0.0.1` only and needs a token |
 | Screen lock, screensaver, another user | Capture stops. Display sleep alone can leave the microphone recording |

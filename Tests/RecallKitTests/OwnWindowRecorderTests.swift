@@ -1,0 +1,1067 @@
+import Foundation
+import RecallCore
+import RecallScreen
+import RecallStorage
+import Testing
+
+@testable import RecallKit
+
+private final class Switch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isOn: Bool { lock.withLock { on } }
+    func set(_ value: Bool) { lock.withLock { on = value } }
+    private var asked: (@Sendable () -> Void)?
+    func whenAsked(_ asked: (@Sendable () -> Void)?) { lock.withLock { self.asked = asked } }
+    func answer() -> Bool {
+        lock.withLock { asked }?()
+        return isOn
+    }
+}
+
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [Bool] = []
+    var values: [Bool] { lock.withLock { seen } }
+    func add(_ value: Bool) { lock.withLock { seen.append(value) } }
+}
+
+private struct Rig {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-own-windows-\(UUID().uuidString)")
+    let context: CaptureContext
+    let windows = OwnWindows()
+    let away = Switch()
+    let recorder: OwnWindowRecorder
+    let old = Date().addingTimeInterval(-86_400)
+    let session = CaptureSessionID()
+
+    init(
+        config: [String: Any] = [:],
+        settle: TimeInterval = 0.02,
+        tick: TimeInterval = 0.05,
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = folder
+        let key = DatabaseKey.random()
+        context = CaptureContext(
+            config: RecallConfig(dataDirectory: folder),
+            hardware: .heavy,
+            database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
+            mediaFiles: LazyMediaFiles {
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: key,
+                    playbackFolder: folder.appendingPathComponent("playback")
+                )
+            }
+        )
+        let away = away
+        recorder = OwnWindowRecorder(
+            context: context,
+            windows: windows,
+            isAway: { away.answer() },
+            timing: OwnWindowRecorder.Timing(settle: settle, tick: tick),
+            now: clock
+        )
+        if !config.isEmpty { try write(config) }
+    }
+
+    var review: OwnWindowReview { OwnWindowReview(context: context) }
+    var database: RecallDatabase { context.database }
+
+    func write(_ config: [String: Any], changedAt: Date? = nil) throws {
+        let file = folder.appendingPathComponent("config.json")
+        try JSONSerialization.data(withJSONObject: config).write(to: file, options: .atomic)
+        if let changedAt {
+            try FileManager.default.setAttributes(
+                [.modificationDate: changedAt],
+                ofItemAtPath: file.path
+            )
+        }
+    }
+
+    @discardableResult
+    func original(
+        _ text: String = "ledger",
+        app: String = "Notes",
+        bundleID: String = "com.apple.Notes",
+        url: String? = nil,
+        at offset: TimeInterval = 0
+    ) throws -> Moment {
+        let moment = Moment(
+            timestamp: old.addingTimeInterval(offset),
+            appName: app,
+            bundleID: bundleID,
+            windowTitle: "\(app) window",
+            url: url,
+            text: text,
+            source: .accessibility,
+            updatedAt: old.addingTimeInterval(offset + 5)
+        )
+        try database.moments.insert(moment)
+        return moment
+    }
+
+    @discardableResult
+    func video(
+        display: UInt32 = 1,
+        daysAgo: Double,
+        showing copies: [UUID] = []
+    ) throws -> VideoSegment {
+        let start = Date().addingTimeInterval(-daysAgo * 86_400)
+        let files = try context.mediaFiles.store()
+        let path = try files.write(
+            Data("movie".utf8),
+            kind: .video,
+            startedAt: start,
+            fileExtension: "mp4"
+        )
+        return try database.insertVideo(
+            VideoSegment(
+                displayID: display,
+                file: path,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(4),
+                bytes: 5,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: start, offsetMilliseconds: 0)],
+            showing: copies
+        )
+    }
+
+    func picture(apps: [String]?, browserWindows: Int = 0) throws {
+        let files = try context.mediaFiles.store()
+        let path = try files.write(
+            Data("movie".utf8),
+            kind: .video,
+            startedAt: old,
+            fileExtension: "mp4"
+        )
+        let saved = try database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: path,
+                startedAt: old,
+                endedAt: old.addingTimeInterval(4),
+                bytes: try Data(contentsOf: files.folder.url(for: path)).count,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: old, offsetMilliseconds: 0)]
+        )
+        guard let apps else { return }
+        try CoverageWriter(database: database, files: context.mediaFiles).attest(
+            saved,
+            evidence: SegmentEvidence(
+                session: session,
+                slots: [
+                    CoverageSlot(
+                        start: old,
+                        end: old.addingTimeInterval(4),
+                        state: .fresh(offsetMilliseconds: 0, source: .stream),
+                        apps: VisibleApps(bundleIDs: apps, browserWindows: browserWindows)
+                    )
+                ],
+                attribution: .captureFilter
+            )
+        )
+    }
+
+    func view(_ moments: [Moment] = [], spans: Bool = false, title: String = "Quick Search")
+        throws -> OwnWindowView
+    {
+        let frames = try database.video.frames(
+            from: old.addingTimeInterval(-10),
+            to: old.addingTimeInterval(10)
+        )
+        return OwnWindowView(
+            windowID: 9,
+            title: title,
+            text: "shown words",
+            moments: moments,
+            spans: spans ? [old.addingTimeInterval(-10)...old.addingTimeInterval(10)] : [],
+            frames: spans ? frames : []
+        )
+    }
+
+    func record(_ mode: OwnWindowRecording, paused: Bool = false) async {
+        var state = RecordingState(paused: paused)
+        state.ownWindows = mode
+        await recorder.apply(state)
+    }
+
+    func start(_ mode: OwnWindowRecording) async throws {
+        try await recorder.start()
+        await record(mode)
+    }
+
+    var isRecording: Bool { windows.isApproved(9) }
+
+    func copies() throws -> [Moment] {
+        try database.moments.moments(from: .distantPast, to: .distantFuture)
+            .filter { $0.bundleID == OwnApp.bundleID }
+    }
+
+    func becomes(_ recording: Bool) async throws -> Bool {
+        for _ in 0..<4_000 {
+            if isRecording == recording { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    func staysOut() async throws -> Bool {
+        for _ in 0..<40 {
+            if isRecording { return false }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return try copies().isEmpty
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: folder) }
+}
+
+@Test func recallWindowsStayOutWhenTheChoiceIsOff() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.off)
+    rig.recorder.setMarking(true)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.staysOut())
+    #expect(await rig.recorder.statusLine() == "off")
+}
+
+@Test func anOpenRecallWindowIsSavedAsTextLabelledRecallBeforeItsPictures() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([try rig.original()]))
+    #expect(try rig.copies().isEmpty)
+    #expect(try await rig.becomes(true))
+    let copy = try #require(try rig.copies().first)
+    #expect(copy.appName == "Recall")
+    #expect(copy.windowTitle == "Quick Search")
+    #expect(copy.text == "shown words")
+}
+
+@Test func markingStartsAndStopsRecallWindowsAtOnce() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.whileMarking)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.staysOut())
+    rig.recorder.setMarking(true)
+    #expect(try await rig.becomes(true))
+    rig.recorder.setMarking(false)
+    #expect(!rig.isRecording)
+    await rig.recorder.settled()
+    let ended = try #require(try rig.copies().last?.updatedAt)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(try rig.copies().last?.updatedAt == ended)
+    #expect(try rig.copies().count == 1)
+}
+
+@Test func switchingOffPausingAndLockingStopRecallWindowsMidRecording() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    var off = RecordingState()
+    off.ownWindows = .off
+    rig.recorder.follow(off)
+    #expect(!rig.isRecording)
+
+    await rig.record(.always)
+    #expect(try await rig.becomes(true))
+    await rig.record(.always, paused: true)
+    #expect(!rig.isRecording)
+
+    await rig.record(.always)
+    #expect(try await rig.becomes(true))
+    rig.away.set(true)
+    #expect(try await rig.becomes(false))
+    let count = try rig.copies().count
+    try rig.recorder.show(rig.view(title: "Timeline"))
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(!rig.isRecording)
+    #expect(try rig.copies().count == count)
+}
+
+@Test func contentThatChangesWaitsForItsOwnCheck() async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([try rig.original()]))
+    #expect(try await rig.becomes(true))
+    rig.recorder.hold()
+    #expect(!rig.isRecording)
+    let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 60)
+    try rig.recorder.show(rig.view([secret]))
+    #expect(!rig.isRecording)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(!rig.isRecording)
+    #expect(try rig.copies().count == 1)
+}
+
+@Test func aWindowWithUnchangedContentCarriesOnAfterAHold() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    rig.recorder.hold()
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().count == 1)
+}
+
+@Test func everyApprovalComesAfterACheckOfWhatIsShownNow() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let log = Log()
+    let windows = rig.windows
+    rig.away.whenAsked { log.add(windows.isApproved(9)) }
+    try await rig.start(.always)
+    var checks = 0
+    for title in ["one", "one", "two", "two", "one"] {
+        rig.recorder.hold()
+        #expect(!rig.isRecording)
+        await rig.recorder.settled()
+        checks = log.values.count
+        try rig.recorder.show(rig.view(title: title))
+        #expect(try await rig.becomes(true))
+        let since = log.values.dropFirst(checks)
+        #expect(since.first == false, "\(title)")
+    }
+    try rig.recorder.show(rig.view(title: "three"))
+    #expect(!rig.isRecording)
+    rig.recorder.show(nil)
+    #expect(!rig.isRecording)
+}
+
+@Test func nothingButShowingTheWindowAgainEndsAWait() async throws {
+    for wasShown in [true, false] {
+        let rig = try Rig(settle: 0.005, tick: 0.01)
+        defer { rig.remove() }
+        try await rig.start(.always)
+        if wasShown {
+            try rig.recorder.show(rig.view())
+            #expect(try await rig.becomes(true))
+        }
+        let copies = try rig.copies().count
+        rig.recorder.hold()
+        var always = RecordingState()
+        always.ownWindows = .always
+        for _ in 0..<2 {
+            rig.recorder.follow(always)
+            rig.recorder.setMarking(true)
+            await rig.record(.whileMarking)
+            rig.recorder.setMarking(false)
+            await rig.record(.always, paused: true)
+            await rig.record(.always)
+            await rig.recorder.stop()
+            try await rig.recorder.start()
+            for _ in 0..<20 {
+                #expect(!rig.isRecording)
+                try await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        #expect(try rig.copies().count == copies)
+        try rig.recorder.show(rig.view())
+        #expect(try await rig.becomes(true))
+    }
+}
+
+@Test func aWindowHeldBeforeItsFirstCheckWaitsForTheNextOne() async throws {
+    let rig = try Rig(settle: 0.3, tick: 0.02)
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view(title: "old"))
+    rig.recorder.hold()
+    for _ in 0..<120 {
+        #expect(!rig.isRecording)
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(try rig.copies().isEmpty)
+    try rig.recorder.show(rig.view(title: "new"))
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().map(\.windowTitle) == ["new"])
+}
+
+@Test func aRuleAddedDuringAWaitKeepsTheSameWindowOut() async throws {
+    let rig = try Rig(tick: 30)
+    defer { rig.remove() }
+    let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([shown]))
+    #expect(try await rig.becomes(true))
+    rig.recorder.hold()
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    try rig.recorder.show(rig.view([shown]))
+    for _ in 0..<40 {
+        #expect(!rig.isRecording)
+        try await Task.sleep(for: .milliseconds(3))
+    }
+}
+
+@Test func hiddenExcludedAndUnknownSourcesKeepAWindowOut() throws {
+    let rig = try Rig(config: [
+        "claudeHiddenBundleIDs": ["com.example.Vault"], "claudeHiddenHosts": ["bank.example"],
+        "excludedBundleIDs": ["com.example.Diary"], "excludedHosts": ["clinic.example"],
+    ])
+    defer { rig.remove() }
+    let safari = "com.apple.Safari"
+    let allowed = [
+        try rig.original(),
+        try rig.original(app: "Safari", bundleID: safari, url: "https://docs.example/a", at: 100),
+    ]
+    #expect(try rig.review.allows(rig.view(allowed)))
+    let refused = [
+        try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 200),
+        try rig.original(app: "Diary", bundleID: "com.example.Diary", at: 300),
+        try rig.original(app: "Safari", bundleID: safari, url: "https://my.bank.example/", at: 400),
+        try rig.original(app: "Safari", bundleID: safari, url: "https://clinic.example/", at: 500),
+        try rig.original(app: "Safari", bundleID: safari, at: 600),
+        try rig.original(app: "Nameless", bundleID: "", at: 700),
+        try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 800),
+    ]
+    for moment in refused {
+        #expect(try !rig.review.allows(rig.view(allowed + [moment])), "\(moment.appName)")
+    }
+}
+
+@Test func nearbyHistoryAndDeletedMomentsKeepAWindowOut() throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let shown = try rig.original()
+    #expect(try rig.review.allows(rig.view([shown], spans: true)))
+    try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 6)
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+    #expect(try rig.review.allows(rig.view([shown])))
+    _ = try rig.database.deleteRecords(from: rig.old, to: rig.old.addingTimeInterval(1))
+    #expect(try !rig.review.allows(rig.view([shown])))
+}
+
+@Test func aWindowShowingAnEarlierCopyIsLeftOutSoReplayCannotLoop() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 3)
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+}
+
+@Test func aCopyAlwaysExpiresBeforeTheMemoryItShows() throws {
+    let day: TimeInterval = 86_400
+    let now = Date()
+    for days in [1, 5, 30, 90] {
+        let life = OwnWindowReview.copyLife(textDays: days)
+        let oldest = OwnWindowReview.oldestShown(textDays: days, now: now)
+        #expect(life > 0)
+        #expect(oldest.addingTimeInterval(Double(days) * day) >= now.addingTimeInterval(life - 1))
+    }
+    let rig = try Rig(config: ["storage": ["textRetentionDays": 90]])
+    defer { rig.remove() }
+    let recent = try rig.original(at: -80 * day)
+    let expiring = try rig.original(at: -85 * day)
+    #expect(try rig.review.allows(rig.view([recent])))
+    #expect(try !rig.review.allows(rig.view([recent, expiring])))
+}
+
+@Test func theRetentionJobKeepsFreshCopiesAndDropsOldOnes() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    try rig.original("expired", at: -95 * day)
+    for age in [10.0, 2] {
+        try rig.original("copy", app: "Recall", bundleID: OwnApp.bundleID, at: -age * day)
+    }
+    let job = RetentionJob(
+        database: rig.database,
+        mediaFolder: MediaFolder(dataDirectory: rig.folder),
+        policy: rig.context.retention
+    )
+    _ = try job.run()
+    #expect(try rig.copies().count == 1)
+}
+
+@Test func picturesNeedAProvenListOfAppsBeforeTheyAreCopied() throws {
+    for (apps, allowed) in [
+        (nil, false), (["com.apple.Notes"], true),
+        (["com.apple.Notes", "com.example.Vault"], false),
+        (["com.apple.Notes", OwnApp.bundleID], false),
+    ] as [([String]?, Bool)] {
+        let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+        defer { rig.remove() }
+        let shown = try rig.original()
+        try rig.picture(apps: apps)
+        #expect(try rig.review.allows(rig.view([shown], spans: true)) == allowed, "\(apps ?? [])")
+    }
+    let rig = try Rig(config: ["claudeHiddenHosts": ["bank.example"]])
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: ["com.apple.Notes", "com.apple.Safari"], browserWindows: 1)
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+}
+
+@Test func anUnreadableConfigKeepsEveryWindowOut() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try Data("{".utf8).write(to: rig.folder.appendingPathComponent("config.json"))
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.staysOut())
+}
+
+@Test func deletingTheOriginalWhileItIsShownEndsTheCopyAndItsPictures() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([try rig.original()]))
+    #expect(try await rig.becomes(true))
+    let token = try #require(rig.windows.approvedToken(9))
+    let saved = rig.windows.copies(of: token)
+    #expect(saved == [try #require(try rig.copies().first).id])
+    _ = try rig.database.deleteRecords(from: rig.old, to: rig.old.addingTimeInterval(1))
+    #expect(try rig.copies().isEmpty)
+    #expect(throws: WindowCopyGone.self) {
+        try rig.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/day/late.mp4.enc",
+                startedAt: Date(),
+                endedAt: Date().addingTimeInterval(1),
+                bytes: 1,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: Date(), offsetMilliseconds: 0)],
+            showing: saved
+        )
+    }
+    #expect(try rig.database.video.frameCount() == 0)
+    #expect(try await rig.becomes(false))
+    #expect(try rig.copies().isEmpty)
+}
+
+@Test func hidingAnAppMidRecordingStopsTheWindowThatShowsIt() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    let shown = try rig.original(app: "Vault", bundleID: "com.example.Vault")
+    try rig.recorder.show(rig.view([shown]))
+    #expect(try await rig.becomes(true))
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    #expect(try await rig.becomes(false))
+    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+    let shared = rig.database.hiding(filter).moments
+    #expect(try shared.moments(from: .distantPast, to: .distantFuture).isEmpty)
+    #expect(try !rig.copies().isEmpty)
+}
+
+private final class StoppedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = Date()
+    var now: Date { lock.withLock { time } }
+    func move(by seconds: TimeInterval) { lock.withLock { time += seconds } }
+}
+
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var offset: TimeInterval = 0
+    var now: Date { lock.withLock { Date().addingTimeInterval(offset) } }
+    func move(by seconds: TimeInterval) { lock.withLock { offset += seconds } }
+}
+
+@Test func aHiddenCopyStaysHiddenThroughClockChangesAndUnrelatedSaves() async throws {
+    let clock = TestClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    let vault: [String: Any] = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
+    }
+    func save(_ title: String) async throws {
+        rig.recorder.show(try rig.view(title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    try await rig.start(.always)
+    try await save("before")
+    #expect(try shared() == ["before"])
+    let old = try Data(contentsOf: rig.folder.appendingPathComponent("own-windows.json"))
+    try rig.write(vault)
+    #expect(try shared().isEmpty)
+
+    clock.move(by: -7_200)
+    for (index, date) in [-7_200.0, -86_400, 7_200].enumerated() {
+        try rig.write(
+            vault.merging(["server": ["enabled": index % 2 == 0]]) { $1 },
+            changedAt: Date().addingTimeInterval(date)
+        )
+        #expect(try shared().isEmpty)
+    }
+    try await save("after")
+    #expect(try shared() == ["after"])
+    clock.move(by: 14_400)
+    try rig.write(
+        vault.merging(["server": ["enabled": true]]) { $1 }
+    )
+    #expect(try shared() == ["after"])
+
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    try old.write(to: file)
+    #expect(try shared().isEmpty)
+    try Data("{".utf8).write(to: file)
+    #expect(try shared().isEmpty)
+    try FileManager.default.removeItem(at: file)
+    #expect(try shared().isEmpty)
+    try await save("last")
+    #expect(try shared() == ["last"])
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault", "com.example.Diary"]])
+    #expect(try shared().isEmpty)
+    try rig.write([:])
+    #expect(try shared().sorted() == ["after", "before", "last"])
+}
+
+private enum RulesFile: CaseIterable {
+    case missing, empty, damaged, older, oldFormat, negative, folder
+}
+
+@Test(arguments: RulesFile.allCases)
+private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Diary"]])
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
+    }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view(title: "before"))
+    #expect(try await rig.becomes(true))
+    #expect(try shared() == ["before"])
+    let older = try Data(contentsOf: file)
+    rig.recorder.show(nil)
+    await rig.recorder.settled()
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Diary", "com.example.Vault"]])
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let rules = try WindowCopyRules.fingerprint(config)
+    let row = try #require(try rig.database.moments.rowID(for: rig.copies()[0].id))
+    #expect(try shared().isEmpty)
+
+    try FileManager.default.removeItem(at: file)
+    switch state {
+    case .missing: break
+    case .empty: try Data().write(to: file)
+    case .damaged: try Data(#"{"rules": "x", "row":"#.utf8).write(to: file)
+    case .older: try older.write(to: file)
+    case .oldFormat:
+        try JSONSerialization.data(withJSONObject: ["rules": rules, "row": 0]).write(to: file)
+    case .negative:
+        let copy = try rig.copies()[0].id
+        let wrong = WindowCopyRules(rules: rules, row: -1, through: row, newest: copy)
+        try JSONEncoder().encode(wrong).write(to: file)
+    case .folder:
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    }
+    #expect(try shared().isEmpty)
+}
+
+@Test func anOlderRulesFileNeverShowsCopiesMadeWhileTheRuleWasOff() async throws {
+    let hidden: [String: Any] = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
+    let rig = try Rig(config: hidden)
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault")
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
+    }
+    func save(_ title: String, _ moments: [Moment] = []) async throws {
+        try rig.recorder.show(rig.view(moments, title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    try await rig.start(.always)
+    try await save("first")
+    let first = try Data(contentsOf: file)
+    try rig.write(["server": ["enabled": true]])
+    try await save("secret", [secret])
+    try rig.write(hidden)
+    #expect(try shared().isEmpty)
+
+    try first.write(to: file)
+    #expect(try shared() == ["first"])
+    try await save("later")
+    #expect(try shared() == ["later"])
+    let later = try Data(contentsOf: file)
+    try await save("last")
+    #expect(try shared() == ["later", "last"])
+    try later.write(to: file)
+    #expect(try shared() == ["later"])
+}
+
+@Test func deletedRowsNeverMakeAHiddenCopyVisible() async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.text)
+    }
+    func copy(_ text: String, noted: Bool = true) throws {
+        let copy = try rig.original(text, app: "Recall", bundleID: OwnApp.bundleID)
+        guard noted else { return }
+        _ = try WindowCopyRules.note(
+            copy.id,
+            under: config,
+            in: rig.folder,
+            database: rig.database
+        )
+    }
+    for index in 0..<5 { try copy("\(index)") }
+    #expect(try shared().count == 5)
+    _ = try rig.database.deleteRecords(from: .distantPast, to: .distantFuture)
+    for index in 0..<6 { try copy("unknown \(index)", noted: false) }
+    #expect(try shared().isEmpty)
+    try copy("later")
+    #expect(try shared() == ["later"])
+}
+
+@Test func nothingIsWrittenBesideTheHistoryUntilAWindowIsSaved() async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json").path
+    try await rig.start(.off)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.staysOut())
+    #expect(!FileManager.default.fileExists(atPath: file))
+    await rig.record(.always)
+    #expect(try await rig.becomes(true))
+    #expect(FileManager.default.fileExists(atPath: file))
+    let saved = try String(contentsOfFile: file, encoding: .utf8)
+    #expect(!saved.contains("Vault"))
+}
+
+@Test func movingTheClockBackWhileAWindowIsShownIsSafe() async throws {
+    let clock = TestClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    #expect(try await rig.becomes(true))
+    clock.move(by: -120)
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    try await Task.sleep(for: .milliseconds(200))
+    clock.move(by: 3_600)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(await rig.recorder.statusLine() != "off")
+}
+
+@Test func aDeleteRequestForgetsTheOpenWindowUntilItIsShownAgain() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    await rig.recorder.discardBuffered()
+    #expect(!rig.isRecording)
+    await rig.record(.always)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(!rig.isRecording)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+}
+
+@Test func theChoiceIsOffByDefaultAndForOlderOrDamagedFiles() throws {
+    #expect(RecordingState().ownWindows == .off)
+    for json in ["{}", #"{"ownWindows": "sometimes"}"#, #"{"ownWindows": 1, "paused": false}"#] {
+        let state = try JSONDecoder().decode(RecordingState.self, from: Data(json.utf8))
+        #expect(state.ownWindows == .off)
+        #expect(!state.paused)
+    }
+    var state = RecordingState()
+    let before = try JSONEncoder().encode(state).count
+    state.ownWindows = .whileMarking
+    let saved = try JSONEncoder().encode(state)
+    #expect(
+        try JSONDecoder().decode(RecordingState.self, from: saved).ownWindows == .whileMarking
+    )
+    state.ownWindows = .off
+    #expect(try JSONEncoder().encode(state).count == before)
+}
+
+@Test func aCopiedPictureNeverOutlivesTheVideoItShows() throws {
+    for days in [1, 7, 14] {
+        let now = Date()
+        let oldest = OwnWindowReview.oldestVideo(videoDays: days, now: now)
+        let limit = Double(days) * 86_400
+        let copyExpires = now.addingTimeInterval(limit / 2)
+        #expect(copyExpires <= oldest.addingTimeInterval(limit).addingTimeInterval(1))
+    }
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 1]])
+    defer { rig.remove() }
+    let shown = try rig.original()
+    #expect(try rig.review.allows(rig.view([shown], spans: true)))
+    try rig.picture(apps: ["com.apple.Notes"])
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+    try rig.write(["visualRecord": ["retentionDays": 4]])
+    #expect(try rig.review.allows(rig.view([shown], spans: true)))
+}
+
+@Test func cleanupRemovesOnlyPicturesOfRecallWindowsEarly() throws {
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 10]])
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    var copies: [Double: UUID] = [:]
+    for age in [6.0, 2] {
+        try rig.original(at: (1 - age) * day - 60)
+        copies[age] = try rig.original(
+            "copy",
+            app: "Recall",
+            bundleID: OwnApp.bundleID,
+            at: (1 - age) * day
+        ).id
+    }
+    let old = try rig.video(daysAgo: 6, showing: [try #require(copies[6])])
+    let fresh = try rig.video(daysAgo: 2, showing: [try #require(copies[2])])
+    let other = try rig.video(display: 2, daysAgo: 6)
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let folder = MediaFolder(dataDirectory: rig.folder)
+    let job = RetentionJob(
+        database: rig.database,
+        mediaFolder: folder,
+        policy: RetentionPolicy.resolve(config: config, hardware: .heavy)
+    )
+    #expect(try job.run(dryRun: true).videoSegments.map(\.file) == [old.file])
+    #expect(try job.run(keepsMedia: true).videoSegments.isEmpty)
+    #expect(try job.run().videoSegments.map(\.file) == [old.file])
+    let kept = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(kept.map(\.file)) == [fresh.file, other.file])
+    #expect(try !FileManager.default.fileExists(atPath: folder.url(for: old.file).path))
+    #expect(try FileManager.default.fileExists(atPath: folder.url(for: other.file).path))
+    #expect(try rig.copies().count == 2)
+}
+
+@Test func withoutCopiesTheCleanupJobRemovesWhatItAlwaysDid() throws {
+    let rig = try Rig(config: ["visualRecord": ["retentionDays": 10]])
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    for age in [95.0, 60, 9, 1] { try rig.original("note", at: (1 - age) * day) }
+    let gone = try rig.video(daysAgo: 11)
+    let kept = [try rig.video(daysAgo: 9), try rig.video(display: 2, daysAgo: 6)]
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    let report = try RetentionJob(
+        database: rig.database,
+        mediaFolder: MediaFolder(dataDirectory: rig.folder),
+        policy: RetentionPolicy.resolve(config: config, hardware: .heavy)
+    ).run()
+    #expect(report.textRecords == 1)
+    #expect(report.videoSegments.map(\.file) == [gone.file])
+    let left = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(left.map(\.file)) == Set(kept.map(\.file)))
+    #expect(
+        try rig.database.moments.moments(from: .distantPast, to: .distantFuture).count == 3
+    )
+}
+
+@Test func deletingSomethingShownBesideAMemoryKeepsTheStaleWindowOut() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    let shown = try rig.original()
+    try rig.original("neighbour", at: 7)
+    let view = try rig.view([shown], spans: true)
+    rig.recorder.show(view)
+    #expect(try await rig.becomes(true))
+    rig.recorder.show(nil)
+    #expect(!rig.isRecording)
+    _ = try rig.database.deleteRecords(
+        from: rig.old.addingTimeInterval(8),
+        to: rig.old.addingTimeInterval(9)
+    )
+    #expect(try rig.review.allows(view))
+    rig.recorder.show(view)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!rig.isRecording)
+    #expect(try rig.copies().isEmpty)
+}
+
+@Test func onlyThePictureOnScreenNeedsAProvenListOfApps() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: ["com.apple.Notes"])
+    let view = try rig.view([shown], spans: true)
+    #expect(view.frames.count == 1)
+    try rig.video(daysAgo: 1 - 8.0 / 86_400)
+    #expect(try rig.view([shown], spans: true).frames.count == 2)
+    #expect(try rig.review.allows(view))
+    #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+    let id = try #require(view.frames.first?.videoSegmentID)
+    try rig.database.video.deleteSegment(id: id)
+    #expect(try !rig.review.allows(view))
+}
+
+@Test func aPictureOfAHiddenAppIsLeftOutByItsTextToo() throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
+    defer { rig.remove() }
+    let shown = try rig.original(at: 60)
+    try rig.original(app: "Vault", bundleID: "com.example.Vault", at: -1)
+    try rig.picture(apps: ["com.apple.Notes"])
+    var view = try rig.view([shown])
+    #expect(try rig.review.allows(view))
+    view.frames = try rig.view([shown], spans: true).frames
+    #expect(view.frames.count == 1)
+    #expect(try !rig.review.allows(view))
+}
+
+@Test func anUnrelatedSettingsWriteNeverMakesCleanupDeleteAnything() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let day: TimeInterval = 86_400
+    try rig.original("expired", at: -95 * day)
+    try rig.original("note")
+    let copy = try rig.original("copy", app: "Recall", bundleID: OwnApp.bundleID, at: 60)
+    let kept = [try rig.video(daysAgo: 1, showing: [copy.id]), try rig.video(daysAgo: 1)]
+    for changed in [Date(), Date().addingTimeInterval(day), Date().addingTimeInterval(-9 * day)] {
+        try rig.write(["server": ["enabled": true]], changedAt: changed)
+        let report = try RetentionJob(
+            database: rig.database,
+            mediaFolder: MediaFolder(dataDirectory: rig.folder),
+            policy: rig.context.retention
+        ).run()
+        #expect(report.videoSegments.isEmpty && report.audioSegments.isEmpty)
+        let left = try rig.database.moments.moments(from: .distantPast, to: .distantFuture)
+        #expect(left.map(\.text).sorted() == ["copy", "note"])
+        try rig.original("expired", at: -95 * day)
+    }
+    let left = try rig.database.video.segments(from: .distantPast, to: .distantFuture)
+    #expect(Set(left.map(\.file)) == Set(kept.map(\.file)))
+}
+
+@Test func somethingDatedAfterNowKeepsAWindowOut() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let ahead = try rig.original(at: 90_000)
+    #expect(ahead.timestamp > Date())
+    #expect(try !rig.review.allows(rig.view([ahead])))
+}
+
+private enum SettingsFile: CaseIterable {
+    case missing, present, empty, damaged, unreadable
+}
+
+@Test(arguments: SettingsFile.allCases)
+private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async throws {
+    let clock = StoppedClock()
+    let asked = Log()
+    let rig = try Rig(settle: 0.005, tick: 0.005, clock: { clock.now })
+    let file = rig.folder.appendingPathComponent("config.json")
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        rig.remove()
+    }
+    switch state {
+    case .missing: break
+    case .present: try rig.write(["server": ["enabled": false]])
+    case .empty: try Data().write(to: file)
+    case .damaged: try Data(#"{"server": "#.utf8).write(to: file)
+    case .unreadable:
+        try rig.write(["server": ["enabled": false]])
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    }
+    rig.away.whenAsked { asked.add(true) }
+    func pass(minutes: Double) async throws {
+        for _ in 0..<Int(minutes * 30) {
+            clock.move(by: 2)
+            let next = asked.values.count + 2
+            for _ in 0..<2_000 where asked.values.count < next {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(asked.values.count >= next)
+        }
+    }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view())
+    guard state == .missing || state == .present else {
+        #expect(try await rig.staysOut())
+        return
+    }
+    #expect(try await rig.becomes(true))
+    try await pass(minutes: 0.9)
+    #expect(rig.isRecording)
+    #expect(try rig.copies().count == 1)
+    try await pass(minutes: 2)
+    #expect(rig.isRecording)
+    let copies = try rig.copies()
+    #expect(copies.count == 3, "\(copies.count) for three minutes")
+    let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+    let row = try #require(try rig.database.moments.rowID(for: copies[0].id))
+    #expect(try rig.database.showsWindowCopy(row: row, under: filter))
+}
+
+@Test func aTimedHideMovedWithTheClockKeepsEarlierWindowsHidden() async throws {
+    let clock = StoppedClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    let vault = "com.example.Vault"
+    let steady = ContinuousClock.now
+    let start = clock.now
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture)
+            .filter { OwnApp.isRecall($0.bundleID) }.map(\.windowTitle)
+    }
+    func save(_ title: String, _ moments: [Moment] = []) async throws {
+        try rig.recorder.show(rig.view(moments, title: title))
+        #expect(try await rig.becomes(true))
+        rig.recorder.show(nil)
+        await rig.recorder.settled()
+    }
+    let secret = try rig.original(app: "Vault", bundleID: vault)
+    try await rig.start(.always)
+    try await save("before", [secret])
+    #expect(try shared() == ["before"])
+    try ConfigFile.setAppHide(
+        vault,
+        duration: .oneHour,
+        dataDirectory: rig.folder,
+        now: start
+    )
+    #expect(try shared().isEmpty)
+    try await save("during")
+    #expect(try shared() == ["during"])
+
+    let hidden = try Data(contentsOf: rig.folder.appendingPathComponent("config.json"))
+    var hideClock = AppHideClock(now: start, steady: steady)
+    clock.move(by: -7_200)
+    try hideClock.check(
+        dataDirectory: rig.folder,
+        now: clock.now,
+        steady: steady + .seconds(30)
+    )
+    let moved = try Data(contentsOf: rig.folder.appendingPathComponent("config.json"))
+    #expect(moved != hidden)
+    #expect(try shared().isEmpty)
+    clock.move(by: 86_400)
+    #expect(try shared().isEmpty)
+    clock.move(by: -79_200)
+    try await save("after")
+    #expect(try shared() == ["after"])
+    let rows = try rig.copies().map(\.windowTitle)
+    #expect(Set(rows) == ["before", "during", "after"])
+}

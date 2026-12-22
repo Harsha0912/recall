@@ -56,6 +56,7 @@ extension AppDelegate {
 
     func doHousekeeping() {
         noteMenuBarItem()
+        updateAppHides()
         stopIfDatabaseIsGone()
         lifecycleCoordinator.reconcile()
         updateRemoteAccess(controller.state)
@@ -81,6 +82,14 @@ extension AppDelegate {
         checkForUpdate()
         checkLocalUpdate()
         appUpdater.tick()
+    }
+
+    private func updateAppHides() {
+        do {
+            try appHideClock.check(dataDirectory: dataDirectory)
+        } catch {
+            logger.error("could not update timed app hides")
+        }
     }
 
     static let awayAfter: TimeInterval = 300

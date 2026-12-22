@@ -16,8 +16,14 @@ public enum ConfigFile {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
         do {
-            guard let data = try read(fileURL) else { return defaults }
-            return try UserSettings.decode(from: data).applied(to: defaults)
+            var config =
+                try read(fileURL).map { try UserSettings.decode(from: $0).applied(to: defaults) }
+                ?? defaults
+            config.claudeHidden.windowCopies = WindowCopyRules.shown(
+                config,
+                in: dataDirectory
+            )
+            return config
         } catch let error as UserSettingsError {
             throw ConfigFileError(path: fileURL.path, reason: error.description)
         } catch {
@@ -28,7 +34,12 @@ public enum ConfigFile {
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
         let defaults = RecallConfig(dataDirectory: directory)
-        return try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
+        var config = try UserSettings.decode(from: data).applied(to: defaults)
+        config.claudeHidden.windowCopies = WindowCopyRules.shown(
+            config,
+            in: directory
+        )
+        return config.claudeHidden
     }
 
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {
@@ -83,26 +94,54 @@ public enum ConfigFile {
                     throw ReducedProtection(rule: rule)
                 }
             }
-            guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { throw UserSettingsError.notAnObject }
-            fields["claudeHiddenBundleIDs"] = filter.bundleIDs
-            if !filter.intervals.isEmpty {
-                fields["aiHiddenIntervals"] = try JSONSerialization.jsonObject(
-                    with: JSONEncoder().encode(filter.intervals)
-                )
-            } else {
-                fields.removeValue(forKey: "aiHiddenIntervals")
-            }
-            let updated = try encode(fields)
-            var expected = settings
-            expected.claudeHiddenBundleIDs = filter.bundleIDs
-            expected.aiHiddenIntervals = filter.intervals
-            guard try UserSettings.decode(from: updated) == expected else {
-                throw BrowserAudio.Failure.unsafeFile
-            }
-            guard try read(file) == original else { throw BrowserAudio.Failure.changed }
-            try updated.write(to: file, options: .atomic)
+            try save(filter, over: settings, from: original, to: file)
         }
+    }
+
+    static func extendAppHides(
+        from old: Date,
+        to new: Date,
+        unseen: TimeInterval,
+        dataDirectory: URL
+    ) throws {
+        try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
+            let file = url(in: dataDirectory)
+            guard let original = try read(file) else { return }
+            let settings = try UserSettings.decode(from: original)
+            let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
+            var filter = config.claudeHidden
+            filter.extendAppHides(from: old, to: new, unseen: unseen)
+            guard filter != config.claudeHidden else { return }
+            try save(filter, over: settings, from: original, to: file)
+        }
+    }
+
+    private static func save(
+        _ filter: ShareFilter,
+        over settings: UserSettings,
+        from original: Data?,
+        to file: URL
+    ) throws {
+        let data = original ?? Data("{}".utf8)
+        guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw UserSettingsError.notAnObject }
+        fields["claudeHiddenBundleIDs"] = filter.bundleIDs
+        if !filter.intervals.isEmpty {
+            fields["aiHiddenIntervals"] = try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(filter.intervals)
+            )
+        } else {
+            fields.removeValue(forKey: "aiHiddenIntervals")
+        }
+        let updated = try encode(fields)
+        var expected = settings
+        expected.claudeHiddenBundleIDs = filter.bundleIDs
+        expected.aiHiddenIntervals = filter.intervals
+        guard try UserSettings.decode(from: updated) == expected else {
+            throw BrowserAudio.Failure.unsafeFile
+        }
+        guard try read(file) == original else { throw BrowserAudio.Failure.changed }
+        try updated.write(to: file, options: .atomic)
     }
 
     private static func encode(_ fields: [String: Any]) throws -> Data {

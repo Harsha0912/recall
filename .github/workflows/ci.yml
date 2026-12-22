@@ -13,13 +13,80 @@ permissions:
   contents: read
 
 jobs:
-  build-lint-test:
+  main-and-app:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 35
+    outputs:
+      tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Record which files are tested
+        id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
+
+      - name: Restore the build folder
+        if: steps.tested.outputs.run == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+
+      - name: Build
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 20
+        run: scripts/ci.sh build
+
+      - name: Main tests
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 8
+        run: scripts/ci.sh main
+
+      - name: App tests
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 8
+        run: scripts/ci.sh app
+
+      - name: Test MCP over stdio
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 2
+        run: scripts/ci.sh mcp
+
+  quick-and-serial:
+    runs-on: macos-26
+    timeout-minutes: 35
+    outputs:
+      tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Record which files are tested
+        id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
 
       - name: Show tool versions
         run: |
@@ -27,42 +94,43 @@ jobs:
           swift --version
           swift format --version
 
-      - name: Lint
-        run: swift format lint --strict --recursive Sources Tests Package.swift
+      - name: Quick checks
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 5
+        run: scripts/ci.sh quick
 
-      - name: No comments
-        run: scripts/check-no-comments.sh
+      - name: Restore the build folder
+        if: steps.tested.outputs.run == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
-      - name: No comments self-test
-        run: scripts/check-no-comments.sh --self-test
+      - name: Build
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 20
+        run: scripts/ci.sh build
 
-      - name: Check the image verifier without launching the app or Codex
-        run: |
-          /usr/bin/python3 -IB scripts/test_verify_screen_images.py
-          swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
-          xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"
-          "$RUNNER_TEMP/pattern" check
-          xcrun swiftc -swift-version 6 -j 6 -typecheck scripts/visual_loop/Cleanup.swift
+      - name: One-at-a-time tests
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 10
+        run: scripts/ci.sh serial
 
-      - name: Test resource measurement math
-        run: /usr/bin/python3 scripts/test_measure_resources.py
+      - name: Legacy frame tests
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 3
+        run: scripts/ci.sh legacy
 
-      - name: Test the distribution checks with generated packages
-        run: /usr/bin/python3 -IB scripts/test_distribute.py
-
-
-      - name: Test the offline release report
-        run: /usr/bin/python3 -IB scripts/test_release_readiness.py
-
-      - name: Check the build identity, updater and signed feed with fixtures
-        run: |
-          bash scripts/test-build-identity.sh
-          bash scripts/test-build-signing.sh
-          node --test scripts/appcast.test.mjs
-
-
-      - name: Test search page filters and selection
-        run: node --test scripts/search-page-*.test.mjs
+  package:
+    if: github.event_name == 'push'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Restore the build folder
         uses: actions/cache/restore@v6
@@ -72,83 +140,72 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
-      - name: Build and test
-        shell: bash
-        run: |
-          set -euo pipefail
-          probes='updateProcessHealth|^RecallAudioTests\.'
-          serial_cases=(
-            aSlowHandlerIsNotCutOffByTheReadDeadline
-            aHandlerThatRunsPastItsBudgetGetsServiceUnavailable
-            historyAddressAndAuthSurviveTheRestartThatInstallsAnUpdate
-            timelineZoomKeepsTheDefaultScrubAndExactEdges
-            timelineZoomKeysAnchorThePlayheadAndRefineTheScrub
-            timelineZoomScrollPansOnlyWhenZoomedAndCommandScrollZooms
-            timelineZoomKeepsThePanWhenAClickAndScrollsArriveTogether
-            timelineZoomDragPastAnEdgeAutoscrollsToTheExactEnd
-            timelineZoomEdgeDragDuringPlaybackScrollsWithoutJumping
-            timelineZoomFollowsJumpsAndKeepsTheRangeAcrossResize
-            timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments
-            pausingKeepsTranscribedAudioReusingADeletedDeferredID
-            tenMinutesOfAQuietRoomWriteNothingAndNeverAskTheSpeechCheck
-            aMicrophoneInUseIsRetriedWithGrowingWaits
-            aMissingPermissionIsReportedAndCheckedCalmly
-            aDeviceChangeSavesTheChunkAndStartsAgain
-            pauseDropsTheChunksWaitingForTranscription
-            discardingAlsoDropsChunksWaitingForTheHandler
-            anUnsureSpeechCheckKeepsTheAudio
-            aChunkIsSavedEncryptedWithARowAndHandedOver
-            audioAfterAPauseAndResumeDuringAStartIsKept
-            theWatchFiresWhenTheParentExits
-            theWatchFiresAtOnceForAParentThatIsAlreadyGone
-            speechIsSavedSoonAfterItEndsWithNoScreenMomentToMatch
-            aReplayCutMakesNoPlayableAudioBeforeTheWordsAreSaved
-            speechOnBothStreamsCarriesOnInTheSameStretchAfterAReplayCut
-            aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
-            aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
-          )
-          for test_name in "${serial_cases[@]}"; do
-            probes="$probes|$test_name"
-          done
-          legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
-          app='^RecallAppTests\.'
-          log="$RUNNER_TEMP/swift-tests.log"
-          swift test -Xswiftc -enable-incremental-file-hashing --skip "$probes|$legacy|$app" 2>&1 | tee "$log"
-          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
-          log="$RUNNER_TEMP/process-and-audio-tests.log"
-          swift test --skip-build --no-parallel --filter "$probes" 2>&1 | tee "$log"
-          grep -F 'Test updateProcessHealthPreservesHistoryAcrossRollback() passed' "$log"
-          grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
-          grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
-          for test_name in "${serial_cases[@]}"; do
-            grep -F "Test $test_name() passed" "$log"
-          done
-          log="$RUNNER_TEMP/legacy-frame-tests.log"
-          swift test --skip-build --no-parallel --filter "$legacy" 2>&1 | tee "$log"
-          grep -F 'Test exactFrameRejectsInconsistentClocks() passed' "$log"
-          grep -F 'Test exactFrameMarkersSurviveFractionalMillisecondOffsets() passed' "$log"
-          grep -F 'Test exactImageUsesVerifiedSampleTime(scale:) with 2 test cases passed' "$log"
-          grep -F 'Test legacyFrameRejectsAnAdjacentSampleEvenWithoutItsRow() passed' "$log"
-          grep -F 'Test originalWriterRecoversEachFractionalFrameByOrdinal() passed' "$log"
-          grep -F 'Suite LegacyFrameTests passed' "$log"
-          log="$RUNNER_TEMP/app-tests.log"
-          swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
-          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
-
-      - name: Test MCP over stdio
-        run: /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
+      - name: Build
+        timeout-minutes: 20
+        run: scripts/ci.sh build
 
       - name: Build Recall.app
-        if: github.event_name == 'push'
         run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
 
       - name: Test packaged MCP over stdio
-        if: github.event_name == 'push'
         run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
 
       - name: Save the build folder
-        if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: .build
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+
+  build-lint-test:
+    if: always()
+    needs: [main-and-app, quick-and-serial, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every part to have passed
+        env:
+          EVENT: ${{ github.event_name }}
+          MAIN_AND_APP: ${{ needs.main-and-app.result }}
+          QUICK_AND_SERIAL: ${{ needs.quick-and-serial.result }}
+          PACKAGE: ${{ needs.package.result }}
+          FIRST_TREE: ${{ needs.main-and-app.outputs.tree }}
+          SECOND_TREE: ${{ needs.quick-and-serial.outputs.tree }}
+          FIRST_REUSED: ${{ needs.main-and-app.outputs.reused }}
+          SECOND_REUSED: ${{ needs.quick-and-serial.outputs.reused }}
+          RUNS: ${{ github.server_url }}/${{ github.repository }}/actions/runs
+        run: |
+          echo "main-and-app: $MAIN_AND_APP, quick-and-serial: $QUICK_AND_SERIAL, package: $PACKAGE"
+          wanted=success
+          if [[ "$EVENT" == pull_request ]]; then
+            wanted=skipped
+          fi
+          if [[ "$MAIN_AND_APP" != success || "$QUICK_AND_SERIAL" != success || "$PACKAGE" != "$wanted" ]]; then
+            echo "::error::A part of this check failed, was cancelled or didn't run."
+            exit 1
+          fi
+          if [[ ! "$FIRST_TREE" =~ ^[0-9a-f]{40}$ || "$FIRST_TREE" != "$SECOND_TREE" ]]; then
+            echo "::error::The parts didn't test the same files."
+            exit 1
+          fi
+          echo "$FIRST_TREE" > tested.txt
+          report() {
+            if [[ -n "$2" ]]; then
+              echo "::notice title=$1 skipped::These exact files already passed in $RUNS/$2"
+              echo "- $1: skipped, these exact files already passed in $RUNS/$2" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- $1: ran here and passed" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          report main-and-app "$FIRST_REUSED"
+          report quick-and-serial "$SECOND_REUSED"
+
+      - name: Record the tested files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ needs.main-and-app.outputs.tree }}
+          path: tested.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

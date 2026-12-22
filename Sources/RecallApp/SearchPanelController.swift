@@ -83,6 +83,7 @@ struct PanelPlaces {
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openSettings: () -> Void = {}
+    var windowChanged: @MainActor () -> Void = {}
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
@@ -145,6 +146,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         if let window {
             if window.isKeyWindow { settings?.refresh() }
             present(window)
+            windowChanged()
             return
         }
         if let front = frontmost(),
@@ -184,6 +186,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         }
         watch()
         present(window)
+        windowChanged()
     }
 
     private func watch() {
@@ -406,7 +409,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             model.move(code == 125 ? 1 : -1)
             marks.cursorMoved()
         case 36, 76:
-            guard model.detail == nil else { return false }
+            guard model.detail == nil else {
+                guard let player = model.detailPlayer, player.sound != .asking else { return false }
+                return player.showNextMatch()
+            }
             guard marks.phase == .idle else { return true }
             model.open()
         default: return false
@@ -419,10 +425,12 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model?.timeline?.player.opening?.cancel()
         current.level = .floating
         model?.settings?.refresh()
+        windowChanged()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        defer { windowChanged() }
         model?.timeline?.player.opening?.cancel()
         model?.settings?.quickSearchShortcut?.cancel()
         guard !keepOpen.on else { return }
@@ -434,6 +442,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model?.settings?.quickSearchShortcut?.cancel()
         model?.closeTimeline()
         model = nil
+        defer { windowChanged() }
         keepOpen.on = false
         for (center, token) in watchers { center.removeObserver(token) }
         watchers = []

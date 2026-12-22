@@ -28,7 +28,7 @@ What Recall never records:
 - Password managers, Keychain Access, and a short list of banking and health sites. You can add your own apps and sites (see "Settings").
 - Private browser windows whose title says "Private Browsing", "Incognito" or "InPrivate", in the window list or in the title Accessibility reports, and every Tor Browser window. Setting `"recordPrivateWindows": true` in `config.json` turns this rule off; see "Record private windows".
 - A browser page whose address Recall cannot read, because it cannot check that page against the blocked sites.
-- Password fields, the mouse pointer, and Recall's own menus and windows.
+- Password fields, the mouse pointer, and Recall's own menus, dialogs and approvals. Recall's other windows are left out too, unless you turn on [Record Recall's Own Windows](#recording-recalls-own-windows).
 
 Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
@@ -120,7 +120,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 | Microphone | Records your voice | No microphone audio |
 | Calendar (optional) | Suggests a title and invited names for a finished meeting only when you choose **Use Calendar Suggestions…** | Enter a title and names yourself |
 
-Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** replaces the user-level `recall` entry in Claude Code. If you already have one, keep it and [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
+Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
 On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 
@@ -401,7 +401,7 @@ What it records:
 - One video per display, in files of 5 minutes, encoded with the Mac's hardware HEVC encoder and encrypted with the media key before they touch the disk.
 - By default, a frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count. When nobody has touched the keyboard, mouse or trackpad for 30 seconds, macOS is asked for at most 1 frame every 5 seconds, until you touch the Mac again. The window check behind the privacy rules then runs once a minute instead of every 2 seconds, or sooner when a frame is waiting, a window Recall has not checked shows up, or an app opens.
 - The optional steady trial aims for one fresh frame a second even on a still screen. The encoder can refer back to earlier frames for up to a minute, so a quiet screen takes less space. Every accepted frame keeps its own timestamp.
-- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
+- Never the pointer, never Recall's own menus or windows (unless you [turn its windows on](#recording-recalls-own-windows)), never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
 - No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front. `recall status` says so on the visual record line, naming only the app, for example "skipping frames while a private or blocked window of Google Chrome is in front, since 2:14 PM (12 min skipped today)". The total counts the gaps between dropped frames, at most 10 seconds each, and starts again at midnight.
 - A browser window stays in the video only when the last check read it through Accessibility: its address, an allowed site, and a window title without a private marker. Chrome puts "(Incognito)" only in the title Accessibility reports, not in the window list, so Recall reads that one. Every other browser window is left out on every display, in front or not: private windows, blocked sites, pages whose address or title it could not read, new windows not checked yet, and windows not on screen. `recall status` says so on the visual record line, by app and kind only, for example "leaving out of the video a private window in Google Chrome".
 - Each frame waits in memory until a check that started after it has passed, 2 to 5 seconds. A check that finds a newly left-out window drops the waiting frames and 2 seconds more, and a new browser window drops the frames from 1 second before it opened until the filter has caught up.
@@ -468,6 +468,44 @@ Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall.
 For help from an agent in a new chat, choose **Settings → AI Apps → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
 
 To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. **Quit & Close AI Connections** asks Recall’s registered helpers to stop. Manage manual entries in the client.
+
+### Recording Recall's own windows
+
+Recall leaves its own windows out unless you choose otherwise. **Settings… > Recording > Record Recall’s Own Windows** has three choices:
+
+- **Off**, the default. Nothing changes.
+- **While Marking** records them only between starting and stopping a marked range. They stop as soon as Marking stops.
+- **Always** records them whenever screen recording is on.
+
+With it on, Recall saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text labelled Recall, while one of them is the window in front. This lets you mark a range, show what you mean in Recall, and hand both your words and those windows to an agent.
+
+A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
+
+- anything from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
+- a picture with no saved list of the apps in it. Recall saves that list only while **Steady Video Sampling** or **Keep Browser Video Without an Address** is on, so an opened memory or timeline with pictures needs one of them to have been on when it was recorded
+- a memory or timeline that is playing or still loading its picture
+- a search filtered by app that shows no screen results, since it names an app nothing on screen can vouch for
+- video older than half your video limit
+- an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
+- text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
+
+Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden Apps**, **Diagnostics** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+
+What happens to these recordings:
+
+- The picture is of the whole display, so other apps visible beside the Recall window are in it. That video belongs to the Recall-window recording and goes when it goes.
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
+- Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under before Recall records another window, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all. With no hide rule on, changing what's excluded still hides their earlier pictures from AI apps, but not their text.
+- Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules, the first and last recording they cover and the last one's ID, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, or the last recording it names was deleted, the earlier recordings stay hidden while any hide rule is on.
+- `recall feedback preview` always leaves them out.
+- Their video is deleted after half your video limit: 7 days with the 14-day limit.
+- Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. Changing a setting never deletes them by itself.
+- If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
+- If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
+- They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
+- When a Recall window closes or leaves a display, at most 2 more seconds of that display's video count as part of its recording and are deleted with it. The same goes for a display it crossed on the straight path between two places Recall saw it. No other display is included.
+- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes. Then Recall takes a fresh picture, even if nothing moves. If it can't, for example because recording is paused, those moments have no video. That display's video also waits while a Recall window loads a picture, up to about 4 seconds, and for as long as you keep typing or stepping through the timeline.
+- An older version of Recall treats these recordings as ordinary history. Delete them before going back to one, and restart AI apps that were connected before an update.
 
 ### Record private windows
 
@@ -600,8 +638,8 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 | `GET /v1/apps` | `limit` (100, at most 500). Names of apps with screen text, most recent first |
 | `GET /v1/speakers` | `limit` (100, at most 500). Speaker labels, most recent first |
 | `GET /v1/search/modes` | none. The search modes that work now, and why meaning search is off |
-| `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures |
-| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
+| `GET /v1/frames` | `since`, `until` (the last hour by default), `display`, `limit` (300, at most 1000). Frame ids and times, no pictures. With hide rules set, a full-token request gets only frames taken up to 2 seconds after a text read of an app that isn't hidden. For a timed rule, this applies around its protected time |
+| `GET /v1/frame` | `id` for an exact frame or `at` for the closest frame within 10 minutes. Full-token requests follow the same rule as `/v1/frames`. Optional `display` restricts either lookup. A malformed display ID returns 400 and a display mismatch for an exact frame returns 404. The JPEG includes `X-Recall-Frame-Id`, `X-Recall-Display-Id` and `X-Recall-Captured-At` response headers |
 | `GET /v1/context` | `at` (required), `span` in seconds (60, at most 600). The screen text on screen at `at` and what was said `span` seconds either side |
 | `POST /v1/ui/ticket` | none. A one-time link to the search page |
 | `POST /v1/ui/session` | body `{"ticket": "..."}`, no token. Trades a ticket, once, for a token that only works for `GET` routes |
@@ -696,7 +734,7 @@ Claude Code:
 claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
-`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder, and prints it first. It also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
+`recall connect` runs that command for you, with the path of the `recall` you ran and your data folder. If Claude Code already has the same entry, it stays as it is. If it has a different one, Recall says what it runs and leaves it alone unless you add `--replace`. If a replacement fails, Recall tries to put the old entry back. If it can’t, it tells you where a copy is saved. With `--visual`, the `recall-visual` entry follows the same rules, but Recall updates its own entry without asking when only its registration ID is out of date. `--visual --revoke` always turns the image setup off, and removes the entry only if this Recall set it up. `recall connect` also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
 Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
 
@@ -724,7 +762,7 @@ claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/m
 
 ## Search in Recall
 
-Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
+Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. The words you searched for are marked in its text. In a screen result, press Return again to go to them. Escape takes you back to the list. Press Escape there to close the panel.
 
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 
@@ -753,7 +791,7 @@ If you prefer a browser, run `recall ui` with the local server on (see "Server a
 recall ui              # open the page from the server in Recall.app
 recall ui --serve      # run a server in this terminal and open the page; Control-C stops it
 recall ui --no-open    # print the link instead of opening the browser
-recall ui --at "2h ago"  # open with the time filter 30 minutes either side of that moment
+recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
 `--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
@@ -766,13 +804,13 @@ The page has one search box and these filters:
 - When: any time, the last hour, today, yesterday, the last 7 days, or a custom from and to.
 - Kind (screen, audio or both), app, and speaker. The app and speaker lists hold what Recall has seen.
 
-Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. Press `/` outside a text field or list to jump to the search box.
+Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. A page opened with `--at` shows that moment straight away, beside up to 5 windows from the 30 minutes either side and when each was first seen in that time. Press `/` outside a text field or list to jump to the search box.
 
 Results come grouped by day. Each shows the time, the app or speaker, the window title and page address when there is one, and a few words with the match marked. Use the up and down arrows to move between results and Enter to open one.
 
 An open result shows:
 
-- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a visual record for that time, the page says so.
+- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a picture near that time, the page says so and shows the saved screen text. If the nearest picture shows a different moment, the page shows the text for the time you opened as well.
 - What was said a minute either side, with speaker labels. For an audio result, its own line is highlighted.
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.

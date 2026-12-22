@@ -55,7 +55,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let view = OnboardingView(
             model: model,
             claudeCommand: setup?.command,
-            runConnect: { await Task.detached { setup?.connectFromApp() ?? false }.value },
+            runConnect: { reviewed in
+                await Task.detached {
+                    setup?.connectFromApp(replacing: reviewed) ?? .failed(127)
+                }.value
+            },
             onSkip: { [weak self] in self?.finish(startRecording: false) },
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )

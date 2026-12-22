@@ -53,20 +53,34 @@ extension ShareFilter {
         let key = bundleID.lowercased()
         if duration == .always && bundleIDs.contains(where: { $0.lowercased() == key }) { return }
         bundleIDs.removeAll { $0.lowercased() == key }
-        var start = now
-        intervals.removeAll { span in
-            guard span.bundleID.lowercased() == key, span.start <= now, span.end >= now else {
-                return false
-            }
-            start = min(start, span.start)
-            return true
+        let replaced = intervals.filter { span in
+            span.bundleID.lowercased() == key && span.start <= now && span.end >= now
         }
+        intervals.removeAll(where: replaced.contains)
         let end = duration?.end(from: now, calendar: calendar)
         if duration != nil && end == nil {
             bundleIDs.append(bundleID)
         }
-        if start < (end ?? now) {
+        let starts = Set(replaced.map(\.start) + [now])
+        for start in starts.sorted() where start < (end ?? now) {
             intervals.append(AppHideInterval(bundleID: bundleID, start: start, end: end ?? now))
+        }
+    }
+
+    package mutating func extendAppHides(from old: Date, to new: Date, unseen: TimeInterval) {
+        let gap = max(0, unseen)
+        let start = new.addingTimeInterval(-gap)
+        let running = intervals.filter {
+            $0.start <= old && old.addingTimeInterval(-gap) < $0.end && start < $0.start
+        }
+        for span in running {
+            let key = span.bundleID.lowercased()
+            let end = min(span.end, new.addingTimeInterval(span.end.timeIntervalSince(old)))
+            let isCovered = intervals.contains {
+                $0.bundleID.lowercased() == key && $0.start <= start && $0.end >= end
+            }
+            guard !isCovered else { continue }
+            intervals.append(AppHideInterval(bundleID: span.bundleID, start: start, end: end))
         }
     }
 }

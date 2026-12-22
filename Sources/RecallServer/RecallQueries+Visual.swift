@@ -119,6 +119,12 @@ struct VisualEvidence: Sendable {
             if policy.exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) != nil {
                 throw VisualWithheld.protected
             }
+            if OwnApp.isRecall(app) {
+                guard let row = frame.momentRowID,
+                    try raw.showsWindowCopy(row: row, under: policy.hidden)
+                else { throw VisualWithheld.hidden }
+                continue
+            }
             if policy.hidden.hides(bundleID: app, url: nil, at: captured, through: through) {
                 throw VisualWithheld.hidden
             }
@@ -185,6 +191,12 @@ struct VisualEvidence: Sendable {
                 url: moment.url
             ) != nil {
                 throw VisualWithheld.protected
+            }
+            if OwnApp.isRecall(moment.bundleID) {
+                guard let row = try raw.moments.rowID(for: moment.id),
+                    try raw.showsWindowCopy(row: row, under: policy.hidden)
+                else { throw VisualWithheld.hidden }
+                continue
             }
             if policy.hidden.hides(
                 bundleID: moment.bundleID,

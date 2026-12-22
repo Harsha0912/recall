@@ -376,6 +376,11 @@ public struct StorageBudget: Sendable {
         for file in video.map(\.file) + deleted.audioSegments.map(\.file) {
             deleteFile(file, into: &report)
         }
+        do {
+            try DriveForgetList.addIfEnabled(deleted.copyFiles, in: mediaFolder.dataDirectory)
+        } catch {
+            report.errors.append("copies on Google Drive: \(error)")
+        }
     }
 
     private func deleteFile(_ file: String, into report: inout BudgetReport) {

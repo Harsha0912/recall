@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 public struct DeletedRecords: Equatable, Sendable {
     public var moments: Int
@@ -8,6 +9,7 @@ public struct DeletedRecords: Equatable, Sendable {
     public var audioSegments: [AudioSegment]
     public var videoSegments: [VideoSegment]
     public var pendingFilesDeleted = 0
+    public var copyFiles: [String] = []
     public var purged: Bool
     public var backups: [String] = []
     public var backupErrors: [String] = []
@@ -59,13 +61,19 @@ extension RecallDatabase {
         var deleted = try recordingForBackup(from: start, to: end, unless: automatic) {
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
+            let copies =
+                try moments.earliest(overlapping: start, end).map {
+                    try deleteCopies(from: $0, to: .distantFuture)
+                } ?? DeletedCopies()
             _ = try video.deleteFrames(from: start, to: end)
-            deleted.videoSegments = try video.deleteSegments(from: start, to: end)
-            deleted.frames = framesBefore - (try video.frameCount())
-            deleted.moments = try moments.delete(from: start, to: end)
+            deleted.videoSegments =
+                try video.deleteSegments(from: start, to: end) + copies.videoSegments
+            deleted.moments = try moments.delete(from: start, to: end) + copies.moments
             deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             deleted.pins = try pins.delete(from: start, to: end)
+            deleted.copyFiles = copies.videoSegments.map(\.file)
+            deleted.frames = framesBefore - (try video.frameCount())
             try BackupRetirement.enqueue(in: database, directory: directory)
             if let folder {
                 let files = deleted.audioSegments.map(\.file) + deleted.videoSegments.map(\.file)

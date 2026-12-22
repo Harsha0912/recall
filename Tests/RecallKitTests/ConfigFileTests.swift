@@ -367,7 +367,7 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
     try set(.oneHour, after: 0)
     try set(.fifteenMinutes, after: 10)
     let edited = try ConfigFile.load(dataDirectory: directory).claudeHidden
-    #expect(edited.intervals.count == 1)
+    #expect(edited.activeAppHides(now: start.addingTimeInterval(20)).count == 1)
     #expect(
         edited.activeAppHides(now: start.addingTimeInterval(20)).first?.until
             == start.addingTimeInterval(910)
