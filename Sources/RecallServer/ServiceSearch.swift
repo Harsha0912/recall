@@ -9,6 +9,7 @@ public struct ServiceSearch: SearchProviding {
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
     private let repeatedLines = RepeatedLines()
+    private let keptVectors = KeptVectors()
 
     public init(
         database: RecallDatabase,
@@ -73,7 +74,8 @@ public struct ServiceSearch: SearchProviding {
             database: database,
             engine: readyEngine,
             unavailableReason: unavailableReason(),
-            repeatedLines: repeatedLines
+            repeatedLines: repeatedLines,
+            keptVectors: keptVectors
         )
         let answer = try await service.search(request)
         try Task.checkCancellation()

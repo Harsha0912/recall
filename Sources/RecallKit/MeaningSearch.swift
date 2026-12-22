@@ -10,6 +10,7 @@ struct MeaningSearch {
 
     let store: EmbeddingStore
     let model: String
+    var kept: KeptVectors?
 
     static func weakMatchFloor(model: String) -> Float? {
         switch model {
@@ -60,6 +61,7 @@ struct MeaningSearch {
         betweenPasses: () throws -> Void = {}
     ) throws -> [Match]? {
         guard store.canScanDirectly(filter) else { return nil }
+        if let found = try nearestKept(kind, to: query, limit: limit) { return found }
         let deletions = try store.deletions()
         var matches = TopMatches(limit: limit)
         try store.scoreChunks(
@@ -74,6 +76,36 @@ struct MeaningSearch {
             }
         )
         return try store.deletions() == deletions ? matches.top() : nil
+    }
+
+    private func nearestKept(_ kind: EmbeddedKind, to query: [Float], limit: Int) throws -> [Match]?
+    {
+        guard let kept, limit > 0 else { return nil }
+        return try kept.use(kind, model: model, dimensions: query.count, in: store) { table in
+            var lowest = TopMatches(limit: limit)
+            let readable = table.forEachChunk(near: query) { owner, chunk, _, low, _ in
+                lowest.consider(Match(ownerID: owner, chunk: chunk, similarity: low))
+            }
+            guard readable else { return nil }
+            let sure = lowest.top()
+            let floor = sure.count == limit ? sure[limit - 1].similarity : -.infinity
+            var close: [(match: Match, slot: Int)] = []
+            _ = table.forEachChunk(near: query) { owner, chunk, slot, _, high in
+                guard high >= floor else { return }
+                close.append((Match(ownerID: owner, chunk: chunk, similarity: 0), slot))
+            }
+            let scores = try table.exactScores(of: Set(close.map(\.slot)), in: store) {
+                $0.count == query.count ? VectorMath.dot($0, query) : .nan
+            }
+            guard let scores else { return nil }
+            var matches = TopMatches(limit: limit)
+            for (match, slot) in close {
+                var match = match
+                match.similarity = scores[slot] ?? .nan
+                matches.consider(match)
+            }
+            return matches.top()
+        }
     }
 
     private struct TopMatches {

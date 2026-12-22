@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallEmbeddings
 import Testing
 
 @testable import RecallKit
@@ -248,5 +249,108 @@ struct MeaningSearchTopKTests {
             )
             #expect(straight == filtered)
         }
+    }
+
+    @Test func keptVectorsFindExactlyWhatAFullScanFinds() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<200 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        let owners = try (0..<50).map {
+            try #require(try fixture.addTranscript("row \($0)", minutes: Double($0)).id)
+        }
+        var random = SeededGenerator(seed: 0xD00D)
+        func unit() -> [Float] {
+            VectorMath.normalized((0..<48).map { _ in Float.random(in: -1...1, using: &random) })
+        }
+        let pool = (0..<300).map { _ in unit() }
+        func fill(_ range: Range<Int>) throws {
+            try database.inTransaction {
+                for index in range {
+                    var vector = Bool.random(using: &random) ? unit() : pool[index % 300]
+                    if index % 97 == 0 { vector[3] = .nan }
+                    if index % 101 == 0 { vector[5] = .infinity }
+                    if index % 89 == 0 { vector = [1] }
+                    let shared = try database.database.prepare(
+                        """
+                        INSERT INTO embedding_vectors (chunk_key, vector)
+                        VALUES (randomblob(16), ?)
+                        """
+                    )
+                    try shared.bind(VectorBlob.encode(vector), at: 1)
+                    _ = try shared.step()
+                    let id = database.database.lastInsertRowID
+                    let own = index % 5 == 0
+                    let link = try database.database.prepare(
+                        """
+                        INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector, vector_id)
+                        VALUES (?, ?, ?, ?, ?)
+                        """
+                    )
+                    try link.bind(Int.random(in: 1...200, using: &random), at: 1)
+                    try link.bind(index % 13 == 0 ? "another model" : model, at: 2)
+                    try link.bind(index, at: 3)
+                    try link.bind(own ? VectorBlob.encode(vector) : Data(), at: 4)
+                    try link.bind(own ? nil : id, at: 5)
+                    _ = try link.step()
+                }
+            }
+            let speech = range.map { index in
+                StoredVector(
+                    ownerID: owners[Int.random(in: 0..<50, using: &random)],
+                    chunk: index,
+                    vector: index % 3 == 0 ? pool[index % 300] : unit()
+                )
+            }
+            try insert(speech[...], into: database)
+        }
+        let plain = MeaningSearch(store: database.embeddings, model: model)
+        let vectors = KeptVectors()
+        var kept = plain
+        kept.kept = vectors
+        let small = KeptVectors(mostBytes: 1_000)
+        var tooSmall = plain
+        tooSmall.kept = small
+        func compare() throws {
+            for limit in [1, 5, 40, 199, 200, 500] {
+                let query = Bool.random(using: &random) ? unit() : pool[limit % 300]
+                for search in [kept, tooSmall] {
+                    #expect(
+                        try search.nearestMoments(to: query, filter: VectorFilter(), limit: limit)
+                            == plain.nearestMoments(
+                                to: query,
+                                filter: VectorFilter(),
+                                limit: limit
+                            )
+                    )
+                    #expect(
+                        try search.nearestTranscripts(
+                            to: query,
+                            filter: VectorFilter(),
+                            limit: limit
+                        )
+                            == plain.nearestTranscripts(
+                                to: query,
+                                filter: VectorFilter(),
+                                limit: limit
+                            )
+                    )
+                }
+            }
+        }
+        try fill(0..<2_000)
+        try compare()
+        #expect(!vectors.isEmpty)
+        #expect(small.isEmpty)
+        try fill(2_000..<2_700)
+        try compare()
+        _ = try database.moments.delete(
+            from: MeaningFixture.start.addingTimeInterval(150 * 60),
+            to: .distantFuture
+        )
+        try compare()
+        vectors.forget()
+        #expect(vectors.isEmpty)
+        try compare()
     }
 }
