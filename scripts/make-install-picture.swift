@@ -5,9 +5,19 @@ guard arguments.count == 2 else {
     FileHandle.standardError.write(Data("usage: make-install-picture.swift out.tiff\n".utf8))
     exit(2)
 }
+
+func color(_ hex: Int) -> NSColor {
+    NSColor(
+        srgbRed: CGFloat(hex >> 16 & 0xff) / 255,
+        green: CGFloat(hex >> 8 & 0xff) / 255,
+        blue: CGFloat(hex & 0xff) / 255,
+        alpha: 1
+    )
+}
+
 let size = NSSize(width: 660, height: 392)
-let navy = NSColor(srgbRed: 0.16, green: 0.22, blue: 0.42, alpha: 1)
-let coral = NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1)
+let navy = color(0x18285c)
+let coral = color(0xfb5747)
 
 func write(_ text: String, font: NSFont, color: NSColor, top: CGFloat) {
     let line = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])

@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import plistlib
+import re
 import struct
 import unittest
 
@@ -96,6 +97,30 @@ class PictureAlias(unittest.TestCase):
     def test_a_disk_name_that_does_not_fit_is_refused(self):
         with self.assertRaises(ValueError):
             disk_image.picture_alias("Recall " + "1" * 40)
+
+
+class PictureColors(unittest.TestCase):
+    def test_the_words_and_arrow_use_the_logo_colors_and_can_be_seen(self):
+        folder = Path(__file__).resolve().parent
+        picture = (folder / "make-install-picture.swift").read_text()
+        logo = (folder / "make-app-icon.swift").read_text()
+
+        def brightness(parts):
+            red, green, blue = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        def contrast(hex_color, background):
+            parts = [int(hex_color[at:at + 2], 16) / 255 for at in (0, 2, 4)]
+            low, high = sorted((brightness(parts), brightness(background)))
+            return (high + 0.05) / (low + 0.05)
+
+        darkest = re.search(r"ending: NSColor\(srgbRed: ([\d.]+), green: ([\d.]+), blue: ([\d.]+)", picture)
+        background = [float(part) for part in darkest.groups()]
+        for name, least in (("navy", 7), ("coral", 2.6)):
+            found = re.search(rf"let {name} = color\(0x([0-9a-f]{{6}})\)", picture)
+            self.assertIsNotNone(found, name)
+            self.assertIn(f"color(0x{found[1]})", logo)
+            self.assertGreaterEqual(contrast(found[1], background), least)
 
 
 if __name__ == "__main__":
