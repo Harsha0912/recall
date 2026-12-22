@@ -426,6 +426,20 @@ enum LightRuns {
         await indexer.stop()
     }
 
+    static func breakdown(_ when: String) throws {
+        guard ProcessInfo.processInfo.environment["PERF_BREAKDOWN"] != nil else { return }
+        let tool = Process()
+        let pipe = Pipe()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+        tool.arguments = ["\(getpid())"]
+        tool.standardOutput = pipe
+        tool.standardError = pipe
+        try tool.run()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        tool.waitUntilExit()
+        for line in text.split(separator: "\n").prefix(34) { say("breakdown \(when) \(line)") }
+    }
+
     static func peaks(minutes: Double, speed: Double, sides: Int, files: [String]) async throws {
         let folder = try scratch("peaks")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -441,6 +455,7 @@ enum LightRuns {
         await recorder.apply(RecordingState(callMode: true))
         let name = "peaks windows \(ProcessInfo.processInfo.environment["PERF_WINDOWS"] ?? "1") sides \(sides) x\(f(speed, 0))"
         let idle = Usage.of().footprint
+        try breakdown("before")
         let usable = Usage.resetInterval()
         let blocks = Int(minutes * 120 * speed)
         let origin = Date().addingTimeInterval(-minutes * speed * 60 - 120)
@@ -505,6 +520,7 @@ enum LightRuns {
             waited = at
             after.append("\(at)s:\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
         }
+        try breakdown("after")
         malloc_zone_pressure_relief(nil, 0)
         after.append("spare_given_back:\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
         let sum = try context.database.transcripts.segments(from: .distantPast, to: .distantFuture)

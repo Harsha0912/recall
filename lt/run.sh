@@ -16,7 +16,7 @@ mkdir -p "$PERF_DIR" "$RECALL_MODELS_DIR"
 fluid="$HOME/Library/Application Support/FluidAudio"
 [ -e "$fluid" ] && had=1 || had=0
 products="PerfHunt recall"
-case "$shard" in peaks*) products=PerfHunt;; esac
+case "$shard" in peaks*|peakparts) products=PerfHunt;; esac
 [ "$shard" = changed ] && products=PerfHunt
 if [ "$shard" = air ]; then echo "SPEECH_MODELS_ALREADY_HERE $had"; had=1; products=PerfHunt; fi
 s=$(date +%s)
@@ -48,7 +48,7 @@ PY
 r() {
   ps -axo pid,time,comm > "$p/a.txt"
   "$b" light "$@" < /dev/null > "$p/run.log" 2>&1 &
-  local pid=$! code; ( sleep 900; kill -9 $pid 2>/dev/null ) & local guard=$!
+  local pid=$! code; ( sleep 1200; kill -9 $pid 2>/dev/null ) & local guard=$!
   wait $pid; code=$?
   kill $guard 2>/dev/null
   ps -axo pid,time,comm > "$p/b.txt"
@@ -191,6 +191,9 @@ PY
           cp -R "$p/$w-PerfHunt" "$b"; for at in 4 1; do echo "LABELS $w WINDOWS $at"; PERF_WINDOWS=$at r backlog 120 "$p"/v*.aiff; done
         done; done
       fi;;
+    peakparts)
+      voices
+      for w in 4 1; do echo "WINDOWS $w"; PERF_BREAKDOWN=1 PERF_WINDOWS=$w r peaks 5 1 1 "$p"/v*.aiff; done;;
     peaks*)
       m=${shard#peaks}; m=${m:-28}
       voices
