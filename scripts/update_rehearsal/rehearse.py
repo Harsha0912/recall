@@ -66,6 +66,7 @@ def build(work):
     run("swift", "build", "--disable-keychain", "-c", "release", "--product", "recall", "--package-path", ROOT, timeout=2400)
     run("swift", "build", "--disable-keychain", "-c", "release", "--product", "RecallApp", "--package-path", ROOT, timeout=2400)
     run(ROOT / "scripts/build-app.sh", timeout=1200, env=dict(os.environ, RECALL_SIGN_IDENTITY="-"))
+    say("size", mb=int(run("du", "-sm", ROOT / "build/Recall.app").stdout.split()[0]))
     say("built", seconds=round(time.time() - began))
     shutil.copytree(ROOT / "build/Recall.app", work / "base.app", symlinks=True)
 
@@ -288,6 +289,11 @@ def prepare(rig, old, new, paused=True, automatic=False, call=False):
     return keys, keep()
 
 
+def windows():
+    script = 'tell application "System Events" to get value of static texts of windows of (every process whose name is "UserNotificationCenter" or name is "SecurityAgent")'
+    return run("osascript", "-e", script, check=False, timeout=20).stdout.strip()[:700]
+
+
 def way_back():
     try:
         return json.loads((DATA / "update-way-back/result.json").read_text())
@@ -304,7 +310,7 @@ def outcome(name, before, began, old_pid, said="", **extra):
         lost=sorted(k for k in before if before[k] != after.get(k)), history=after["history"],
         whole=run("codesign", "--verify", "--deep", "--strict", APP, check=False).returncode == 0,
         seconds=round(time.time() - began), said=said[-900:], wayBack=sorted(os.listdir(DATA / "update-way-back")) if (DATA / "update-way-back").exists() else None,
-        result=way_back(), **extra)
+        result=way_back(), windows=windows(), **extra)
     say("case", **facts)
     return facts
 
@@ -404,8 +410,21 @@ def case(rig, apps, name):
     if name in ("crash", "hang", "signer", "schema"):
         said = click(60)
         guarded = (DATA / "update-way-back").exists()
-        until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 170 if guarded and name != "signer" else 15)
+        until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
+    if name == "sleep":
+        threading.Thread(target=click, daemon=True).start()
+        until(lambda: (status().get("appUpdate") or {}).get("phase") == "restarting", 60)
+        phases = []
+        for change in ("sleep", "wake"):
+            phases.append([change, installed(), (status().get("appUpdate") or {}).get("phase")])
+            run("pmset", "displaysleepnow" if change == "sleep" else "-g", check=False)
+            if change == "wake":
+                run("caffeinate", "-u", "-t", "2")
+            time.sleep(15)
+            phases.append([change, installed(), (status().get("appUpdate") or {}).get("phase"), (status().get("message") or "")])
+        until(lambda: installed() == NEW and ready(skip=pid), 60)
+        return outcome(name, before, began, pid, phases=phases)
     if name in ("cutwait", "cutswap"):
         threading.Thread(target=click, daemon=True).start()
         if name == "cutwait":
