@@ -4,7 +4,7 @@ A microphone save can wait up to about 30 seconds when the database is busy. `St
 
 ## What happens now
 
-`MicSaveGate` carries the pause around the busy recorder. `AudioRecorder` counts each pause and each delete of recent audio before it waits for anything. The recorder notes which request it has answered. Between the two, no microphone clip can be saved. Once `AudioRecorder` has been told of a pause, resuming straight away does not save the clip, because the number has moved.
+`AudioSaveGate` carries the pause around the busy recorder. `AudioRecorder` counts each pause and each delete of recent audio before it waits for anything. The recorder notes which request it has answered. Between the two, no microphone clip can be saved. Once `AudioRecorder` has been told of a pause, resuming straight away does not save the clip, because the number has moved.
 
 The save also reads the saved recording state, as manual system audio already does. `control.json` changes before the recorders hear about it. `recall delete` writes its request there too. A clip that started before a request the recorder has not answered yet is refused. Without that, the recorder would hear of the delete only after the busy save had ended.
 
@@ -32,4 +32,4 @@ If the app dies before a leftover row is removed, the row stays with its times b
 
 A `control.json` that cannot be read counts as paused, as it does everywhere else, so a clip being saved at that moment is dropped.
 
-Tests use generated audio and a second database connection that holds the lock. `MicPauseSaveTests.swift` covers them.
+Tests use generated audio and a second database connection that holds the lock. `PauseDuringSaveTests.swift` covers them.

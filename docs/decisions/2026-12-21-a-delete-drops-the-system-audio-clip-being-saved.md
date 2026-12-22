@@ -1,0 +1,29 @@
+# A delete drops the system audio clip still being saved
+
+This extends [A pause drops the microphone clip still being saved](2026-12-21-a-pause-drops-the-mic-clip-being-saved.md) to all system audio: manual Call Mode, sound recorded during a detected call, and the last clip saved as a call ends.
+
+Those saves already checked for a pause. None of them checked for `recall delete`. If the database was busy when the delete arrived, the save could still add its row afterwards. In Call Mode it could also leave a recovery note that brought the clip back.
+
+`AudioSaveGate`, which was `MicSaveGate`, now guards every save, on top of the permission each kind of audio already had. A clip that started before an unanswered delete is refused, and so is one that was being saved when a pause or a delete arrived.
+
+## The last clip of a call
+
+A clip can be held back while a call ends and saved a moment later under the ending's own permission. It now remembers how many times audio had been discarded when it was made. If that has changed by the time it would be saved, it is dropped.
+
+## A call that is still going
+
+A delete does not end the call's approval. Sound that starts after the delete is recorded as before. The review of that call says its coverage is incomplete, because some of its sound was dropped. Before this, a delete in the middle of a call left the review saying it was complete.
+
+## Turning on answers what was missed
+
+The recorders are told of a change one after the other, so system audio can hear of a resume without having heard of the pause before it. Turning on therefore answers any request still open, and drops the audio from before it. Otherwise the gate would refuse system audio until the next pause.
+
+Turning Call Mode off, locking, sleeping and quitting treat a clip as before. How system audio is captured and filtered has not changed, and `finishMeetingAudio` and `endMeetingAudio` are still separate.
+
+## Limits
+
+The limits in the microphone note apply here too. A clip goes whole, so a delete also removes words spoken just after it if they are in the same clip.
+
+A call's last clip that was fully saved before a delete is removed by the delete itself. The review does not change when that happens.
+
+Tests use generated audio through the full recorder. `PauseDuringSaveTests.swift` covers the microphone and Call Mode. `MeetingEndTests.swift` covers calls. No test covers a delete answered between a clip being held back and the ending starting.
