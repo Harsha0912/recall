@@ -42,13 +42,21 @@ struct Machine {
         var sums: [String: Double] = [:]
         for (pid, entry) in new { sums[entry.name, default: 0] += entry.cpu - (old[pid]?.cpu ?? 0) }
         let video = new.filter { isVideo($0.value.name) }
-        let videoCPU = video.reduce(0.0) { $0 + $1.value.cpu - (old[$1.key]?.cpu ?? 0) }
-        let top = sums.filter { $0.value > 0.05 }.sorted { $0.value > $1.value }.prefix(8)
-        let memory = video.map { pid, entry in
+        var videoCPU: Double = 0
+        var memory: [String] = []
+        for (pid, entry) in video {
+            videoCPU += entry.cpu - (old[pid]?.cpu ?? 0)
             let usage = Usage.of(pid)
-            return "\(entry.name)#\(pid):rss=\(f(entry.memory)),footprint=\(f(usage.footprint)),peak=\(f(usage.lifetimePeak)),disk=\(f(usage.diskWrites))"
+            let sizes: [String] = [
+                "rss=\(f(entry.memory))", "footprint=\(f(usage.footprint))",
+                "peak=\(f(usage.lifetimePeak))", "disk=\(f(usage.diskWrites))",
+            ]
+            memory.append("\(entry.name)#\(pid):" + sizes.joined(separator: ","))
         }
-        return "encoder_pct \(f(videoCPU / wall * 100, 3)) encoder_mem [\(memory.sorted().joined(separator: " "))] top "
-            + top.map { "\($0.key)=\(f($0.value / wall * 100, 2))" }.joined(separator: " ")
+        let busiest = sums.filter { $0.value > 0.05 }.sorted { $0.value > $1.value }.prefix(8)
+        let top = busiest.map { item in "\(item.key)=\(f(item.value / wall * 100, 2))" }
+        let held = memory.sorted().joined(separator: " ")
+        let percent = f(videoCPU / wall * 100, 3)
+        return "encoder_pct \(percent) encoder_mem [\(held)] top \(top.joined(separator: " "))"
     }
 }

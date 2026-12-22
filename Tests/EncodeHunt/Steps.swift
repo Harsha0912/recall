@@ -63,7 +63,11 @@ enum Steps {
                 compare.append(threadCPU() - start)
                 last = small
             }
-            say("\(label) \(show.rawValue): copy_ms \(spread(copy)) | shrink_ms \(spread(shrink)) | compare_ms \(spread(compare, 3))")
+            let small: [String] = [
+                "copy_ms \(spread(copy))", "shrink_ms \(spread(shrink))",
+                "compare_ms \(spread(compare, 3))",
+            ]
+            say("\(label) \(show.rawValue): " + small.joined(separator: " | "))
             for frames in [1, 150] {
                 let videoBefore = try videoCPU()
                 var before = Usage.of()
@@ -84,11 +88,16 @@ enum Steps {
                 let movie = try await made.finish(at: Double(frames) * 2)
                 let finished = Usage.of().cpu - before.cpu
                 try await Task.sleep(for: .milliseconds(500))
-                say(
-                    "\(label) \(show.rawValue) encode \(frames): open_ms \(f(opened * 1_000, 2)) "
-                        + "append_total_ms \(f(appended * 1_000, 1)) finish_ms \(f(finished * 1_000, 2)) "
-                        + "encoder_process_ms \(f((try videoCPU() - videoBefore) * 1_000, 0)) movie_kB \(movie.count / 1_000)"
-                )
+                let service: Double = (try videoCPU() - videoBefore) * 1_000
+                let encoded: [String] = [
+                    "\(label) \(show.rawValue) encode \(frames):",
+                    "open_ms \(f(opened * 1_000, 2))",
+                    "append_total_ms \(f(appended * 1_000, 1))",
+                    "finish_ms \(f(finished * 1_000, 2))",
+                    "encoder_process_ms \(f(service, 0))",
+                    "movie_kB \(movie.count / 1_000)",
+                ]
+                say(encoded.joined(separator: " "))
             }
         }
     }
@@ -121,11 +130,13 @@ enum Steps {
                 wall.append(Date().timeIntervalSince(clock) * 1_000)
             }
             let after = Usage.of()
-            say(
-                "save movie_kB \(bytes / 1_000): cpu_ms \(spread(cpu)) | wall_ms \(spread(wall)) | "
-                    + "logical_MB_each \(f((after.logicalWrites - before.logicalWrites) / 10, 3)) "
-                    + "disk_MB_each \(f((after.diskWrites - before.diskWrites) / 10, 3))"
-            )
+            let logical: Double = (after.logicalWrites - before.logicalWrites) / 10
+            let disk: Double = (after.diskWrites - before.diskWrites) / 10
+            let saved: [String] = [
+                "save movie_kB \(bytes / 1_000): cpu_ms \(spread(cpu))", "wall_ms \(spread(wall))",
+                "logical_MB_each \(f(logical, 3)) disk_MB_each \(f(disk, 3))",
+            ]
+            say(saved.joined(separator: " | "))
         }
     }
 }

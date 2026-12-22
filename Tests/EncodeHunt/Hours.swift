@@ -32,6 +32,8 @@ final class NoEncoder: VideoSegmentEncoder {
     func cancel() {}
 }
 
+let noEncoder: MakeVideoEncoder = { width, height in NoEncoder(width: width, height: height) }
+
 enum Level: String, CaseIterable {
     case draw, compare, full
 }
@@ -59,7 +61,7 @@ enum Hours {
         let recorder = FrameRecorder(
             context: context, source: source, frontWindow: OpenFront(),
             segmentDuration: FrameRecorder.defaultSegmentDuration, now: { Date() },
-            makeEncoder: level == .compare ? { NoEncoder(width: $0, height: $1) } : nil
+            makeEncoder: level == .compare ? noEncoder : nil
         )
         if level != .draw { try await recorder.start() }
         let held = HeldFrames(maxFramesPerSecond: rate, displays: displays)
@@ -88,8 +90,9 @@ enum Hours {
             }
             step += 1
             if step == Int(seconds * rate) - 10 {
-                middle = "recording_MB \(f(Usage.of().footprint)) "
-                    + Machine.moved(machine, try Machine.read(), wall: (ContinuousClock.now - begin) / .seconds(1))
+                let soFar: Double = (ContinuousClock.now - begin) / .seconds(1)
+                let moved = Machine.moved(machine, try Machine.read(), wall: soFar)
+                middle = "recording_MB \(f(Usage.of().footprint)) \(moved)"
             }
         }
         if level != .draw { await recorder.stop() }
@@ -97,17 +100,23 @@ enum Hours {
         let wall = (ContinuousClock.now - begin) / .seconds(1)
         let after = Usage.of()
         let counts = await recorder.frameCounts()
-        let own = after.cpu - before.cpu - drawing / 1_000
-        say(
-            "hour \(level.rawValue) \(show.rawValue) displays \(displays): self_pct \(f(own / wall * 100, 3)) "
-                + "draw_pct \(f(drawing / 10 / wall, 3)) base_MB \(f(before.footprint)) peak_MB \(f(watch.take())) "
-                + "pictures \(step * displays) seen \(counts.seen) kept \(counts.kept) saved \(counts.segmentsSaved) "
-                + "files_MB_hour \(f(Double(counts.bytesWritten) / 1e6 * 3_600 / wall, 2)) "
-                + "disk_MB_hour \(f((after.diskWrites - before.diskWrites) * 3_600 / wall, 2)) "
-                + "logical_MB_hour \(f((after.logicalWrites - before.logicalWrites) * 3_600 / wall, 2)) "
-                + "wakes_min \(f((after.interruptWakes - before.interruptWakes) * 60 / wall, 0)) "
-                + "problem \(await recorder.problemLine() ?? "none")"
-        )
+        let own: Double = after.cpu - before.cpu - drawing / 1_000
+        let hourly: Double = 3_600 / wall
+        let files: Double = Double(counts.bytesWritten) / 1e6 * hourly
+        let disk: Double = (after.diskWrites - before.diskWrites) * hourly
+        let logical: Double = (after.logicalWrites - before.logicalWrites) * hourly
+        let wakes: Double = (after.interruptWakes - before.interruptWakes) * 60 / wall
+        let problem = await recorder.problemLine() ?? "none"
+        var parts: [String] = []
+        parts.append("hour \(level.rawValue) \(show.rawValue) displays \(displays):")
+        parts.append("self_pct \(f(own / wall * 100, 3))")
+        parts.append("draw_pct \(f(drawing / 10 / wall, 3))")
+        parts.append("base_MB \(f(before.footprint)) peak_MB \(f(watch.take()))")
+        parts.append("pictures \(step * displays) seen \(counts.seen) kept \(counts.kept)")
+        parts.append("saved \(counts.segmentsSaved) files_MB_hour \(f(files, 2))")
+        parts.append("disk_MB_hour \(f(disk, 2)) logical_MB_hour \(f(logical, 2))")
+        parts.append("wakes_min \(f(wakes, 0)) problem \(problem)")
+        say(parts.joined(separator: " "))
         if !middle.isEmpty { say("while \(level.rawValue) \(show.rawValue) displays \(displays): " + middle) }
         watch.stop()
     }

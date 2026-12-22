@@ -106,11 +106,12 @@ final class Painter {
                 for x in 0..<filmWidth {
                     let left = x / cell
                     let across = Double(x % cell) / Double(cell)
-                    let a = grid[top * columns + left] * (1 - across) + grid[top * columns + left + 1] * across
-                    let b =
-                        grid[(top + 1) * columns + left] * (1 - across)
-                        + grid[(top + 1) * columns + left + 1] * across
-                    let value = Double(film[y * filmWidth + x]) + (a * (1 - down) + b * down) * weight
+                    let here = top * columns + left
+                    let a: Double = grid[here] * (1 - across) + grid[here + 1] * across
+                    let below = here + columns
+                    let b: Double = grid[below] * (1 - across) + grid[below + 1] * across
+                    let mixed: Double = a * (1 - down) + b * down
+                    let value: Double = Double(film[y * filmWidth + x]) + mixed * weight
                     film[y * filmWidth + x] = UInt8(max(16, min(235, value)))
                 }
             }
