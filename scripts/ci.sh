@@ -53,6 +53,7 @@ serial_cases=(
   speechOnBothStreamsCarriesOnInTheSameStretchAfterAReplayCut
   aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
   aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
+  aReplacedSearchStopsInsideTheDatabaseAndLeavesItUsable
 )
 for test_name in "${serial_cases[@]}"; do
   probes="$probes|$test_name"
