@@ -85,14 +85,16 @@ def settings(excluded):
     file.chmod(0o600)
 
 
-def control(own):
+def control(own, more=True):
     file = data / "control.json"
-    file.write_text(json.dumps({
+    staged = data / ".control-test"
+    staged.write_text(json.dumps({
         "paused": False, "callMode": False, "visualRecordEnabled": True,
         "visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False},
-        "ownWindows": own, "ownWindowsMore": True,
+        "ownWindows": own, "ownWindowsMore": more,
     }))
-    file.chmod(0o600)
+    staged.chmod(0o600)
+    staged.replace(file)
 
 
 def mode(text):
@@ -314,6 +316,43 @@ def refused(step):
     step("closed", close, 2, kind="behind")
 
 
+def remembered(step):
+    step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
+    step("type silver", lambda: drive("type", 0.12, "silver compass"), 3, kind="silver", query="silver compass")
+    step("silver memory", lambda: drive("key", 36), 9, kind="silver memory", title="Opened memory")
+    step("closed", close, 2, kind="behind")
+    step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
+    step("type juniper", lambda: drive("type", 0.12, "juniper shelf"), 3, kind="juniper", query="juniper shelf")
+    step("juniper memory", lambda: drive("key", 36), 9, kind="juniper memory", title="Opened memory")
+    step("closed", close, 2, kind="behind")
+
+
+def fetch(this, number):
+    since, until = this["marked"] - 3, this["unmarked"] + 4
+    listed = json.loads(ask("/v1/frames", since=stamp(since), until=stamp(until), limit=1000) or b"{}").get("frames", [])
+    folder = work / f"frames-{label}-{number}"
+    folder.mkdir(exist_ok=True)
+    found = []
+    for frame in listed:
+        picture = ask("/v1/frame", id=frame["id"])
+        if picture:
+            path = folder / f"{frame['id']}.jpg"
+            path.write_bytes(picture)
+            found.append((frame, str(path)))
+    return found
+
+
+def three_settings():
+    for name, excluded, more in (("list-a", [], False), ("list-b", [SECRET], False), ("list-c", [SECRET], True)):
+        settings(excluded)
+        control(marking, more)
+        time.sleep(10)
+        note(name, "settings", (data / "config.json").read_text()[:90], "more", json.loads((data / "control.json").read_text()).get("ownWindowsMore"))
+        scene(name, "0 late", remembered)
+        this = result["scenes"][-1]
+        this["fetched"] = fetch(this, len(result["scenes"]) - 1)
+
+
 def moments(since, until):
     kept, sample, end = [], [], stamp(until)
     for _ in range(40):
@@ -333,17 +372,10 @@ def moments(since, until):
 
 def collect(this, number):
     since, until = this["marked"] - 3, this["unmarked"] + 4
-    listed = json.loads(ask("/v1/frames", since=stamp(since), until=stamp(until), limit=1000) or b"{}").get("frames", [])
-    folder = work / f"frames-{label}-{number}"
-    folder.mkdir(exist_ok=True)
-    wanted = []
+    found = this.pop("fetched", None) or fetch(this, number)
+    listed = [frame for frame, _ in found]
     names = [s["name"] for s in this["steps"]]
-    for frame in listed:
-        picture = ask("/v1/frame", id=frame["id"])
-        if picture:
-            path = folder / f"{frame['id']}.jpg"
-            path.write_bytes(picture)
-            wanted.append({"id": str(frame["id"]), "path": str(path), "truths": names})
+    wanted = [{"id": str(frame["id"]), "path": path, "truths": names} for frame, path in found]
     truths = [{k: s[k] for k in ("name", "cursorPicture", "plainPicture", "panel", "pointer")} for s in this["steps"]]
     area = this["area"] or [0, 0, screen[2], screen[3]]
     plan = work / f"plan-{number}.json"
@@ -363,11 +395,11 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
-    if this["name"] == "refused":
+    if this["name"] == "refused" or this["name"].startswith("list-"):
         seen = [s["id"] for s in this["shots"] if "kestrel" in table.words(s)]
         saved = [m["title"] for m in this["moments"] if "kestrel" in m["text"].lower()]
         shown = any("kestrel" in table.plain(" ".join(v)) for v in (read.get("truths") or {}).values())
-        printed.append(f"REFUSED {this['mode']} scene shows it {shown} pictures with it {len(seen)} texts with it {len(saved)}")
+        printed.append(f"REFUSED {this['name']} {this['mode']} scene shows it {shown} pictures with it {len(seen)} texts with it {len(saved)}")
     return printed
 
 
@@ -402,7 +434,8 @@ try:
     secret.process.stdin.close()
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.")
     time.sleep(14)
-    settings([SECRET])
+    if modes != ["lists"]:
+        settings([SECRET])
     note("seeded", len(json.loads(ask("/v1/frames", since=stamp(began), until=stamp(time.time()), limit=1000) or b"{}").get("frames", [])), "pictures;", (status().get("sources") or [])[:8])
     if not enable_marker():
         subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=dict(os.environ, RECALL_DATA_DIR=str(data)), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
@@ -416,6 +449,9 @@ try:
     subprocess.run(["/usr/bin/killall", "NotificationCenter"], capture_output=True)
     time.sleep(6)
     note("library", (work / "filter-log.jsonl").read_text()[:200] if (work / "filter-log.jsonl").exists() else "missing")
+    if modes == ["lists"]:
+        three_settings()
+        modes = []
     for how in modes:
         how = how.replace("-", " ")
         for name, script in (("still", still), ("normal", normal), ("dwell", dwell), ("fast", fast), ("refused", refused)):
