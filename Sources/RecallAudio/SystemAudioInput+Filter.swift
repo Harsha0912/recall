@@ -480,9 +480,6 @@ extension SystemAudioInput {
                     .hearingNothing, SurveyNote(text: "silenced: meeting permission unavailable")
                 )
             }
-            if lock.withLock({ stuck.hearsZeros }) {
-                _ = try checkPlayback(of: [], surveyedAt: surveyedAt, session: current)
-            }
             return (.only(app), SurveyNote(text: "meeting app audio", details: silence.details))
         }
         let running = runningApps()

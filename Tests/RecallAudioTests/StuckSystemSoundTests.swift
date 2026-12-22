@@ -857,7 +857,9 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
         input.meeting.renew(call)
         await input.refreshFilter()
         _ = await eventually(within: 20) {
-            source.isListening || input.lock.withLock { input.spare == nil }
+            input.lock.withLock {
+                !input.stuck.isReading && (source.isListening || input.spare == nil)
+            }
         }
     }
 
@@ -940,8 +942,11 @@ private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0)
     private var hangs = false
     private var waiting = 0
+    private var list: [AudioProcess] = []
 
-    var isWaiting: Bool { lock.withLock { waiting > 0 } }
+    var isWaiting: Bool { waitingCount > 0 }
+
+    var waitingCount: Int { lock.withLock { waiting } }
 
     func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool { true }
 
@@ -949,9 +954,14 @@ private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
 
     func hang() { lock.withLock { hangs = true } }
 
+    func hangNoLonger() { lock.withLock { hangs = false } }
+
+    func set(_ list: [AudioProcess]) { lock.withLock { self.list = list } }
+
     func answer() {
         let count = lock.withLock {
             hangs = false
+            defer { waiting = 0 }
             return waiting
         }
         for _ in 0..<count { gate.signal() }
@@ -963,11 +973,11 @@ private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
             return hangs
         }
         if waits { gate.wait() }
-        return []
+        return lock.withLock { list }
     }
 }
 
-@Test func aProcessListThatHangsInAMeetingDoesNotStallTheCheck() async throws {
+@Test func aProcessListThatHangsInAMeetingDoesNotStopIt() async throws {
     let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
     let source = StickingSource(clock: clock)
     let watch = HangingWatch()
@@ -985,24 +995,166 @@ private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
     )
     input.meeting.useManual(false)
     input.meeting.renew(call)
-    let handler = StopReasons()
-    try await input.start(onSamples: { _ in }, onStop: { handler.add($0) })
+    let reasons = StopReasons()
+    let heard = HeardSeconds()
+    try await input.start(onSamples: { heard.add($0) }, onStop: { reasons.add($0) })
+    defer { watch.answer() }
     source.play([:], from: clock.wall(at: 0), seconds: 1)
     clock.set(clock.wall(at: 1))
     watch.hang()
 
-    let check = Task { await input.refreshFilter() }
-    #expect(await eventually(within: 20) { watch.isWaiting })
-    #expect(
-        await eventually(within: 20) {
-            timer.releaseAll()
-            return !handler.all.isEmpty
+    for second in 1..<4 {
+        let isDone = Flag()
+        let check = Task {
+            await input.refreshFilter()
+            isDone.set()
         }
-    )
+        #expect(await eventually(within: 20) { watch.isWaiting && isDone.isSet })
+        if !isDone.isSet { watch.answer() }
+        await check.value
+        source.play(
+            second < 3 ? [:] : [call.processID: callLevel],
+            from: clock.wall(at: Double(second)),
+            seconds: 1
+        )
+        clock.set(clock.wall(at: Double(second + 1)))
+        input.meeting.renew(call)
+    }
+    #expect(watch.waitingCount == 1)
+    await input.refreshFilter()
+
+    #expect(reasons.all.isEmpty)
+    #expect(heard.seconds > 0.5)
     watch.answer()
-    await check.value
+    #expect(await eventually(within: 20) { !input.lock.withLock { input.stuck.isReading } })
     await input.stop()
     #expect(source.openCaptures == 0)
+}
+
+private struct SlowListMeeting {
+    let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+    let source: StickingSource
+    let watch = HangingWatch()
+    let input: SystemAudioInput
+
+    init() async throws {
+        let clock = clock
+        source = StickingSource(clock: clock)
+        input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: source,
+            runningApps: { [call, player] },
+            now: { clock.instant },
+            refreshInterval: nil,
+            listenDeadline: SurveyDeadline(timeout: .seconds(60)),
+            outputWatch: watch,
+            ledger: AudioHoldLedger(write: { _ in }),
+            ownApp: nil
+        )
+        input.meeting.useManual(false)
+        try await begin()
+    }
+
+    var isReading: Bool { input.lock.withLock { input.stuck.isReading } }
+
+    func begin() async throws {
+        input.meeting.renew(call)
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        source.setStuck(true)
+    }
+
+    func hearZeros(from start: Int, until end: Int, whileReading: Bool = false) async {
+        for second in stride(from: start, to: end, by: 2) {
+            source.play(
+                [call.processID: callLevel],
+                from: clock.wall(at: Double(second)),
+                seconds: 2
+            )
+            clock.set(clock.wall(at: Double(second + 2)))
+            input.meeting.renew(call)
+            await input.refreshFilter()
+            guard !whileReading else { continue }
+            #expect(
+                await eventually(within: 20) {
+                    !isReading
+                        && (source.isListening || input.lock.withLock { input.spare == nil })
+                }
+            )
+        }
+    }
+
+    func answerThatTheCallPlays() async {
+        watch.set([
+            AudioProcess(
+                objectID: 1,
+                processID: call.processID,
+                bundleID: call.bundleID,
+                isRunningOutput: true
+            )
+        ])
+        watch.answer()
+        #expect(await eventually(within: 20) { !isReading })
+    }
+}
+
+@Test func aSlowProcessListOnlyDelaysTheTryInAMeeting() async throws {
+    let meeting = try await SlowListMeeting()
+    defer { meeting.watch.answer() }
+    meeting.watch.hang()
+    await meeting.hearZeros(from: 0, until: 8, whileReading: true)
+    #expect(await eventually(within: 20) { meeting.watch.isWaiting })
+    #expect(meeting.watch.waitingCount == 1)
+    #expect(meeting.source.spareCount == 0)
+
+    await meeting.answerThatTheCallPlays()
+    await meeting.hearZeros(from: 8, until: 20)
+
+    #expect(meeting.source.switchCount == 1)
+    #expect(meeting.source.mainFilter == .only(call))
+    await meeting.input.stop()
+    #expect(meeting.source.openCaptures == 0)
+}
+
+@Test func aProcessListFromAnEarlierMeetingOpensNothing() async throws {
+    let meeting = try await SlowListMeeting()
+    defer { meeting.watch.answer() }
+    meeting.watch.hang()
+    await meeting.hearZeros(from: 0, until: 8, whileReading: true)
+    #expect(await eventually(within: 20) { meeting.watch.isWaiting })
+    meeting.watch.hangNoLonger()
+    await meeting.input.stop()
+
+    try await meeting.begin()
+    await meeting.hearZeros(from: 8, until: 16, whileReading: true)
+    await meeting.answerThatTheCallPlays()
+    #expect(meeting.source.spareCount == 0)
+    #expect(meeting.input.lock.withLock { meeting.input.history.playing.isEmpty })
+
+    await meeting.hearZeros(from: 16, until: 28)
+    #expect(meeting.source.switchCount == 1)
+    await meeting.input.stop()
+    #expect(meeting.source.openCaptures == 0)
+}
+
+private final class HeardSeconds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var total = 0.0
+
+    var seconds: Double { lock.withLock { total } }
+
+    func add(_ piece: AudioSamples) {
+        guard piece.samples.contains(where: { $0 != 0 }) else { return }
+        lock.withLock { total += piece.seconds }
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+
+    var isSet: Bool { lock.withLock { on } }
+
+    func set() { lock.withLock { on = true } }
 }
 
 private final class StopReasons: @unchecked Sendable {

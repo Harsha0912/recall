@@ -78,6 +78,28 @@ extension SystemAudioInput {
     private var awaitsCheck: Bool { surveyAgain || !windowEventTimes.isEmpty }
 
     func lookForStuckCapture(session current: Int) {
+        let (needsRead, begins, isLate) = lock.withLock { () -> (Bool, Bool, Bool) in
+            guard session == current, case .only = filter, stuck.hearsZeros, outputWatch != nil
+            else { return (false, false, false) }
+            let begins = stuck.beginRead()
+            return (true, begins, stuck.isReadLate)
+        }
+        if isLate {
+            AudioLog.logger.error("the list of apps with sound is still being read")
+        }
+        guard needsRead else {
+            tryIfStuck(session: current)
+            return
+        }
+        guard begins else { return }
+        DispatchQueue.global(qos: .utility).async { [self] in
+            _ = try? checkPlayback(of: [], surveyedAt: now(), session: current)
+            tryIfStuck(session: current)
+            lock.withLock { stuck.endRead() }
+        }
+    }
+
+    private func tryIfStuck(session current: Int) {
         let (applied, playing) = lock.withLock { () -> (SystemAudioFilter?, [AudioProcess]) in
             guard session == current, let filter = steadyFilter(), stuck.hearsZeros else {
                 return (nil, [])
