@@ -176,7 +176,7 @@ enum CaptureRuns {
                         tally.add("survey_ms", (ContinuousClock.now - start) / .milliseconds(1))
                     }
                 )
-            case "picture", "pictureall", "pictureapps", "picturewindows", "samefilter", "shots":
+            case "picture", "pictureall", "pictureapps", "picturewindows", "samefilter", "shots", "shotstwo":
                 try await stream(part, context: context, tally: tally, finish: &finish)
             case let other where other.hasPrefix("px."):
                 try await stream(part, context: context, tally: tally, finish: &finish)
@@ -357,7 +357,7 @@ enum CaptureRuns {
                 settings: settings
             )
             finish.append(
-                repeating(every: .seconds(1)) {
+                repeating(every: .seconds(part == "shotstwo" ? 2 : 1)) {
                     let done = await withCheckedContinuation { reply in
                         SCScreenshotManager.captureSampleBuffer(
                             contentFilter: filter, configuration: configuration
@@ -390,6 +390,13 @@ enum CaptureRuns {
             if wanted.contains("queue8") { configuration.queueDepth = 8 }
             if wanted.contains("queue3") { configuration.queueDepth = 3 }
             if wanted.contains("cursor") { configuration.showsCursor = true }
+            if wanted.contains("noshadow") { configuration.ignoreShadowsDisplay = true }
+            if wanted.contains("nominal") { configuration.captureResolution = .nominal }
+            if wanted.contains("corner") {
+                configuration.sourceRect = CGRect(x: 0, y: 0, width: 64, height: 64)
+                configuration.width = 64
+                configuration.height = 64
+            }
             let plain = SCContentFilter(
                 display: display, excludingApplications: [], exceptingWindows: []
             )
