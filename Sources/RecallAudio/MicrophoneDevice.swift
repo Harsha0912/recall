@@ -63,6 +63,8 @@ struct MicrophoneDevice: Equatable, Sendable {
         )
     }
 
+    static var isAnyConnected: Bool { !inputs().isEmpty }
+
     private static func inputs() -> [MicrophoneDevice] {
         var devices = address(kAudioHardwarePropertyDevices)
         var size: UInt32 = 0
