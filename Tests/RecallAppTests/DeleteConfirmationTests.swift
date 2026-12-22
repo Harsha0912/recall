@@ -67,3 +67,19 @@ import Testing
     #expect(!(alert.messageText + alert.informativeText).localizedCaseInsensitiveContains("delete"))
     #expect(alert.buttons.map(\.title) == ["OK"])
 }
+
+@MainActor @Test func theDeleteQuestionNamesTheTimeChosenInTheMenu() {
+    let titles = MenuModel.deleteChoices.map {
+        DeleteDialogs.confirmationAlert(minutes: $0).messageText
+    }
+    #expect(
+        titles == [
+            "Delete the last 5 minutes?", "Delete the last 15 minutes?", "Delete the last hour?",
+            "Delete the last 24 hours?",
+        ]
+    )
+    let alert = DeleteDialogs.confirmationAlert(minutes: 60)
+    #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
+    #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
+    #expect(alert.informativeText.contains("in the last hour."))
+}
