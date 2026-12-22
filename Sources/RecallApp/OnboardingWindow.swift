@@ -61,7 +61,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let model = makeModel(returning: returning, moved: moved)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
-        window.center()
+        Self.center(window)
         model.startPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
@@ -135,7 +135,17 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     static func origin(for frame: NSRect, in visible: NSRect) -> NSPoint {
         let lowest = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
-        return NSPoint(x: frame.minX, y: lowest)
+        let leftmost = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
+        return NSPoint(x: leftmost, y: lowest)
+    }
+
+    static func center(_ window: NSWindow) {
+        if let size = window.contentViewController?.view.fittingSize, size.width > 0,
+            size.height > 0
+        {
+            window.setContentSize(size)
+        }
+        window.center()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -183,6 +193,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             onDone: { [weak window] in window?.performClose(nil) }
         )
         window.contentViewController = NSHostingController(rootView: done)
-        window.center()
+        Self.center(window)
     }
 }
