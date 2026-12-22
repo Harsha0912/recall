@@ -1,25 +1,32 @@
 import Foundation
 
 public struct CleanupTimer: Equatable, Sendable {
+    public struct Turn: Equatable, Sendable {
+        public var cleans: Bool
+        var wasWaiting: Bool
+    }
+
+    static let checks: TimeInterval = 60 * 60
     static let checksWhileWaiting: TimeInterval = 60
 
     public private(set) var cleanups = RetentionSchedule()
     public private(set) var jump: DateJump?
-    private var checks = RetentionSchedule(interval: CleanupTimer.checksWhileWaiting)
+    private var checks = RetentionSchedule(interval: CleanupTimer.checks)
 
     public init() {}
 
-    public mutating func start(now: Date) -> (starts: Bool, tidies: Bool) {
-        let isDue = cleanups.isDue(now: now)
-        guard isDue || jump != nil && checks.isDue(now: now) else { return (false, false) }
-        if isDue { cleanups.markRun(at: now) }
+    public mutating func start(now: Date) -> Turn? {
+        checks.interval = jump == nil ? Self.checks : Self.checksWhileWaiting
+        let cleans = cleanups.isDue(now: now)
+        guard cleans || checks.isDue(now: now) else { return nil }
+        if cleans { cleanups.markRun(at: now) }
         checks.markRun(at: now)
-        return (true, isDue)
+        return Turn(cleans: cleans, wasWaiting: jump != nil)
     }
 
-    public mutating func mayClean(after found: DateJump?, now: Date) -> Bool {
+    public mutating func mayClean(_ turn: Turn, after found: DateJump?, now: Date) -> Bool {
         jump = found
-        guard found == nil else { return false }
+        guard found == nil, turn.cleans || turn.wasWaiting else { return false }
         cleanups.markRun(at: now)
         return true
     }

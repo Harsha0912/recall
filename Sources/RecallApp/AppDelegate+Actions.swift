@@ -297,8 +297,7 @@ extension AppDelegate {
     func runRetentionIfDue(now: Date = Date()) {
         guard let context, googleDriveWork.canStartRetentionOrBackUp else { return }
         let steady = CleanupDates.Steady.now
-        let turn = retention.start(now: now)
-        guard turn.starts else { return }
+        guard let turn = retention.start(now: now) else { return }
         isRetentionRunning = true
         let job = retentionJob(context)
         let media = MediaFolder(dataDirectory: context.dataDirectory)
@@ -308,12 +307,12 @@ extension AppDelegate {
             defer { isRetentionRunning = false }
             do {
                 let jump = try await Task.detached {
-                    try job.dateJump(by: dates, now: now, steady: steady, tidies: turn.tidies)
+                    try job.dateJump(by: dates, now: now, steady: steady, tidies: turn.cleans)
                 }.value
                 if jump != controller.state.dateJump {
                     controller.update { $0.dateJump = jump }
                 }
-                guard retention.mayClean(after: jump, now: now) else {
+                guard retention.mayClean(turn, after: jump, now: now) else {
                     guard let jump, statusWriter.retention != jump.line else { return }
                     logger.log("retention: \(jump.line, privacy: .public)")
                     statusWriter.retention = jump.line

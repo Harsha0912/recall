@@ -2,22 +2,35 @@ import Foundation
 import RecallCore
 
 public struct DateJump: Equatable, Sendable {
+    public enum Wait: Equatable, Sendable {
+        case afterSleep
+        case aDay
+        case anAnswer
+    }
+
     public var days: Int
     public var since: Date
-    public var asks: Bool
+    public var wait: Wait
 
-    public init(days: Int, since: Date, asks: Bool) {
+    public init(days: Int, since: Date, wait: Wait) {
         self.days = days
         self.since = since
-        self.asks = asks
+        self.wait = wait
     }
+
+    public var asks: Bool { wait == .anAnswer }
 
     public var line: String {
         let later = "this Mac's date is \(days) days later than Recall expected"
-        return asks
-            ? "waiting, because \(later). No old recordings are deleted until you confirm the "
-                + "date in Settings > Storage."
-            : "waiting a day, because \(later). Old recordings are kept until then."
+        return switch wait {
+        case .afterSleep:
+            "waiting a few minutes, because this Mac slept for \(days) days."
+        case .aDay:
+            "waiting a day, because \(later). Old recordings are kept until then."
+        case .anAnswer:
+            "waiting, because \(later). No old recordings are deleted until you confirm the date "
+                + "in Settings > Storage."
+        }
     }
 
     var spared: DateInterval {
@@ -37,6 +50,8 @@ public final class CleanupDates: @unchecked Sendable {
     static let allowed: TimeInterval = 2 * day
     static let wait: TimeInterval = day
     static let small: TimeInterval = 60 * 60
+    static let settling: TimeInterval = 10 * 60
+    static let saveEvery: TimeInterval = 30 * 60
 
     struct Saved: Codable, Equatable {
         var version = 1
@@ -52,6 +67,7 @@ public final class CleanupDates: @unchecked Sendable {
         var steady: Steady
         var since: Date
         var waited: TimeInterval = 0
+        var slept: (days: TimeInterval, until: Steady)?
 
         var ahead: TimeInterval { shown.timeIntervalSince(expected) }
 
@@ -60,6 +76,10 @@ public final class CleanupDates: @unchecked Sendable {
             let moved = now.timeIntervalSince(shown.addingTimeInterval(passed))
             expected.addTimeInterval(passed)
             waited += passed
+            if passed > CleanupDates.allowed {
+                slept = (passed, instant + .seconds(CleanupDates.settling))
+            }
+            if let slept, instant >= slept.until { self.slept = nil }
             if abs(moved) > CleanupDates.small {
                 since = now
                 waited = 0
@@ -111,12 +131,11 @@ public final class CleanupDates: @unchecked Sendable {
             let asks = next.ahead > asksAfter
             if abs(next.ahead) <= Self.small || !asks && next.waited >= Self.wait { next.trust() }
             remember(next, asks: asks)
-            guard next.ahead > Self.allowed else { return nil }
-            return DateJump(
-                days: Int((next.ahead / Self.day).rounded()),
-                since: next.since,
-                asks: asks
-            )
+            func waits(_ time: TimeInterval, for wait: DateJump.Wait) -> DateJump {
+                DateJump(days: Int((time / Self.day).rounded()), since: next.since, wait: wait)
+            }
+            if next.ahead > Self.allowed { return waits(next.ahead, for: asks ? .anAnswer : .aDay) }
+            return next.slept.map { waits($0.days, for: .afterSleep) }
         }
     }
 
@@ -156,14 +175,15 @@ public final class CleanupDates: @unchecked Sendable {
         var expected = saved?.expected ?? now
         if let shown = saved?.shown {
             let off = now.timeIntervalSince(shown)
-            if off >= 0, off <= asksAfter + wait {
+            let isWait = shown.timeIntervalSince(expected) > allowed
+            if off >= 0, off <= (isWait ? asksAfter + wait : allowed) {
                 expected.addTimeInterval(off)
                 return Seen(
                     expected: expected,
                     shown: now,
                     steady: steady,
                     since: shown,
-                    waited: off
+                    waited: min(off, wait - settling)
                 )
             }
         }
@@ -173,14 +193,15 @@ public final class CleanupDates: @unchecked Sendable {
 
     private func remember(_ next: Seen, asks: Bool) {
         seen = next
-        let back = asks ? 0 : -next.waited
+        let differs = abs(next.ahead) > Self.allowed
+        let back = asks || !differs ? 0 : -next.waited
         let saved = Saved(
             expected: next.expected.addingTimeInterval(back),
-            shown: next.ahead == 0 ? nil : next.shown.addingTimeInterval(back)
+            shown: differs ? next.shown.addingTimeInterval(back) : nil
         )
         if let onDisk, (onDisk.shown == nil) == (saved.shown == nil),
-            abs(onDisk.expected.timeIntervalSince(saved.expected)) < Self.small,
-            abs(onDisk.clock.timeIntervalSince(saved.clock)) < Self.small
+            abs(onDisk.expected.timeIntervalSince(saved.expected)) < Self.saveEvery,
+            abs(onDisk.clock.timeIntervalSince(saved.clock)) < Self.saveEvery
         {
             return
         }

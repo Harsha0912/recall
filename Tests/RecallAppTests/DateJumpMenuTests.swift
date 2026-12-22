@@ -25,15 +25,15 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
 
 @Test func theMenuAsksOnlyWhileAnAnswerIsNeeded() {
     #expect(keptLine(recording(nil)) == nil)
-    #expect(keptLine(recording(DateJump(days: 5, since: noticed, asks: false))) == nil)
+    #expect(keptLine(recording(DateJump(days: 5, since: noticed, wait: .aDay))) == nil)
 
-    let asking = recording(DateJump(days: 365, since: noticed, asks: true))
+    let asking = recording(DateJump(days: 365, since: noticed, wait: .anAnswer))
     #expect(keptLine(asking)?.action == .settings(.storage))
     #expect(asking.menuWarning == nil)
 }
 
 @Test func keepingEverythingHidesTheLineUntilTheDateJumpsAgain() {
-    var state = recording(DateJump(days: 365, since: noticed, asks: true))
+    var state = recording(DateJump(days: 365, since: noticed, wait: .anAnswer))
     state.keptAfterJump = noticed
     #expect(keptLine(state) == nil)
     #expect(state.dateJump?.asks == true)
@@ -48,7 +48,7 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
     calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
     let locale = Locale(identifier: "en_US")
     let reason = DateJumpNote.reason(
-        DateJump(days: 365, since: noticed, asks: true),
+        DateJump(days: 365, since: noticed, wait: .anAnswer),
         today: noticed,
         calendar: calendar,
         locale: locale
@@ -73,7 +73,7 @@ func theQuestionDrawsOffscreen() async throws {
     let folder = URL(
         fileURLWithPath: try #require(ProcessInfo.processInfo.environment["RECALL_DATE_PICTURE"])
     )
-    let state = recording(DateJump(days: 365, since: noticed, asks: true))
+    let state = recording(DateJump(days: 365, since: noticed, wait: .anAnswer))
     let model = SettingsModel(
         login: LoginItem(service: FakeLoginItemService(afterRegister: .enabled)),
         dataDirectory: folder.appendingPathComponent("data"),

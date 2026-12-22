@@ -179,10 +179,9 @@ struct ClockApp {
     @discardableResult
     mutating func timer(clock: Date, after passed: TimeInterval = 5) throws -> Bool {
         steady += .seconds(passed)
-        let turn = retention.start(now: clock)
-        guard turn.starts else { return false }
-        let found = try job.dateJump(by: dates, now: clock, steady: steady, tidies: turn.tidies)
-        guard retention.mayClean(after: found, now: clock) else { return false }
+        guard let turn = retention.start(now: clock) else { return false }
+        let found = try job.dateJump(by: dates, now: clock, steady: steady, tidies: turn.cleans)
+        guard retention.mayClean(turn, after: found, now: clock) else { return false }
         retention.finished(try job.run(now: clock), startedAt: clock)
         return true
     }
@@ -319,12 +318,16 @@ func aWrongDatePutRightAfterTenDaysEndsTheWaitByItself(restarts: Bool) throws {
 }
 
 @Test(arguments: [5.0, 20.0])
-func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
+func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     let history = try ClockHistory()
     defer { history.remove() }
+    let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
-    let ran = try app.timer(clock: history.at(days), after: days * clockDay)
+    try app.timer(clock: history.at(days), after: days * clockDay)
+    #expect(app.jump?.wait == .afterSleep)
+    #expect(try history.left() == before)
+    let ran = try app.timer(clock: history.at(days) + 600, after: 600)
 
     #expect(ran)
     #expect(app.jump == nil)
@@ -366,7 +369,8 @@ func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
 
     let asked = try #require(back.jump)
     let answered = history.at(120) + 7 * quarter + 30
-    #expect(back.answer(asked, clock: answered, after: 30))
+    let accepted = back.answer(asked, clock: answered, after: 30)
+    #expect(accepted)
     let ran = try back.timer(clock: answered + 5)
     #expect(ran)
     #expect(try history.left() == ClockLeft())
@@ -381,8 +385,10 @@ func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
     for day in [2.6, 3.6, 4.6, 5.6] {
         app = try history.restartedApp(policy)
         let ran = try app.timer(clock: history.at(day))
-        #expect(ran == (day > 3))
+        #expect(ran == (day > 4))
         #expect(app.jump?.asks != true)
+        let ranLater = try app.timer(clock: history.at(day) + 600, after: 600)
+        #expect(ranLater == (day == 3.6))
     }
 }
 
@@ -391,13 +397,16 @@ func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
     defer { history.remove() }
     var app = history.app()
     try app.timer(clock: history.truth)
+    for minute in 1...120 { try app.timer(clock: history.truth + Double(minute) * 60, after: 60) }
     var cleanups = 0
-    for week in 1...6 {
+    for (week, late) in [1.0, 0.5, 1, 0, 1, 1].enumerated() {
         app = try history.restartedApp()
-        let start = history.at(Double(week * 7))
-        if try app.timer(clock: start) { cleanups += 1 }
-        try app.timer(clock: start + 2 * hour, after: 2 * hour)
-        #expect(app.jump?.asks != true)
+        let start = history.at(Double(week + 1) * 7) + late * hour
+        for minute in 0...120 {
+            let clock = start + Double(minute) * 60
+            if try app.timer(clock: clock, after: 60) { cleanups += 1 }
+            #expect(app.jump?.asks != true)
+        }
     }
 
     #expect(cleanups == 3)
@@ -432,6 +441,44 @@ func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
     #expect(!ran)
     #expect(app.jump?.asks == true)
     #expect(app.jump?.days == 365)
+    #expect(try history.left() == before)
+}
+
+@Test(arguments: [(3.0 / 24, 7.9, true), (1.9, 7.9, true), (-3.0, 4.9, false)])
+func anEarlierCorrectionDoesNotCountAsWaiting(first: Double, then: Double, asks: Bool) throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    try app.timer(clock: history.at(first))
+    try app.timer(clock: history.at(first) + 7 * hour, after: 7 * hour)
+    let before = try history.left()
+    app = try history.restartedApp()
+    for minute in 0..<60 {
+        let ran = try app.timer(clock: history.at(then) + Double(minute) * 60, after: 60)
+        #expect(!ran)
+    }
+
+    #expect(app.jump?.asks == asks)
+    #expect(try history.left() == before)
+}
+
+@Test(arguments: [(5.0, 6.5), (6.9, 14.8)])
+func aRestartedWaitLeavesTimeForTheClockToBePutRight(first: Double, then: Double) throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    try app.timer(clock: history.at(first))
+    app = try history.restartedApp()
+    try app.timer(clock: history.at(then))
+    try app.timer(clock: history.at(then) + 300, after: 300)
+    #expect(app.jump != nil)
+    let ran = try app.timer(clock: history.truth + 360, after: 60)
+
+    #expect(ran)
+    #expect(app.jump == nil)
     #expect(try history.left() == before)
 }
 
@@ -511,9 +558,10 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
     try app.timer(clock: history.at(10))
     let asked = try #require(app.jump)
 
-    #expect(!app.answer(asked, clock: history.at(365)))
+    let early = app.answer(asked, clock: history.at(365))
     try app.timer(clock: history.at(365) + 5)
-    #expect(!app.answer(asked, clock: history.at(365) + 10))
+    let late = app.answer(asked, clock: history.at(365) + 10)
+    #expect(!early && !late)
 
     #expect(app.jump?.days == 365)
     #expect(try history.left() == before)
@@ -615,7 +663,8 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     #expect(asked.asks)
     #expect(try history.left().video == before.video)
 
-    #expect(app.answer(asked, clock: history.at(122), after: quarter))
+    let accepted = app.answer(asked, clock: history.at(122), after: quarter)
+    #expect(accepted)
     let ran = try app.timer(clock: history.at(122) + 5)
     #expect(ran)
     #expect(try history.left().video == 0)
@@ -674,6 +723,7 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     try app.timer(clock: history.at(2), after: quarter)
     #expect(left() == [backup])
     try app.timer(clock: history.at(6), after: 4 * clockDay)
+    try app.timer(clock: history.at(6) + 600, after: 600)
     #expect(left().isEmpty)
 }
 
@@ -687,6 +737,19 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     let spared = CleanupDates.unsure(in: history.folder, now: history.at(30))
     #expect(spared?.contains(history.truth - 60) == true)
     #expect(spared?.contains(history.at(-1)) == false)
+
+    let playing = try history.file(
+        EncryptedFileStore.playbackFolder(for: history.folder).appendingPathComponent("a.mov"),
+        changed: history.truth - 60
+    )
+    let sweep = MediaSweep(
+        database: history.database,
+        mediaFolder: MediaFolder(dataDirectory: history.folder)
+    )
+    _ = try sweep.run(now: history.at(30), sparing: spared)
+    #expect(FileManager.default.fileExists(atPath: playing.path))
+    _ = try sweep.run(now: history.at(30))
+    #expect(!FileManager.default.fileExists(atPath: playing.path))
 }
 
 @Test func deletingByHandAndClearingItsFilesDoNotWait() throws {

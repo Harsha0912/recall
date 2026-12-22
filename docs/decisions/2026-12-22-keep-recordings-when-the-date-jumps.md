@@ -16,7 +16,8 @@ Recall keeps the date it expects. While it runs, it measures how much time reall
 - **The question** is one line in the menu, "Old Recordings Kept: Check the Date…", and a note in Settings > Storage that counts what would go. "Date Is Right, Delete Old Recordings" cleans up at once. "Keep Everything for Now" hides the menu line. The line comes back if the date jumps again or Recall restarts, because the choice isn't saved.
 - **An answer counts only for the jump it was asked about.**
 - **The wait ends by itself** when the date is back to what Recall expects.
-- **A date that's behind** isn't believed for a day either, so a clock that's wrong for a minute at startup asks nothing afterwards.
+- **After more than 2 days asleep,** the cleanup waits 10 minutes, so a date that's wrong on waking can be put right first. It asks nothing.
+- **A date that's behind** isn't believed for a day either. So a clock that's wrong for a minute at startup normally asks nothing afterwards.
 
 ## What waits
 
@@ -30,7 +31,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 `cleanup-dates.json` holds the date Recall expects and, when the Mac's date differs, the date the Mac showed at that moment. Nothing else is saved.
 
-After a restart Recall can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts.
+Recall checks and saves the date once an hour, and every minute while it waits. After a restart it can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
 
 - **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened.
 - **From a newer version:** it reads the fields it knows.
@@ -41,7 +42,7 @@ After a restart Recall can't measure how long it was closed. It takes a gap of u
 
 - After more than 2 days with the Mac switched off, or Recall closed, recordings past their limit stay up to a day longer. After more than a week they stay until someone answers.
 - While it waits, Recall can grow past its storage limit. Video still stops below 5 GB free.
-- If the clock was wrong for days with the Mac switched off in between, Recall may still ask once after it's right.
+- If the clock was behind for more than a day, or wrong for days with the Mac switched off in between, Recall may still ask once after it's right.
 - With a limit under 14 days, a Mac that's switched on once a week is asked each time.
 
 Tests are in `ClockJumpGuardTests.swift`, `DateJumpMenuTests.swift` and `StorageLimitKeepsHistoryTests.swift`, all with made-up history.
