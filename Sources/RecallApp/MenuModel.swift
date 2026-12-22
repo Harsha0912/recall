@@ -192,6 +192,7 @@ enum MenuModel {
                 )
             )
         }
+        if state.deletionsRunning > 0 { entries.append(.info(MenuState.deletingLine)) }
         entries += [.submenu("Delete Recent", deletes), .separator]
         if let update = state.updateView, update.isReady {
             let reachable = !state.isAway && !state.isAsleep

@@ -7,42 +7,76 @@ extension RecallDatabase {
         try purgeDeletedContent(textDeleted: textDeleted, beforeClearingNote: {})
     }
 
-    func purgeDeletedContent(
-        textDeleted: Bool,
-        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-        beforeClearingNote: () throws -> Void
-    ) throws -> Bool {
-        try database.locked {
-            nameEmptyNote()
-            let mark = purgeMark
-            let isNamed = mark?.isEmpty == false
-            let owesRewrite = hasPendingPurge && !(isNamed && mark == rewrittenMark)
-            let isWaiting = !isNamed && now < unnamedNoteRetry.due
-            let rewrites = textDeleted || (owesRewrite && !isWaiting)
-            if rewrites {
-                rewrittenMark = nil
-                if owesRewrite, !isNamed { unnamedNoteRetry.postpone(from: now) }
-                for index in Schema.searchIndexes { try rewriteSearchIndex(index) }
-                rewrittenMark = mark
-            }
-            let statement = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)")
-            guard try statement.step(), statement.int(at: 0) == 0 else { return false }
-            guard rewrites || !owesRewrite else { return false }
-            try beforeClearingNote()
-            if let mark, mark == rewrittenMark {
-                try? database.inTransaction {
-                    if purgeMark == mark { try FileManager.default.removeItem(at: purgeMarker) }
-                }
-            }
-            if !hasPendingPurge { unnamedNoteRetry = UnnamedNoteRetry() }
-            return true
+    func purgeDeletedContent(textDeleted: Bool, beforeClearingNote: () throws -> Void) throws
+        -> Bool
+    {
+        guard textDeleted || hasPendingPurge else { return try emptyJournal() }
+        return try purgeRunning.withLock {
+            try purgeText(textDeleted: textDeleted, beforeClearingNote: beforeClearingNote)
         }
     }
 
+    func purgeText(
+        textDeleted: Bool = true,
+        now: TimeInterval? = nil,
+        pages: Int = SearchIndexRewrite.pagesPerStep,
+        afterStep: (Duration) throws -> Void = SearchIndexRewrite.letOthersIn,
+        beforeClearingNote: () throws -> Void = {}
+    ) throws -> Bool {
+        do {
+            return try ProcessLock.purge.held(in: directory, timeout: textDeleted ? 120 : 0) {
+                try purgeAlone(
+                    textDeleted: textDeleted,
+                    now: now ?? ProcessInfo.processInfo.systemUptime,
+                    pages: pages,
+                    afterStep: afterStep,
+                    beforeClearingNote: beforeClearingNote
+                )
+            }
+        } catch {
+            _ = try? emptyJournal()
+            if case StorageError.lockWaitTimedOut = error { return false }
+            throw error
+        }
+    }
+
+    private func purgeAlone(
+        textDeleted: Bool,
+        now: TimeInterval,
+        pages: Int,
+        afterStep: (Duration) throws -> Void,
+        beforeClearingNote: () throws -> Void
+    ) throws -> Bool {
+        nameEmptyNote()
+        let note = purgeNote
+        let name = note.flatMap { $0.name.isEmpty ? nil : $0.name }
+        let owesRewrite = hasPendingPurge && (name == nil || name != rewrittenMark)
+        let isWaiting = name == nil && now < unnamedNoteRetry.due
+        let rewrites = textDeleted || (owesRewrite && !isWaiting)
+        if rewrites {
+            rewrittenMark = nil
+            if owesRewrite, name == nil { unnamedNoteRetry.postpone(from: now) }
+            for index in Schema.searchIndexes {
+                try SearchIndexRewrite(database: database, index: index, pages: pages)
+                    .run(afterStep: afterStep)
+            }
+            rewrittenMark = name
+        }
+        guard try emptyJournal(), rewrites || !owesRewrite else { return false }
+        try beforeClearingNote()
+        if let note {
+            try? database.inTransaction {
+                if purgeNote == note { try FileManager.default.removeItem(at: purgeMarker) }
+            }
+        }
+        if !hasPendingPurge { unnamedNoteRetry = UnnamedNoteRetry() }
+        return true
+    }
+
     private func nameEmptyNote() {
-        guard purgeMark?.isEmpty == true else { return }
+        guard purgeNote?.name.isEmpty == true else { return }
         try? database.inTransaction {
-            guard purgeMark?.isEmpty == true else { return }
+            guard purgeNote?.name.isEmpty == true else { return }
             let note = Darwin.open(purgeMarker.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
             guard note >= 0 else { return }
             defer { Darwin.close(note) }
@@ -51,18 +85,20 @@ extension RecallDatabase {
         }
     }
 
-    private var purgeMark: Data? { try? Data(contentsOf: purgeMarker) }
-
-    private func rewriteSearchIndex(_ index: String) throws {
-        try database.inTransaction {
-            try database.execute(
-                """
-                INSERT INTO \(index)(rowid, text) VALUES (-1, 'a');
-                INSERT INTO \(index)(\(index), rowid, text) VALUES ('delete', -1, 'a');
-                INSERT INTO \(index)(\(index)) VALUES ('optimize');
-                """
-            )
+    private func emptyJournal() throws -> Bool {
+        try database.locked {
+            let statement = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)")
+            return try statement.step() && statement.int(at: 0) == 0
         }
+    }
+
+    private var purgeNote: PurgeNote? {
+        guard let note = try? FileHandle(forReadingFrom: purgeMarker) else { return nil }
+        defer { try? note.close() }
+        var file = stat()
+        guard fstat(note.fileDescriptor, &file) == 0, let name = try? note.readToEnd() ?? Data()
+        else { return nil }
+        return PurgeNote(name: name, file: file.st_ino)
     }
 
     public var hasPendingPurge: Bool {
@@ -70,6 +106,12 @@ extension RecallDatabase {
     }
 
     public func markPurgePending() throws {
+        try markPurgePending(replacing: nil)
+    }
+
+    @discardableResult
+    func markPurgePending(replacing flushed: Data?) throws -> Data? {
+        let isOnDisk = flushed?.isEmpty == false && purgeNote?.name == flushed
         let written = [Data(UUID().uuidString.utf8), Data()].contains { contents in
             FileManager.default.createFile(
                 atPath: purgeMarker.path,
@@ -78,8 +120,12 @@ extension RecallDatabase {
             )
         }
         guard written else { throw CocoaError(.fileWriteUnknown) }
-        try Self.flush(purgeMarker, O_RDONLY)
-        try Self.flush(directory, O_EXEC | O_DIRECTORY)
+        if !isOnDisk {
+            try Self.flush(purgeMarker, O_RDONLY)
+            try Self.flush(directory, O_EXEC | O_DIRECTORY)
+            noteFlushes += 1
+        }
+        return purgeNote?.name
     }
 
     private static func flush(_ url: URL, _ mode: Int32) throws {
@@ -97,10 +143,16 @@ extension RecallDatabase {
     }
 
     func finishPendingPurge(now: TimeInterval) throws -> Bool {
-        guard hasPendingPurge, purgeRunning.try() else { return false }
+        guard hasPendingPurge, !isDeletingInBatches.withLock({ $0 }), purgeRunning.try()
+        else { return false }
         defer { purgeRunning.unlock() }
-        return try purgeDeletedContent(textDeleted: false, now: now, beforeClearingNote: {})
+        return try purgeText(textDeleted: false, now: now)
     }
+}
+
+private struct PurgeNote: Equatable {
+    let name: Data
+    let file: ino_t
 }
 
 struct UnnamedNoteRetry {

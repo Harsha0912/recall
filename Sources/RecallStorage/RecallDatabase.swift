@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public final class RecallDatabase: @unchecked Sendable {
     public let moments: MomentStore
@@ -14,6 +15,8 @@ public final class RecallDatabase: @unchecked Sendable {
     let purgeRunning = NSLock()
     var rewrittenMark: Data?
     var unnamedNoteRetry = UnnamedNoteRetry()
+    let isDeletingInBatches = OSAllocatedUnfairLock(initialState: false)
+    var noteFlushes = 0
 
     static let walCheckpointPages = 256
     static let walSizeLimitBytes = 1_048_576
