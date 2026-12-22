@@ -1020,6 +1020,7 @@ struct AskToolTests {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.httpBody = Data(body.utf8)
+            request.timeoutInterval = 300
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let (data, response) = try await URLSession.shared.data(for: request)

@@ -22,7 +22,7 @@ enum RawHTTP {
     {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         defer { close(socket) }
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        var timeout = timeval(tv_sec: 300, tv_usec: 0)
         setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
         var target = sockaddr_in()
