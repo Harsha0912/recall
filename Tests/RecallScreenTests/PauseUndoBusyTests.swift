@@ -6,29 +6,6 @@ import os
 @testable import RecallScreen
 @testable import RecallStorage
 
-private final class ClockGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private let release = DispatchSemaphore(value: 0)
-    private var armed = false
-    private var holding = false
-
-    var isHolding: Bool { lock.withLock { holding } }
-
-    func arm() { lock.withLock { armed = true } }
-
-    func now() -> Date {
-        let hold = lock.withLock { () -> Bool in
-            defer { armed = false }
-            if armed { holding = true }
-            return armed
-        }
-        if hold { _ = release.wait(timeout: .now() + 60) }
-        return moment(12)
-    }
-
-    func open() { release.signal() }
-}
-
 private final class SaveHold: @unchecked Sendable {
     private let lock = NSLock()
     private let release = DispatchSemaphore(value: 0)
@@ -45,7 +22,13 @@ private final class SaveHold: @unchecked Sendable {
 }
 
 extension FrameRecorder {
-    fileprivate func finishQueuedSaves() { saveQueue.sync {} }
+    fileprivate func finishQueuedSaves() async {
+        await withCheckedContinuation { done in saveQueue.async { done.resume() } }
+    }
+
+    fileprivate func afterTheSaveInProgress(_ body: @escaping @Sendable () -> Void) {
+        saveQueue.async(execute: body)
+    }
 }
 
 enum DiscardedKind: CaseIterable, Sendable {
@@ -57,7 +40,6 @@ private struct UndoRig {
     let context: CaptureContext
     let writer: RecallDatabase
     let recorder: FrameRecorder
-    let clock = ClockGate()
     let save = SaveHold()
     let space = OSAllocatedUnfairLock(initialState: VideoSpace.resume)
     let state: RecordingState
@@ -86,13 +68,13 @@ private struct UndoRig {
             database: database,
             mediaFiles: test.context.mediaFiles
         )
-        let (clock, save, space) = (clock, save, space)
+        let (save, space) = (save, space)
         recorder = FrameRecorder(
             context: context,
             source: FakeFrameSource(),
             frontWindow: FakeFrontWindow(),
             segmentDuration: 300,
-            now: { clock.now() },
+            now: { moment(12) },
             makeEncoder: nil,
             busyRetry: BusyRetry(attempts: 2) { save.hold() },
             videoSpace: VideoSpace(interval: .seconds(120)) { _ in space.withLock { $0 } },
@@ -118,19 +100,20 @@ private struct UndoRig {
         let stopping = Task { await recorder.checkVideoSpace() }
         try await waitUntil { save.isHolding }
         try #require(save.isHolding)
-        clock.arm()
         var paused = state
         paused.paused = true
         let pause = Task { [paused] in await recorder.apply(paused) }
-        try await waitUntil { clock.isHolding }
-        try #require(clock.isHolding)
+        try await waitUntil { await recorder.statusLine() == "paused" }
+        let locked = OSAllocatedUnfairLock(initialState: false)
+        await recorder.afterTheSaveInProgress { [writer] in
+            let held = (try? writer.database.execute("BEGIN IMMEDIATE")) != nil
+            locked.withLock { $0 = held }
+        }
         try writer.database.execute("COMMIT")
         save.open()
-        try await waitUntil { (try? rows()) == 1 }
-        try await waitUntil { (try? writer.database.execute("BEGIN IMMEDIATE")) != nil }
-        clock.open()
         await stopping.value
         await pause.value
+        try #require(locked.withLock { $0 })
     }
 
     var discarded: DiscardedVideo { DiscardedVideo(dataDirectory: test.folder) }
@@ -159,7 +142,6 @@ private struct UndoRig {
     }
 
     func cleanUp() {
-        clock.open()
         save.open()
         try? FileManager.default.removeItem(at: test.folder)
     }
