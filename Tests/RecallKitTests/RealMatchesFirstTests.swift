@@ -129,6 +129,25 @@ func aPageWithTheWordItselfIsFoundBehindTooManyLongerWords(limit: Int) async thr
     #expect(!hidden.contains { title($0) == "Vault diary" })
 }
 
+@Test func lookingForTheSpokenWordItselfKeepsTheSpeakerAndTheEnd() async throws {
+    let history = try History()
+    let mine = "I should call Ottilie about the garden and the fence before next week"
+    let theirs = "you should call Ottilie about the shed and the hedge before next month"
+    let later = "I did call Ottilie about the garden and the fence a moment ago"
+    try history.fixture.addTranscript(mine, minutes: -threeWeeks)
+    try history.fixture.addTranscript(theirs, speaker: "you", minutes: -threeWeeks - 60)
+    try history.fixture.addTranscript(later, minutes: -1)
+    try hotels(history, count: 80, spoken: true)
+
+    let found = try await history.search("ottilie", limit: 10, mode: .keyword) {
+        $0.speaker = "me"
+        $0.until = MeaningFixture.start.addingTimeInterval(-300)
+    }
+
+    #expect(found.first?.text == mine)
+    #expect(!found.contains { $0.text == theirs || $0.text == later })
+}
+
 @Test func whileTheWordIsUnfinishedLongerWordsStillCome() async throws {
     let history = try History()
     for number in 0..<20 {
@@ -180,25 +199,54 @@ func aPageWithTheWordItselfIsFoundBehindTooManyLongerWords(limit: Int) async thr
     #expect(chats(before).map(\.offset) != chats(found).map(\.offset))
 }
 
-@Test func aChatThatScrollsOnKeepsTheWindowWithTheAnswer() async throws {
-    let history = try History()
-    var chat = (0..<50).map { "message \($0) about the garden shed" }
-    chat[3] = "we chose paint number five"
-    for capture in 0..<5 {
-        try history.page(
-            Array(chat[(capture * 2)..<(capture * 2 + 40)]),
-            title: "Garden chat",
-            app: "Chat",
-            minutesAgo: 300 - Double(capture) * 10
+private func scrolling(_ chat: [String], by lines: Int, captures: Int) -> [SearchItem] {
+    foundByMeaning((0..<captures).map { Array(chat[($0 * lines)..<($0 * lines + 40)]) })
+}
+
+private func foundByMeaning(_ pages: [[String]]) -> [SearchItem] {
+    pages.enumerated().map { capture, lines in
+        let moment = Moment(
+            timestamp: MeaningFixture.start.addingTimeInterval(Double(capture) * 60),
+            appName: "Chat",
+            bundleID: "com.example.chat",
+            windowTitle: "Garden chat",
+            text: lines.joined(separator: "\n"),
+            source: .accessibility
         )
+        return SearchItem(source: .screen(moment), snippet: "", score: 0, foundBy: [.meaning])
     }
+}
 
-    let found = try await history.search("paint lighthouses", typing: false)
-    let shown = try #require(found.first)
+private func joined(_ items: [SearchItem], query: String) -> [Int?] {
+    Diversify.repeatsLast(
+        items,
+        query: query,
+        limit: 40,
+        nearCopies: true,
+        joiningSimilar: true
+    ).map { shown in items.firstIndex { $0.text == shown.text } }
+}
 
-    #expect(shown.text.contains("we chose paint number five"))
-    #expect(found.count == 5)
-    #expect(Set(found.map(\.text)).count == 5)
+@Test func aChatThatScrollsOnIsComparedWithTheWindowThatMatchesBest() {
+    let chat = (0..<48).map { "message \($0) about the garden shed" }
+
+    #expect(
+        joined(scrolling(chat, by: 2, captures: 5), query: "lighthouses") == [1, 3, 4, 0, 2]
+    )
+}
+
+@Test func theWindowWithASearchedWordStaysWhenTheNewerOneLostIt() {
+    var chat = (0..<44).map { "message \($0) about the garden shed" }
+    chat[1] = "Paint number five it is"
+    let question = "what paint did we choose"
+
+    #expect(joined(scrolling(chat, by: 1, captures: 3), query: question) == [0, 2, 1])
+    #expect(joined(scrolling(chat, by: 2, captures: 2), query: question) == [0, 1])
+    chat[1] = "message 1 about the garden shed"
+    #expect(joined(scrolling(chat, by: 2, captures: 2), query: question) == [1, 0])
+    let same = Array(chat[0..<40])
+    let pages = [same, same + ["Paint number six it is"], same + ["Good night"]]
+    #expect(joined(foundByMeaning(pages), query: question) == [1, 0, 2])
 }
 
 @Test func windowsThatDifferMoreAreNotJoined() async throws {

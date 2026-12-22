@@ -62,7 +62,7 @@ public enum Diversify {
         var seen: Set<[String]> = []
         var pages: [[String]: Shown] = [:]
         var copies: [SearchItem] = []
-        var similar: [[String]: [(page: Set<UInt64>, place: Int)]] = [:]
+        var similar: [[String]: [Similar]] = [:]
         var older: [SearchItem] = []
         var first: [SearchItem] = []
         var repeats: [SearchItem] = []
@@ -95,14 +95,19 @@ public enum Diversify {
                         nearlySame($0.page, page, lines: sameLinesByMeaning)
                     })
                 else {
-                    similar[window, default: []].append((page, first.count))
+                    similar[window, default: []].append(
+                        Similar(page: page, matching: lines, place: first.count)
+                    )
                     first.append(item)
                     continue
                 }
                 let place = shown[index].place
-                if NewerFirst.lastSeen(item) > NewerFirst.lastSeen(first[place]) {
+                if shown[index].matching.isSubset(of: lines),
+                    NewerFirst.lastSeen(item) > NewerFirst.lastSeen(first[place])
+                {
                     older.append(first[place])
                     first[place] = item
+                    similar[window]?[index].matching = lines
                 } else {
                     older.append(item)
                 }
@@ -132,6 +137,12 @@ public enum Diversify {
     private struct Shown {
         var pages: [Set<UInt64>] = []
         var matching: Set<String> = []
+    }
+
+    private struct Similar {
+        let page: Set<UInt64>
+        var matching: Set<String>
+        let place: Int
     }
 
     private static func nearlySame(
