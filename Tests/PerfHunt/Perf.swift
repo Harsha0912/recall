@@ -344,6 +344,18 @@ struct Ops {
                     sqlite
                 )
             )
+            let start = ContinuousClock.now
+            let freed = malloc_zone_pressure_relief(nil, 0)
+            let took = (ContinuousClock.now - start) / .milliseconds(1)
+            print(
+                String(
+                    format: "RELIEF\t%@\tgave back %.0f MB in %.1f ms, now %.0f",
+                    name as NSString,
+                    Double(freed) / 1_048_576,
+                    took,
+                    PerfMemory.now()
+                )
+            )
         }
     }
 
