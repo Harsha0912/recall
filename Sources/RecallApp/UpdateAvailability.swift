@@ -19,7 +19,7 @@ enum UpdateAvailability: Equatable, Sendable {
         var explanation: String {
             switch self {
             case .notConfigured, .unsafeConfiguration:
-                "This build of Recall does not include signed updates."
+                "This copy of Recall can’t update itself."
             case .verificationBuild:
                 "Verification builds never update themselves."
             case .testRun:
@@ -38,7 +38,7 @@ enum UpdateAvailability: Equatable, Sendable {
         var nextStep: String? {
             switch self {
             case .notConfigured, .unsafeConfiguration:
-                "When a signed release is published, follow the upgrade steps in its release notes. Signed copies update in one click."
+                "When a new release is out, follow the steps in its release notes to update."
             case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
                 .failedToStart:
                 nil
