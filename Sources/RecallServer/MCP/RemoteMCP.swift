@@ -240,6 +240,8 @@ package final class RemoteMCP: Sendable {
             guard supplied == nil, message["id"] != nil, message["id"] != .null,
                 message["params"]?.objectValue != nil
             else { return HTTPResponse(status: 400) }
+        }
+        if method == "initialize", gate != nil {
             guard let created = makeSession() else { return HTTPResponse(status: 503) }
             let fresh = created.connection?.recipient.session.uuidString ?? UUID().uuidString
             let removed = state.withLock { value -> Session? in
@@ -272,7 +274,8 @@ package final class RemoteMCP: Sendable {
         }
         guard live() else { return HTTPResponse(status: 503) }
         guard let reply = await session.server.handle(request.body) else {
-            if method == "notifications/initialized", supplied != nil, message["id"] == nil,
+            if method == "notifications/initialized", supplied != nil || gate == nil,
+                message["id"] == nil,
                 message["params"] == nil || message["params"]?.objectValue != nil, live()
             {
                 initialized()

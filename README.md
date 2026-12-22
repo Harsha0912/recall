@@ -551,11 +551,11 @@ Recall saves new authorization values in this Mac’s Keychain. For an older pai
 
 Each copy stays on this Mac’s clipboard for up to 90 seconds. Recall leaves replacement contents alone. Other clipboard tools may retain the value. **Copy URL** and **⌘C** leave the authorization value alone while Recall owns that copy. Paste it first, then wait for it to clear or replace the clipboard contents before copying the URL. The setup window can appear in screenshots and screen sharing, including your machine’s address. It never displays the authorization value.
 
-**Route ready** means the HTTPS endpoint is available. The last authenticated setup time appears when a client completes its MCP initialization. It does not guarantee a current connection. Recall runs on your Mac without a separate cloud hosting subscription. Check your network and model providers for any charges.
+**Route ready** means the HTTPS endpoint is available. The last authenticated setup time appears when a client reports that its MCP initialization is complete. It does not guarantee a current connection. Recall runs on your Mac without a separate cloud hosting subscription. Check your network and model providers for any charges.
 
 Anyone holding the key can search shared history, including microphone and system speech, across dates. The same text masking and sharing filters apply. Saved images can contain visible secrets. **Full images** lets key holders retrieve eligible images without asking again. In review mode, approve the preview on the Mac and let the client continue the same request in the same MCP session. A client that skips session negotiation can only use text tools.
 
-The pairing lasts across launches until you choose **Stop and Revoke**. This revokes every value and disconnects all clients. To rotate access or change scope, stop and pair again. Previously copied answers stay with the recipient. If a route is busy or unavailable, check Tailscale and choose **Retry Connection**. Retry keeps the key. A changed Tailscale name requires a new pairing. After a pause or restart, reconnect the client to start a new MCP session.
+The pairing lasts across launches until you choose **Stop and Revoke**. This revokes every value and disconnects all clients. To rotate access or change scope, stop and pair again. Previously copied answers stay with the recipient. If a route is busy or unavailable, check Tailscale and choose **Retry Connection**. Retry keeps the key. A changed Tailscale name requires a new pairing. A client paired for text only can keep working after a pause or restart. If saved images are included, reconnect the client to start a new MCP session.
 
 ## Server and MCP
 

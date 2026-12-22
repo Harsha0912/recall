@@ -1016,26 +1016,25 @@ struct AskToolTests {
         let port = try await remote.start(port: 0)
         defer { remote.stop() }
         let url = try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
-        func post(_ body: String, session: String?) async throws -> (Data, HTTPURLResponse) {
+        func post(_ body: String) async throws -> (Data, HTTPURLResponse) {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.httpBody = Data(body.utf8)
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")
             let (data, response) = try await URLSession.shared.data(for: request)
             return (data, try #require(response as? HTTPURLResponse))
         }
         let opened = try await post(
-            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
-            session: nil
+            #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
         )
-        let session = try #require(opened.1.value(forHTTPHeaderField: "Mcp-Session-Id"))
+        #expect(opened.1.statusCode == 200)
+        #expect(opened.1.value(forHTTPHeaderField: "Mcp-Session-Id") == nil)
         let call =
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask","arguments":"#
             + #"{"q":"Where is the rooftop gate?","since":"2026-12-21T00:00:00Z","#
             + #""until":"2026-12-22T00:00:00Z"}}}"#
-        let (body, response) = try await post(call, session: session)
+        let (body, response) = try await post(call)
         #expect(response.statusCode == 200)
         let local = try #require(await day.server.handle(Data(call.utf8)))
         func results(_ data: Data) throws -> JSONValue? {
