@@ -315,7 +315,8 @@ extension MenuState {
         case Self.screenAccessNeeded: others = ["Screen text: ", "Audio: "]
         default: return false
         }
-        return sourceFailure { line in others.contains(where: line.hasPrefix) }
+        return shownQuietStop != nil
+            || sourceFailure { line in others.contains(where: line.hasPrefix) }
     }
 
     var sourceFailure: Bool { isScreenStuck || sourceFailure { _ in true } }
@@ -363,7 +364,8 @@ extension MenuState {
     }
 
     var videoNote: [String] {
-        let ifThisStays = "If this stays, reopen Recall."
+        let wait = "Recall is deleting or cleaning up. Reopen it only after that."
+        let ifThisStays = isHistoryBusy ? wait : "If this stays, reopen Recall."
         if isScreenStuck { return ["Your screen isn’t being recorded right now.", ifThisStays] }
         guard phase == .recording, control.recordsScreenPixels,
             let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
@@ -371,7 +373,7 @@ extension MenuState {
         let state = line.dropFirst("Visual record: ".count)
         let advice =
             state.contains("\(EncoderTrouble.tooManyStuck)")
-            ? ["Reopen Recall to fix it."]
+            ? [isHistoryBusy ? wait : "Reopen Recall to fix it."]
             : ["Recall is trying again by itself.", ifThisStays]
         let troubles = [EncoderTrouble.notAnswering, .notReady].map { "\($0)" }
         if troubles.contains(where: { state.hasPrefix("stopped (" + $0) }) {
@@ -392,9 +394,11 @@ extension MenuState {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
         if isKeyDenied { return "Keychain Access Needed" }
+        if let quiet = shownQuietStop, quiet.part == .looking { return quiet.menuTitle }
         if let problem = permissionProblem(compact: true), !hasFailureBesidesPermission {
             return problem
         }
+        if let quiet = shownQuietStop { return quiet.menuTitle }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
@@ -449,6 +453,9 @@ extension MenuState {
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
         }
+        if shownQuietStop?.part == .looking {
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
+        }
         let hidesSoundIssue = permissionProblem == Self.microphoneAccessNeeded && audioIssue != nil
         if permissionProblem != nil, !hasFailureBesidesPermission, !hidesSoundIssue {
             return MenuButton(title: "Review Permissions…", action: .settings(.permissions))
@@ -456,7 +463,7 @@ extension MenuState {
         if audioIssue != nil {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
         }
-        if sourceFailure {
+        if sourceFailure || shownQuietStop != nil {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         if earlierRecordings?.showsInMenu() == true {

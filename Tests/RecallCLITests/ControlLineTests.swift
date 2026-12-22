@@ -124,6 +124,19 @@ func resumeNamesAMissingAccessibilityPermission(state: AppStatus.State) async th
     )
 }
 
+@Test func aRecallThatWentQuietIsNotCalledRecording() async throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    try folder.write(.recording, message: "Made up quiet notice")
+    let switches = try await folder.switches()
+    #expect(switches.hasPrefix("Switches:      not paused,"))
+    #expect(switches.contains("may be missing some of what it should record"))
+    #expect(!switches.contains("Made up"), "the line above already says it")
+    #expect(try await folder.recall("pause") == ["paused, call mode off, visual record on", ""])
+    let after = try await folder.switches()
+    #expect(!after.contains("may be missing"))
+}
+
 @Test func recordingStillNamesWhatOtherMissingPermissionsLeaveOut() async throws {
     let folder = try Folder()
     defer { folder.remove() }
