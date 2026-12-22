@@ -98,6 +98,23 @@ if [ $rc -eq 0 ]; then
       done
       r ocridle
       export MallocLargeCache=0; echo NO_LARGE_CACHE; r ocridle;;
+    speechab)
+      voices
+      cp -R .build/release/PerfHunt "$p/keep-PerfHunt"
+      build_one() {
+        git checkout -q --detach "$2" || { fail checkout; return; }
+        swift build --disable-keychain --cache-path "$p/cache" -c release -Xswiftc -enable-testing --product PerfHunt < /dev/null > "$p/build.log" 2>&1 || { fail "build $1"; return; }
+        mkdir -p "$p/$1"; cp -R .build/release/PerfHunt "$p/$1/PerfHunt"
+        for x in .build/release/*.bundle .build/release/*.framework; do [ -e "$x" ] && cp -R "$x" "$p/$1/"; done
+        echo "BUILT $1 $(git rev-parse HEAD) $(shasum -a 256 "$p/$1/PerfHunt" | cut -c1-16)"
+      }
+      build_one before 1d691fc062f5ebc238f8051c5e18722933e57562; build_one after a40381c57ceff4d39628a4bf0c46ebb00b3cb16f; cp -R "$p/before" "$p/again"
+      if [ $rc -eq 0 ]; then
+        w() { b="$p/$1/PerfHunt"; echo "WHO $1"; shift; r "$@" "$p"/v*.aiff; }
+        echo WARM; w before engine
+        echo COMPARE; for x in before after after before before after after before before after; do w $x engine; done
+        echo SELF; for x in before again again before before again again before before again; do w $x engine; done
+      fi;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff
