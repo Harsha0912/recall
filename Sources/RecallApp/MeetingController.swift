@@ -118,6 +118,7 @@ final class MeetingController {
     private var outstanding: Check?
     private var lastSignal: ContinuousClock.Instant?
     private var offerSince: ContinuousClock.Instant?
+    private var closedCards: [UUID: MeetingEndpoint] = [:]
     private var waitingSince: ContinuousClock.Instant?
     private var start: Date?
     private var lastSeen: Date?
@@ -126,7 +127,7 @@ final class MeetingController {
     private var closed = false
     private var losses: [Loss] = []
     private static let mostLosses = 256
-    private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
+    private var savingEnd: (id: UUID, app: MeetingApp, episode: UUID?, withdraw: () -> Void)?
 
     init(
         preferences: [MeetingApp: MeetingPreference],
@@ -219,13 +220,19 @@ final class MeetingController {
         }
         let instant = clock()
         if let lastSignal, instant - lastSignal >= .milliseconds(2400) {
-            interrupt()
+            interrupt(lapsing: true)
         }
         if let offered = status.offer, let offerSince, instant - offerSince >= .seconds(25) {
-            respond(to: offered, accept: false)
+            if consent.confirmed {
+                consent.decline(offered.endpoint)
+            } else {
+                consent.lapse()
+            }
+            revision = UUID()
+            reconcile(fresh: false)
         }
         if let waitingSince, instant - waitingSince >= .seconds(120) {
-            interrupt(notice: .notConfirmed)
+            interrupt(notice: .notConfirmed, lapsing: true)
         }
         guard outstanding == nil else { return nil }
         let check = Check(revision: revision, enabled: apps, started: instant)
@@ -244,11 +251,11 @@ final class MeetingController {
         if instant - check.started >= .seconds(1)
             || lastSignal.map({ instant - $0 >= .milliseconds(2400) }) == true
         {
-            interrupt()
+            interrupt(lapsing: true)
             return
         }
         if let waitingSince, instant - waitingSince >= .seconds(120) {
-            interrupt(notice: .notConfirmed)
+            interrupt(notice: .notConfirmed, lapsing: true)
             return
         }
         if check.revision != revision {
@@ -258,7 +265,7 @@ final class MeetingController {
                 return
             case .possible(let endpoint) where endpoint == expected:
                 if needsMicrophone(endpoint) {
-                    interrupt(notice: .microphone)
+                    interrupt(notice: .microphone, lapsing: true)
                     return
                 }
                 consent.observe(signal, preferences: preferences)
@@ -266,20 +273,24 @@ final class MeetingController {
             case .none:
                 consent.observe(.none, preferences: preferences)
                 reconcile(fresh: false, callEnded: true)
+                closedCards = [:]
             default:
-                interrupt()
+                interrupt(lapsing: signal == .uncertain)
             }
             return
         }
         switch signal {
         case .possible(let endpoint) where needsMicrophone(endpoint):
-            interrupt(notice: .microphone)
+            interrupt(notice: .microphone, lapsing: true)
             return
         default: break
         }
         lastSignal = instant
+        let wasConfirmed = consent.confirmed
         consent.observe(signal, preferences: preferences)
         reconcile(fresh: true, callEnded: true)
+        if status.offer != nil, consent.confirmed, !wasConfirmed { offerSince = instant }
+        if signal == .none { closedCards = [:] }
     }
 
     private func needsMicrophone(_ endpoint: MeetingEndpoint) -> Bool {
@@ -288,11 +299,20 @@ final class MeetingController {
     }
 
     func respond(to offer: MeetingOffer, accept: Bool) {
-        guard !closed, status.offer == offer, consent.prompt == offer.endpoint else { return }
-        guard eligible(), let lastSignal, clock() - lastSignal < .milliseconds(2400),
+        guard !closed else { return }
+        guard status.offer == offer, consent.prompt == offer.endpoint else {
+            if !accept { refuse(closedCard: offer.id) }
+            return
+        }
+        let available = eligible()
+        guard available, let lastSignal, clock() - lastSignal < .milliseconds(2400),
             let offerSince, clock() - offerSince < .seconds(25), accept
         else {
-            consent.decline(offer.endpoint)
+            if available, accept {
+                consent.lapse()
+            } else {
+                consent.decline(offer.endpoint)
+            }
             revision = UUID()
             reconcile(fresh: false)
             return
@@ -303,8 +323,20 @@ final class MeetingController {
     }
 
     func stop(_ episode: UUID) {
-        guard status.episode == episode else { return }
+        let notes = consent.active ?? consent.waiting
+        guard status.episode == episode || (notes != nil && notes == closedCards[episode]) else {
+            if savingEnd?.episode == episode { withdrawEnd() }
+            refuse(closedCard: episode)
+            return
+        }
         interrupt()
+    }
+
+    private func refuse(closedCard: UUID) {
+        guard !closed, let endpoint = closedCards[closedCard] else { return }
+        revision = UUID()
+        consent.refuseOffers(for: endpoint)
+        reconcile(fresh: false)
     }
 
     func suspend(forget: Bool = false) {
@@ -324,11 +356,19 @@ final class MeetingController {
         savingEnd = nil
     }
 
-    private func interrupt(notice: MeetingNotice? = nil, forget: Bool = false) {
+    private func interrupt(
+        notice: MeetingNotice? = nil,
+        forget: Bool = false,
+        lapsing: Bool = false
+    ) {
         withdrawEnd()
         revision = UUID()
         lastSignal = nil
-        consent.interrupt()
+        if lapsing {
+            consent.lapse()
+        } else {
+            consent.interrupt()
+        }
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
@@ -378,7 +418,7 @@ final class MeetingController {
                 }
             }
         }
-        savingEnd = (id, app, withdraw)
+        savingEnd = (id, app, status.episode, withdraw)
     }
 
     private func reconcile(
@@ -469,6 +509,12 @@ final class MeetingController {
             }
         } else {
             next.episode = nil
+        }
+        if let offer = status.offer, offer != next.offer {
+            closedCards[offer.id] = offer.endpoint
+        }
+        if let episode = status.episode, episode != next.episode {
+            closedCards[episode] = status.active ?? status.waiting
         }
         if next != status {
             status = next
