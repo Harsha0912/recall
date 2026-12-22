@@ -59,3 +59,11 @@ import Testing
     #expect(!confirmed)
     #expect(try Data(contentsOf: file) == Data([2]))
 }
+
+@MainActor @Test func aFailedPauseIsNotReportedAsAFailedDeletion() {
+    let alert = DeleteDialogs.controlProblemAlert(CocoaError(.fileWriteOutOfSpace))
+    #expect(alert.messageText == "Recall could not save that change")
+    #expect(alert.informativeText.contains("whether Recall is recording"))
+    #expect(!(alert.messageText + alert.informativeText).localizedCaseInsensitiveContains("delete"))
+    #expect(alert.buttons.map(\.title) == ["OK"])
+}
