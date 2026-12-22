@@ -11,6 +11,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let snapshotConfiguration: SCStreamConfiguration
     private let maxFramesPerSecond: Double
     private let steady: Bool
+    private let times: ScreenshotTimes
     private let stopWatcher: StreamStopWatcher
     private var onFrame: (@Sendable (ScreenFrame) -> Void)?
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.frames")
@@ -40,6 +41,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         snapshotConfiguration = Self.configuration(width: width, height: height, settings: settings)
         maxFramesPerSecond = settings.maxFramesPerSecond
         steady = settings.trial.steadySampling
+        times = settings.ledger.screenshots
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
         stream = SCStream(
             filter: filter,
@@ -105,6 +107,8 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
                 return true
             })
         else { return false }
+        let change = times.changeStarted()
+        defer { times.changeEnded(change) }
         do {
             try await stream.updateContentFilter(filter)
             lock.withLock {
@@ -233,10 +237,13 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         arrived: @escaping @Sendable (ScreenFrame?) -> Void
     ) {
         let displayID = displayID
+        let times = times
+        let request = times.asked()
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
             configuration: snapshotConfiguration
         ) { [weak self] sampleBuffer, error in
+            times.answered(request, worked: error == nil && sampleBuffer != nil)
             let pixelBuffer =
                 error == nil ? sampleBuffer.flatMap(CMSampleBufferGetImageBuffer) : nil
             let frame = pixelBuffer.map {
