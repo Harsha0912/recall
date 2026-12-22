@@ -97,7 +97,7 @@ package struct CoverageWriter: Sendable {
             let local = CoverageFiles.localPath(forWitness: witness)
         else { throw CoverageProblem.badMovie }
         do {
-            try store.write(movie: movie, at: local)
+            try store.write(movie: movie, at: local, holdingFor: witness)
             let sealed = try CoverageStore.digest(of: store.sealed.folder.url(for: local))
             try store.write(
                 CoveragePage(
@@ -114,7 +114,8 @@ package struct CoverageWriter: Sendable {
                         sha256: CoverageStore.hex(sealed.sha256)
                     ),
                     slots: evidence.slots
-                )
+                ),
+                holdingFor: witness
             )
             let row = VideoSegment(
                 displayID: displayID,
@@ -172,7 +173,8 @@ package struct CoverageWriter: Sendable {
                 end: last.end,
                 movie: nil,
                 slots: gaps
-            )
+            ),
+            holdingFor: witness
         )
         do {
             let row = VideoSegment(

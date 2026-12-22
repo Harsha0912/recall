@@ -174,6 +174,7 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
         at: fixture.now,
         fileExtension: kind == .audio ? "m4a" : "mov"
     )
+    UnsavedMedia.settle(replacement)
     let url = try fixture.media.url(for: replacement)
     try FileManager.default.setAttributes(
         [.modificationDate: fixture.hoursAgo(1)],
