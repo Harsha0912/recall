@@ -58,9 +58,7 @@ public final class LifecycleCoordinator {
         lockCheckStore: any LockCheckStore,
         builds: any SystemBuildSource,
         now: @escaping () -> Date = Date.init,
-        wait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        }
+        wait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds
     ) {
         self.gate = gate
         self.control = control
