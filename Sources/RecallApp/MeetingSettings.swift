@@ -29,7 +29,7 @@ struct MeetingSettings: View {
                     }
                 }
                 Text(
-                    "Teams and Webex can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom can mark microphone notes only."
+                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed."
                 )
                 .foregroundStyle(.secondary)
                 Text(
@@ -86,7 +86,9 @@ private struct MeetingOfferActions: View {
             Label("Take notes for \(offer.endpoint.app.displayName)?", systemImage: "waveform")
                 .font(.headline)
             if offer.endpoint.app == .zoom {
-                Text("Use the microphone transcript already being recorded. Zoom sound stays off.")
+                Text(
+                    "Recall will use your microphone notes. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
+                )
             } else {
                 Text(
                     "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."

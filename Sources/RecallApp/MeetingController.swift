@@ -11,6 +11,8 @@ struct MeetingReview: Equatable {
     let app: MeetingApp
     let start: Date
     let end: Date
+    var microphoneOnly = false
+    var soundLost = false
 }
 
 enum MeetingNotice: String {
@@ -31,6 +33,7 @@ struct MeetingStatus: Equatable {
     var offer: MeetingOffer?
     var waiting: MeetingEndpoint?
     var active: MeetingEndpoint?
+    var microphoneOnly = false
     var episode: UUID?
     var previous: MeetingReview?
     var notice: MeetingNotice?
@@ -39,8 +42,8 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
-            return active.app == .zoom
-                ? "Zoom · Microphone notes" : "\(active.app.displayName) · Meeting notes"
+            return active.app.displayName
+                + (microphoneOnly ? " · Microphone notes" : " · Meeting notes")
         }
         if let waiting { return "Waiting for \(waiting.app.displayName)" }
         return notice?.rawValue
@@ -50,6 +53,12 @@ struct MeetingStatus: Equatable {
 @MainActor
 @Observable
 final class MeetingController {
+    private enum Sound {
+        case off, on, refused, lost
+
+        var gaveUp: Bool { self == .refused || self == .lost }
+    }
+
     struct Check {
         let id = UUID()
         let revision: UUID
@@ -80,6 +89,7 @@ final class MeetingController {
     private var waitingSince: ContinuousClock.Instant?
     private var start: Date?
     private var lastSeen: Date?
+    private var sound = Sound.off
     private var loop: Task<Void, Never>?
     private var closed = false
     private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
@@ -190,6 +200,8 @@ final class MeetingController {
         outstanding = nil
         guard !closed else { return }
         guard eligible() else { suspend(); return }
+        let settled = sound.gaveUp && signal == consent.active.map { .confirmed($0) }
+        let signal = settled ? signal.unconfirmed : signal
         let instant = clock()
         if instant - check.started >= .seconds(1)
             || lastSignal.map({ instant - $0 >= .milliseconds(2400) }) == true
@@ -207,7 +219,7 @@ final class MeetingController {
             case .confirmed(let endpoint) where endpoint == expected:
                 return
             case .possible(let endpoint) where endpoint == expected:
-                if endpoint.app == .zoom && !micAvailable() {
+                if needsMicrophone(endpoint) {
                     interrupt(notice: .microphone)
                     return
                 }
@@ -221,13 +233,20 @@ final class MeetingController {
             }
             return
         }
-        if case .possible(let endpoint) = signal, endpoint.app == .zoom, !micAvailable() {
+        switch signal {
+        case .possible(let endpoint) where needsMicrophone(endpoint):
             interrupt(notice: .microphone)
             return
+        default: break
         }
         lastSignal = instant
         consent.observe(signal, preferences: preferences)
         reconcile(fresh: true, callEnded: true)
+    }
+
+    private func needsMicrophone(_ endpoint: MeetingEndpoint) -> Bool {
+        endpoint.app == .zoom && sound != .on && !consent.isSuppressed(endpoint)
+            && !micAvailable()
     }
 
     func respond(to offer: MeetingOffer, accept: Bool) {
@@ -309,17 +328,26 @@ final class MeetingController {
             guard let active = next.active else { return }
             var review: MeetingReview?
             if let start, let end = lastSeen, end > start, end <= date {
-                let ended = MeetingReview(id: UUID(), app: active.app, start: start, end: end)
+                let ended = MeetingReview(
+                    id: UUID(),
+                    app: active.app,
+                    start: start,
+                    end: end,
+                    microphoneOnly: sound == .off || sound == .refused,
+                    soundLost: sound == .lost
+                )
                 next.previous = ended
                 review = ended
             }
-            if active.app != .zoom {
-                if let review { incompleteReviews.insert(review.id) }
+            if let review, !review.microphoneOnly { incompleteReviews.insert(review.id) }
+            if sound == .on {
                 if callEnded { finishCall(review, app: active.app) } else { endAudio() }
             }
             start = nil
             lastSeen = nil
+            sound = .off
             next.active = nil
+            next.microphoneOnly = false
         }
         if next.active != consent.active { finishActive(callEnded: callEnded) }
         if forget {
@@ -335,8 +363,18 @@ final class MeetingController {
         if next.offer != nil || enabled.isEmpty { next.notice = nil }
         if let endpoint = consent.active, fresh {
             let continuing = next.active == endpoint
-            if endpoint.app != .zoom && !renew(endpoint, continuing) {
-                if continuing { finishActive(callEnded: false) } else { endAudio() }
+            let wantsSound = endpoint.app != .zoom || (consent.confirmed && !sound.gaveUp)
+            let wasHeard = sound == .on
+            let heard = wantsSound && renew(endpoint, wasHeard)
+            if heard { sound = .on }
+            if wantsSound, !heard, endpoint.app == .zoom, micAvailable() {
+                sound = wasHeard ? .lost : .refused
+                consent.continueUnconfirmed()
+                endAudio()
+            }
+            if wantsSound, !heard, !sound.gaveUp {
+                if continuing { finishActive(callEnded: false) }
+                if !continuing || !wasHeard { endAudio() }
                 revision = UUID()
                 lastSignal = nil
                 consent.interrupt()
@@ -345,6 +383,7 @@ final class MeetingController {
                 if !continuing { start = date }
                 lastSeen = now()
                 next.active = endpoint
+                next.microphoneOnly = !heard
                 next.notice = nil
             }
         }

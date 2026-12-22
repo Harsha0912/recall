@@ -86,8 +86,8 @@ struct MeetingNotesDraft: Equatable {
         }
     }
 
-    func context(range: MeetingNotesRange, app: MeetingApp) -> String {
-        range.context(participants: participants, invited: invitedNames, micOnly: app == .zoom)
+    func context(range: MeetingNotesRange, micOnly: Bool) -> String {
+        range.context(participants: participants, invited: invitedNames, micOnly: micOnly)
     }
 
     var export: String {
@@ -119,7 +119,7 @@ struct MeetingNotesPreview: Sendable {
     let partial: Bool
 
     @concurrent
-    static func load(context: CaptureContext, range: MeetingNotesRange, app: MeetingApp)
+    static func load(context: CaptureContext, range: MeetingNotesRange, micOnly: Bool)
         async throws -> Self
     {
         try Task.checkCancellation()
@@ -131,7 +131,7 @@ struct MeetingNotesPreview: Sendable {
             speaker: nil,
             limit: limit + 1,
             withTextOnly: true,
-            micOnly: app == .zoom
+            micOnly: micOnly
         )
         try Task.checkCancellation()
         let observations = try context.database.moments.windowObservations(
@@ -153,13 +153,13 @@ struct MeetingNotesPreview: Sendable {
                 else { return nil }
                 return DateInterval(start: moment.timestamp, end: end)
             } + filter.intervals.map { DateInterval(start: $0.start, end: $0.end) }
-        return try preview(records, range: range, app: app, hidden: hidden)
+        return try preview(records, range: range, micOnly: micOnly, hidden: hidden)
     }
 
     static func preview(
         _ records: [TranscriptRecord],
         range: MeetingNotesRange,
-        app: MeetingApp,
+        micOnly: Bool,
         hidden: [DateInterval]
     ) throws -> Self {
         let redactor = Redactor()
@@ -167,7 +167,7 @@ struct MeetingNotesPreview: Sendable {
             index,
             entry -> MeetingNotesLine? in
             try Task.checkCancellation()
-            guard app != .zoom || entry.stream == .mic,
+            guard !micOnly || entry.stream == .mic,
                 range.permits(startedAt: entry.startedAt, endedAt: entry.endedAt, hidden: hidden)
             else { return nil }
             return MeetingNotesLine(

@@ -6,7 +6,13 @@ nonisolated enum MeetingSignalHardware {
     static func sample() -> MeetingSignalSnapshot? {
         guard #available(macOS 14.2, *) else { return nil }
         guard let processes = processes(), let assertions = assertions() else { return nil }
-        return MeetingSignalSnapshot(processes: processes, assertions: assertions)
+        return MeetingSignalSnapshot(
+            processes: processes,
+            assertions: assertions,
+            zoomCalls: processes.filter {
+                $0.endpoint.app == .zoom && $0.input && ZoomCall.isRunning(pid: $0.endpoint.pid)
+            }.map(\.endpoint.pid)
+        )
     }
 
     @available(macOS 14.2, *)

@@ -8,7 +8,7 @@ nonisolated struct MeetingConsent: Sendable {
     private(set) var waiting: MeetingEndpoint?
 
     private var preference: MeetingPreference = .off
-    private var confirmed = false
+    private(set) var confirmed = false
     private var suppressed: [MeetingEndpoint] = []
 
     init() {}
@@ -32,7 +32,7 @@ nonisolated struct MeetingConsent: Sendable {
             let next = preferences[endpoint.app] ?? .off
             let isConfirmed = signal == .confirmed(endpoint)
             guard next != .off,
-                endpoint.app != .zoom || (next == .ask && !isConfirmed),
+                endpoint.app != .zoom || next == .ask,
                 !confirmed || isConfirmed,
                 preference != .always || next == .always
             else {
@@ -66,6 +66,14 @@ nonisolated struct MeetingConsent: Sendable {
     mutating func decline(_ endpoint: MeetingEndpoint) {
         guard prompt == endpoint else { return }
         stop()
+    }
+
+    mutating func continueUnconfirmed() {
+        confirmed = false
+    }
+
+    func isSuppressed(_ endpoint: MeetingEndpoint) -> Bool {
+        suppressed.contains(endpoint)
     }
 
     mutating func interrupt() {

@@ -57,7 +57,7 @@ extension AppDelegate {
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
                     meetingDetectionAvailable,
-                    endpoint.app != .zoom, CGPreflightScreenCaptureAccess(),
+                    CGPreflightScreenCaptureAccess(),
                     SystemAudioExclusions.processIDs(
                         running: [(processID: endpoint.pid, bundleID: endpoint.app.bundleID)],
                         silenced: context.config.exclusions.effectiveBundleIDs
@@ -104,6 +104,8 @@ extension AppDelegate {
             start: review.start,
             end: review.end,
             app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },
