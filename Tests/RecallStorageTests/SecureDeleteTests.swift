@@ -204,8 +204,7 @@ private let laterMarker = "drumplestavikon"
     #expect(throws: StorageError.self) { try database.scrubFreePagesOnceIfDue() }
 
     try writer.database.execute("ROLLBACK")
-    let store = try database.database.prepare("PRAGMA temp_store")
-    #expect(try store.step() && store.int(at: 0) == 0)
+    #expect(try temporaryStore(of: database) == 0)
     #expect(try database.moments.search("kept").count == 1)
     #expect(try !Schema.hasScrubbedFreePages(database.database))
     #expect(try database.scrubFreePagesOnceIfDue() == .done)
@@ -231,8 +230,12 @@ private let laterMarker = "drumplestavikon"
     #expect(try database.scrubFreePagesOnceIfDue() == .done)
 
     #expect(sqlite3_memory_highwater(0) - before < 32 * 1_048_576)
-    let store = try database.database.prepare("PRAGMA temp_store")
-    #expect(try store.step() && store.int(at: 0) == 0)
+    #expect(try temporaryStore(of: database) == 0)
+}
+
+private func temporaryStore(of database: RecallDatabase) throws -> Int? {
+    let statement = try database.database.prepare("PRAGMA temp_store")
+    return try statement.step() ? statement.int(at: 0) : nil
 }
 
 private func leaveDeletedText(
