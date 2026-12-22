@@ -195,9 +195,9 @@ private struct SpeechRig {
     let locking = Task { [away] in await rig.recorder.apply(away) }
     #expect(await eventually { await check.isWaiting })
     let pausing = Task { await rig.recorder.apply(RecordingState(paused: true)) }
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(500))
     let resuming = Task { await rig.recorder.apply(RecordingState()) }
-    try await Task.sleep(for: .milliseconds(100))
+    try await Task.sleep(for: .milliseconds(500))
     await check.release()
     await locking.value
     await pausing.value

@@ -248,12 +248,12 @@ func aVideoThatReachesItsFullLengthDuringAPauseKeepsNothingFromThePause(
     try await frames.start()
     await source.send(squareFrame(x: 0, at: 1))
     await source.send(squareFrame(x: 40, at: 20))
-    try await waitUntil(within: 10) { gate.isHolding }
+    try await waitUntil { gate.isHolding }
     #expect(gate.isHolding)
 
     paused.withLock { $0 = true }
     let pausing = Task { await frames.apply(RecordingState(paused: true)) }
-    try await waitUntil(within: 10) { await frames.statusLine() == "paused" }
+    try await waitUntil { await frames.statusLine() == "paused" }
     gate.open()
     await pausing.value
     await frames.savesFinished()

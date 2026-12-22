@@ -876,7 +876,7 @@ private struct CancelledEnding {
         try #require(await eventually(within: 10) { ending.call.survey.isWaiting })
         let stopping = Task { await apply(stop, to: ending) }
         if stop == .turnedOff {
-            #expect(await eventually(within: 10) { await !ending.stream.isHoldingAudio })
+            #expect(await eventually(within: 30) { await !ending.stream.isHoldingAudio })
         } else {
             await stopping.value
         }

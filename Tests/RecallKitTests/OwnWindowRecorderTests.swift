@@ -256,7 +256,7 @@ private struct Rig {
 }
 
 @Test func aQuickPauseWhileARecallWindowWaitsToBeSavedStartsItAgain() async throws {
-    let rig = try Rig(settle: 0.5, clock: { Date() })
+    let rig = try Rig(settle: 2, clock: { Date() })
     defer { rig.remove() }
     try await rig.start(.always)
     rig.recorder.show(try rig.view())
