@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 import RecallCore
 import RecallEmbeddings
-import RecallKit
-
+@testable import RecallKit
 @testable import RecallServer
 @testable import RecallStorage
 
@@ -23,7 +22,62 @@ struct HistoryRow: Decodable {
 
 struct AskedQuestion: Decodable {
     let id, q: String
+    let from, to: TimeInterval
 }
+
+struct Resized: EmbeddingEngine {
+    let base: HuggingFaceEmbeddingEngine
+    let maxCharacters: Int
+    var modelID: String { base.modelID }
+    var dimensions: Int { base.dimensions }
+    func prepare() async throws { try await base.prepare() }
+    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
+        try await base.embed(texts, as: purpose)
+    }
+}
+
+func isSpeech(_ item: SearchItem) -> Bool {
+    if case .audio = item.source { return true }
+    return false
+}
+
+let pieceSize = ProcessInfo.processInfo.environment["CONTEST_PIECE"].flatMap(Int.init)
+
+func rows(_ sql: String, _ database: RecallDatabase, _ question: AskedQuestion) throws -> Set<Int64> {
+    let statement = try database.database.prepare(sql)
+    try statement.bind(question.from - 1, at: 1)
+    try statement.bind(question.to + 1, at: 2)
+    var found: Set<Int64> = []
+    while try statement.step() { found.insert(statement.int64(at: 0)) }
+    return found
+}
+
+func traced(
+    _ question: AskedQuestion,
+    database: RecallDatabase,
+    engine: any EmbeddingEngine
+) async throws -> [[Double]] {
+    guard let query = try await engine.embed([question.q], as: .query).first else { return [] }
+    let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
+    let everything = 10_000_000
+    let screens = try search.nearestMoments(to: query, filter: VectorFilter(), limit: everything)
+    let speech = try search.nearestTranscripts(to: query, filter: VectorFilter(), limit: everything)
+    let shown = try rows(
+        "SELECT rowid FROM moments WHERE timestamp BETWEEN ? AND ?", database, question
+    )
+    let said = try rows(
+        "SELECT id FROM transcript_segments WHERE started_at BETWEEN ? AND ?", database, question
+    )
+    return [(screens, shown), (speech, said)].map { matches, wanted in
+        let place = matches.firstIndex { wanted.contains($0.ownerID) }
+        return [
+            Double((place ?? -1) + 1),
+            place.map { Double(matches[$0].similarity) } ?? 0,
+            matches.first.map { Double($0.similarity) } ?? 0,
+        ]
+    }
+}
+
 
 struct Outcome: Encodable {
     let id: String
@@ -64,6 +118,7 @@ enum Gauge {
 let looks: [String: (mode: SearchMode, kind: SearchKind, limit: Int)] = [
     "rank": (.hybrid, .all, 10),
     "keyword": (.keyword, .all, 10),
+    "fair": (.hybrid, .all, 10),
     "deep": (.hybrid, .all, 100),
     "heard": (.hybrid, .audio, 10),
     "heardwords": (.keyword, .audio, 100),
@@ -88,6 +143,12 @@ func engine(_ name: String, models: URL) async throws -> HuggingFaceEmbeddingEng
     let engine = HuggingFaceEmbeddingEngine(model: model, folder: folder)
     try await engine.prepare()
     return engine
+}
+
+@available(macOS 15.0, *)
+func sized(_ name: String, models: URL) async throws -> any EmbeddingEngine {
+    let base = try await engine(name, models: models)
+    return pieceSize.map { Resized(base: base, maxCharacters: $0) } ?? base
 }
 
 @available(macOS 15.0, *)
@@ -147,7 +208,7 @@ func load(_ history: URL, into folder: URL, model: String, models: URL) async th
     let settled = Date(timeIntervalSince1970: newest + 7 * 86_400)
     let made = try await EmbeddingIndexer(
         database: database,
-        engine: try await engine(model, models: models),
+        engine: try await sized(model, models: models),
         battery: .never
     ).indexAll(now: { settled })
     print("INDEX ms", milliseconds(since: clock), "rows", made)
@@ -169,7 +230,7 @@ func ask(
     models: URL
 ) async throws {
     let database = try RecallDatabase.open(in: folder, keyStore: ContestKeys())
-    let engine = try await engine(model, models: models)
+    let engine = try await sized(model, models: models)
     let search = ServiceSearch(database: database, engine: engine)
     let queries = RecallQueries(
         database: database,
@@ -191,7 +252,9 @@ func ask(
         var reply = ""
         var warned = false
         let start = ContinuousClock.now
-        if let look = looks[way] {
+        if way == "trace" {
+            hits = try await traced(question, database: database, engine: engine)
+        } else if let look = looks[way] {
             var request = SearchRequest(
                 query: question.q,
                 mode: look.mode,
@@ -201,7 +264,17 @@ func ask(
             request.groupsRepeatedSpeech = true
             let response = try await search.localSearch(request)
             warned = response.note == SearchService.weakMatchNote
-            hits = response.items.map { item in
+            var items = response.items
+            if way == "fair" {
+                items = items.enumerated().sorted { one, two in
+                    if one.element.score != two.element.score {
+                        return one.element.score > two.element.score
+                    }
+                    let a = isSpeech(one.element), b = isSpeech(two.element)
+                    return a != b ? a : one.offset < two.offset
+                }.map(\.element)
+            }
+            hits = items.map { item in
                 switch item.source {
                 case .screen(let moment):
                     [moment.timestamp.timeIntervalSince1970, 0]
@@ -209,6 +282,23 @@ func ask(
                     [record.startedAt.timeIntervalSince1970, 1]
                 }
             }
+        } else if way.hasPrefix("times"), let budget = Int(way.dropFirst(5)) {
+            let found = try await queries.search(
+                QueryParameters(["q": question.q, "limit": "20"]),
+                answerLines: true,
+                phrase: false,
+                groupsRepeatedSpeech: true
+            )
+            reply = Joined(database: queries.database, budget: budget, window: 60).times(found)
+        } else if way.hasPrefix("both"), let budget = Int(way.dropFirst(4)) {
+            let found = try await queries.search(
+                QueryParameters(["q": question.q, "limit": "20"]),
+                answerLines: true,
+                phrase: false,
+                groupsRepeatedSpeech: true
+            )
+            let joined = Joined(database: queries.database, budget: budget, window: 60)
+            reply = try joined.both(found, query: question.q)
         } else if way.hasPrefix("joined"), let budget = Int(way.dropFirst(6)) {
             let found = try await queries.search(
                 QueryParameters(["q": question.q, "limit": "20"]),

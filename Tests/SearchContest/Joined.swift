@@ -35,6 +35,40 @@ struct Joined {
         return lines.joined(separator: "\n")
     }
 
+    static func label(_ hit: SearchResult) -> String {
+        let source =
+            hit.kind == .screen
+            ? "seen \(hit.app ?? "") | \(hit.windowTitle ?? "")" : "heard \(hit.speaker ?? "someone")"
+        return stamp(hit.startedAt) + " " + clipped(MCPTools.outgoing(source), 50)
+    }
+
+    func also(_ moments: ArraySlice<JoinedMoment>) -> String {
+        "Also: " + moments.map { Self.label($0.hits[0]) }.joined(separator: "; ")
+    }
+
+    func times(_ found: SearchReply) -> String {
+        let moments = grouped(found.results)
+        guard let first = found.results.first else { return "No match." }
+        let tail = moments.count > 1 ? also(moments.dropFirst().prefix(2)) : ""
+        let note = found.note.map { "Note: " + $0 + "\n" } ?? ""
+        let head = note + "1. " + Self.label(first) + ": "
+        let room = max(80, budget - head.utf8.count - tail.utf8.count - 1)
+        return head + Self.clipped(MCPTools.outgoingSnippet(first.snippet), room) + "\n" + tail
+    }
+
+    func both(_ found: SearchReply, query: String) throws -> String {
+        let moments = grouped(found.results)
+        guard let first = moments.first else { return "No match." }
+        let count = max(1, min(3, budget / 500))
+        let rest = moments.dropFirst(count).prefix(2)
+        let tail = rest.isEmpty ? "" : "\n" + also(rest)
+        var kept = found
+        kept.results = moments.prefix(count).flatMap(\.hits)
+        guard !first.hits.isEmpty else { return "No match." }
+        return try Joined(database: database, budget: budget - tail.utf8.count, window: window)
+            .reply(kept, query: query) + tail
+    }
+
     func grouped(_ results: [SearchResult]) -> [JoinedMoment] {
         var moments: [JoinedMoment] = []
         for hit in results {

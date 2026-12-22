@@ -36,6 +36,7 @@ def ranked(key, found):
         result[question["id"]] = {
             "rank": place,
             "both": kinds == {0, 1},
+            "warned": row["warned"],
             "silent": bool(row["hits"]) and not row["warned"],
         }
     return result
@@ -57,7 +58,7 @@ def handed(key, found):
     return result
 
 
-RANKED = {"rank", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
+RANKED = {"rank", "fair", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
 
 
 def counts(name, group):
@@ -86,6 +87,11 @@ def main(answers, *runs):
         if len(found) != len(key):
             raise SystemExit("inconclusive: missing questions")
         print("==", way, timing(found))
+        if way == "trace":
+            for question, row in zip(key, found):
+                parts = [f"{int(place)},{mine:.3f},{best:.3f}" for place, mine, best in row["hits"]]
+                print("T", question["id"], " ".join(parts))
+            continue
         if way in RANKED:
             scores = ranked(key, found)
             for kind in sorted({question["kind"] for question in real}) + ["all"]:
@@ -96,6 +102,8 @@ def main(answers, *runs):
                     if only and len(only) < len(group):
                         counts(f"  {kind}, {need} only", only)
             print("RANKS", way, " ".join(str(scores[q["id"]]["rank"]) for q in key))
+            good = [scores[q["id"]] for q in real if not q.get("extra") and 0 < scores[q["id"]]["rank"] <= 5]
+            print(f"good answers in the top five, marked weak {sum(row['warned'] for row in good)} of {len(good)}")
             silent = sum(scores[q["id"]]["silent"] for q in none)
             print(f"no answer     n {len(none):3} without a warning {silent}")
         else:
