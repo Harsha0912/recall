@@ -128,6 +128,8 @@ let package = Package(
             dependencies: [
                 "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallKit",
                 "RecallEmbeddings", .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "Embeddings", package: "swift-embeddings"),
+                .product(name: "Safetensors", package: "swift-safetensors"),
             ],
             path: "Tests/PerfHunt"
         ),

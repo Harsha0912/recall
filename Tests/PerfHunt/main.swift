@@ -39,6 +39,8 @@ case "reload":
     try await WriteRuns.reload()
 case "release":
     try await ReleaseRuns.run(Array(words.dropFirst()))
+case "graph":
+    if #available(macOS 26, *) { try await GraphRuns.run(words[1]) }
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
