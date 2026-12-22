@@ -206,3 +206,39 @@ func sinceParserRejectsImpossibleTimes(text: String) {
 
     #expect(calendar.dateComponents([.year, .month, .day], from: date).day == 6)
 }
+
+@Test func sinceParserReadsAClockTimeOnANamedDay() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    func at(_ day: Int, _ hour: Int, _ minute: Int = 0) throws -> Date {
+        try #require(
+            calendar.date(
+                from: DateComponents(year: 2026, month: 3, day: day, hour: hour, minute: minute)
+            )
+        )
+    }
+    let now = try at(5, 9)
+    let firstOfMonth = try at(1, 9)
+    let afterClocksChange = try at(9, 9)
+    let expected = [
+        ("yesterday 10:00", now, try at(4, 10)),
+        ("Yesterday 9:05", now, try at(4, 9, 5)),
+        ("today 08:30", now, try at(5, 8, 30)),
+        ("yesterday 10:00", firstOfMonth, try at(1, 10).addingTimeInterval(-86_400)),
+        ("yesterday 03:30", afterClocksChange, try at(8, 3, 30)),
+    ]
+    func read(_ text: String, now: Date) -> Date? {
+        SinceParser.date(from: text, now: now, calendar: calendar)
+    }
+    for (text, now, date) in expected {
+        #expect(read(text, now: now) == date, "\(text)")
+    }
+    for text in [
+        "yesterday 24:00", "yesterday 9:60", "yesterday 10", "yesterday  10:00",
+        "yesterday 10:00pm", "yesterday 10:00 ago",
+        "tomorrow 10:00", "10:00 yesterday", "yesterday today", "monday 10:00",
+    ] {
+        #expect(read(text, now: now) == nil, "\(text)")
+    }
+    #expect(read("yesterday 02:30", now: afterClocksChange) == nil)
+}
