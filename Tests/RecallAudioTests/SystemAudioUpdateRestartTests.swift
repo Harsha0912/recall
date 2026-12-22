@@ -240,6 +240,21 @@ private struct RestartRig: Sendable {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioUpdateRestartTests {
+    @Test func anOldFilterChangeStillBlocksANewOneJustBeforeItsLimit() async throws {
+        let rig = RestartRig(failFirst: false)
+        defer { rig.source.release() }
+        let old = try await rig.stallAndStop()
+        try await rig.start()
+        rig.at(44)
+        rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
+        await rig.input.refreshFilter()
+        #expect(await rig.source.updates.count == 1)
+        #expect(rig.input.lock.withLock { rig.input.updateInFlight })
+        await rig.input.stop()
+        rig.source.release()
+        await old.value
+    }
+
     @Test func aNewStreamCanChangeItsFilterWhenAnOldChangeIsNeverAnswered() async throws {
         let rig = RestartRig(failFirst: false)
         defer { rig.source.release() }

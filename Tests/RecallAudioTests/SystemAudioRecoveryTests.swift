@@ -47,7 +47,20 @@ private final class StallingSource: SystemAudioSource, @unchecked Sendable {
 
     var updateCount: Int { lock.withLock { updates } }
 
-    func permission() -> AudioPermission { .granted }
+    private var duringPermissionCheck: (@Sendable () -> Void)?
+
+    func onNextPermissionCheck(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { duringPermissionCheck = action }
+    }
+
+    func permission() -> AudioPermission {
+        let action = lock.withLock {
+            defer { duringPermissionCheck = nil }
+            return duringPermissionCheck
+        }
+        action?()
+        return .granted
+    }
 
     func listedApps(session: Int) async throws -> [ListedApp] {
         let answers = lock.withLock { () -> Bool in
@@ -502,6 +515,31 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         let piece = AudioSamples(samples: [0.5], startedAt: clock.now, heardAt: clock.instant)
         source.emit(piece, fromStart: 0)
         #expect(input.heldSeconds == 0)
+        await input.stop()
+    }
+
+    @Test func aStreamIsReplacedEvenWhenItsListRunsOutOfTimeMidCheck() async throws {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller], answeringListings: 1)
+        defer { source.answerListings() }
+        let stops = StopReports()
+        let input = systemInput(
+            source,
+            deadline: SurveyDeadline(sleep: { _ in await source.outlastStalledListing() }),
+            now: { clock.instant }
+        )
+        try await input.start(onSamples: { _ in }, onStop: { stops.record($0) })
+        await input.refreshFilter()
+        source.answerNewCalls()
+        clock.set(clock.wall(at: 19))
+        source.onNextPermissionCheck { clock.set(clock.wall(at: 21)) }
+        await input.refreshFilter()
+        #expect(source.listingCount == 2)
+        #expect(stops.all.isEmpty)
+
+        await input.refreshFilter()
+        #expect(source.listingCount == 2)
+        #expect(stops.all == ["system audio capture did not respond"])
         await input.stop()
     }
 
