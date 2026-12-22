@@ -110,6 +110,34 @@ struct MeetingAudioPermissionTests {
         #expect(permission.approvedApp == replacement)
     }
 
+    @Test func everyPrivacyStopClosesTheEndingOfACall() throws {
+        let stops: [(MeetingAudioPermission, Int) -> Void] = [
+            { permission, _ in permission.end() },
+            { permission, generation in permission.end(generation: generation) },
+            { permission, generation in permission.closeEnding(generation: generation) },
+            { permission, _ in permission.setSuspended(true, discarding: false) },
+            { permission, _ in permission.setSuspended(false, discarding: true) },
+            { permission, _ in permission.useManual(true) },
+        ]
+        for stop in stops {
+            let permission = MeetingAudioPermission()
+            permission.useManual(false)
+            permission.renew(app)
+            let generation = try #require(permission.finish())
+            #expect(!permission.allows(generation))
+            #expect(permission.approvedApp == nil)
+            #expect(!permission.renew(app, continuing: true))
+            permission.end(generation: generation + 5)
+            permission.closeEnding(generation: generation + 5)
+            #expect(permission.allows(generation, ending: true))
+            #expect(!permission.allows(generation + 1, ending: true))
+            stop(permission, generation)
+            #expect(!permission.allows(generation, ending: true))
+            #expect(permission.endingThrough(generation: generation) == nil)
+            #expect(permission.finish() == nil)
+        }
+    }
+
     @Test func staleSaveCannotBorrowManualPermission() {
         let (input, _) = automaticInput(clock: TestClock(Date()))
         let generation = input.bufferedGeneration
