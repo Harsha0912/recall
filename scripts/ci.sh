@@ -69,6 +69,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
   xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"
@@ -84,8 +85,14 @@ quick() {
 }
 
 build() {
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/python3 -IB scripts/ci_times.py restore
+  fi
   swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
     --disable-index-store -debug-info-format none
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/python3 -IB scripts/ci_times.py save
+  fi
 }
 
 main_group() {
