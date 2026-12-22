@@ -287,6 +287,25 @@ enum Loss {
             call("MCP search, common word, 100"), call("MCP context"),
         ]
         try await scene("quiet", serve, socket, calls: [], clients: 0, atLeast: 12)
+        if environment["PERF_SCENES"] == "small" {
+            let small = [
+                call("MCP context"), call("MCP timeline, everything, 1000"),
+                call("MCP context, project"), call("MCP transcript, everything, 2000"),
+            ]
+            for clients in [8, 24] {
+                try await scene(
+                    "\(link) small x\(clients)", serve, socket, calls: small, clients: clients,
+                    atLeast: 20, keepAsking: true
+                )
+            }
+            try await scene(
+                "\(link) small and ordinary x24", serve, socket, calls: small + ordinary,
+                clients: 24, atLeast: 20, keepAsking: true
+            )
+            remote?.stop()
+            serve.server.stop()
+            return
+        }
         if environment["PERF_SCENES"] != "ordinary" {
             for clients in [1, 4, 8] {
                 try await scene(
