@@ -55,6 +55,19 @@ private func report(
     )
 }
 
+@Test(arguments: [PermissionState.denied, .granted], [PermissionState.denied, .granted])
+func missingAccessibilityOpensTheWindowUnlessItWasSkipped(
+    screenRecording: PermissionState,
+    microphone: PermissionState
+) {
+    let current = report(.denied, screenRecording, microphone)
+    let others: [Permission] = [.screenRecording, .microphone]
+    #expect(OnboardingRecord.shouldShow(record: nil, report: current))
+    #expect(OnboardingRecord.shouldShow(record: OnboardingRecord(skipped: others), report: current))
+    let skipped = OnboardingRecord(skipped: others + [.accessibility])
+    #expect(!OnboardingRecord.shouldShow(record: skipped, report: current))
+}
+
 @Test func theRecordRoundTripsAndIsPrivate() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-onboarding-\(UUID().uuidString)")
