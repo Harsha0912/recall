@@ -54,6 +54,8 @@ serial_cases=(
   aHeadTheSpeechCheckCannotJudgeIsLeftInItsChunk
   aHeadIsJudgedOnWholeWindowsOfTheSpeechCheck
   aReplacedSearchStopsInsideTheDatabaseAndLeavesItUsable
+  healthAnswersWhileQuestionsKeepEveryCoreBusy
+  questionsAreAnsweredWhileEverySharedThreadIsBusy
 )
 for test_name in "${serial_cases[@]}"; do
   probes="$probes|$test_name"
