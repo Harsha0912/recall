@@ -471,7 +471,7 @@ private final class TestClock: @unchecked Sendable {
     let clock = TestClock()
     let rig = try Rig(clock: { clock.now })
     defer { rig.remove() }
-    let vault = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
+    let vault: [String: Any] = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
     func shared() throws -> [String] {
         let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
         return try rig.database.hiding(filter).moments
@@ -492,9 +492,8 @@ private final class TestClock: @unchecked Sendable {
 
     clock.move(by: -7_200)
     for (index, date) in [-7_200.0, -86_400, 7_200].enumerated() {
-        let config = vault as [String: Any]
         try rig.write(
-            config.merging(["server": ["enabled": index % 2 == 0]]) { $1 },
+            vault.merging(["server": ["enabled": index % 2 == 0]]) { $1 },
             changedAt: Date().addingTimeInterval(date)
         )
         #expect(try shared().isEmpty)
@@ -503,7 +502,7 @@ private final class TestClock: @unchecked Sendable {
     #expect(try shared() == ["after"])
     clock.move(by: 14_400)
     try rig.write(
-        vault.merging(["server": ["enabled": true]] as [String: Any]) { $1 } as [String: Any]
+        vault.merging(["server": ["enabled": true]]) { $1 }
     )
     #expect(try shared() == ["after"])
 
@@ -520,6 +519,47 @@ private final class TestClock: @unchecked Sendable {
     #expect(try shared().isEmpty)
     try rig.write([:])
     #expect(try shared().sorted() == ["after", "before", "last"])
+}
+
+private enum RulesFile: CaseIterable {
+    case missing, empty, damaged, older, negative, folder
+}
+
+@Test(arguments: RulesFile.allCases)
+private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) async throws {
+    let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Diary"]])
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    func shared() throws -> [String] {
+        let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
+        return try rig.database.hiding(filter).moments
+            .moments(from: .distantPast, to: .distantFuture).map(\.windowTitle)
+    }
+    try await rig.start(.always)
+    rig.recorder.show(try rig.view(title: "before"))
+    #expect(try await rig.becomes(true))
+    #expect(try shared() == ["before"])
+    let older = try Data(contentsOf: file)
+    rig.recorder.show(nil)
+    await rig.recorder.settled()
+    try rig.write(["claudeHiddenBundleIDs": ["com.example.Diary", "com.example.Vault"]])
+    let config = try ConfigFile.load(dataDirectory: rig.folder)
+    try WindowCopyRules.settle(config, in: rig.folder, database: rig.database)
+    #expect(try shared().isEmpty)
+
+    try FileManager.default.removeItem(at: file)
+    switch state {
+    case .missing: break
+    case .empty: try Data().write(to: file)
+    case .damaged: try Data(#"{"rules": "x", "row":"#.utf8).write(to: file)
+    case .older: try older.write(to: file)
+    case .negative:
+        let rules = try WindowCopyRules.fingerprint(config)
+        try JSONEncoder().encode(WindowCopyRules(rules: rules, row: -1)).write(to: file)
+    case .folder:
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    }
+    #expect(try shared().isEmpty)
 }
 
 @Test func deletedRowsNeverMakeAHiddenCopyVisible() async throws {

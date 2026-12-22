@@ -146,6 +146,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     try controller.perform(.recordOwnWindows(.off))
     #expect(try controller.control.read() == RecordingState())
     #expect(OwnWindowRecording.allCases.map(\.title) == ["Off", "While Marking", "Always"])
+    #expect(OwnWindowRecording.settingsNote.contains("with whatever else was on screen"))
 }
 
 @MainActor
