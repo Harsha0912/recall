@@ -11,8 +11,8 @@ extension TextWalker {
     private static let longRow = 1_000
     private static let stepBack = 200
     private static let mostSteps = 10
-    private static let longestPartOfACard = 18
-    private static let shortestPartOfACard = 7
+    static let longestPartOfACard = 18
+    static let shortestPartOfACard = 7
     private static let longestSearch = 60
     private static let longestSeparator = 8
 
@@ -170,9 +170,15 @@ extension TextWalker {
         return end > place ? [place..<end] : []
     }
 
-    private static func valueRow(after place: Position, in text: String) -> [Range<Position>] {
-        let end = rowEnd(at: place, in: text)
-        let row = text[place..<end].trimmingCharacters(in: .whitespaces)
+    private static func valueRow(after gap: Position, in text: String) -> [Range<Position>] {
+        var place = gap
+        var end = rowEnd(at: place, in: text)
+        var row = text[place..<end].trimmingCharacters(in: .whitespaces)
+        while row.count == 1, ":=\u{FF1A}\u{FF1D}".contains(row), end < text.endIndex {
+            place = afterBreak(end, in: text)
+            end = rowEnd(at: place, in: text)
+            row = text[place..<end].trimmingCharacters(in: .whitespaces)
+        }
         guard let last = row.last, last != ":", last != "=", !isKeyMarker(at: place, in: text)
         else { return [] }
         let word = String(row.prefix { !$0.isWhitespace })
@@ -212,14 +218,15 @@ extension TextWalker {
             let searchEnd = after.last?.range.upperBound ?? before.first?.range.upperBound
         else { return [] }
         let cards = cards(in: searchStart..<searchEnd, of: text)
-        var drop = rows(covering: first..<last, in: text)
+        var range = first..<last
+        var drop = rows(covering: range, in: text)
         while let card = cards.first(where: {
             $0.overlaps(drop)
                 && ($0.lowerBound < drop.lowerBound || $0.upperBound > drop.upperBound)
         }) {
-            let wider =
-                min(card.lowerBound, drop.lowerBound)..<max(card.upperBound, drop.upperBound)
-            drop = rows(covering: wider, in: text)
+            range =
+                min(card.lowerBound, range.lowerBound)..<max(card.upperBound, range.upperBound)
+            drop = rows(covering: range, in: text)
         }
         return [drop]
     }

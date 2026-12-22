@@ -68,20 +68,28 @@ public struct TextWalker {
         let deadline: ContinuousClock.Instant
         var lines: [String] = []
         var seen: Set<String> = []
+        var repeats: [Repeat] = []
         var nodeCount = 0
         var characterCount = 0
         var isFull = false
         var stoppedEarly = false
-        var gaps: [Int] = []
+        var gaps: [Gap] = []
         var end = End.whole
 
         mutating func markGap() {
-            if gaps.last != lines.count { gaps.append(lines.count) }
+            let gap = Gap(line: lines.count, repeats: repeats.count)
+            if gaps.last != gap { gaps.append(gap) }
         }
     }
 
     private static func finishedText(of state: WalkState) -> String {
-        finishedText(state.lines, gaps: state.gaps, end: state.end)
+        let (lines, gaps) = restoring(
+            state.repeats,
+            gaps: state.gaps,
+            isCut: state.end != .whole,
+            in: state.lines
+        )
+        return finishedText(lines, gaps: gaps, end: state.end)
     }
 
     private func visit<Node: AccessibilityNode>(
@@ -89,6 +97,7 @@ public struct TextWalker {
         depth: Int,
         inDocument: Bool = false,
         inToolbar: Bool = false,
+        above: String? = nil,
         state: inout WalkState
     ) {
         if state.isFull { return }
@@ -153,12 +162,13 @@ public struct TextWalker {
             }
         }
         if let text {
-            add(text, to: &state)
+            add(text, above: above, to: &state)
         }
+        let shown = text ?? above
         guard let address = state.address else {
             if listed == nil { state.markGap() }
             for child in listed ?? [] {
-                visit(child, depth: depth + 1, state: &state)
+                visit(child, depth: depth + 1, above: shown, state: &state)
             }
             return
         }
@@ -210,6 +220,7 @@ public struct TextWalker {
                 depth: depth + 1,
                 inDocument: inDocument || web,
                 inToolbar: inToolbar || role == AccessibilityRole.toolbar,
+                above: shown,
                 state: &state
             )
         }
@@ -232,9 +243,15 @@ public struct TextWalker {
         }
     }
 
-    private func add(_ rawText: String, to state: inout WalkState) {
+    private func add(_ rawText: String, above: String?, to state: inout WalkState) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty || state.seen.contains(text) {
+        if text.isEmpty {
+            return
+        }
+        if state.seen.contains(text) {
+            if text != above?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                state.repeats.append(Repeat(index: state.lines.count, text: text))
+            }
             return
         }
 
