@@ -343,6 +343,7 @@ func timedHideReloadsAllExistingReaders(removedEarly: Bool) async throws {
             browser,
             duration: nil,
             dataDirectory: test.folder,
+            latest: LatestRecord(before: .distantFuture, time: nil),
             now: time,
             replacing: rule
         )
