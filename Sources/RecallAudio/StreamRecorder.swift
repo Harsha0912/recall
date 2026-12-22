@@ -362,6 +362,7 @@ actor StreamRecorder {
             return
         }
         askedInputAt = nil
+        let startedLate = input.startedLate(generation: inputGeneration)
         guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
             askedInputAt = now()
             closing = true
@@ -373,6 +374,7 @@ actor StreamRecorder {
             }
             return
         }
+        if startedLate { incompleteMeeting = inputGeneration }
         input.beginBuffering(generation: inputGeneration)
         running = true
         discardOnStop = false
