@@ -100,22 +100,25 @@ struct MomentTimeline: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(
+                PanelIconButton(target: PanelMetrics.back, reach: PanelMetrics.backReach)
+            )
             .focused($backFocused)
             .onChange(of: backFocused) { player.backControlFocused = backFocused }
             .accessibilityFocused($readingBack)
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
+            .padding(.top, PanelMetrics.tight)
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .padding(.leading, -PanelMetrics.backReach.trailing)
             .allowsHitTesting(false)
             Spacer(minLength: 0)
             if let recent = player.recent {

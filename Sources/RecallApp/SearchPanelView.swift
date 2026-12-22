@@ -215,7 +215,7 @@ struct SearchPanelView: View {
                 .frame(height: PanelMetrics.grip)
                 .padding(
                     .leading,
-                    model.timeline == nil ? 0 : PanelMetrics.tight + PanelMetrics.back
+                    model.timeline == nil ? 0 : PanelMetrics.backCorner
                 )
             HStack(spacing: PanelMetrics.tight) {
                 if let settings = model.settings,
