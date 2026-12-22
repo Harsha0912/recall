@@ -122,12 +122,14 @@ struct MeetingCoverageTests {
         try fixture.see(.none)
         fixture.controller.set(.off, for: .webex)
         #expect(fixture.events == ["finish"])
+        #expect(fixture.controller.savingCallEnd)
         if turnedOff {
             fixture.controller.set(.off, for: .teams)
         } else {
             fixture.controller.suspend()
         }
         #expect(fixture.events == ["finish", "withdraw"])
+        #expect(!fixture.controller.savingCallEnd)
         #expect(try fixture.incomplete())
     }
 
