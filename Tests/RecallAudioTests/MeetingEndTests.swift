@@ -676,6 +676,26 @@ struct MeetingEndTests {
         await call.close()
     }
 
+    @Test func aShortLastWordDoesNotMakeTheNextCallIncomplete() async throws {
+        let call = try EndingCall()
+        try await call.talk(0.5, from: 13, lastSurvey: 14.9)
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        call.confirm(at: 20, continuing: false)
+        try #require(
+            await eventually(within: 10) {
+                await call.recorder.statusLine().contains("system recording")
+            }
+        )
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
+        call.confirm(at: 22)
+        call.hangUp()
+        #expect(await call.report(2) == true)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
     @Test func aCallWhoseRecordingHadToStartAgainIsIncomplete() async throws {
         let call = try EndingCall()
         call.source.failStartOnce()

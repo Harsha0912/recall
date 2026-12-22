@@ -363,8 +363,10 @@ actor StreamRecorder {
             complete: check == .complete && !chunker.holdsTooLittleSpeech
                 && incompleteMeeting != inputGeneration
         )
-        if check != .unsafe, before == discards, let chunk = chunker.finish() {
-            await save(chunk)
+        if check != .unsafe, before == discards {
+            let chunk = chunker.finish()
+            reportShortSpeech()
+            if let chunk { await save(chunk) }
         }
         guard check != .unsafe, before == discards,
             let through = input.endingThrough(generation: inputGeneration)
