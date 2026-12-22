@@ -95,6 +95,12 @@ func anythingElseOnTheDisplayIsSomethingToSee(layer: Int) async {
     #expect(await released(Stage([leftOut]), on: secondDisplay).map(\.hasNothingToSee) == [false])
 }
 
+@Test func anAppMissingFromTheFilterIsNotSomethingToSee() async {
+    let unlisted = window(8, of: 99, at: display)
+    #expect(await released(Stage([unlisted])).map(\.hasNothingToSee) == [true])
+    #expect(await released(Stage([unlisted, window(9)])).map(\.hasNothingToSee) == [false])
+}
+
 @Test func whatWasOnScreenWhenThePictureArrivedDecides() async {
     let panel = window(8, layer: 101)
     #expect(
