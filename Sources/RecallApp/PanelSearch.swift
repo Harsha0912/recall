@@ -132,10 +132,7 @@ struct PanelSearch: Sendable {
     func page(_ request: RecallKit.SearchRequest) async throws -> PanelPage {
         try await detached {
             var request = request
-            let last = request.query.split(whereSeparator: \.isWhitespace).last
-            request.matchLastWordPrefix =
-                (last?.count ?? 0) >= 2
-                && request.query.last.map { $0.isLetter || $0.isNumber } == true
+            request.matchLastWordPrefix = request.completesLastWord
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             request.limit = min(max(request.limit, 1), 100)
             if request.query.isEmpty && !request.phrase {

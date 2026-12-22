@@ -751,7 +751,7 @@ claude mcp add --scope user --transport http recall-http http://127.0.0.1:3939/m
 
 ## Search in Recall
 
-Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. Escape takes you back to the list. Press Escape there to close the panel.
+Press Option-F to see recent moments. Type words you saw on screen or heard in a recording. Use **Search filters** to narrow results by time, source, app, or speaker. Select a result with the Up and Down arrows. Press Return to open it. The words you searched for are marked in its text. In a screen result, press Return again to go to them. Escape takes you back to the list. Press Escape there to close the panel.
 
 Open a result to browse nearby frames or play the matching audio. Recent frames can take a few minutes to appear. Recall checks again while the result stays open. Some results have text only.
 

@@ -409,7 +409,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             model.move(code == 125 ? 1 : -1)
             marks.cursorMoved()
         case 36, 76:
-            guard model.detail == nil else { return false }
+            guard model.detail == nil else {
+                guard let player = model.detailPlayer, player.sound != .asking else { return false }
+                return player.showNextMatch()
+            }
             guard marks.phase == .idle else { return true }
             model.open()
         default: return false
