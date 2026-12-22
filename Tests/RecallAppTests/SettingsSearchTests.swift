@@ -103,6 +103,12 @@ struct SettingsSearchTests {
         #expect(SettingsItem.matching(words, in: SettingsItem.all).first == item)
     }
 
+    @Test func markingFindsTheTimeMarkerAndTheOwnWindowsChoice() {
+        let found = SettingsItem.matching("marking", in: SettingsItem.all)
+        #expect(found.contains(.timeMarker))
+        #expect(found.contains(.ownWindows))
+    }
+
     @Test func grokFindsOnlyRemoteMCPAndNonsenseFindsNothing() {
         let model = model()
         model.remote = RemoteAccess(directory: FileManager.default.temporaryDirectory)

@@ -134,7 +134,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .hiddenApps: "exclude hide block privacy private secret apps"
         case .quickSearch: "hotkey keyboard key keys option f"
         case .otherShortcuts: "hotkey keyboard key keys pause replay pin"
-        case .timeMarker: "fn globe function key mark range"
+        case .timeMarker: "fn globe function key mark marking range"
         case .storageSizes: "space full size gb disk free video audio"
         case .dataFolder:
             "delete erase remove clear reset everything all history files location finder"
