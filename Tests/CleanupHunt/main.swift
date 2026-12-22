@@ -153,6 +153,10 @@ func make(_ days: Int, _ perDay: Int) throws {
     let started = Date()
     try generate(days: days, perDay: perDay)
     let db = try open(), old = Date() - Double(days) * day
+    if let extra = Int(ProcessInfo.processInfo.environment["HUNT_TOPUP"] ?? ""), extra > 0 {
+        try db.database.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(extra * 1_000_000 / 850)) INSERT INTO embedding_vectors (chunk_key, vector) SELECT CAST(printf('top%013d', i) AS BLOB), randomblob(768) FROM n")
+        print("topped up to \(size()) after \(Int(Date().timeIntervalSince(started))) s")
+    }
     try db.inTransaction {
         for n in 0..<2_000 {
             let kept = "\(keptMarker) kept \(n) " + (0..<6).map { _ in line() }.joined()
@@ -162,7 +166,7 @@ func make(_ days: Int, _ perDay: Int) throws {
         }
     }
     try db.database.execute("PRAGMA secure_delete = OFF")
-    _ = try db.moments.delete(from: .distantPast, to: Date() - Double(days) * day * 0.9)
+    _ = try db.moments.delete(from: .distantPast, to: Date() - Double(days) * day * (days > 1_000 ? 0.99 : 0.9))
     _ = try db.purgeDeletedContent()
     try db.database.execute("DROP TABLE free_pages_scrubbed")
     try db.database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -309,14 +313,14 @@ func fresh(_ name: String) throws -> URL {
     return root
 }
 func drop(_ root: URL) { try? FileManager.default.removeItem(at: root) }
-func prepare(_ days: Int) throws {
+func prepare(_ days: Int, topUp: Int = 0) throws {
     drop(base)
     print("== \(days) days, \(ProcessInfo.processInfo.physicalMemory / 1_000_000_000) GB memory, \(freeBytes(dir.path) / 1_000_000_000) GB free disk")
-    print(try child(["make", base.path, "\(days)", "1100"]).split(separator: "\n").last.map { String($0) } ?? "nothing made")
+    print(try child(["make", base.path, "\(days)", "1100"], ["HUNT_TOPUP": "\(topUp)"]).split(separator: "\n").last.map { String($0) } ?? "nothing made")
     print("start: \(try child(["check", base.path]))")
 }
-func series(_ days: Int, _ runs: Int) throws {
-    try prepare(days)
+func series(_ days: Int, _ runs: Int, _ topUp: Int) throws {
+    try prepare(days, topUp: topUp)
     let order = [["old", "new", "same"], ["new", "same", "old"], ["same", "old", "new"]]
     for n in 0..<runs {
         for label in order[n % 3] {
@@ -381,7 +385,7 @@ func full(_ days: Int, _ only: String) throws {
     }
 }
 func low(_ days: Int, _ only: Int) throws {
-    try prepare(days)
+    try prepare(days, topUp: 3_400)
     for held in [only] {
         let p = Process(), pipe = Pipe()
         if held > 0 {
@@ -415,7 +419,7 @@ case "run": try run(args[3], args.count > 4 && args[4] == "any")
 case "check": try check()
 case "control": try control()
 case "hog": hog(Double(args[3])!)
-case "series": try series(Int(args[3])!, Int(args[4])!)
+case "series": try series(Int(args[3])!, Int(args[4])!, args.count > 5 ? Int(args[5])! : 0)
 case "audits": try audits(args[3], Int(args[4])!)
 case "kills": try kills(args[3], Int(args[4])!, args[5], Int(args[6])!)
 case "full": try full(Int(args[3])!, args[4])
