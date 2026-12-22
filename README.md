@@ -498,7 +498,16 @@ A Recall window can show old history, so Recall checks each one first, which tak
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
-Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+
+**Record More of Recall’s Windows**, below that choice, is off unless you turn it on, and does nothing while the choice is **Off**. With it on, Recall also records:
+
+- a window showing a picture with no saved list of its apps, or whose list is missing. Recall still leaves it out when nearby text, or a list it does have, shows an app or site you exclude or hide now. Otherwise it can't tell what is in the background. Hidden apps and sites are still recorded, so one can be visible there even if you hid it long before the picture was taken. So can an app or site you excluded after it was taken. AI apps may get such a picture through the new recording, even though they can't get the original. Pictures kept only on this Mac, or with a damaged record, stay out
+- a window showing earlier recordings of Recall itself, if they were made under the hide and exclude rules in effect now. Each new recording has its own time limit, so what it shows can stay after the original is gone, and longer if you open it again. Deleting the original still deletes every Recall-window recording made since. A list of the latest moments that shows Recall's own recordings stays out, because it would keep adding itself
+- **Settings → Status**, which can name apps left out of the video. Its changing lines are in the picture, not in the saved text
+- **Settings → Hidden from AI**. AI apps can then read which apps you hide from them
+
+Menus, dialogs, approvals, Cloud AI Apps, Remote MCP, Replay, deleted items and playing videos stay out with it on too. How long recordings are kept doesn't change. Turning it off doesn't remove what was already recorded.
 
 What happens to these recordings:
 
@@ -545,7 +554,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
-- `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
+- `control.json` holds the pause, call mode and visual record switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
