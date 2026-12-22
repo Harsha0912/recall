@@ -58,6 +58,10 @@ final class Meter: @unchecked Sendable {
         }
     }
 
+    var silentFor: Double {
+        lock.withLock { state == "ZERO" ? Date().timeIntervalSince(since) : 0 }
+    }
+
     func line() -> String {
         lock.withLock {
             defer { loudestLeftOut = 0 }
@@ -182,6 +186,18 @@ final class PlainListener: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         say("listen \(wallTime()) \(name) start \(answer), leaves out \(left.map(\.processID))")
     }
 
+    func stop() async {
+        nonisolated(unsafe) let old = lock.withLock {
+            defer { stream = nil }
+            return stream
+        }
+        guard let old else { return }
+        let answer = await AnswerRuns.answered(10) { answer in
+            old.stopCapture { answer(AnswerRuns.text($0)) }
+        }
+        say("listen \(wallTime()) \(name) stop \(answer)")
+    }
+
     func stream(
         _ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer,
         of type: SCStreamOutputType
@@ -254,6 +270,18 @@ enum ListenRuns {
         for one in listeners { say("listen total \(one.meter.line())") }
     }
 
+    static func compare(_ spy: SpySource, _ round: Int) async {
+        say("listen \(wallTime()) COMPARE \(round) recall silent for \(f(spy.meter.silentFor))s")
+        for (name, leavesOut) in [("fresh-leaves", true), ("fresh-all", false)] {
+            let one = PlainListener("\(name)-\(round)", leavesOut: leavesOut)
+            await one.start()
+            try? await Task.sleep(for: .seconds(5))
+            say("listen \(wallTime()) COMPARE \(one.meter.line())")
+            await one.stop()
+            say("listen \(wallTime()) COMPARE \(round) after \(name): recall silent for \(f(spy.meter.silentFor))s")
+        }
+    }
+
     static func recall(seconds: Int) async throws {
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess() else { return say("listen: NOT ALLOWED") }
@@ -296,9 +324,17 @@ enum ListenRuns {
         }
         var last = ("", "", "", "")
         var round = 0
+        var compared = 0
+        var nextCompare = Date()
         while Date().timeIntervalSince(opened) < Double(seconds) {
             try await Task.sleep(for: .seconds(1))
             round += 1
+            if spy.meter.silentFor > 3, compared < 3, Date() > nextCompare {
+                compared += 1
+                nextCompare = Date().addingTimeInterval(35)
+                let turn = compared
+                Task { await compare(spy, turn) }
+            }
             let now = (
                 String(await frames.statusLine().prefix(110).filter { !$0.isNumber }),
                 String(await sound.statusLine().prefix(160).filter { !$0.isNumber }),
@@ -318,6 +354,7 @@ enum ListenRuns {
         }
         for source in [frames, sound] as [any CaptureSource] { await source.stop() }
         await sound.waitForChunkHandler()
+        say("listen total ZERO at the end for \(f(spy.meter.silentFor))s")
         say("listen total \(spy.meter.line())")
         say("listen total \(saved.meter.line())")
     }

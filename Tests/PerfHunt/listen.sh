@@ -25,33 +25,30 @@ marker() {
 }
 marker kept 880; one=$made; marker leftout 440; two=$made; sleep 5
 echo "TONES kept pid $one leftout pid $two"
-round=0; onsets=0
-while [ $(( $(date +%s) + 130 )) -lt $until ]; do
-  round=$((round + 1)); kind=burst; [ $((round % 4)) -eq 0 ] && kind=control
-  [ $round -eq 1 ] || { pkill -9 -x replayd; sleep 2; }
-  "$b" listen plain 100 < /dev/null > "$p/plain.log" 2>&1 & x=$!
-  "$b" listen recall 100 < /dev/null > "$p/recall.log" 2>&1 & y=$!
-  sleep 30; from=$(date '+%H:%M:%S'); said=none
-  if [ $kind = burst ]; then said=$("$b" answers picture-filters 3300 0 < /dev/null 2>&1 | grep '^PERF' | tail -1 | cut -c6-110); fi
-  to=$(date '+%H:%M:%S')
-  for _ in $(seq 1 100); do alive=0; for q in $x $y; do kill -0 $q 2>/dev/null && alive=1; done; [ $alive = 1 ] || break; sleep 1; done
-  for q in $x $y; do kill -9 $q 2>/dev/null; wait $q 2>/dev/null; done
-  echo "ROUND $round $kind $from to $to $said"
-  for log in plain recall; do
-    grep '^PERF listen total' "$p/$log.log" | cut -c13-190
-    grep '^PERF listen' "$p/$log.log" | grep -E ' then |no samples|ended|did not|failed|error|no answer' | grep -vE 'nothing yet.* then tone' | cut -c13-190 | head -12
-  done
-  if grep -qE '(recall-gets|plain).* then ZERO' "$p/plain.log" "$p/recall.log"; then
-    onsets=$((onsets + 1)); [ $onsets -le 4 ] && grep '^PERF listen' "$p/recall.log" | grep -E 'recall (starts|changes|filter|capture|survey)|status' | cut -c13-300 | tail -16
-    if [ $onsets -le 2 ]; then
-      at=$(cat "$p/recall.log" "$p/plain.log" | grep -E '(recall-gets|plain).* then ZERO' | awk '{print $3}' | cut -c1-8 | sort | head -1); day=$(date '+%Y-%m-%d')
+round=0; silent=0
+while [ $(( $(date +%s) + 330 )) -lt $until ]; do
+  round=$((round + 1))
+  "$b" return 45 keeps < /dev/null 2>&1 | grep '^PERF return sound' | cut -c6-120
+  "$b" listen recall 260 < /dev/null > "$p/recall.log" 2>&1 & y=$!
+  sleep 60; from=$(date '+%H:%M:%S')
+  "$b" answers picture-filters 8000 0 < /dev/null > "$p/other.log" 2>&1 & o=$!
+  for _ in $(seq 1 235); do kill -0 $y 2>/dev/null || break; sleep 1; done
+  kill -9 $y $o 2>/dev/null; wait $y 2>/dev/null; wait $o 2>/dev/null
+  echo "ROUND $round other program from $from"
+  grep '^PERF listen' "$p/recall.log" | grep -vE 'detail|nothing yet.* then tone|survey' | cut -c13-250 | head -60
+  grep '^PERF answers' "$p/other.log" | grep -E 'no answer|new stream|error' | cut -c6-130
+  if grep -q 'recall-gets.* then ZERO' "$p/recall.log"; then
+    silent=$((silent + 1))
+    grep '^PERF listen' "$p/recall.log" | grep -E 'detail|survey' | cut -c13-330 | head -14
+    if [ $silent -le 2 ]; then
+      at=$(grep -E 'recall-gets.* then ZERO' "$p/recall.log" | awk '{print $3}' | cut -c1-8 | head -1); day=$(date '+%Y-%m-%d')
       s=$(date -j -v-3S -f '%Y-%m-%d %H:%M:%S' "$day $at" '+%Y-%m-%d %H:%M:%S'); e=$(date -j -v+2S -f '%Y-%m-%d %H:%M:%S' "$day $at" '+%Y-%m-%d %H:%M:%S')
       echo "SYSTEM LOG AROUND $at"
-      /usr/bin/log show --start "$s" --end "$e" --style compact --predicate '(process == "replayd" OR process == "coreaudiod") AND (eventMessage CONTAINS[c] "audio" OR eventMessage CONTAINS[c] "tap" OR eventMessage CONTAINS[c] "exclu" OR eventMessage CONTAINS[c] "mute")' < /dev/null 2>/dev/null | cut -c12-210 | awk '{k=$0; sub(/^[^\]]*\]/,"",k); gsub(/0x[0-9a-f]+|[0-9]+/,"#",k); if(c[k]++<2)print}' | head -40
+      /usr/bin/log show --start "$s" --end "$e" --style compact --predicate '(process == "replayd" OR process == "coreaudiod") AND (eventMessage CONTAINS[c] "audio" OR eventMessage CONTAINS[c] "tap" OR eventMessage CONTAINS[c] "exclu" OR eventMessage CONTAINS[c] "mute")' < /dev/null 2>/dev/null | cut -c12-230 | awk '{k=$0; sub(/^[^\]]*\]/,"",k); gsub(/0x[0-9a-f]+|[0-9]+/,"#",k); if(c[k]++<2)print}' | head -50
     fi
   fi
 done
 for m in kept leftout; do grep '^PERF marker' "$p/$m.log" | cut -c6- | awk -v m=$m '/tone seconds/{n++; if($NF<9.5)short++; next}{print}END{print m, "looks", n, "short", short+0}'; done
 kill $one $two
-echo "ROUNDS $round WITH ZEROS $onsets"
+echo "ROUNDS $round SILENT $silent"
 finish 0
