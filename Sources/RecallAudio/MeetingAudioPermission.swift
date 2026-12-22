@@ -1,6 +1,12 @@
 import Foundation
 
 final class MeetingAudioPermission: @unchecked Sendable {
+    private struct Ending {
+        let generation: Int
+        let app: ListedApp
+        let through: ContinuousClock.Instant
+    }
+
     private let lock = NSLock()
     private let now: @Sendable () -> ContinuousClock.Instant
     private var app: ListedApp?
@@ -8,6 +14,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
     private var manual = true
     private var suspended = false
     private var drainingManual: Int?
+    private var ending: Ending?
     private var revision = 0
     static let lifetime: Duration = .milliseconds(2500)
 
@@ -31,12 +38,41 @@ final class MeetingAudioPermission: @unchecked Sendable {
 
     func end(generation: Int? = nil) {
         lock.withLock {
+            if generation == nil || ending?.generation == generation { ending = nil }
             if let generation, manual || revision != generation { return }
             if !manual, app != nil { revision += 1 }
             app = nil
             until = nil
         }
     }
+
+    func finish() -> Int? {
+        lock.withLock {
+            guard !manual, !suspended, let app, let until, now() < until else { return nil }
+            let generation = revision
+            ending = Ending(
+                generation: generation,
+                app: app,
+                through: until - Self.lifetime
+            )
+            revision += 1
+            self.app = nil
+            self.until = nil
+            return generation
+        }
+    }
+
+    func closeEnding(generation: Int) {
+        lock.withLock {
+            if ending?.generation == generation { ending = nil }
+        }
+    }
+
+    func endingThrough(generation: Int) -> ContinuousClock.Instant? {
+        lock.withLock { ending?.generation == generation ? ending?.through : nil }
+    }
+
+    var isEnding: Bool { lock.withLock { ending != nil } }
 
     func setSuspended(_ suspended: Bool, discarding: Bool) {
         lock.withLock {
@@ -46,6 +82,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
                 until = nil
             }
             if discarding { drainingManual = nil }
+            if suspended || discarding { ending = nil }
             self.suspended = suspended
         }
     }
@@ -83,6 +120,7 @@ final class MeetingAudioPermission: @unchecked Sendable {
         lock.withLock {
             if manual != enabled {
                 drainingManual = nil
+                ending = nil
                 revision += 1
             }
             manual = enabled
@@ -106,8 +144,17 @@ final class MeetingAudioPermission: @unchecked Sendable {
         }
     }
 
-    func allows(_ generation: Int) -> Bool {
+    func app(for generation: Int) -> ListedApp? {
         lock.withLock {
+            if let ending, ending.generation == generation { return ending.app }
+            guard generation == revision, let until, now() < until else { return nil }
+            return app
+        }
+    }
+
+    func allows(_ generation: Int, ending: Bool = false) -> Bool {
+        lock.withLock {
+            if ending { return self.ending?.generation == generation }
             guard !suspended, generation == revision else { return false }
             return manual || (app != nil && until.map { now() < $0 } == true)
         }

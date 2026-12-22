@@ -69,7 +69,14 @@ extension AppDelegate {
                     continuing: continuing
                 )
             },
-            endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() }
+            endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() },
+            finishAudio: { [weak self] report in
+                guard let audio = self?.statusItem.audio else {
+                    report(false)
+                    return {}
+                }
+                return audio.finishMeetingAudio(report: report)
+            }
         )
         monitor.onStatus = { [weak self, weak monitor] status in
             guard let self else { return }
@@ -97,6 +104,9 @@ extension AppDelegate {
             start: review.start,
             end: review.end,
             app: review.app,
+            isIncomplete: { [weak self] in
+                self?.meetings.incompleteReviews.contains(review.id) ?? true
+            },
             canAccess: { [weak self] in
                 guard let self, meetingSessionOpen, canAccess(context) else { return false }
                 return (try? TimelineLocalScreen.hidden(in: context)) == original

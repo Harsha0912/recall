@@ -52,6 +52,16 @@ private struct RemoteClient: VisualEndpoint {
     }
 }
 
+extension VisualUser {
+    fileprivate func remotePause(
+        approvalWait: Duration = .seconds(20)
+    ) -> @Sendable (Duration) async throws -> Void {
+        var limits = VisualLimits()
+        limits.wait = approvalWait
+        return { [limits] in try await self.pause($0, limits: limits) }
+    }
+}
+
 struct RemoteMCPTests {
     @Test func wireParityAndRevocation() async throws {
         var limits = VisualFixture.limits
@@ -67,7 +77,9 @@ struct RemoteMCPTests {
             available: { enabled.value },
             origin: fixture.origin,
             initialized: { handshakes.update { $0 += 1 } },
-            onEvent: fixture.user.handle
+            onEvent: fixture.user.handle,
+            clock: { fixture.user.now.value },
+            pause: fixture.user.remotePause()
         )
         fixture.user.gate.update { $0 = remote.gate }
         let port = try await remote.start(port: 0)
@@ -134,7 +146,9 @@ struct RemoteMCPTests {
             pairing: restored,
             available: { true },
             origin: fixture.origin,
-            imagesAllowed: { images.value }
+            imagesAllowed: { images.value },
+            clock: { fixture.user.now.value },
+            pause: fixture.user.remotePause()
         )
         let port = try await remote.start(port: 0)
         defer { remote.stop() }
@@ -275,7 +289,9 @@ extension RemoteMCPTests {
             available: { true },
             origin: fixture.origin,
             approvalWait: .milliseconds(50),
-            onEvent: fixture.user.handle
+            onEvent: fixture.user.handle,
+            clock: { [user = fixture.user] in user.now.value },
+            pause: fixture.user.remotePause(approvalWait: .milliseconds(50))
         )
         fixture.user.gate.update { $0 = remote.gate }
         let port = try await remote.start(port: 0)
@@ -307,7 +323,9 @@ extension RemoteMCPTests {
                 pairing: grant,
                 available: { true },
                 origin: fixture.origin,
-                imagesAllowed: { images.value }
+                imagesAllowed: { images.value },
+                clock: { fixture.user.now.value },
+                pause: fixture.user.remotePause()
             )
             let port = try await remote.start(port: 0)
             defer { remote.stop() }

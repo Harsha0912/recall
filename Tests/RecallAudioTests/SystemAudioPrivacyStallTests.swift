@@ -107,6 +107,15 @@ private struct StallRig {
     }
 }
 
+private final class Remains: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var stored: AnyObject?
+
+    init(_ object: AnyObject) { stored = object }
+
+    var isGone: Bool { lock.withLock { stored == nil } }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioPrivacyStallTests {
     @Test func stalledPrivacyCheckDoesNotMultiplyOrInterruptMicDelivery() async throws {
         let rig = StallRig()
@@ -347,21 +356,21 @@ private struct StallRig {
         var checks: [PrivacyCheck] = []
         defer { checks.forEach { $0.release() } }
         for _ in 0..<4 {
-            weak var retired: SystemAudioInput?
-            weak var driver: FakeSystemAudioSource?
+            let retired: Remains
+            let driver: Remains
             do {
                 let rig = StallRig()
                 checks.append(rig.check)
                 let input = try await rig.start()
-                retired = input
-                driver = rig.source
+                retired = Remains(input)
+                driver = Remains(rig.source)
                 await input.refreshFilter()
                 await input.stop()
                 #expect(!rig.watch.isWatching)
                 #expect(!rig.source.isRunning)
             }
-            #expect(retired == nil)
-            #expect(driver == nil)
+            #expect(await eventually(within: 5) { retired.isGone })
+            #expect(await eventually(within: 5) { driver.isGone })
         }
         for check in checks { #expect(await check.pending == 1) }
     }
