@@ -248,6 +248,7 @@ struct OnboardingDoneView: View {
     let access: @MainActor () -> OnboardingAccess
     let onAction: (MenuAction) -> Void
     let onDone: () -> Void
+    var screenQuestion = OnboardingAccess.screenQuestion()
     @State private var seen: String?
     @State private var current: OnboardingAccess?
 
@@ -286,6 +287,9 @@ struct OnboardingDoneView: View {
                     Button("Review Permissions…") { onAction(.settings(.permissions)) }
                         .keyboardShortcut(allowed.none ? .defaultAction : nil)
                 }
+            }
+            if let screenQuestion, !allowed.missing.contains(.screenRecording) {
+                Text(screenQuestion).fixedSize(horizontal: false, vertical: true)
             }
             if !allowed.missing.contains(.accessibility) {
                 Label(
@@ -339,6 +343,14 @@ struct OnboardingAccess: Equatable {
 
     static let reopenNote =
         "Already allowed screen recording? Quit Recall and open it again."
+
+    static func screenQuestion(
+        on version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> String? {
+        guard version.majorVersion >= 15 else { return nil }
+        return "macOS may ask if Recall can “bypass the system private window picker”. "
+            + "The question comes from macOS. Choose Allow to record your screen and system audio."
+    }
 
     static func line(for permission: Permission) -> String {
         switch permission {
