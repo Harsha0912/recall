@@ -159,7 +159,9 @@ func aMisspelledWordFindsWhatWasMeant(typed: String) async throws {
     phrase.phrase = true
 
     #expect(try await service.search(phrase).items.isEmpty)
-    #expect(try await service.search(SearchRequest(query: "permisson", mode: .keyword)).items.isEmpty)
+    #expect(
+        try await service.search(SearchRequest(query: "permisson", mode: .keyword)).items.isEmpty
+    )
     let meaning = try await service.search(SearchRequest(query: "permisson", mode: .meaning))
     #expect(meaning.respelledQuery == nil)
 }
