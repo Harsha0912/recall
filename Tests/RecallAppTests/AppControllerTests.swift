@@ -74,6 +74,41 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 }
 
 @MainActor
+@Test func theHotKeyDoesNotShortenAPauseTheAppHasNotSeenYet() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    try controller.control.update { $0.paused = true }
+
+    try controller.perform(.togglePause, now: start)
+
+    #expect(try controller.control.read() == RecordingState(paused: true))
+    #expect(controller.state.pausedUntil == nil)
+}
+
+@MainActor
+@Test func theHotKeyMakesAShorterPauseItHasNotSeenAnHour() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    try controller.control.update { $0.pause(until: start.addingTimeInterval(60)) }
+
+    try controller.perform(.togglePause, now: start)
+
+    #expect(try controller.control.read().pausedUntil == start.addingTimeInterval(3_600))
+}
+
+@MainActor
+@Test func turningCallModeOffNeverTurnsItBackOn() throws {
+    let controller = makeController()
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    try controller.perform(.toggleCallMode)
+    try controller.control.update { $0.callMode = false }
+
+    try controller.perform(.toggleCallMode)
+
+    #expect(try !controller.control.read().callMode)
+}
+
+@MainActor
 @Test func theHotKeyPausesForAnHourThenRecordingResumesOnItsOwn() throws {
     let controller = makeController()
 
