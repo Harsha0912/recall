@@ -281,3 +281,38 @@ private func until(_ ready: () async -> Bool) async throws {
     #expect(worker.script.launches() == 1)
     #expect(await engine.workerProcessIdentifier == nil)
 }
+
+@Test func eachTextKeepsItsOwnVectorWhenCallsTakeTurns() async throws {
+    let script = try FakeWorkerScript(
+        body: """
+            while IFS= read -r line; do
+              case "$line" in
+                *'"text"'*)
+                  number=${line#*number-}
+                  number=${number%%-*}
+                  echo "{\\"vector\\":[$number,1]}" ;;
+                *) echo '{"ready":true}' ;;
+              esac
+            done
+            """
+    )
+    defer { try? FileManager.default.removeItem(at: script.folder) }
+    let engine = script.engine()
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for caller in 0..<4 {
+            group.addTask {
+                let numbers = (0..<12).map { caller * 100 + $0 }
+                let vectors = try await engine.embed(
+                    numbers.map { "number-\($0)-" },
+                    as: .document
+                )
+                #expect(vectors == numbers.map { [Float($0), 1] })
+            }
+        }
+        try await group.waitForAll()
+    }
+
+    #expect(script.launches() == 1)
+    await (engine as any EmbeddingEngine).stop()
+}
