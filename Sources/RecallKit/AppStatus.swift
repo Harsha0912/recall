@@ -76,6 +76,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var appUpdate: AppUpdateReport?
     public var databaseSchema: Int?
     public var lastSavedAt: Date?
+    public var quitRefusedAt: Date?
 
     public init(
         pid: Int32,

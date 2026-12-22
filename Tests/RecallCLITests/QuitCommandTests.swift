@@ -51,6 +51,26 @@ private func dataFolder() throws -> URL {
     #expect(SessionLines.drained(.drained, before: 2) == "AI connections closed: 2.")
 }
 
+@Test func recallQuitStopsWaitingWhenTheAppRefuses() throws {
+    let data = try dataFolder()
+    defer { try? FileManager.default.removeItem(at: data) }
+    let asked = Date()
+    #expect(!AppRequests.refusedToQuit(since: asked, in: data))
+    var status = try writeStatus(in: data)
+    #expect(!AppRequests.refusedToQuit(since: asked, in: data))
+    status.quitRefusedAt = asked.addingTimeInterval(-60)
+    try AppStatusFile.write(status, in: data)
+    #expect(!AppRequests.refusedToQuit(since: asked, in: data))
+    status.quitRefusedAt = asked.addingTimeInterval(3600)
+    try AppStatusFile.write(status, in: data)
+    #expect(AppRequests.refusedToQuit(since: asked, in: data))
+    let started = Date()
+    #expect(throws: ExitCode.failure) {
+        try QuitCommand.parse(["--data-dir", data.path, "--app-only", "--wait", "10"]).run()
+    }
+    #expect(Date().timeIntervalSince(started) < 5)
+}
+
 private let thisCopy = "/recall-quit-test/this/Recall.app"
 private let build = stamp("abcd1234")
 
