@@ -16,6 +16,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
     public let textReuse: IdleTextReuse
     package var verification: BrowserReadCounts?
     private let documentRequests = ChromeDocumentRequests()
+    private let longWindow = LongWindow()
 
     public init(
         exclusions: ExclusionList = .defaults,
@@ -113,7 +114,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         let appName = app.localizedName ?? bundleID
         return Self.readWithSteadyTitle(
             title: { window.readString(kAXTitleAttribute) },
-            discard: { textReuse.forget() },
+            discard: { forgetLastRead() },
             read: { windowTitle in
                 var snapshot = ScreenSnapshot(
                     appName: appName,
@@ -201,8 +202,16 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         var reusedText = true
         let text = textReuse.text(in: reused) {
             reusedText = false
-            guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
-            let result = walker.browserText(from: window, address: address, verification: counts)
+            longWindow.look(at: reused)
+            guard let page, let address = snapshot.url else {
+                return walker.walkText(from: window, memory: longWindow)
+            }
+            let result = walker.browserText(
+                from: window,
+                address: address,
+                verification: counts,
+                memory: longWindow
+            )
             if result.interfaceOnly, bundleID == "com.google.Chrome",
                 !page.hitLimit, !page.uncertainAddress, let requestDocument,
                 let place = snapshot.window, place.processID > 0, place.title == windowTitle,
@@ -233,11 +242,13 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         }
         if reusedText { counts?.record(.cached) }
         snapshot.text = text
+        snapshot.isNewestPart = longWindow.tookNewest
         return snapshot
     }
 
     public func forgetLastRead() {
         textReuse.forget()
+        longWindow.reset()
     }
 
     static func windowTitle(from read: AttributeRead) -> String? {

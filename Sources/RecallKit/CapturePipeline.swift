@@ -66,6 +66,7 @@ public final class CapturePipeline {
         } catch is CancellationError {
             pendingSecrets = nil
             ocr?.leaveWindow()
+            provider.forgetLastRead()
             return .nothingOnScreen
         }
     }
@@ -112,6 +113,7 @@ public final class CapturePipeline {
         let fingerprint = ChangeDetector.fingerprint(of: snapshot)
         guard mayKeepRead else {
             ocr?.leaveWindow()
+            provider.forgetLastRead()
             return .nothingOnScreen
         }
         guard fingerprint != changeDetector.lastFingerprint else {
@@ -141,6 +143,7 @@ public final class CapturePipeline {
         guard mayKeepRead else {
             pendingSecrets = nil
             ocr?.leaveWindow()
+            provider.forgetLastRead()
             return .nothingOnScreen
         }
         guard let last = lastSaved, last.moment.source == source,
@@ -151,6 +154,10 @@ public final class CapturePipeline {
             )
         else {
             try flushHeld()
+            if let outcome = try saveNewLines(of: moment, from: snapshot, fingerprint: fingerprint)
+            {
+                return outcome
+            }
             try save(moment)
             remember(moment, from: snapshot, fingerprint: fingerprint, onlyNewLines: false)
             return .saved(moment)
@@ -193,6 +200,32 @@ public final class CapturePipeline {
             onlyNewLines: true
         )
         return .saved(rest)
+    }
+
+    private func saveNewLines(
+        of moment: Moment,
+        from snapshot: ScreenSnapshot,
+        fingerprint: String
+    ) throws -> CaptureOutcome? {
+        guard let last = lastSaved, last.moment.source == moment.source,
+            snapshot.isNewestPart, last.snapshot.isNewestPart,
+            Self.window(of: last.snapshot) == Self.window(of: snapshot),
+            MomentMerge.sharesMostLines(old: last.snapshot.text, new: snapshot.text)
+        else { return nil }
+        let added = MomentMerge.newLines(in: moment.text, besides: [last.moment.text, last.screen])
+        var rest = added.isEmpty ? last.moment : moment
+        if !added.isEmpty {
+            rest.text = added
+            try save(rest)
+        }
+        remember(
+            rest,
+            from: snapshot,
+            fingerprint: fingerprint,
+            screen: moment.text,
+            onlyNewLines: !added.isEmpty || last.onlyNewLines
+        )
+        return added.isEmpty ? .unchanged : .saved(rest)
     }
 
     private func withinGap(_ snapshot: ScreenSnapshot, since base: Moment) -> Bool {

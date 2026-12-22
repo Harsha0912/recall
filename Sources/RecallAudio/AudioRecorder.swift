@@ -14,6 +14,7 @@ public actor AudioRecorder: CaptureSource {
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
     private var state = RecordingState()
+    private var newest = NewestChange()
     private var started = false
     private var asleep = false
     private var queue: ChunkQueue?
@@ -261,6 +262,11 @@ public actor AudioRecorder: CaptureSource {
         return false
     }
 
+    public func apply(_ state: RecordingState, order: Int) async {
+        guard newest.allows(state, order: order) else { return }
+        await apply(state)
+    }
+
     public func apply(_ state: RecordingState) async {
         self.state = state
         if state.paused { saveGate.discardSaves() }
@@ -334,9 +340,10 @@ public actor AudioRecorder: CaptureSource {
     }
 
     private func update() async {
+        let paused = state.paused
         systemInput?.meeting.setSuspended(
             state.isStopped || asleep || (!started && startCount > 0),
-            discarding: state.paused
+            discarding: paused
         )
         updateModelRetries()
         updates += 1
@@ -348,9 +355,8 @@ public actor AudioRecorder: CaptureSource {
                 if recorder.stream == .system, let meeting = systemInput?.meeting {
                     let phase = await recorder.phase
                     if manualDrain != nil {
-                        if !state.paused { continue }
-                    } else if meeting.isManual, !state.callMode, !state.paused, phase == .recording
-                    {
+                        if !paused { continue }
+                    } else if meeting.isManual, !state.callMode, !paused, phase == .recording {
                         manualDrain = Task { await drainManual(recorder, meeting: meeting) }
                         continue
                     } else {
@@ -367,7 +373,7 @@ public actor AudioRecorder: CaptureSource {
                     let discards =
                         recorder.stream == .system && systemInput?.meeting.isManual == false
                         && systemInput?.meeting.isEnding == false
-                    let keeps = !state.paused && !discards
+                    let keeps = !paused && !discards
                     group.addTask {
                         await recorder.turnOff(
                             keepingOpenChunk: keeps,
@@ -377,10 +383,11 @@ public actor AudioRecorder: CaptureSource {
                     }
                 }
             }
-            if state.paused, let queue { await dropWaiting(in: queue) }
+            if paused, let queue { await dropWaiting(in: queue) }
         }
-        if state.paused, let queue {
-            await dropWaiting(in: queue)
+        if paused, let queue {
+            let hasResumed = order != updates && !state.paused
+            if !hasResumed { await dropWaiting(in: queue) }
         } else {
             saver.finishDeletes()
         }

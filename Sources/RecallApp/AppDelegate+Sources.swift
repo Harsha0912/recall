@@ -90,9 +90,11 @@ extension AppDelegate {
             ),
         ]
         let own: [any StatusSource] = [AwayAwareSource(wrapping: ownWindows, gate: gate)]
-        return LiveSources(sources: own + recorders + unwrapped) { [weak self] request in
+        let live = LiveSources(sources: own + recorders + unwrapped) { [weak self] request in
             Task { @MainActor in self?.buffersDiscarded(at: request) }
         }
+        pause.onPause { [weak live] state in Task { await live?.pauseSeen(state) } }
+        return live
     }
 
     private func buffersDiscarded(at request: Date?) {

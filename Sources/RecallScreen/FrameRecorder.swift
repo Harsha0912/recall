@@ -51,6 +51,7 @@ public actor FrameRecorder: CaptureSource {
     var ownWindowDisplays: [UInt32: UUID] = [:]
 
     var state = RecordingState()
+    private var newest = NewestChange()
     var trialInEffect = VisualTrial.off
     var started = false
     var capturing = false
@@ -194,6 +195,11 @@ public actor FrameRecorder: CaptureSource {
         restartTask?.cancel()
         restartTask = nil
         await followState()
+    }
+
+    public func apply(_ state: RecordingState, order: Int) async {
+        guard newest.allows(state, order: order) else { return }
+        await apply(state)
     }
 
     public func apply(_ state: RecordingState) async {

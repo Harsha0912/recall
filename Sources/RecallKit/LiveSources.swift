@@ -41,6 +41,7 @@ public actor LiveSources {
     private var observation: RecordingObservation?
     private var failures: [String: String] = [:]
     private var lastWork: Task<Void, Never>?
+    private var changes = 0
     private var handledDiscardRequest: Date?
     private let onDiscard: @Sendable (Date?) -> Void
     private let stopWait: @Sendable (TimeInterval) async throws -> Void
@@ -125,32 +126,43 @@ public actor LiveSources {
         return stillStopping.union(notAnswering.keys).sorted()
     }
 
-    private func controlChanged(_ control: RecordingControl) async {
-        pauseAhead(control)
+    public func pauseSeen(_ state: RecordingState) async {
+        guard let control = startedControl else { return }
+        await controlChanged(control, seen: state)
+    }
+
+    func controlChanged(_ control: RecordingControl, seen: RecordingState?) async {
+        pauseAhead(control, seen: seen)
         await follow(control)
     }
 
-    private func pauseAhead(_ control: RecordingControl) {
-        let state = control.currentOrPaused()
+    private func pauseAhead(_ control: RecordingControl, seen: RecordingState?) {
+        let current = control.currentOrPaused()
+        let state = current.paused ? current : seen ?? current
         guard state.paused else { return }
         for index in sources.indices {
-            Task {
-                await self.sources[index].apply(state)
-                await self.pausedAhead(index, with: state, control)
-            }
+            sendAside(state, to: index)
         }
     }
 
-    private func pausedAhead(
-        _ index: Int,
-        with state: RecordingState,
-        _ control: RecordingControl
-    ) async {
-        guard started, currentState(control) != state else { return }
-        await inOrder {
-            guard await self.started else { return }
-            await self.applyOne(index, self.currentState(control))
+    private func sendAside(_ state: RecordingState, to index: Int) {
+        let source = sources[index]
+        let order = nextChange()
+        Task {
+            await source.apply(state, order: order)
+            await self.inOrder { await self.followNewest(index, after: state) }
         }
+    }
+
+    private func followNewest(_ index: Int, after state: RecordingState) async {
+        guard started, let control = startedControl else { return }
+        let current = currentState(control)
+        if current != state { await applyOne(index, current) }
+    }
+
+    private func nextChange() -> Int {
+        changes += 1
+        return changes
     }
 
     public func lateStopsFinished() async {
@@ -220,8 +232,8 @@ public actor LiveSources {
     private func startNow(control: RecordingControl) async {
         dropStartRetries()
         observation?.cancel()
-        let watcher = control.observe { [weak self] _ in
-            Task { await self?.controlChanged(control) }
+        let watcher = control.observeReads { [weak self] seen in
+            Task { await self?.controlChanged(control, seen: seen) }
         }
         observation = watcher
         let state = watcher.initial
@@ -240,9 +252,10 @@ public actor LiveSources {
     private func startOne(_ index: Int, control: RecordingControl) async {
         let source = sources[index]
         let state = currentState(control)
+        let order = nextChange()
         confirmedPaused.remove(index)
         let answer = await answer(from: index, .start) {
-            await source.apply(state)
+            await source.apply(state, order: order)
             try await source.start()
         }
         switch answer {
@@ -306,10 +319,13 @@ public actor LiveSources {
         let source = sources[index]
         if !state.paused { confirmedPaused.remove(index) }
         guard !isSetAside(index) else {
-            Task { await source.apply(state) }
+            sendAside(state, to: index)
             return
         }
-        let answer = await answer(from: index, .change) { await source.apply(state) }
+        let order = nextChange()
+        let answer = await answer(from: index, .change) {
+            await source.apply(state, order: order)
+        }
         if state.paused, answer != nil { confirmedPaused.insert(index) }
     }
 
@@ -378,8 +394,9 @@ public actor LiveSources {
         }
         held.paused = true
         let waiting = held
+        let order = nextChange()
         let answer = await answer(from: index, .start) {
-            await source.apply(waiting)
+            await source.apply(waiting, order: order)
             guard await self.startRun == run else { throw CancellationError() }
             try await source.start()
         }
@@ -394,7 +411,7 @@ public actor LiveSources {
         }
         let state = currentState(control)
         guard await mayStart(index, state), run == startRun else { return }
-        await applyOne(index, state)
+        await applyOne(index, currentState(control))
     }
 
     private func mayStart(_ index: Int, _ state: RecordingState) async -> Bool {
@@ -423,7 +440,7 @@ public actor LiveSources {
     func follow(_ control: RecordingControl) async {
         await inOrder {
             let state = await self.currentState(control)
-            await self.applyNow(state)
+            await self.applySaved(control)
             await self.discardIfAsked(state)
             await self.followStartRetries(state)
             await self.reportIfAnySetAside()
@@ -600,6 +617,12 @@ public actor LiveSources {
 
     public func apply(_ state: RecordingState) async {
         await inOrder { await self.applyNow(state) }
+    }
+
+    private func applySaved(_ control: RecordingControl) async {
+        for index in sources.indices {
+            await applyOne(index, currentState(control))
+        }
     }
 
     private func applyNow(_ state: RecordingState) async {

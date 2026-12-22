@@ -152,3 +152,121 @@ private func detailFrame(_ offset: TimeInterval, display: UInt32 = 1) -> FrameRe
     let item = SearchItem(source: .audio(selected), snippet: "Map", score: 1, foundBy: [.keyword])
     #expect(snapshot.nearbyTranscripts(for: item) == [other])
 }
+
+@MainActor @Test func detailRejectsDeletedSpeechAndAReusedTranscriptID() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    try fixture.audio(20, speaker: "Speaker 2")
+    let results = try await fixture.search.results(.init(query: "planning", mode: .keyword))
+    let item = try #require(results.items.first { $0.time > fixture.start })
+    let neighbor = try #require(results.items.first { $0.time == fixture.start })
+    guard case .audio(let record) = item.source else {
+        Issue.record("Expected a transcript search result")
+        return
+    }
+    let store = fixture.context.database.transcripts
+    let model = MomentDetailModel()
+    try #require(try store.delete(from: record.startedAt, to: record.endedAt) == 1)
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.message != nil)
+
+    var replacement = record
+    replacement.text = "A different discussion"
+    let saved = try store.insert(replacement)
+    try #require(saved.id == record.id)
+    #expect(!TimelineEvidence.isSaved(item.source, database: fixture.context.database))
+    #expect(TimelineEvidence.isSaved(.audio(saved), database: fixture.context.database))
+    let around = try await TimelineEvidence.surroundings(of: item, context: fixture.context)
+    #expect(around.contains { $0.source == item.source })
+    #expect(!around.contains { $0.source == .audio(saved) })
+    let timeline = try await TimelineEvidence.load(items: around, context: fixture.context)
+    #expect(timeline.unavailable.contains { $0.reason == .changed })
+    #expect(!timeline.lines.contains { $0.text == saved.text || $0.start == record.startedAt })
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.message != nil)
+
+    await model.load(item: neighbor, context: fixture.context)
+    #expect(model.canShowDetails)
+    #expect(model.message == nil)
+}
+
+@MainActor @Test func detailRejectsADeletedScreen() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(0)
+    let results = try await fixture.search.results(.init(query: "planning", mode: .keyword))
+    let item = try #require(results.items.first)
+    try fixture.context.database.moments.delete(
+        from: item.time,
+        to: item.time.addingTimeInterval(1)
+    )
+    let model = MomentDetailModel()
+    await model.load(item: item, context: fixture.context)
+    #expect(!model.canShowDetails)
+    #expect(model.snapshot == nil)
+    #expect(model.message == "This moment is no longer available.")
+}
+
+@MainActor @Test(arguments: [false, true])
+func anOpenDetailClearsWhenItsMomentGoes(speech: Bool) async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    if speech { try fixture.audio(0) } else { try fixture.screen(0) }
+    let request = SearchRequest(query: "planning", mode: .keyword)
+    let item = try #require(try await fixture.search.results(request).items.first)
+    let model = MomentDetailModel()
+    await model.load(item: item, context: fixture.context, request: request)
+    try #require(model.canShowDetails && !model.matches.stops.isEmpty)
+    model.audioRange = 0...5
+    await model.recheck(item: item, context: fixture.context)
+    #expect(model.canShowDetails)
+
+    let watch = Task {
+        await model.watch(item: item, context: fixture.context, every: .milliseconds(5))
+    }
+    defer { watch.cancel() }
+    _ = try fixture.context.database.deleteRecords(
+        from: item.time,
+        to: item.time.addingTimeInterval(1)
+    )
+    for _ in 0..<2_000 where model.message == nil {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(model.message == "This moment is no longer available.")
+    #expect(!model.canShowDetails)
+    #expect(!model.loading)
+    #expect(model.snapshot == nil)
+    #expect(model.image == nil)
+    #expect(model.audioRange == nil)
+    #expect(model.matches.stops.isEmpty)
+}
+
+@MainActor @Test func anOpenDetailDropsNeighborsThatGo() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.audio(0)
+    try fixture.screen(30)
+    try fixture.audio(40, speaker: "Speaker 2")
+    try fixture.screen(-30, text: "Garden notes")
+    let results = try await fixture.search.results(.init(query: "planning", mode: .keyword))
+    let item = try #require(results.items.first { $0.time == fixture.start })
+    let model = MomentDetailModel()
+    await model.load(item: item, context: fixture.context)
+    try #require(model.snapshot?.moments.count == 2)
+    try #require(model.snapshot?.nearbyTranscripts(for: item).count == 1)
+
+    _ = try fixture.context.database.deleteRecords(
+        from: fixture.start.addingTimeInterval(20),
+        to: fixture.start.addingTimeInterval(60)
+    )
+    await model.recheck(item: item, context: fixture.context)
+
+    #expect(model.canShowDetails)
+    #expect(model.snapshot?.moments.map(\.text) == ["Garden notes"])
+    #expect(model.snapshot?.nearbyTranscripts(for: item).isEmpty == true)
+}

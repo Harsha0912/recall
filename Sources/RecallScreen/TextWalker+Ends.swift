@@ -42,7 +42,9 @@ extension TextWalker {
         )
     }
 
-    static func finishedText(_ lines: [String], gaps: [Int], end: End) -> String {
+    static func finishedText(_ lines: [String], gaps: [Int], end: End, skipsMarks: Bool = false)
+        -> String
+    {
         if gaps.isEmpty && end == .whole {
             return lines.joined(separator: "\n")
         }
@@ -64,15 +66,20 @@ extension TextWalker {
         }
         for (index, place) in places.enumerated() {
             let next = index + 1 < places.count ? places[index + 1] : text.endIndex
-            drops += keyRowsBefore(place, after: floor, in: text)
-            drops += keyRowsAfter(place, before: next, in: text)
+            drops += keyRowsBefore(place, after: floor, in: text, skipsMarks: skipsMarks)
+            drops += keyRowsAfter(place, before: next, in: text, skipsMarks: skipsMarks)
             drops += valueRow(after: place, in: text)
             drops += numberRows(around: place, in: text)
             floor = place
         }
         if end != .whole {
             drops += numberRows(around: text.endIndex, in: text)
-            drops += keyRowsBefore(text.endIndex, after: floor, in: text)
+            drops += keyRowsBefore(
+                text.endIndex,
+                after: floor,
+                in: text,
+                skipsMarks: skipsMarks
+            )
         }
         text = removing(drops, from: text)
         if end != .whole {
@@ -125,15 +132,26 @@ extension TextWalker {
     private static func keyRowsBefore(
         _ place: Position,
         after floor: Position,
-        in text: String
+        in text: String,
+        skipsMarks: Bool
     ) -> [Range<Position>] {
         var end = place
         var width = 0
         var count = 0
         var start: Position?
+        var marks = 0
         while end > floor {
             let previous = rowStart(at: text.index(before: end), in: text)
-            let row = text[previous..<rowEnd(at: previous, in: text)]
+            let row = rowToJudge(
+                text[previous..<rowEnd(at: previous, in: text)],
+                skipsMarks: skipsMarks
+            )
+            if skipsMarks, isLineMark(row), marks < mostLineMarks {
+                marks += 1
+                end = previous
+                continue
+            }
+            marks = 0
             guard isKeyBodyLine(row) else { break }
             let length = withoutLineMarkers(row).count
             if count == 0 || (count == 1 && length > width) {
@@ -153,21 +171,45 @@ extension TextWalker {
     private static func keyRowsAfter(
         _ place: Position,
         before ceiling: Position,
-        in text: String
+        in text: String,
+        skipsMarks: Bool
     ) -> [Range<Position>] {
         var end = place
+        var next = place
         var width = 0
-        while end < ceiling {
-            let rowEnd = rowEnd(at: end, in: text)
-            let row = text[end..<rowEnd]
+        var marks = 0
+        while next < ceiling {
+            let rowEnd = rowEnd(at: next, in: text)
+            let row = rowToJudge(text[next..<rowEnd], skipsMarks: skipsMarks)
+            if skipsMarks, isLineMark(row), marks < mostLineMarks, rowEnd < text.endIndex {
+                marks += 1
+                next = afterBreak(rowEnd, in: text)
+                continue
+            }
+            marks = 0
             guard isKeyBodyLine(row), width > 0 || isKeyLength(row) else { break }
             let length = withoutLineMarkers(row).count
             guard width == 0 || length <= width else { break }
-            end = afterBreak(rowEnd, in: text)
+            next = afterBreak(rowEnd, in: text)
+            end = next
             if width > 0, length < width { break }
             width = length
         }
         return end > place ? [place..<end] : []
+    }
+
+    private static func rowToJudge(_ row: Substring, skipsMarks: Bool) -> Substring {
+        guard skipsMarks else { return row }
+        let row = row.drop(while: \.isWhitespace)
+        return row.first == "-" ? row.dropFirst() : row
+    }
+
+    private static let mostLineMarks = 3
+
+    private static func isLineMark(_ row: Substring) -> Bool {
+        let mark = row.trimmingCharacters(in: .whitespaces)
+        return mark.count <= 7
+            && mark.allSatisfy { $0.isASCII && ($0.isNumber || "+-|:".contains($0)) }
     }
 
     private static func valueRow(after gap: Position, in text: String) -> [Range<Position>] {
@@ -362,15 +404,15 @@ extension TextWalker {
         withoutLineMarkers(text[index..<rowEnd(at: index, in: text)]).hasPrefix("-----")
     }
 
-    private static func rowStart(at index: Position, in text: String) -> Position {
+    static func rowStart(at index: String.Index, in text: String) -> String.Index {
         text[..<index].lastIndex(where: isRowBreak).map(text.index(after:)) ?? text.startIndex
     }
 
-    private static func rowEnd(at index: Position, in text: String) -> Position {
+    static func rowEnd(at index: String.Index, in text: String) -> String.Index {
         text[index...].firstIndex(where: isRowBreak) ?? text.endIndex
     }
 
-    private static func afterBreak(_ index: Position, in text: String) -> Position {
+    static func afterBreak(_ index: String.Index, in text: String) -> String.Index {
         index < text.endIndex ? text.index(after: index) : index
     }
 

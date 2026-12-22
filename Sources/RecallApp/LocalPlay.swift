@@ -381,7 +381,7 @@ struct LocalPlayLookup: Sendable {
         return image
     }
 
-    private func recheck(_ picture: LocalPicture) throws {
+    func recheck(_ picture: LocalPicture) throws {
         let now = try view(at: picture.requested, displayID: picture.displayID)
         guard case .local(let again) = now, again.frame == picture.frame,
             again.covers(picture.requested)

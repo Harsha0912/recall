@@ -8,6 +8,7 @@ public struct AudioSamples: Sendable {
     public var samples: [Float]
     public var startedAt: Date
     public var heardAt: ContinuousClock.Instant
+    var captured = CaptureTime.asHeard
 
     public init(samples: [Float], startedAt: Date, heardAt: ContinuousClock.Instant) {
         self.samples = samples

@@ -102,41 +102,78 @@ seek() {
   "$p/ui" tree "$pid" | grep -E "Keywords|Meaning|No results|No match|Nothing" | head -5 | sed "s/^/  RESULT $1:/"
 }
 texts() { for w in marigold juniper; do printf "The purple %s lantern waits by the harbor.\n" "$w" > "$p/$w.txt"; open -a TextEdit "$p/$w.txt"; sleep 10; done; }
-allow() {
-  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-    for service in "$@"; do
-      sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE client='/bin/bash' LIMIT 1; UPDATE t SET service='$service', client='io.github.harsha0912.recall', client_type=0, csreq=NULL, auth_value=2; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT 'GIVEN', service FROM t;" 2>&1 | head -3
-    done
-  done
-  sudo pkill -x tccd; sleep 3
-}
-need() { [ -e "$1" ] || { echo "STOPPED: missing $1"; exit 4; }; }
-front() { echo "  FRONT $(lsappinfo info -only name "$(lsappinfo front)" | cut -d= -f2)"; "$p/ui" windows | grep -vE "Wallpaper|Desktop|Dock|Menubar|Backstop" | head -6; }
-see() { sleep "$1"; shot "$2"; front; }
-fopen() { osascript -e "tell application \"Finder\" to open (POSIX file \"$1\" as alias)" 2>&1 | grep -i error; }
-echo "== 1 THE DISK IMAGE"; mkdir "$p/disk"; ditto "$app" "$p/disk/Recall.app"; ln -s /Applications "$p/disk/Applications"
-python3 -c "
-import sys;sys.path.insert(0,'scripts');import disk_image as d
-open('$p/disk/'+d.SETTINGS,'wb').write(d.finder_settings('Recall 1.0.0'))"
-xcrun swift scripts/make-install-picture.swift "$p/disk/.background.tiff" 2>&1 | head -3
-hdiutil create -quiet -volname "Recall 1.0.0" -srcfolder "$p/disk" -fs HFS+ -format UDZO "$HOME/Downloads/Recall.dmg"; ls -l "$HOME/Downloads/Recall.dmg" | cut -c1-60
-open "$HOME/Downloads/Recall.dmg"; see 8 01-disk; need "/Volumes/Recall 1.0.0/Recall.app"
-echo "== 2 OPENED FROM THE DISK INSTEAD OF COPIED"; for v in DATA_DIR:data MODELS_DIR:models; do launchctl setenv "RECALL_${v%%:*}" "$p/first/${v##*:}"; done; launchctl setenv RECALL_KEYCHAIN_SERVICE "oldermac.first.$$"
-fopen "/Volumes/Recall 1.0.0/Recall.app"; see 8 02-from-disk; pid=$(pgrep -nx RecallApp); [ -n "$pid" ] && "$p/ui" tree "$pid" | head -12 && "$p/ui" press "$pid" "Close This Copy"; sleep 3; pkill -x RecallApp
-echo "== 3 COPIED TO APPLICATIONS"; s=$(date +%s); osascript -e 'with timeout of 120 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/Recall 1.0.0/Recall.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout' 2>&1 | cut -c1-120; echo "  COPY_SECONDS $(($(date +%s)-s))"; hdiutil detach -quiet "/Volumes/Recall 1.0.0"; need /Applications/Recall.app
-app=/Applications/Recall.app; recall="$app/Contents/MacOS/recall"; d="$p/first"; vars="RECALL_DATA_DIR=$d/data RECALL_MODELS_DIR=$d/models RECALL_KEYCHAIN_SERVICE=oldermac.first.$$"
-osascript -e 'tell application "Finder" to activate' -e 'tell application "Finder" to open (POSIX file "/Applications" as alias)' >/dev/null 2>&1; sleep 2
-echo "== 4 FIRST OPEN"; fopen "$app"; see 8 03-welcome; pid=$(pgrep -nx RecallApp); echo "  PID $pid"; asked welcome; [ -n "$pid" ] || { echo "STOPPED: Recall is not running"; exit 4; }
-echo "== 5 ALLOW ACCESSIBILITY"; "$p/ui" press "$pid" "Accessibility: Allow…"; see 8 04-accessibility; "$p/ui" tree "$pid" | grep -v "Welcome to Recall" | tail -14
-echo "== 6 ALLOW SCREEN RECORDING"; "$p/ui" press "$pid" "Screen & System Audio Recording: Allow…"; see 8 05-screen; "$p/ui" tree "$pid" | tail -14
-echo "== 7 ALLOW THE MICROPHONE"; "$p/ui" press "$pid" "Microphone: Allow…"; see 6 06-microphone
-echo "== 8 PERMISSIONS GIVEN BY THE SCRIPT, THEN QUIT AND OPENED AGAIN"; osascript -e 'tell application "System Settings" to quit' 2>&1 | head -1; stop; pkill -x UserNotificationCenter; allow kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServiceMicrophone; fopen "$app"; see 10 07-again; pid=$(pgrep -nx RecallApp); show "$d/data" | head -3; "$p/ui" tree "$pid" | head -16
-echo "== 9 START RECORDING"; "$p/ui" press "$pid" "Start recording"; see 6 08-started; "$p/ui" press "$pid" "Done"; see 3 09-done; "$p/ui" shot "$pid" "$shots/10-menu.png"
-echo "== 10 FIRST NOTE AND FIRST SEARCH"; echo "The purple harbor lantern is number 4417." > "$p/note.txt"; open -a TextEdit "$p/note.txt"; s=$(date +%s); sleep 6
-osascript -e 'tell application "System Events" to key code 3 using option down' 2>&1 | head -1; see 3 11-option-f; "$p/ui" type "$pid" "purple harbor"
-for i in 1 2 3 4 5 6 7 8 9 10; do "$p/ui" tree "$pid" | grep -q "4417" && { echo "  FOUND $(($(date +%s)-s)) s after the note opened"; break; }; sleep 3; done; see 1 12-found; "$p/ui" tree "$pid" | grep -E "StaticText|TextEdit" | head -12
-"$p/ui" press "$pid" "Open moment"; see 6 13-moment; show "$d/data"; kill "$pid"
-for v in RECALL_DATA_DIR RECALL_MODELS_DIR RECALL_KEYCHAIN_SERVICE; do launchctl unsetenv $v; done
+see() { "$p/ui" pick "$pid" "Search Recall…" >/dev/null; sleep 2; "$p/ui" type "$pid" "$1" >/dev/null; sleep 4; asked "search $1"; "$p/ui" tree "$pid" | grep -E "Keywords|Meaning" | grep -i "$2"; }
+cat > "$p/server.py" <<'SERVER'
+import http.server, sys, threading, time, urllib.request, urllib.error
+folder, port = sys.argv[1], int(sys.argv[2]); lock = threading.Lock(); free = [0.0]
+def mode(): return open(folder + "/mode").read().split()
+def pace(n):
+    rate = float(mode()[1]) * 1e6
+    if rate <= 0: return
+    with lock:
+        at = max(free[0], time.time()); free[0] = at + n / rate
+    time.sleep(max(0, at - time.time()))
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_HEAD(self): self.go(False)
+    def do_GET(self): self.go(True)
+    def drop(self, *what):
+        print(int(time.time()), *what, self.path[-60:], flush=True); self.close_connection = True; self.connection.close()
+    def go(self, body):
+        if mode()[0] == "down": return self.drop("REFUSED")
+        r = urllib.request.Request("https://huggingface.co" + self.path, method=self.command)
+        if self.headers.get("Range"): r.add_header("Range", self.headers["Range"])
+        try: up = urllib.request.urlopen(r, timeout=30)
+        except urllib.error.HTTPError as e: up = e
+        self.send_response(up.status)
+        for k in ("Content-Length", "Content-Range", "Content-Type", "ETag", "Accept-Ranges", "Link"):
+            if up.headers.get(k): self.send_header(k, up.headers[k])
+        if not up.headers.get("Content-Length"): self.send_header("Connection", "close"); self.close_connection = True
+        self.end_headers(); n = 0; size = int(up.headers.get("Content-Length") or 0); big = size > 5e6
+        if big: print(int(time.time()), up.status, "range", self.headers.get("Range"), size, self.path[-60:], flush=True)
+        while body:
+            b = up.read(65536)
+            if not b: break
+            if mode()[0] == "down": return self.drop("CUT after", n)
+            pace(len(b)); self.wfile.write(b); n += len(b)
+        if big: print(int(time.time()), "DONE", n, self.path[-50:], flush=True)
+    def log_message(self, *a): pass
+class S(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    def handle_error(self, *a): pass
+S(("127.0.0.1", port), H).serve_forever()
+SERVER
+echo "== FIRST START WITHOUT INTERNET $(date +%s)"; begin offline
+wall='(version 1)(allow default)(deny network-outbound (remote ip))'
+sandbox-exec -p "$wall" curl -sS -m 5 -o /dev/null https://huggingface.co; echo "  CONTROL curl exit $? (must not be 0)"
+env $vars sandbox-exec -p "$wall" "$app/Contents/MacOS/RecallApp" > "$d/app.log" 2>&1 & pid=$!; sleep 10; alive
+"$p/ui" press "$pid" "Start recording"; sleep 3; shot offline-1; "$p/ui" press "$pid" "Done"; env $vars "$recall" call-mode on | head -1; sleep 4
+printf 'copper violin meadow 8821\n' > "$d/sample.txt"; open -a TextEdit "$d/sample.txt"
+say -o "$d/v.aiff" "This is the silver anchor part of the meeting. We talk about the silver anchor and then we stop."; afplay "$d/v.aiff"
+sleep 40; lines offline; "$p/ui" menu "$pid"; echo "  TEXT $(see "copper violin" 8821 | head -1)"; "$p/ui" tree "$pid" | grep StaticText | head -6; shot offline-2
+echo "  SPOKEN offline: $(see "silver anchor" "silver anchor part" | head -1)"; "$p/ui" pick "$pid" "Settings…" | tail -1; sleep 3; stop
+echo "== THE SAME, WITH INTERNET AGAIN, nobody speaks $(date +%s)"; child; for i in 1 2 3 4; do sleep 25; lines "online $((i*25))s" | grep -E "Transcription|Meaning|Audio"; done; echo "  SPOKEN online: $(see "silver anchor" "silver anchor part" | head -1)"; shot offline-3; stop
+mv "$HOME/Library/Application Support/FluidAudio" "$p/models-from-offline" 2>/dev/null
+begin slow; echo "up 1.5" > "$d/mode"; python3 "$p/server.py" "$d" 8931 > "$d/server.log" 2>&1 & server=$!
+export REGISTRY_URL=http://127.0.0.1:8931; ls "$HOME/Library/Application Support/FluidAudio" 2>&1 | head -2
+sleep 1; curl -s -m 10 -o /dev/null -w '  SERVER_CHECK %{http_code}\n' http://127.0.0.1:8931/api/models/FluidInference/parakeet-tdt-0.6b-v2-coreml
+child; sleep 10; "$p/ui" press "$pid" "Start recording"; sleep 2; "$p/ui" press "$pid" "Done"
+texts() { for n in 1 2 3; do echo "$1 marigold $n $RANDOM" > "$d/$1$n.txt"; open -a TextEdit "$d/$1$n.txt"; sleep 12; done; }
+line() { python3 -c "
+import json;s=json.load(open('$d/data/app-status.json'))
+print('  $1',s['state'],[l[:260] for l in s.get('sources') or [] if l.startswith(('Screen text','Audio','Transcription','Visual record'))])"; du -sk "$HOME/Library/Application Support/FluidAudio" 2>/dev/null | cut -f1 | sed 's/^/    MODEL_KB /'; }
+env $vars "$recall" call-mode on; sleep 3
+words="apple banana carrot donkey elephant feather guitar hammer"
+n=0; for w in $words; do n=$((n+1)); say -o "$d/$w.aiff" "This is the $w part of the meeting. We talk about the $w for a little while and then we stop."; done
+say -o "$d/island.aiff" "This is the island part of the meeting. We talk about the island for a little while and then we stop."
+found() { o=""; for w in $words island; do see "$w" "the $w part" >/dev/null && o="$o $w"; done; echo "  $1 $(date +%s) FOUND:$o"; }
+echo "== SLOW DOWNLOAD"; echo "== EIGHT PARTS while the download runs at 1.5 MB/s $(date +%s)"; for w in $words; do afplay "$d/$w.aiff"; sleep 5; done; line spoke; found spoke
+echo "== QUIT during the download $(date +%s)"; stop; grep -c DONE "$d/server.log"; tail -2 "$d/server.log" | cut -c1-150
+echo "up 0" > "$d/mode"
+echo "== OPENED AGAIN, fast line, nobody speaks $(date +%s)"; child; for i in 1 2 3 4 5 6; do sleep 20; line "quiet $((i*20))s"; done; found quiet; "$p/ui" menu "$pid"
+echo "== ONE NEW PART $(date +%s)"; afplay "$d/island.aiff"; for i in 1 2; do sleep 30; line "spoke $i"; found "spoke $i"; done
+echo "== SERVER"; cut -c1-150 "$d/server.log" | head -60
+kill "$(pgrep -x TextEdit)" 2>/dev/null; stop; kill $server
 echo "== CRASH REPORTS"; ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i recall || echo none
 echo "== DONE"
 exit 0

@@ -274,13 +274,13 @@ public struct RecordingControl: Sendable {
         every interval: TimeInterval = 0.5,
         onChange: @escaping @Sendable (RecordingState) -> Void
     ) -> RecordingObservation {
-        observe(every: interval, afterRead: {}, onChange: onChange)
+        observeReads(every: interval) { onChange($0 ?? .unreadable) }
     }
 
-    func observe(
-        every interval: TimeInterval,
-        afterRead: @escaping @Sendable () -> Void,
-        onChange: @escaping @Sendable (RecordingState) -> Void
+    func observeReads(
+        every interval: TimeInterval = 0.5,
+        afterRead: @escaping @Sendable () -> Void = {},
+        onRead: @escaping @Sendable (RecordingState?) -> Void
     ) -> RecordingObservation {
         let timer = DispatchSource.makeTimerSource(
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
@@ -315,7 +315,7 @@ public struct RecordingControl: Sendable {
             if unrepaired { _ = try? repair() }
             latest.withLock { $0.state = now }
             if now != previous.state || previous.retry {
-                onChange(now ?? .unreadable)
+                onRead(now)
             }
         }
         timer.resume()

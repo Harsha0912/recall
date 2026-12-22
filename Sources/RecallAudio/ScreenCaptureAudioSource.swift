@@ -282,13 +282,19 @@ extension ScreenCaptureAudioSource: SCStreamOutput, SCStreamDelegate {
         guard let samples = resampler.convertedSamples(buffer) else { return }
         output = samples.count
         if !samples.isEmpty {
-            onSamples(
-                AudioSamples(
-                    samples: samples,
-                    startedAt: Date() - duration,
-                    heardAt: .now - .seconds(duration)
-                )
+            var piece = AudioSamples(
+                samples: samples,
+                startedAt: Date() - duration,
+                heardAt: .now - .seconds(duration)
             )
+            let time = sampleBuffer.presentationTimeStamp
+            let uptime = SuspendingClock.now
+            piece.captured = CaptureTime(
+                secondsAgo: time.isNumeric
+                    ? CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), time).seconds : nil,
+                uptime: uptime
+            )
+            onSamples(piece)
         }
     }
 

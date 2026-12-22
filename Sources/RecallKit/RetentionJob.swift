@@ -8,12 +8,14 @@ public struct RetentionJob: Sendable {
     private let policy: RetentionPolicy
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
+    private let lastCleanup: CleanupMark?
 
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
         policy: RetentionPolicy,
         mediaFiles: LazyMediaFiles? = nil,
+        lastCleanup: CleanupMark? = nil,
         freeSpace: @escaping @Sendable (URL) -> Int64? = {
             DatabaseUpgrade.availableBytes(in: $0)
         }
@@ -22,6 +24,7 @@ public struct RetentionJob: Sendable {
         self.mediaFolder = mediaFolder
         self.policy = policy
         self.mediaFiles = mediaFiles
+        self.lastCleanup = lastCleanup
         self.freeSpace = freeSpace
     }
 
@@ -96,7 +99,7 @@ public struct RetentionJob: Sendable {
         report.localOnly = local.expired?.removed ?? report.localOnly
         report.fileErrors += local.errors
         if dryRun {
-            report.budget = storageBudget(now: now)?.dryRun(
+            report.budget = storageBudget()?.dryRun(
                 now: now,
                 leaving: StorageBudget.Leaving(
                     video: report.videoSegments,
@@ -125,7 +128,7 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
+        report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
         return report
     }
 
@@ -167,27 +170,32 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func storageBudget(now: Date) -> StorageBudget? {
-        budgetBytes(now: now).map { budget in
-            StorageBudget(
-                database: database,
-                mediaFolder: mediaFolder,
-                budget: budget,
-                deletesOldText: policy.deletesOldTextWhenFull
+    private func storageBudget() -> StorageBudget? {
+        guard let budgetBytes = policy.budgetBytes else { return nil }
+        var budget = StorageBudget(
+            database: database,
+            mediaFolder: mediaFolder,
+            budget: budgetBytes,
+            deletesOldText: policy.deletesOldTextWhenFull
+        )
+        if policy.fitsFreeSpace {
+            budget.lowSpace = LowSpaceLimit(
+                policy: policy,
+                free: freeSpace(mediaFolder.dataDirectory),
+                lastUsed: lastCleanup.flatMap { $0.used > 0 ? $0.used : nil },
+                recorded: recordedSinceLastCleanup()
             )
         }
+        return budget
     }
 
-    private func budgetBytes(now: Date) -> Int64? {
-        guard policy.fitsFreeSpace,
-            let used = try? StorageUsage.measure(
-                dataDirectory: mediaFolder.dataDirectory,
-                database: database,
-                now: now,
-                growth: false
-            ).sizes.total
-        else { return policy.budgetBytes }
-        return policy.budget(used: used, free: freeSpace(mediaFolder.dataDirectory))
+    private func recordedSinceLastCleanup() -> Int64 {
+        guard let lastCleanup,
+            let recent = try? database.recentRows(
+                since: lastCleanup.at.addingTimeInterval(-Self.longestRecording)
+            )
+        else { return 0 }
+        return recent.videoBytes + recent.audioBytes + lastCleanup.leftOver
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {
@@ -196,6 +204,7 @@ public struct RetentionJob: Sendable {
     }
 
     private static let day: TimeInterval = 24 * 60 * 60
+    private static let longestRecording: TimeInterval = 10 * 60
 
     private static func span(_ segment: AudioSegment) -> (start: Date, end: Date) {
         (segment.startedAt, segment.endedAt)

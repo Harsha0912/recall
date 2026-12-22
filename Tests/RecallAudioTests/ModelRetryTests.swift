@@ -326,6 +326,36 @@ func lockingEndsRetriesBeforeTheMicrophoneHasStopped() async throws {
     await recorder.stop()
 }
 
+@Test(.timeLimit(.minutes(20)), arguments: [false, true])
+func aQuickResumeStartsRetriesAgain(pauseArrivesLate: Bool) async throws {
+    let context = try makeTestContext()
+    let engine = OfflineEngine()
+    let pipeline = pipeline(engine, context.database, retry: .milliseconds(50))
+    let mic = FakeAudioInput(holdingStops: true)
+    let recorder = recorder(context, pipeline, mic)
+    let recording = RecordingState()
+    await recorder.apply(recording, order: 1)
+    try await recorder.start()
+    mic.push(TestAudio.syllables(seconds: 61), startingAt: Date() - 61)
+    #expect(await eventually(within: longWait) { await engine.calls >= 8 })
+
+    if pauseArrivesLate { await recorder.apply(recording, order: 3) }
+    let pausing = Task { await recorder.apply(RecordingState(paused: true), order: 2) }
+    #expect(await eventually(within: longWait) { mic.isHoldingStop })
+    await expectNoMoreCalls(engine)
+    let paused = await engine.calls
+    let resuming = Task { await recorder.apply(recording, order: 4) }
+    #expect(await eventually(within: longWait) { await engine.calls > paused })
+    mic.releaseStop()
+    await pausing.value
+    await resuming.value
+
+    let resumed = await engine.calls
+    #expect(await eventually(within: longWait) { await engine.calls > resumed + 2 })
+    #expect(await eventually(within: longWait) { mic.isRunning })
+    await recorder.stop()
+}
+
 @Test(.timeLimit(.minutes(20)))
 func aModelThatLoadsAfterRecordingEndsWaitsForItToResume() async throws {
     let tries = OSAllocatedUnfairLock(initialState: 0)
