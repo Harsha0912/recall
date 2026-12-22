@@ -2,21 +2,33 @@ import AppKit
 import RecallKit
 
 struct RecallCopy: Equatable {
+    enum Age: Equatable {
+        case older, newer, unknown
+    }
+
     static let identifier = "io.github.harsha0912.recall"
 
     var bundle: URL
     var version: String
     var revision: String?
     var schema: Int?
+    var commitDate: Date?
 
-    init(bundle: URL, version: String, revision: String? = nil, schema: Int? = nil) {
+    init(
+        bundle: URL,
+        version: String,
+        revision: String? = nil,
+        schema: Int? = nil,
+        commitDate: Date? = nil
+    ) {
         self.bundle = bundle
         self.version = version
         self.revision = revision
         self.schema = schema
+        self.commitDate = commitDate
     }
 
-    init?(at bundle: URL) {
+    init?(at bundle: URL, now: Date = Date()) {
         let plist = bundle.appending(path: "Contents/Info.plist")
         guard let data = try? Data(contentsOf: plist),
             let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
@@ -24,21 +36,39 @@ struct RecallCopy: Equatable {
             info["CFBundleIdentifier"] as? String == Self.identifier,
             let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty
         else { return nil }
-        let schema = info["RecallSchemaVersion"]
         self.init(
             bundle: bundle,
             version: version,
             revision: info["RecallRevision"] as? String,
-            schema: schema as? Int ?? (schema as? String).flatMap(Int.init)
+            schema: Self.wholeNumber(info["RecallSchemaVersion"]),
+            commitDate: Self.wholeNumber(info["RecallCommitDate"])
+                .map { Date(timeIntervalSince1970: TimeInterval($0)) }
+                .flatMap { $0 > now ? nil : $0 }
         )
     }
 
-    func isNewer(than other: RecallCopy) -> Bool {
-        if let schema, let theirs = other.schema, schema > theirs { return true }
-        return order(against: other) == .orderedDescending
+    private static func wholeNumber(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFNumberGetTypeID(),
+            !CFNumberIsFloatType(number), number.intValue > 0
+        else { return nil }
+        return number.intValue
     }
 
-    func order(against other: RecallCopy) -> ComparisonResult {
+    func age(against other: RecallCopy) -> Age {
+        if let schema, let theirs = other.schema, schema > theirs { return .newer }
+        switch versionOrder(against: other) {
+        case .orderedDescending: return .newer
+        case .orderedAscending: return schema == nil ? .unknown : .older
+        case .orderedSame: break
+        }
+        guard let commitDate, let theirs = other.commitDate, commitDate != theirs else {
+            return .unknown
+        }
+        if commitDate > theirs { return .newer }
+        return schema == nil ? .unknown : .older
+    }
+
+    func versionOrder(against other: RecallCopy) -> ComparisonResult {
         let (mine, theirs) = (Self.parts(version), Self.parts(other.version))
         let numbers = mine.number.compare(theirs.number, options: .numeric)
         guard numbers == .orderedSame else { return numbers }
@@ -58,11 +88,11 @@ struct RecallCopy: Equatable {
 
 enum DownloadAdvice: Equatable {
     case install
-    case replace(URL, orderKnown: Bool)
+    case replace(URL)
     case chooseCopy
     case keep(URL?)
     case keepNewer(URL)
-    case unreadable(URL)
+    case unsure(URL)
 
     struct Found: Equatable {
         var bundle: URL
@@ -79,21 +109,21 @@ enum DownloadAdvice: Equatable {
         guard isRelease, let download else {
             return .keep(found.count == 1 ? found.first?.bundle : nil)
         }
-        if let newer = found.first(where: { $0.copy?.isNewer(than: download) == true }) {
+        if let newer = found.first(where: { $0.copy?.age(against: download) == .newer }) {
             return .keepNewer(newer.bundle)
         }
         guard let used = found.first(where: { $0.bundle == running }) ?? found.first else {
             return .install
         }
         if found.count > 1, used.bundle != running { return .chooseCopy }
-        guard let copy = used.copy else { return .unreadable(used.bundle) }
-        let sameVersion = copy.order(against: download) == .orderedSame
-        if sameVersion, copy.revision != nil, copy.revision == download.revision,
+        guard let copy = used.copy else { return .unsure(used.bundle) }
+        if copy.version == download.version, copy.revision != nil,
+            copy.revision == download.revision,
             isSameRelease(copy.bundle)
         {
             return .keep(copy.bundle)
         }
-        return .replace(copy.bundle, orderKnown: !sameVersion && copy.schema != nil)
+        return copy.age(against: download) == .older ? .replace(copy.bundle) : .unsure(copy.bundle)
     }
 
     static func look(
@@ -113,7 +143,7 @@ enum DownloadAdvice: Equatable {
         }
         let copy = RecallCopy(at: download)
         if isRelease, let copy,
-            let newer = running.first(where: { RecallCopy(at: $0)?.isNewer(than: copy) == true })
+            let newer = running.first(where: { RecallCopy(at: $0)?.age(against: copy) == .newer })
         {
             return .keepNewer(newer)
         }
@@ -155,7 +185,7 @@ enum DownloadAdvice: Equatable {
         switch self {
         case .install, .chooseCopy: nil
         case .keep(let bundle): bundle
-        case .replace(let bundle, _), .keepNewer(let bundle), .unreadable(let bundle): bundle
+        case .replace(let bundle), .keepNewer(let bundle), .unsure(let bundle): bundle
         }
     }
 
@@ -169,16 +199,13 @@ enum DownloadAdvice: Equatable {
                 + "Wait for the copy to finish.\(eject) \(open) Recall from there.\n\n"
                 + "Already have Recall in another folder? Drag this one into that folder and "
                 + "choose Replace, so you don’t end up with two."
-        case .replace(_, let orderKnown):
+        case .replace:
             return "This is the downloaded copy. Your own Recall is in \(place).\n\n"
                 + "1. Close this copy. Quit Recall if it’s open, with Quit & Close AI "
                 + "Connections if you use it with AI apps.\n"
                 + "2. Drag the downloaded Recall into that folder and choose Replace.\n"
                 + "3. Wait for the copy to finish.\(eject) \(open) Recall from that folder.\n\n"
                 + "Your history stays on this Mac."
-                + (orderKnown
-                    ? ""
-                    : "\n\nBuilt Recall yourself after this download came out? Keep yours.")
         case .chooseCopy:
             return "This is the downloaded copy. You already have more than one Recall: look in "
                 + "Applications and in the Applications folder in your home folder.\n\n"
@@ -199,11 +226,13 @@ enum DownloadAdvice: Equatable {
         case .keepNewer:
             return "This is the downloaded copy. The Recall you already have in \(place) is newer. "
                 + "Close this one and keep using yours."
-        case .unreadable:
-            return "This is the downloaded copy. There’s already a Recall in \(place), but its "
-                + "version can’t be read.\n\nClose this copy and try opening that one. If it "
-                + "doesn’t open, drag the downloaded Recall into that folder and choose Replace. "
-                + "Wait for the copy to finish, then open Recall from there."
+        case .unsure:
+            return "You already have Recall in \(place), and Recall can’t tell which copy is "
+                + "newer.\n\n"
+                + "• Moving to the downloaded version? Replace the one you have.\n"
+                + "• Built or updated Recall yourself after this download came out? Keep the one "
+                + "you have.\n\n"
+                + "Your history stays on this Mac either way."
         }
     }
 

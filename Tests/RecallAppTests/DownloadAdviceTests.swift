@@ -15,7 +15,8 @@ private struct Mac {
         _ folder: URL,
         version: String = "1.0.0",
         revision: String? = "old",
-        schema: Int? = 10,
+        schema: Any? = 10,
+        date: Any? = 1_700_000_000,
         identifier: String = RecallCopy.identifier
     ) throws -> URL {
         let bundle = folder.appending(path: "Recall.app")
@@ -26,6 +27,7 @@ private struct Mac {
         ]
         info["RecallRevision"] = revision
         info["RecallSchemaVersion"] = schema
+        info["RecallCommitDate"] = date
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appending(path: "Info.plist"))
         return URL(filePath: bundle.path, directoryHint: .notDirectory)
@@ -34,6 +36,7 @@ private struct Mac {
     func advice(
         version: String = "1.0.0",
         schema: Int? = 10,
+        date: Any? = 1_700_000_100,
         isRelease: Bool = true,
         running: [URL] = [],
         sameRelease: Bool = false
@@ -42,7 +45,8 @@ private struct Mac {
             root.appending(path: "download"),
             version: version,
             revision: "new",
-            schema: schema
+            schema: schema,
+            date: date
         )
         return DownloadAdvice.look(
             download: download,
@@ -75,25 +79,67 @@ struct DownloadAdviceTests {
         defer { mac.remove() }
         let old = try mac.put(mac.personal)
         let advice = try mac.advice()
-        #expect(advice == .replace(old, orderKnown: false))
+        #expect(advice == .replace(old))
         for text in says(advice, home: mac.home) {
             #expect(text.contains("the Applications folder in your home folder"))
             #expect(text.contains("choose Replace"))
-            #expect(text.contains("Built Recall yourself"))
             #expect(!text.contains("on’t replace"))
             #expect(text.contains("Quit & Close AI Connections"))
         }
         #expect(advice.text(for: .diskImage, home: mac.home).contains("Eject"))
     }
 
-    @Test func anOlderVersionIsReplacedWithoutTheWarningAboutOwnBuilds() throws {
+    @Test func anOlderVersionIsReplacedWithoutDates() throws {
         let mac = Mac()
         defer { mac.remove() }
         for version in ["0.9.0", "1.0.0-rc.4"] {
-            let old = try mac.put(mac.main, version: version)
-            let advice = try mac.advice()
-            #expect(advice == .replace(old, orderKnown: true))
-            #expect(says(advice).allSatisfy { !$0.contains("Built Recall yourself") })
+            let old = try mac.put(mac.main, version: version, date: nil)
+            #expect(try mac.advice(date: nil) == .replace(old))
+        }
+    }
+
+    @Test func atTheSameVersionTheNewerCommitWins() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let copy = try mac.put(mac.main, date: 1_700_000_099)
+        #expect(try mac.advice() == .replace(copy))
+        try mac.put(mac.main, date: 1_700_000_101)
+        #expect(try mac.advice() == .keepNewer(copy))
+        try mac.put(mac.main, schema: 11, date: 1_600_000_000)
+        #expect(try mac.advice() == .keepNewer(copy))
+    }
+
+    @Test func withoutTwoDifferentDatesRecallSaysItCannotTell() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let copy = try mac.put(mac.personal, date: nil)
+        #expect(try mac.advice() == .unsure(copy))
+        #expect(try mac.advice(date: nil) == .unsure(copy))
+        try mac.put(mac.personal, date: 1_700_000_100)
+        #expect(try mac.advice() == .unsure(copy))
+        #expect(try mac.advice(date: nil) == .unsure(copy))
+        try mac.put(mac.personal, schema: nil)
+        #expect(try mac.advice() == .unsure(copy))
+        for text in says(.unsure(copy), home: mac.home) {
+            #expect(text.contains("the Applications folder in your home folder"))
+            #expect(text.contains("can’t tell which copy is newer"))
+            #expect(text.contains("Moving to the downloaded version? Replace the one you have."))
+            #expect(text.contains("Keep the one you have."))
+            #expect(!text.contains("choose Replace"))
+        }
+    }
+
+    @Test func aDateThatIsInTheFutureOrOddCountsAsMissing() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let future = Int(Date().timeIntervalSince1970) + 86_400
+        let odd: [Any] = [future, 0, -5, 1_700_000_000.5, true, "1700000000", Date()]
+        for date in odd {
+            let copy = try mac.put(mac.main, date: date)
+            #expect(RecallCopy(at: copy)?.commitDate == nil)
+            #expect(try mac.advice() == .unsure(copy))
+            try mac.put(mac.main)
+            #expect(try mac.advice(date: date) == .unsure(copy))
         }
     }
 
@@ -137,14 +183,14 @@ struct DownloadAdviceTests {
         let mac = Mac()
         defer { mac.remove() }
         let old = try mac.put(mac.main)
-        #expect(try mac.advice(sameRelease: true) == .replace(old, orderKnown: false))
+        #expect(try mac.advice(sameRelease: true) == .replace(old))
     }
 
-    @Test func anOlderCopyWithoutAHistoryFormatKeepsTheWarning() throws {
+    @Test func anOlderCopyWithoutAHistoryFormatIsNotCalledOlder() throws {
         let mac = Mac()
         defer { mac.remove() }
         let old = try mac.put(mac.main, version: "0.9.0", schema: nil)
-        #expect(try mac.advice() == .replace(old, orderKnown: false))
+        #expect(try mac.advice() == .unsure(old))
     }
 
     @Test func theMainFolderIsCalledApplications() {
@@ -154,12 +200,12 @@ struct DownloadAdviceTests {
 
     @Test func previewsAreOrderedByNumber() {
         func copy(_ version: String) -> RecallCopy {
-            RecallCopy(bundle: URL(filePath: "/x/Recall.app"), version: version)
+            RecallCopy(bundle: URL(filePath: "/x/Recall.app"), version: version, schema: 10)
         }
-        #expect(copy("1.0.0").isNewer(than: copy("1.0.0-rc.4")))
-        #expect(!copy("1.0.0-rc.4").isNewer(than: copy("1.0.0")))
-        #expect(copy("1.0.0-rc.10").isNewer(than: copy("1.0.0-rc.9")))
-        #expect(!copy("1.0.0").isNewer(than: copy("1.0.0")))
+        #expect(copy("1.0.0").age(against: copy("1.0.0-rc.4")) == .newer)
+        #expect(copy("1.0.0-rc.4").age(against: copy("1.0.0")) == .older)
+        #expect(copy("1.0.0-rc.10").age(against: copy("1.0.0-rc.9")) == .newer)
+        #expect(copy("1.0.0").age(against: copy("1.0.0")) == .unknown)
     }
 
     @Test func aDownloadThatIsNotAReleaseNeverReplacesAnything() throws {
@@ -181,7 +227,7 @@ struct DownloadAdviceTests {
         defer { mac.remove() }
         let same = try mac.put(mac.main, revision: "new")
         #expect(try mac.advice(sameRelease: true) == .keep(same))
-        #expect(try mac.advice(sameRelease: false) == .replace(same, orderKnown: false))
+        #expect(try mac.advice(sameRelease: false) == .replace(same))
         #expect(DownloadAdvice.keep(same).text(for: .translocated).contains("and back in"))
     }
 
@@ -193,11 +239,11 @@ struct DownloadAdviceTests {
         #expect(try mac.advice() == .chooseCopy)
         #expect(says(.chooseCopy).allSatisfy { !$0.contains("Replace") })
         #expect(says(.chooseCopy).allSatisfy { $0.contains("open this download again") })
-        #expect(try mac.advice(running: [personal]) == .replace(personal, orderKnown: false))
+        #expect(try mac.advice(running: [personal]) == .replace(personal))
         let build = try mac.put(mac.root.appending(path: "build"))
-        #expect(try mac.advice(running: [build]) == .replace(build, orderKnown: false))
+        #expect(try mac.advice(running: [build]) == .replace(build))
         #expect(
-            try mac.advice(running: [build, personal]) == .replace(personal, orderKnown: false)
+            try mac.advice(running: [build, personal]) == .replace(personal)
         )
     }
 
@@ -206,21 +252,20 @@ struct DownloadAdviceTests {
         defer { mac.remove() }
         let tools = try mac.put(mac.root.appending(path: "Tools"))
         let advice = try mac.advice(running: [tools])
-        #expect(advice == .replace(tools, orderKnown: false))
+        #expect(advice == .replace(tools))
         #expect(says(advice).allSatisfy { $0.contains("/Tools") })
         let main = try mac.put(mac.main)
-        #expect(try mac.advice(running: [tools]) == .replace(tools, orderKnown: false))
-        #expect(try mac.advice() == .replace(main, orderKnown: false))
+        #expect(try mac.advice(running: [tools]) == .replace(tools))
+        #expect(try mac.advice() == .replace(main))
     }
 
     @Test func aCopyThatCannotBeReadIsNotAFirstInstall() throws {
         let mac = Mac()
         defer { mac.remove() }
         let odd = try mac.put(mac.main, identifier: "com.example.other")
-        #expect(try mac.advice() == .unreadable(odd))
+        #expect(try mac.advice() == .unsure(odd))
         try Data("broken".utf8).write(to: odd.appending(path: "Contents/Info.plist"))
-        #expect(try mac.advice() == .unreadable(odd))
-        #expect(says(.unreadable(odd)).allSatisfy { $0.contains("try opening that one") })
+        #expect(try mac.advice() == .unsure(odd))
     }
 
     @Test func aLinkToTheOtherFolderIsNotASecondCopy() throws {
@@ -235,7 +280,7 @@ struct DownloadAdviceTests {
             at: mac.personal.appending(path: "Recall.app"),
             withDestinationURL: real
         )
-        #expect(try mac.advice() == .replace(real, orderKnown: false))
+        #expect(try mac.advice() == .replace(real))
     }
 
     @Test func aRunningDownloadIsNotAnInstalledCopy() {
