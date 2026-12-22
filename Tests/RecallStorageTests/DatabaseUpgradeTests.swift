@@ -95,6 +95,23 @@ private final class Steps: @unchecked Sendable {
     #expect(try upgraded.moments.search(marker).count == 3)
 }
 
+@Test func aHistoryEmptiedJustBeforeItsUpgradeIsNotCopiedOrStartedOver() throws {
+    let old = try OldFile()
+    let file = old.folder.appendingPathComponent(RecallDatabase.fileName)
+    for end in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: file.path + end) }
+    try FileHandle(forWritingTo: file).truncate(atOffset: 0)
+
+    #expect(throws: StorageError.historyMissing(path: file.path)) {
+        try fixedUpgrade().run(databaseURL: file, key: old.key)
+    }
+
+    #expect(DatabaseUpgrade.backups(in: old.folder).isEmpty)
+    let database = try Database(url: file, key: old.key)
+    #expect(throws: StorageError.historyMissing(path: file.path)) {
+        try RecallDatabase.requireHistory(in: database, at: file)
+    }
+}
+
 @Test func aFailedCopyChangesNothingAndLeavesNoHalfBackup() throws {
     let old = try OldFile()
     let before = try old.files()
