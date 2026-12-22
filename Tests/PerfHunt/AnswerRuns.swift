@@ -153,6 +153,7 @@ enum OutliveRuns {
     static func run(seconds: Int) async throws {
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess() else { return say("outlive: NOT ALLOWED") }
+        let opened = Date()
         let folder = try scratch("outlive")
         defer { try? FileManager.default.removeItem(at: folder) }
         let context = try VideoRuns.context(folder, tier: .light)
@@ -191,6 +192,50 @@ enum OutliveRuns {
             received = snapshot.received
             say("outlive status \(await frames.statusLine().prefix(150)) | \(await sound.statusLine().prefix(150))")
         }
-        for source in [frames, sound] as [any CaptureSource] { await source.stop() }
+        await saved(context, "before stopping", since: opened)
+        let stopping = Tally()
+        let task = Task {
+            for source in [frames, sound] as [any CaptureSource] { await source.stop() }
+            stopping.add("stopped")
+        }
+        var stopped = false
+        for _ in 0..<60 where !stopped {
+            try await Task.sleep(for: .milliseconds(500))
+            stopped = stopping.take()["stopped"] != nil
+        }
+        let counts = await frames.frameCounts()
+        say("outlive stop finished within 30s: \(stopped) frames kept \(counts.kept) segments saved \(counts.segmentsSaved)")
+        await saved(context, "after stopping", since: opened)
+        withExtendedLifetime(task) {}
+    }
+
+    static func saved(_ context: CaptureContext, _ when: String, since opened: Date) async {
+        do {
+            let database = context.database
+            let reader = FrameReader(database: database, files: try context.mediaFiles.store())
+            let segments = try database.video.segments(from: opened, to: Date())
+            say("outlive saved \(when): \(segments.count) videos")
+            for segment in segments {
+                var plays = 0
+                var asked = 0
+                var problem = ""
+                for step in 0...4 {
+                    let wanted = segment.startedAt.addingTimeInterval(
+                        segment.endedAt.timeIntervalSince(segment.startedAt) * Double(step) / 4
+                    )
+                    guard let frame = try reader.frame(nearest: wanted) else { continue }
+                    asked += 1
+                    do {
+                        let image = try await reader.image(of: frame)
+                        if image.width > 0 { plays += 1 }
+                    } catch {
+                        problem = String(describing: error)
+                    }
+                }
+                say("outlive video from \(f(segment.startedAt.timeIntervalSince(opened), 0))s to \(f(segment.endedAt.timeIntervalSince(opened), 0))s bytes \(segment.bytes) pictures read \(plays) of \(asked) \(problem.prefix(120))")
+            }
+        } catch {
+            say("outlive saved \(when): could not check \(String(describing: error).prefix(160))")
+        }
     }
 }
