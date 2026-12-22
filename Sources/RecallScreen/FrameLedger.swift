@@ -17,6 +17,7 @@ public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case unknownApp = "front app unidentified"
     case blockedApp = "blocked app in front"
     case blockedSite = "blocked site in front"
+    case nothingToSee = "nothing to see"
     case away = "screen locked or asleep"
 
     static func front(_ reason: ExclusionReason) -> FrameDrop {
