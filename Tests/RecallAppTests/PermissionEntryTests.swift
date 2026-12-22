@@ -57,25 +57,29 @@ func aPermissionThatWorksInAFreshProcessIsNeverCleared(_ permission: Permission)
 
 @Test func withoutAClearAnswerNothingIsCleared() {
     let calls = Calls()
-    #expect(entry(calls, fresh: nil).clear(.screenRecording) == .failed)
+    #expect(entry(calls, fresh: nil).clear(.screenRecording) == .refused)
     #expect(calls.all == ["check screenRecording"])
 }
 
 @Test func theMicrophoneAndAnAppWithoutAnIdentifierAreLeftAlone() {
     let calls = Calls()
-    #expect(entry(calls, fresh: false).clear(.microphone) == .failed)
-    #expect(entry(calls, fresh: false, identifier: nil).clear(.accessibility) == .failed)
-    #expect(entry(calls, fresh: false, identifier: "").clear(.accessibility) == .failed)
+    #expect(entry(calls, fresh: false).clear(.microphone) == .refused)
+    #expect(entry(calls, fresh: false, identifier: nil).clear(.accessibility) == .refused)
+    #expect(entry(calls, fresh: false, identifier: "").clear(.accessibility) == .refused)
     #expect(calls.all.isEmpty)
 }
 
 @Test func aTestCopyACopyOpenedByAToolOrASecondCopyClearsNothing() {
     let calls = Calls()
-    #expect(entry(calls, fresh: false, isRelease: false).clear(.accessibility) == .failed)
-    #expect(entry(calls, fresh: false, ownsItsRequests: false).clear(.accessibility) == .failed)
-    #expect(entry(calls, fresh: false, isAlone: false).clear(.accessibility) == .failed)
+    #expect(entry(calls, fresh: false, isRelease: false).clear(.accessibility) == .refused)
+    for entry in [
+        entry(calls, fresh: false, ownsItsRequests: false),
+        entry(calls, fresh: false, isAlone: false),
+    ] {
+        #expect(entry.clear(.accessibility) == .openFromFinder)
+    }
     #expect(calls.all.isEmpty)
-    #expect(PermissionEntry.live.clear(.accessibility) == .failed)
+    #expect(PermissionEntry.live.clear(.accessibility) == .refused)
 }
 
 @Test func onlyACopyThatMacOSOpenedAnswersForItself() {
@@ -98,7 +102,7 @@ func aPermissionThatWorksInAFreshProcessIsNeverCleared(_ permission: Permission)
 
 @Test func aClearThatIsNoLongerWantedStopsBeforeTheReset() {
     let calls = Calls()
-    #expect(entry(calls, fresh: false).clear(.accessibility) { false } == .failed)
+    #expect(entry(calls, fresh: false).clear(.accessibility) { false } == .refused)
     #expect(calls.all == ["check accessibility"])
 }
 
@@ -194,6 +198,19 @@ private func guide(
 }
 
 @MainActor
+@Test func aRefusalNeverSaysToRemoveAnEntryThatMayBeGood() async {
+    let refused = guide(.refused, calls: Calls())
+    await refused.begin(.accessibility)
+    #expect(refused.model?.stage == .drag)
+    let second = guide(.openFromFinder, calls: Calls())
+    await second.begin(.accessibility)
+    #expect(second.model?.stage == .openFromFinder)
+    #expect(second.model?.showsTile == false)
+    #expect(second.model?.detail.contains("open it from Finder") == true)
+    #expect(second.model?.detail.contains("−") == false)
+}
+
+@MainActor
 @Test func ifMacOSAlreadyAllowsItThePanelSaysToReopen() async {
     let guide = guide(.alreadyAllowed, calls: Calls())
     await guide.begin(.screenRecording)
@@ -260,6 +277,61 @@ private func guide(
     #expect(!moved(OnboardingRecord(skipped: [], isRelease: true)))
     #expect(!moved(OnboardingRecord(skipped: []), isRelease: false))
     #expect(!moved(nil))
+}
+
+@Test func laterKeepsTheMoveOpenAndDoneSettlesIt() {
+    func closed(_ missing: [Permission], moved: Bool, skipped: [Permission] = [])
+        -> OnboardingRecord?
+    {
+        OnboardingRecord.afterClosing(
+            missing: missing,
+            moved: moved,
+            wasSkipped: skipped,
+            isRelease: true
+        )
+    }
+    #expect(closed([.accessibility], moved: true) == nil)
+    #expect(closed([], moved: true) == OnboardingRecord(skipped: [], isRelease: true))
+    #expect(
+        closed([.accessibility], moved: true, skipped: [.accessibility])
+            == OnboardingRecord(skipped: [.accessibility], isRelease: true)
+    )
+    #expect(
+        closed([.accessibility], moved: false)
+            == OnboardingRecord(skipped: [.accessibility], isRelease: true)
+    )
+}
+
+@Test func aMoveThatKeptItsPermissionsIsNotedAtLaunch() {
+    let old = OnboardingRecord(skipped: [.microphone])
+    func launched(_ record: OnboardingRecord?, moved: Bool = false, isRelease: Bool = true)
+        -> OnboardingRecord?
+    {
+        OnboardingRecord.afterLaunch(record, moved: moved, isRelease: isRelease)
+    }
+    #expect(launched(old) == OnboardingRecord(skipped: [.microphone], isRelease: true))
+    #expect(launched(old, moved: true) == nil)
+    #expect(launched(old, isRelease: false) == nil)
+    #expect(launched(OnboardingRecord(skipped: [], isRelease: true)) == nil)
+    #expect(launched(nil) == nil)
+}
+
+@MainActor
+@Test func aPermissionSkippedBeforeTheMoveDoesNotHoldItOpen() {
+    let model = OnboardingModel(
+        permissions: Permission.allCases,
+        check: {
+            PermissionReport(accessibility: .denied, screenRecording: .granted, microphone: .granted)
+        },
+        ask: { _ in },
+        openSettings: { _ in },
+        guide: { _ in },
+        endGuide: {}
+    )
+    #expect(model.movedLimit == "Until you do, Recall can’t read the text on your screen.")
+    model.wasSkipped = [.accessibility]
+    #expect(model.movedLimit == nil)
+    #expect(model.stillWanted.isEmpty)
 }
 
 @Test func aSetupRecordFromBeforeTheMoveStillReads() throws {

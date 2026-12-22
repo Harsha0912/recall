@@ -10,7 +10,7 @@ After a click on **Allow**, Recall now:
 2. Runs `tccutil reset` for that one permission and its own bundle identifier.
 3. Opens the list and the drag panel.
 
-If clearing fails, the panel says to remove the old entry with **−** first. If macOS already allows it, the panel says to quit and reopen Recall.
+If clearing fails, the panel says to remove the old entry with **−** first. If Recall isn't sure the entry is useless, it doesn't say that: the panel shows the normal steps, or asks to open Recall from Finder. If macOS already allows it, the panel says to quit and reopen Recall.
 
 - It never clears anything by itself, at launch, or from a temporary copy.
 - Only a copy with a Developer ID signature clears. A test or source build has the same bundle identifier, so it could otherwise remove the entry that works for the installed copy.

@@ -78,9 +78,10 @@ final class PermissionGuide {
         open(permission)
         model?.hasTriedClearing = true
         switch outcome {
-        case .cleared: break
+        case .cleared, .refused: break
         case .alreadyAllowed: model?.askToReopen()
         case .failed: model?.askToRemove()
+        case .openFromFinder: model?.askToOpenFromFinder()
         }
     }
 

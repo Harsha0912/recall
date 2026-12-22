@@ -33,8 +33,8 @@ struct OnboardingView: View {
             }
             HStack {
                 Spacer()
-                Button(model.missing.isEmpty ? "Done" : "Later", action: onSkip)
-                    .keyboardShortcut(model.missing.isEmpty ? .defaultAction : .cancelAction)
+                Button(model.stillWanted.isEmpty ? "Done" : "Later", action: onSkip)
+                    .keyboardShortcut(model.stillWanted.isEmpty ? .defaultAction : .cancelAction)
             }
         }
         .padding(24)

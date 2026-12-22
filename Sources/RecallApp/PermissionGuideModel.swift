@@ -6,7 +6,7 @@ import RecallKit
 @Observable
 final class PermissionGuideModel {
     enum Stage: Equatable {
-        case drag, dragging, dropped, steps, moveFirst, removeFirst, reopen
+        case drag, dragging, dropped, steps, moveFirst, removeFirst, reopen, openFromFinder
     }
 
     let permission: Permission
@@ -26,7 +26,8 @@ final class PermissionGuideModel {
 
     var stages: [Stage] {
         stage == .moveFirst
-            ? [.moveFirst] : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen]
+            ? [.moveFirst]
+            : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen, .openFromFinder]
     }
 
     func sample(at stage: Stage) -> PermissionGuideModel {
@@ -43,7 +44,7 @@ final class PermissionGuideModel {
     var showsTile: Bool {
         switch stage {
         case .drag, .dragging, .dropped, .removeFirst: true
-        case .steps, .moveFirst, .reopen: false
+        case .steps, .moveFirst, .reopen, .openFromFinder: false
         }
     }
     var showsArrow: Bool { stage == .drag }
@@ -83,6 +84,11 @@ final class PermissionGuideModel {
         stage = .reopen
     }
 
+    func askToOpenFromFinder() {
+        guard stage == .drag else { return }
+        stage = .openFromFinder
+    }
+
     var title: String {
         switch stage {
         case .drag, .dragging: "Drag \(name) into the list \(direction)"
@@ -91,6 +97,7 @@ final class PermissionGuideModel {
         case .moveFirst: "Move \(name) to Applications first"
         case .removeFirst: "Remove the old \(name) first"
         case .reopen: "Quit and reopen \(name)"
+        case .openFromFinder: "Open \(name) from Finder"
         }
     }
 
@@ -113,6 +120,9 @@ final class PermissionGuideModel {
                 + "still belong to your old copy. Then drag this \(name) into the list."
         case .reopen:
             "macOS already allows this. \(name) can use it after you quit and reopen it."
+        case .openFromFinder:
+            "Another copy is open, or a different app started this one. Quit every \(name), open "
+                + "it from Finder, then choose Allow again."
         }
     }
 

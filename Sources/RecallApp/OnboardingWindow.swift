@@ -32,7 +32,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let report = Permissions.current()
         let returns = PermissionReturn.current(previous: previous, record: record, report: report)
         let moved = PermissionReturn.hasMoved(record: record, report: report)
-        noteReleaseIfSettled(record, moved: moved)
+        try? OnboardingRecord.afterLaunch(
+            record,
+            moved: moved,
+            isRelease: SignedUpdateIdentity.isRelease
+        )?.save(in: dataDirectory)
         guard returns || moved || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
@@ -77,6 +81,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         self.model = model
         model.isReturning = returning
         model.hasMoved = moved
+        if moved { model.wasSkipped = OnboardingRecord.load(from: dataDirectory)?.skipped ?? [] }
         if returning { window.title = "Recall" }
         model.startPolling()
         NSApp.activate()
@@ -93,23 +98,14 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return false
     }
 
-    private func noteReleaseIfSettled(_ record: OnboardingRecord?, moved: Bool) {
-        guard let record, record.isRelease != true, !moved, SignedUpdateIdentity.isRelease else {
-            return
-        }
-        save(skipped: record.skipped)
-    }
-
-    private func save(skipped: [Permission]) {
-        try? OnboardingRecord(
-            skipped: skipped,
-            isRelease: SignedUpdateIdentity.isRelease ? true : nil
-        ).save(in: dataDirectory)
-    }
-
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
-        if !model.hasMoved || model.missing.isEmpty { save(skipped: model.missing) }
+        try? OnboardingRecord.afterClosing(
+            missing: model.missing,
+            moved: model.hasMoved,
+            wasSkipped: model.wasSkipped,
+            isRelease: SignedUpdateIdentity.isRelease
+        )?.save(in: dataDirectory)
         if startRecording {
             do {
                 try RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }

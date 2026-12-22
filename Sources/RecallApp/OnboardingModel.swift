@@ -47,6 +47,7 @@ final class OnboardingModel {
 
     var isReturning = false
     var hasMoved = false
+    var wasSkipped: [Permission] = []
 
     var returnSummary: String? {
         guard isReturning else { return nil }
@@ -60,7 +61,7 @@ final class OnboardingModel {
     }
 
     var movedLimit: String? {
-        let left = missing
+        let left = stillWanted
         return switch (left.contains(.screenRecording), left.contains(.accessibility)) {
         case (true, true): "Until you do, Recall can’t record your screen or read its text."
         case (true, false): "Until you do, Recall can’t record your screen."
@@ -68,6 +69,8 @@ final class OnboardingModel {
         case (false, false): nil
         }
     }
+
+    var stillWanted: [Permission] { missing.filter { !wasSkipped.contains($0) } }
 
     var missing: [Permission] {
         steps.filter { !$0.isDone }.map(\.permission)
