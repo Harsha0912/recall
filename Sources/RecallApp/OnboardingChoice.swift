@@ -45,7 +45,8 @@ enum OnboardingChoice {
     ) throws {
         if !firstPauseSaved || OnboardingRecord.load(from: dataDirectory) == nil {
             let control = RecordingControl(dataDirectory: dataDirectory)
-            if try !firstPauseSaved || control.read().pauseIsUnknown {
+            let state = try control.read()
+            if !firstPauseSaved || state.pauseIsUnknown || state.pauseIsUnsaved {
                 let saved = try control.update { $0.paused = true }
                 if saved.videoIsUnknown {
                     _ = try? control.update { $0.visualRecordEnabled = true }

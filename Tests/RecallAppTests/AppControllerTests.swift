@@ -267,3 +267,60 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(try controller.control.read() == RecordingState())
     #expect(controller.state.lostChoiceNotice == nil)
 }
+
+@MainActor
+@Test(arguments: [false, true])
+func aPauseThatCannotBeSavedStillPausesTheApp(timed: Bool) throws {
+    let controller = makeController()
+    let folder = controller.control.dataDirectory
+    let observation = controller.control.observe(every: 600) { _ in }
+    func allowSaving(_ allowed: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: allowed ? 0o700 : 0o500],
+            ofItemAtPath: folder.path
+        )
+    }
+    defer {
+        observation.cancel()
+        try? allowSaving(true)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    var told: [Bool] = []
+    controller.onSave = { told.append(controller.control.currentOrPaused().paused) }
+    try allowSaving(false)
+
+    #expect(throws: RecordingControlError.self) {
+        try controller.perform(timed ? .pauseFor(minutes: 15) : .pause, now: start)
+    }
+
+    #expect(told == [true])
+    #expect(controller.state.control.paused)
+    #expect(controller.state.pausedUntil == (timed ? start.addingTimeInterval(900) : nil))
+    #expect(MenuModel.entries(for: controller.state).contains(.info(UnsavedPause.notice)))
+    #expect(UpdateWait.keepingPause(controller.control) == .unsavedPause)
+    let end = controller.state.pausedUntil
+    let words = UnsavedPause.words(until: end)
+    let tooltip = StatusIconModel(state: controller.state).tooltip
+    #expect(tooltip.contains("the pause isn’t saved"))
+    if let end {
+        #expect(words.contains("paused until \(MenuState.time(end)) or until you resume"))
+        #expect(tooltip.contains(MenuState.time(end)))
+    } else {
+        #expect(words.contains("paused until you resume"))
+    }
+    #expect(throws: InitialCaptureError.self) {
+        try OnboardingRecord.checkCaptureStart(in: folder)
+    }
+
+    if timed {
+        try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(899))
+        #expect(controller.state.control.paused)
+        try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(900))
+    } else {
+        try controller.perform(.resume)
+    }
+    #expect(told == [true, false])
+    #expect(controller.state.control == RecordingState())
+    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(UpdateWait.keepingPause(controller.control) == nil)
+}

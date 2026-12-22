@@ -26,3 +26,17 @@ A pause ends only because someone ended it. Before this, a missing `control.json
 - Until December 10, choosing "Skip for now" kept recording and wrote no file. Someone who built Recall from source before then and never changed a switch starts paused once.
 - If a pause is saved and the file disappears before the app reads it, the app can't know about that pause. That takes both within about half a second.
 - An older version of Recall still counts a missing value as recording.
+
+## When a pause can't be saved
+
+On a full disk, for example. The app used to show an error and keep recording. Now it stops recording at once, says that the pause isn't saved, and tries again at every half-second check.
+
+- The pause is held in memory, in `LastRecordingState`. It ends when someone resumes in the app or through its API, or when a timed pause runs out. A "recording" value in the file doesn't end it, because the file can't show whether that value is old.
+- `control.json` doesn't change while a pause is held, so `SavedPause` asks about a held pause before it uses the answer it remembers. The recorders are also told at once, as with a saved pause.
+- `LastRecordingState` counts each time a held pause starts or ends. That count is part of the stamp a recorder compares before and after a read, so text read during a held pause is thrown away even if the pause ends before the read does. The half-second check compares it too, so it can't miss a resume that arrives while it's reading.
+- Resuming works even if nothing can be saved, as long as the file already says what the person wants.
+- A `recall` command can't hold a pause for the app. If `recall pause` can't save, it fails and says Recall may still be recording.
+- **Limit:** if space frees up and someone runs `recall resume` before the app's next try, the app saves its pause over it. That is at most about half a second, and the menu shows the pause.
+- If the app quits before it could save, the pause is lost. The menu says so beforehand.
+- An update doesn't restart Recall while a pause isn't saved, not even with Update Now. The updater says what it's waiting for.
+- Only a pause is held. Turning off call mode, screen video or recording Recall's own windows still shows an error if it can't be saved, and that switch stays on.

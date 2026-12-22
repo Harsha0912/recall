@@ -335,7 +335,8 @@ extension MenuState {
     }
 
     var lostChoiceNotice: MenuEntry? {
-        switch (control.pauseIsUnknown, control.videoIsUnknown) {
+        if control.pauseIsUnsaved { return .info(UnsavedPause.notice) }
+        return switch (control.pauseIsUnknown, control.videoIsUnknown) {
         case (false, false): nil
         case (true, false): .info("Paused because your saved choice was lost")
         case (true, true):

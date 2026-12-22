@@ -107,7 +107,13 @@ final class AppController {
     }
 
     private func save(_ change: (inout RecordingState) -> Void) throws {
-        controlChanged(try control.update(change))
+        do {
+            controlChanged(try control.update(change))
+        } catch let error as RecordingControlError where error.isPausedAnyway {
+            controlChanged(control.currentOrPaused())
+            onSave()
+            throw error
+        }
         onSave()
     }
 }
