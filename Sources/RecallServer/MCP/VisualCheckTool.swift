@@ -56,7 +56,7 @@ enum VisualCheckTool {
 
     static let unavailableNote =
         "Unavailable. No test card was sent. The user can check the session in Recall under "
-        + "Settings → AI Apps → Manage."
+        + "Settings → AI Apps on This Mac → Manage."
 
     static func call(arguments: [String: JSONValue], channel: VisualChannel) -> VisualTool.Reply {
         let gate = channel.gate

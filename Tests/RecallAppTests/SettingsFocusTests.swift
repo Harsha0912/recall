@@ -112,6 +112,78 @@ struct SettingsFocusTests {
         #expect(!shortcut.listening && model.isTyping)
     }
 
+    private func searchBox(in view: NSView?) -> NSRect? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField, field.isEditable {
+            let frame = field.convert(field.bounds, to: nil)
+            return NSRect(
+                x: frame.minX,
+                y: frame.midY - PanelMetrics.control / 2,
+                width: frame.width,
+                height: PanelMetrics.control
+            )
+        }
+        for child in view.subviews {
+            if let found = searchBox(in: child) { return found }
+        }
+        return nil
+    }
+
+    @Test func theWholeSearchFieldTakesClicks() async throws {
+        _ = NSApplication.shared
+        let panel = hiddenPanel()
+        let model = settings()
+        panel.show(search: nil, state: MenuState(), settings: model) { _ in false }
+        panel.keepOpen.on = true
+        defer { panel.dismiss() }
+        #expect(try await settles(panel) { $0 is NSTableView })
+        let content = try #require(panel.window?.contentView)
+        let list = try #require(
+            scrollers(in: content).first { $0.documentView is NSTableView }
+        )
+        let box = try #require(searchBox(in: content))
+        for y in stride(from: box.minY + 0.5, to: box.maxY, by: 1) {
+            let place = NSPoint(x: box.midX, y: y)
+            let hit = try #require(
+                content.hitTest(content.superview?.convert(place, from: nil) ?? place)
+            )
+            #expect(!hit.isDescendant(of: list), "\(y - box.minY) points above the bottom edge")
+        }
+    }
+
+    @Test func leavingRemoteMCPThroughAResultKeepsTheKeyboardInTheSearchField() async throws {
+        _ = NSApplication.shared
+        for onPage in [false, true] {
+            let panel = hiddenPanel()
+            let model = settings()
+            let remote = RemoteAccess(
+                directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                    UUID().uuidString
+                ),
+                proposedHost: { "desk.example.ts.net" }
+            )
+            remote.update(suspended: false, images: false)
+            model.remote = remote
+            panel.show(search: nil, state: MenuState(), settings: model) { _ in false }
+            panel.keepOpen.on = true
+            defer { panel.dismiss() }
+            #expect(try await settles(panel) { $0 is NSTableView })
+            if onPage {
+                model.openRemote()
+                #expect(try await settles(panel) { !($0 is NSTableView) })
+            }
+            let before = panel.window
+            model.focusSearch()
+            #expect(try await settles(panel, isField), "on the page: \(onPage)")
+            model.query = "open at login"
+            #expect(panel.handle(36))
+            #expect(model.section == .general && model.page == nil)
+            #expect((panel.window !== before) == onPage)
+            #expect(try await settles(panel, isField), "from the page: \(onPage)")
+            #expect(model.isTyping && model.query == "open at login")
+        }
+    }
+
     private func scrollers(in view: NSView?) -> [NSScrollView] {
         guard let view else { return [] }
         return ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollers)
