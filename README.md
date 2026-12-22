@@ -169,7 +169,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. In an opened result, press Command-C or choose **Copy** to copy its text.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.

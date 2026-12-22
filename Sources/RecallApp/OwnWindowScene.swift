@@ -28,6 +28,8 @@ final class OwnWindowScene {
     private var isScheduled = false
     private var tracking = 0
     private var marking = false
+    private var isOff = false
+    private var missedPictures = false
 
     func attach(to panel: SearchPanelController) {
         self.panel = panel
@@ -41,13 +43,19 @@ final class OwnWindowScene {
 
     func follow(_ control: RecordingState) {
         recorder?.follow(control)
+        isOff = control.ownWindows == .off
+        if !isOff, missedPictures { refresh() }
     }
 
     func refresh() {
         guard let recorder else { return }
+        missedPictures = false
         if followed !== panel?.model {
             followed = panel?.model
-            changes = panel?.model?.objectWillChange.sink { [weak self] _ in self?.contentChanges()
+            changes = panel?.model.map { model in
+                model.objectWillChange.map { false }
+                    .merge(with: model.picturesChange.map { true })
+                    .sink { [weak self] in $0 ? self?.picturesChange() : self?.contentChanges() }
             }
         }
         tracking += 1
@@ -73,11 +81,24 @@ final class OwnWindowScene {
     static func waits(for model: SearchPanelModel) -> Bool {
         guard model.settings == nil else { return false }
         if let timeline = model.timeline {
-            return !timeline.isRecent && timeline.player.frameLoading && !timeline.player.playing
+            let player = timeline.player
+            return !timeline.isRecent && !player.playing
+                && (player.frameLoading || player.isFindingNeighbors)
         }
-        guard model.detail != nil else { return false }
+        guard model.detail != nil else {
+            return model.showsOlderResults || model.pictures?.isLoading == true
+        }
         guard let player = model.detailPlayer else { return true }
         return !player.playing && (player.frameLoading || player.loading)
+    }
+
+    private func picturesChange() {
+        guard isOff else {
+            contentChanges()
+            return
+        }
+        recorder?.hold()
+        missedPictures = true
     }
 
     private func contentChanges() {
@@ -106,13 +127,20 @@ final class OwnWindowScene {
             guard let player = model.detailPlayer else { return nil }
             return view(of: item, player: player, windowID: windowID)
         }
-        let items = model.loading ? [] : model.items
+        guard !model.showsOlderResults, model.pictures?.isLoading != true else { return nil }
+        let items = model.items
         guard vouches(for: model.request.app, in: items) else { return nil }
         var lines = ["Quick Search", model.listTitle]
         let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { lines.append("Search: \(query)") }
         lines += items.map(line)
-        return view(windowID: windowID, title: "Quick Search", lines: lines, items: items)
+        return view(
+            windowID: windowID,
+            title: "Quick Search",
+            lines: lines,
+            items: items,
+            frames: items.isEmpty ? [] : model.pictures?.frames ?? []
+        )
     }
 
     private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
@@ -142,7 +170,9 @@ final class OwnWindowScene {
         guard !timeline.isRecent, player.localPicture == nil, !player.playing, !player.frameLoading,
             player.sound != .asking
         else { return nil }
-        let periods = TimelineSelection.periods(from: timeline.items)
+        let items = player.around == nil ? timeline.items : player.neighborhood ?? []
+        guard !items.isEmpty else { return nil }
+        let periods = TimelineSelection.periods(from: items)
         guard periods.rejected == 0 else { return nil }
         let spans = TimelineSelection(periods: periods.kept).stretches.map {
             $0.start.addingTimeInterval(-margin)...$0.end.addingTimeInterval(margin)
@@ -150,8 +180,8 @@ final class OwnWindowScene {
         return view(
             windowID: windowID,
             title: "Timeline",
-            lines: ["Timeline"] + timeline.items.map(line),
-            items: timeline.items,
+            lines: ["Timeline"] + items.map(line),
+            items: items,
             spans: spans,
             frames: player.frame.map { [$0.record] } ?? []
         )
@@ -227,7 +257,7 @@ final class OwnWindowScene {
 extension OwnWindowRecording {
     static let settingsTitle = "Record Recall’s Own Windows"
     static let settingsNote =
-        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
+        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
 
     var title: String {
         switch self {

@@ -68,7 +68,10 @@ final class TimelinePlayerModel {
     }
     var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
+    var around: SearchItem?
     private(set) var window: RecentReplayWindow?
+    var isFindingNeighbors: Bool { around != nil && loading }
+    var neighborhood: [SearchItem]? { around == nil || loading ? nil : items }
     var expanded = false
     var requestSave: (@MainActor (ClosedRange<Date>) -> Void)?
     var beforeLocalLookup: @MainActor () async -> Void = {}
@@ -221,6 +224,12 @@ final class TimelinePlayerModel {
         loading = true
         message = nil
         do {
+            var items = items
+            if let around {
+                items = try await TimelineEvidence.surroundings(of: around, context: context)
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                self.items = items
+            }
             var loaded = try await TimelineEvidence.load(items: items, context: context)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             let local = await findLocal(in: loaded, window: nil, context: context)
@@ -230,6 +239,11 @@ final class TimelinePlayerModel {
             evidence = loaded
             silent = Self.silent(in: loaded)
             if opening?.shouldAdvance == true { offset = min(1, loaded.selection.length) }
+            if let source = around.flatMap(TimelinePeriod.init)?.source,
+                let start = loaded.selection.offset(of: source)
+            {
+                offset = start
+            }
             loading = false
             showFrame()
             watchForFrames(token: token)
