@@ -1,3 +1,4 @@
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -16,23 +17,59 @@ sys.exit(1)
 """
 
 
-def jobs():
+IDLE = "steps.tested.outputs.run == ''"
+PUSH = "github.event_name == 'push'"
+LOOKUP = """      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py"""
+
+
+def keys(block, indent):
+    found = re.findall(rf"^ {{{indent}}}([\w-]+):(.*)$", block, re.M)
+    return {name: value.strip() for name, value in found}
+
+
+def workflow():
     text = (ROOT / ".github/workflows/ci.yml").read_text()
+    head, body = text.split("\njobs:\n", 1)
+    blocks = re.split(r"\n(?=  [\w-]+:\n)", "\n" + body)[1:]
+    return head, {block.split(":", 1)[0].strip(): block for block in blocks}
+
+
+def steps(block):
+    found = re.split(r"\n(?=      - )", block.split("\n    steps:\n", 1)[1])
+    return [step.rstrip("\n") for step in found]
+
+
+def jobs():
     found = {}
-    for block in re.split(r"\n(?=  [\w-]+:\n)", text.split("\njobs:\n", 1)[1]):
+    for block in workflow()[1].values():
         part = re.search(r"^      RECALL_TEST_PART: ([\w-]+)$", block, re.M)
-        calls = re.findall(r"^        run: scripts/ci\.sh (.+)$", block, re.M)
-        groups = [word for call in calls for word in call.split() if word in GROUPS]
+        calls = re.findall(r"^        run: scripts/ci\.sh (\w+)$", block, re.M)
+        groups = [call for call in calls if call in GROUPS]
         if groups:
             found[part[1] if part else "all"] = groups
     return found
 
 
 def modules():
-    text = (ROOT / "Package.swift").read_text()
-    names = set(re.findall(r'\.testTarget\(\s*name: "(\w+)"', text))
-    first = set(re.findall(r'"(\w+)"', re.search(r"let appAndAudioTests: Set = \[(.*?)\]", text)[1]))
-    return {"app-and-audio": first, "others": names - first, "all": names}
+    def listed(part):
+        environment = {**os.environ, "RECALL_TEST_PART": part}
+        package = subprocess.run(
+            ["swift", "package", "--disable-keychain", "dump-package"],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+        ).stdout
+        return part, {each["name"] for each in json.loads(package)["targets"] if each["type"] == "test"}
+
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        return dict(pool.map(listed, ["app-and-audio", "others", "all"]))
 
 
 def selection(part, group):
@@ -73,7 +110,9 @@ def names():
 class Groups(unittest.TestCase):
     def test_every_possible_test_runs_in_a_job_that_builds_it(self):
         parts, built = jobs(), modules()
-        self.assertEqual(set().union(*(built[part] for part in parts)), built["all"])
+        self.assertEqual(sorted(parts), ["app-and-audio", "others"])
+        self.assertEqual(built["app-and-audio"] | built["others"], built["all"])
+        self.assertEqual(built["app-and-audio"] & built["others"], set())
         self.assertGreater(len(built["all"]), 5)
         self.assertGreater(len(names()), 20)
         missed = []
@@ -85,6 +124,50 @@ class Groups(unittest.TestCase):
                         if not any(runs(test, each) for each in chosen):
                             missed.append(f"{part}: {test}")
         self.assertEqual(missed, [])
+
+    def test_no_step_can_skip_or_hide_a_failure(self):
+        head, blocks = workflow()
+        self.assertEqual(
+            set(re.findall(r"^([\w-]+):", head, re.M)), {"name", "on", "concurrency", "permissions"}
+        )
+        for job, block in blocks.items():
+            if "ci.sh" not in block:
+                continue
+            settings = keys(block.split("\n    steps:\n", 1)[0], 4)
+            package = settings.get("if") == PUSH
+            if package:
+                settings.pop("if")
+            self.assertEqual(set(settings) - {"outputs"}, {"runs-on", "timeout-minutes", "env"}, job)
+            self.assertEqual(package, job == "package", job)
+            self.assertNotIn("continue-on-error", block, job)
+            for step in steps(block):
+                if "ci.sh" in step:
+                    found = keys(step.replace("      - ", "        ", 1), 8)
+                    condition = {} if package else {"if": IDLE}
+                    self.assertRegex(found.pop("run", ""), r"^scripts/ci\.sh [a-z]+$", step)
+                    self.assertEqual(
+                        {name: found[name] for name in found if name not in ("name", "timeout-minutes")},
+                        condition,
+                        step,
+                    )
+            if not package:
+                self.assertEqual([step for step in steps(block) if "id: tested" in step], [LOOKUP], job)
+
+    def test_the_result_waits_for_every_job_and_checks_each(self):
+        blocks = workflow()[1]
+        result = blocks.pop("build-lint-test")
+        settings = keys(result, 4)
+        self.assertEqual(settings["if"], "always()")
+        self.assertNotIn("continue-on-error", keys(result, 4))
+        needed = re.fullmatch(r"\[(.+)\]", settings["needs"])[1].split(", ")
+        self.assertEqual(sorted(needed), sorted(blocks))
+        gate = steps(result)[0]
+        self.assertEqual(set(keys(gate.replace("      - ", "        ", 1), 8)), {"name", "env", "run"})
+        for job in blocks:
+            name = re.search(rf"^          (\w+): \${{{{ needs\.{job}\.result }}}}$", gate, re.M)
+            self.assertIsNotNone(name, job)
+            wanted = '"$wanted"' if job == "package" else "success"
+            self.assertIn(f'"${name[1]}" != {wanted}', gate, job)
 
 
 if __name__ == "__main__":

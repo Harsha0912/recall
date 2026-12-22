@@ -31,7 +31,7 @@ swift format format --in-place --recursive Sources Tests Package.swift
 
 Run all six before you push. [CI](.github/workflows/ci.yml) splits the work over two Macs. One runs lint and the other quick checks first, then the App and Audio tests. The other runs every other test. Each builds only the tests it runs. Both restore the cached build folder and build before testing. The `build-lint-test` result is green only when every part passed.
 
-[scripts/ci.sh](scripts/ci.sh) holds the test groups and the checks, so you can run a part the way CI does: `scripts/ci.sh quick`, or `scripts/ci.sh build serial`. Add a test that can't share the Mac with others to the lists at the top of that file.
+[scripts/ci.sh](scripts/ci.sh) holds the test groups and the checks, so you can run a part the way CI does: `scripts/ci.sh quick`, or `scripts/ci.sh build serial`. If a test can't run beside others, add it to a list at the top of that file: `app_and_audio_cases` for App and Audio tests, `other_cases` for the rest.
 
 Only pushes to main save the debug build folder and run `scripts/build-app.sh`. That script compiles the release binaries, assembles Recall.app and checks its signature. CI signs ad hoc with `RECALL_SIGN_IDENTITY=-`. Run the script locally when you change `scripts/`, `Package.swift` or bundled resources.
 
