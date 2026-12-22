@@ -1,6 +1,8 @@
 #!/bin/bash
 set -u
 minutes=$1 scale=$2 profile=$3 work=$4
+trace=0
+[ "$profile" = trace ] && { trace=1; profile=real; }
 port=$((41000 + RANDOM % 2000))
 mkdir -p "$work/voice" "$work/tmp" "$work/models" "$work/heap"
 export TMPDIR="$work/tmp/" RECALL_MODELS_DIR="$work/models"
@@ -41,11 +43,21 @@ After the break, we will go through the open questions one at a time and write d
 LINES
 echo "VOICE files $(ls "$work/voice" | wc -l | tr -d ' ') kb $(du -sk "$work/voice" | cut -f1)"
 start=$(date +%s)
+[ "$trace" = 1 ] && export MallocStackLogging=lite
 "$bin/SoakRun" run "$work" $port $start $minutes $scale $profile > "$work/run.log" 2>&1 &
 soak=$!
 sleep 20
 "$bin/SoakRun" client "$work" $port $start $(awk "BEGIN{print $minutes - 0.6}") $scale $profile > "$work/client.log" 2>&1 &
 client=$!
+unset MallocStackLogging
+who() {
+  heap -addresses='NSDictionary.*|__NSDictionary.*|_NSDictionary.*' $soak > "$work/dicts.txt" 2>&1
+  grep -oE '^ *0x[0-9a-f]+' "$work/dicts.txt" | tr -d ' ' | awk 'NR%9==0' | tail -240 > "$work/picked.txt"
+  echo "WHO dictionaries $(grep -cE '^ *0x' "$work/dicts.txt") picked $(wc -l < "$work/picked.txt")"
+  malloc_history $soak $(cat "$work/picked.txt") 2>/dev/null | grep -E '\|' |
+    awk -F' \\| ' '{s="";b=NF-22;if(b<2)b=2;for(j=b;j<=NF;j++)s=s" | "substr($j,1,80);print s}' | sort | uniq -c | sort -rn | head -6 | cut -c1-1900
+  leaks $soak 2>/dev/null | grep -E 'leaks for|^ +[0-9]+ \(' | head -12 | cut -c1-200
+}
 growth() {
   first=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | sed -n 2p)
   last=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | tail -1)
@@ -59,6 +71,7 @@ i=0
 while kill -0 $soak 2>/dev/null; do
   sleep 5
   i=$((i + 5))
+  [ "$trace" = 1 ] && [ $i = 660 ] && who
   if [ $((i % 3600)) = 600 ]; then
     heap -s $soak > "$work/heap/$i.txt" 2>&1
     vmmap -summary $soak > "$work/heap/$i.vm.txt" 2>&1
