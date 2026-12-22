@@ -1,5 +1,7 @@
 # Push each save to the drive
 
+**Do not ship this branch.** It still turns on `synchronous = FULL`, whose cost isn't settled. The part that ships is `checkpoint_fullfsync` alone, on `fix/flush-each-journal-merge`.
+
 ## Problem
 
 Recall never chose how carefully SQLite writes to the drive, so it used the default built into SQLCipher, which is `synchronous = NORMAL` for the journal. A save could still be on its way when Recall counted it as done, and merging the journal into the database did not wait for the drive either. If the Mac stopped suddenly, the last saves could be missing. The database itself could be damaged, which can cost the whole history.
