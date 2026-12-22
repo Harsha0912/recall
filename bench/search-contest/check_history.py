@@ -5,6 +5,8 @@ import sys
 
 def main(history, answers):
     key = json.load(open(answers, encoding="utf-8"))
+    if len({row["id"] for row in key}) != len(key):
+        raise SystemExit("two questions share an id")
     windows = {row["m"]: (row["from"], row["to"]) for row in key if row["m"].startswith("m")}
     spans = sorted(windows.values())
     foreign = strayed = unordered = 0

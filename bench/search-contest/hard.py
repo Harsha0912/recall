@@ -213,7 +213,7 @@ def ask(history, key, moments, seed, now):
             exact(rng, at, own[moment["id"]], by_word, by_row, rows, number),
         ):
             if found:
-                common = {"id": f"{moment['id']}-h{found['kind'][5]}", "m": moment["id"], "from": at, "to": end}
+                common = {"id": f"{moment['id']}-h{found['kind'][5:7]}", "m": moment["id"], "from": at, "to": end}
                 made.append(common | {"answer": moment["title"], "accept": [], "also": also, "extra": True, "now": now} | found)
     plants = {}
     free = [n for n, row in enumerate(rows) if row[1] == "s" and not row[2]]
