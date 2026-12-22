@@ -1,4 +1,4 @@
-import collections, ctypes, json, os, pathlib, random, signal, subprocess, sys, time
+import collections, ctypes, json, os, pathlib, random, signal, subprocess, sys, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "scripts"))
@@ -37,7 +37,7 @@ def ps():
 def group(path):
     if path.startswith(str(app)):
         return "Recall:" + path.rsplit("/", 1)[-1]
-    return path.rsplit("/", 1)[-1]
+    return path.rsplit("/", 1)[-1].strip("()")
 
 
 def top():
@@ -200,6 +200,7 @@ class Recall:
         self.arm = arm
         self.env = dict(os.environ, RECALL_DATA_DIR=str(self.home / "data"), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"hourtest.{os.getpid()}.{index}")
         self.process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=self.env, stdin=subprocess.DEVNULL, stdout=open(self.home / "app.log", "w"), stderr=subprocess.STDOUT)
+        threading.Thread(target=self.process.wait, daemon=True).start()
         time.sleep(8)
         for title in ("Start recording", "Done"):
             say(" ", subprocess.run([HOUR, "press", str(self.process.pid), title], capture_output=True, text=True).stdout.strip())
@@ -215,6 +216,11 @@ class Recall:
             part.chmod(0o600)
             part.replace(file)
         time.sleep(4)
+        state = json.loads((self.home / "data/app-status.json").read_text()).get("state")
+        if state != "recording":
+            self.status()
+            self.stop()
+            raise SystemExit(f"NOT RECORDING: {state}")
 
     def command(self, *parts):
         try:
@@ -276,7 +282,7 @@ def measure(arm, index, block, length, base):
 
 
 def session(arm, index, minutes):
-    say(f"ARM {arm} {index} minute_seconds {minutes} at {int(time.time())}")
+    say(f"ARM {arm} {index} at {int(time.time())}")
     before = set(ps())
     server, base, script, note = stage
     note.write_text("Planning notes\n\n")

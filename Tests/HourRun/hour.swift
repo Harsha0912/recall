@@ -29,7 +29,7 @@ func press(_ pid: Int32, _ title: String) -> Int32 {
     var index = 0
     while index < queue.count, index < 1500 {
         let item = queue[index]
-        if attribute(item, "AXRole") as? String == "AXButton", attribute(item, "AXTitle") as? String == title {
+        if attribute(item, "AXRole") as? String == "AXButton", ["AXTitle", "AXDescription"].contains(where: { attribute(item, $0) as? String == title }) {
             return AXUIElementPerformAction(item, "AXPress" as CFString).rawValue
         }
         queue += attribute(item, "AXChildren") as? [AXUIElement] ?? []
