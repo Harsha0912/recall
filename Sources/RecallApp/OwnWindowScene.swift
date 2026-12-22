@@ -157,7 +157,7 @@ final class OwnWindowScene {
         case .diagnostics:
             more
         case .hiddenApps:
-            false
+            more
         case .cloudApps:
             false
         }
@@ -187,6 +187,11 @@ final class OwnWindowScene {
             case .button(let button):
                 lines.append(button.isChecked ? "\(button.title): on" : button.title)
             case .separator, .submenu: break
+            }
+        }
+        if section == .hiddenApps {
+            lines += settings.hiddenApps.map {
+                "\(FrontApp.name(of: $0.bundleID)): \($0.expiryLabel)"
             }
         }
         return view(windowID: windowID, title: "Settings: \(section.rawValue)", lines: lines)

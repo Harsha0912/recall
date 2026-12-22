@@ -327,6 +327,20 @@ private final class ClosedRemote: RemoteSetupModel {
 }
 
 @MainActor
+@Test func recordingMoreAddsTheHiddenPageWithTheAppsItNames() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.hiddenApps)
+    shown.hiddenApps = ShareFilter(bundleIDs: ["com.example.Vault"]).activeAppHides()
+    #expect(shown.hiddenApps.count == 1)
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
+    #expect(view.text.contains("com.example.Vault: Always"))
+    shown.hiddenApps = []
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) != view)
+}
+
+@MainActor
 @Test func theSceneFollowsTheWindowAndItsContentThroughTheRecorder() async throws {
     _ = NSApplication.shared
     let fixture = try PanelSearchFixture()
