@@ -329,7 +329,10 @@ struct SettingsView: View {
             .padding(.top, -PanelMetrics.tight * 2)
             .accessibilityLabel("Settings sections")
             .focused($sidebarFocused)
-            .onAppear { sidebarFocused = model.page == nil && !searchFocused }
+            .onAppear {
+                sidebarFocused = model.page == nil && !searchFocused
+                Task { sidebarFocused = model.page == nil && !searchFocused }
+            }
         }
     }
 
