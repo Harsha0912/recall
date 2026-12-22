@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let meetingPrompt = MeetingPrompt()
     let meetingNotes = MeetingNotesWindow()
     let searchPanel = SearchPanelController()
+    let ownWindowScene = OwnWindowScene()
     let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
@@ -307,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        ownWindowScene.follow(state.control)
         updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }

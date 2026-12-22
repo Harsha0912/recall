@@ -335,8 +335,10 @@ package struct CoverageReader: Sendable {
         guard !filter.isEmpty else { return false }
         guard let apps else { return unattributedHides }
         if apps.browserWindows > 0 && !filter.hosts.isEmpty { return true }
+        let judgedByRow = !unattributedHides && !filter.hidesRecallItself
         return apps.bundleIDs.contains {
-            filter.hidesScreen(bundleID: $0, url: nil, at: time, through: end)
+            if judgedByRow, OwnApp.isRecall($0) { return false }
+            return filter.hidesScreen(bundleID: $0, url: nil, at: time, through: end)
         }
     }
 
