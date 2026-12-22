@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RecallKit
 import RecallScreen
+import RecallServer
 import RecallStorage
 
 struct FrameCommand: ParsableCommand {
@@ -12,7 +13,12 @@ struct FrameCommand: ParsableCommand {
 
     @OptionGroup var data: DataOptions
 
-    @Option(help: "A time: \"2026-11-28 14:03:05\" (as search prints it), 10m, 2h or today.")
+    @Option(
+        help: """
+            A time: "2026-11-28 14:03:05" (as search prints it), 10m, 2h or 14:05. \
+            Saves the nearest picture within 10 minutes.
+            """
+    )
     var at: String?
 
     enum MomentID: ExpressibleByArgument {
@@ -51,12 +57,9 @@ struct FrameCommand: ParsableCommand {
     func run() throws {
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {
             print("No recordings yet.")
-            return
-        }
-        guard let frame = try findFrame(in: database) else {
-            print("No video frame found. Is the visual record on, with Screen Recording allowed?")
             throw ExitCode.failure
         }
+        let frame = try frameToSave(in: database)
         let reader = FrameReader(
             database: database,
             files: try EncryptedFileStore.open(in: data.directory)
@@ -65,6 +68,16 @@ struct FrameCommand: ParsableCommand {
         let output = URL(fileURLWithPath: out)
         try FrameReader.writePNG(image, to: output)
         print("Saved the frame from \(FrameTime.text(for: frame.capturedAt)) to \(output.path)")
+    }
+
+    func frameToSave(in database: RecallDatabase) throws -> FrameRecord {
+        do {
+            if let frame = try findFrame(in: database) { return frame }
+            print("No video frame found. Is the visual record on, with Screen Recording allowed?")
+        } catch let error as FrameTooFar {
+            print(error)
+        }
+        throw ExitCode.failure
     }
 
     func findFrame(in database: RecallDatabase) throws -> FrameRecord? {
@@ -83,7 +96,33 @@ struct FrameCommand: ParsableCommand {
         guard let at, let date = FrameTime.date(from: at) else {
             throw ValidationError("Cannot read --at \(at ?? ""). Try \"2026-11-28 14:03:05\".")
         }
-        return try database.video.frame(nearest: date, displayID: display)
+        guard let frame = try database.video.frame(nearest: date, displayID: display) else {
+            return nil
+        }
+        guard
+            abs(frame.capturedAt.timeIntervalSince(date)) <= RecallQueries.nearestFrameWindow
+        else {
+            throw FrameTooFar(wanted: date, nearest: frame.capturedAt, display: display)
+        }
+        return frame
+    }
+}
+
+struct FrameTooFar: Error, Equatable, CustomStringConvertible {
+    var wanted: Date
+    var nearest: Date
+    var display: UInt32?
+
+    var description: String {
+        let time = FrameTime.text(for: nearest)
+        let refusal =
+            "No picture within 10 minutes of \(FrameTime.text(for: wanted)), "
+            + "so nothing was saved. The nearest one is from \(time)."
+        guard let readBack = FrameTime.date(from: time),
+            abs(readBack.timeIntervalSince(nearest)) <= RecallQueries.nearestFrameWindow
+        else { return refusal }
+        let only = display.map { " --display \($0)" } ?? ""
+        return refusal + " To save that one, use --at \"\(time)\"\(only)."
     }
 }
 

@@ -42,6 +42,13 @@ struct RecallCommand: AsyncParsableCommand {
             VersionCommand.self,
         ]
     )
+
+    static func main() async {
+        if let hint = CommandHint.afterFailing(Array(CommandLine.arguments.dropFirst())) {
+            exit(withError: ValidationError(hint))
+        }
+        await main(nil)
+    }
 }
 
 struct VersionCommand: ParsableCommand {

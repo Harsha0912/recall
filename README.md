@@ -169,7 +169,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
@@ -183,6 +183,7 @@ The menu shows recording status, whether private windows are included and an act
 | Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
+| Hidden Apps | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
@@ -271,7 +272,7 @@ recall status --tables                                       # table sizes, sear
 
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.
 - `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one alone leaves the other kind out. With both, screen text is searched by app and audio by speaker, and the results are merged.
-- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday`, a date like `2026-11-28`, or a clock time like `14:05` (the latest one that has passed). An impossible date such as `2026-02-31` is an error.
+- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday`, a date like `2026-11-28`, a clock time like `14:05` (the latest one that has passed), or `yesterday 10:00`. An impossible date such as `2026-02-31` is an error.
 - Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio). Search shows how many similar screen matches it grouped under each result. In JSON, the `similar` field gives this count.
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
@@ -316,7 +317,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 ]
 ```
 
-`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
+`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses. The "Switches" line says "recording" only while Recall.app reports it. While recording is paused it says "paused". Otherwise it says "not paused", and the line under it says why and what to do. A missing permission gets a line there too. `recall resume` prints the same.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
 
@@ -394,6 +395,8 @@ recall frame --at 10m --out frame.png               # ten minutes ago
 recall frame --moment 4211 --out frame.png          # accepts a numeric row ID or a screen result UUID from search --json
 ```
 
+`--at` saves the nearest picture within 10 minutes. If there is none, the command writes no file, names the nearest time that has a picture and exits with an error.
+
 The PNG is written readable by you only.
 
 What it records:
@@ -431,7 +434,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 ```
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
-- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. Manage active rules in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
+- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
 - `claudeHiddenBundleIDs` holds permanent rules, `aiHiddenIntervals` stores protected periods, and `claudeHiddenHosts` covers sites and their subdomains. Use `recall config show` to check active rules. AI clients, hooks, `recall context`, `recall search` and full-token history requests omit matching screen records. Recording continues, audio transcripts remain available and local search still shows hidden records. New rules apply on the next request or context copy. If the file disappears, running readers keep the last valid rules. Invalid settings block sharing until you fix the file.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and **Settings… > Recording** show the current mode. The menu shows **Private windows included** when enabled. Quit and reopen Recall after changing it.
@@ -535,6 +538,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
+- `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
@@ -647,7 +651,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
-Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, `30m`, `2h`, `3d` ago, or a clock time like `14:05`, which means the latest 14:05 that has passed, in your time zone, so the start and end times of today's sessions in `get_current_context` work as they are. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. A transcript page that the budget ended before `limit` also carries a `note` saying so. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, `30m`, `2h`, `3d` ago, `yesterday 10:00`, or a clock time like `14:05`, which means the latest 14:05 that has passed, in your time zone, so the start and end times of today's sessions in `get_current_context` work as they are. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. A transcript page that the budget ended before `limit` also carries a `note` saying so. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
@@ -795,7 +799,7 @@ recall ui --no-open    # print the link instead of opening the browser
 recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
-`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
+`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05` or `yesterday 10:00`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
 
 With the server off, `recall ui` starts nothing and prints how to turn it on.
 

@@ -16,6 +16,12 @@ final class TimelinePlayerModel {
         case on
     }
 
+    struct HeldFrame {
+        let image: NSImage
+        let frame: TimelineFrame
+        var time: Date { frame.record.capturedAt }
+    }
+
     enum Stage: Equatable {
         case shown
         case loading
@@ -29,7 +35,9 @@ final class TimelinePlayerModel {
         case withheld
     }
 
-    private(set) var evidence: TimelineEvidence?
+    private(set) var evidence: TimelineEvidence? {
+        didSet { recheckHeld() }
+    }
     private(set) var loading = true
     private(set) var message: String?
     private(set) var offset: TimeInterval = 0
@@ -38,6 +46,7 @@ final class TimelinePlayerModel {
     private(set) var frame: TimelineFrame?
     private(set) var image: NSImage?
     private(set) var frameLoading = false
+    private(set) var held: HeldFrame?
     private(set) var frameMessage: String?
     private(set) var localPicture: LocalPicture?
     private(set) var localStatus: LocalPlayStatus?
@@ -59,10 +68,16 @@ final class TimelinePlayerModel {
     }
     var audio: @MainActor () -> AudioCapture = { .unknown }
     private(set) var recent: RecentReplay?
+    var around: SearchItem?
     private(set) var window: RecentReplayWindow?
+    var isFindingNeighbors: Bool { around != nil && loading }
+    var neighborhood: [SearchItem]? { around == nil || loading ? nil : items }
     var expanded = false
     var requestSave: (@MainActor (ClosedRange<Date>) -> Void)?
     var beforeLocalLookup: @MainActor () async -> Void = {}
+    @ObservationIgnored var beforeDecode: @MainActor () async -> Void = {}
+    @ObservationIgnored private var heldTask: Task<Void, Never>?
+    private static let heldCheck = Duration.milliseconds(250)
     var capture: (@MainActor () -> RecentCapture?)?
     private(set) var staleSince: Date?
 
@@ -212,6 +227,12 @@ final class TimelinePlayerModel {
         loading = true
         message = nil
         do {
+            var items = items
+            if let around {
+                items = try await TimelineEvidence.surroundings(of: around, context: context)
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                self.items = items
+            }
             var loaded = try await TimelineEvidence.load(items: items, context: context)
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             let local = await findLocal(in: loaded, window: nil, context: context)
@@ -221,6 +242,11 @@ final class TimelinePlayerModel {
             evidence = loaded
             silent = Self.silent(in: loaded)
             if opening?.shouldAdvance == true { offset = min(1, loaded.selection.length) }
+            if let source = around.flatMap(TimelinePeriod.init)?.source,
+                let start = loaded.selection.offset(of: source)
+            {
+                offset = start
+            }
             loading = false
             showFrame()
             watchForFrames(token: token)
@@ -555,6 +581,7 @@ final class TimelinePlayerModel {
         items = []
         frame = nil
         image = nil
+        held = nil
         frameLoading = false
         frameMessage = nil
         evidence = nil
@@ -675,7 +702,33 @@ final class TimelinePlayerModel {
         }
     }
 
+    private func canHold(_ frame: TimelineFrame) -> Bool {
+        guard evidence?.frames.contains(where: { $0.contains(frame) }) == true,
+            let database = context?.database, let id = frame.record.id,
+            (try? database.moments.rowID(for: frame.momentID)) != nil,
+            let saved = try? database.video.frame(id: id)
+        else { return false }
+        return saved == frame.record
+    }
+
+    private func recheckHeld() {
+        if let held, !canHold(held.frame) { self.held = nil }
+    }
+
+    private func watchHeld() {
+        guard held != nil, heldTask == nil else { return }
+        heldTask = Task { [weak self] in
+            while self?.held != nil {
+                try? await Task.sleep(for: Self.heldCheck)
+                guard self?.allowed() == true else { break }
+                self?.recheckHeld()
+            }
+            self?.heldTask = nil
+        }
+    }
+
     private func showFrame(retry: Bool = false, immediate: Bool = false, recheck: Bool = false) {
+        recheckHeld()
         let next = isLive ? liveFrame : place.flatMap { evidence?.frame(at: $0) }
         let time = localTime
         let local = next == nil && !localDisplays.isEmpty && context != nil && time != nil
@@ -709,6 +762,12 @@ final class TimelinePlayerModel {
         let left = localPicture != nil || localStatus != nil || localPending != nil
         guard next != frame || stuck || local || left else { return }
         let kept = local && frame == nil && !retry && (recheck || playing)
+        if next == nil || context == nil {
+            held = nil
+        } else if let image, let frame {
+            held = canHold(frame) ? HeldFrame(image: image, frame: frame) : nil
+            watchHeld()
+        }
         frame = next
         frameMessage = nil
         frameTask?.cancel()
@@ -873,6 +932,7 @@ final class TimelinePlayerModel {
     ) async {
         do {
             if !playing, !immediate { try await Task.sleep(for: .milliseconds(65)) }
+            await beforeDecode()
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             let decoded = try await reader.image(
                 frame: frame.record,
@@ -882,9 +942,11 @@ final class TimelinePlayerModel {
             )
             guard !Task.isCancelled, token == imageID, allowed() else { return }
             image = NSImage(cgImage: decoded, size: .zero)
+            held = nil
             frameLoading = false
         } catch {
             guard !Task.isCancelled, token == imageID, allowed() else { return }
+            held = nil
             frameLoading = false
             frameMessage = "This frame is no longer available."
         }

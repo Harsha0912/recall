@@ -13,7 +13,7 @@ struct PauseCommand: ParsableCommand {
 
     func run() throws {
         let state = try RecordingControl(dataDirectory: data.directory).update { $0.paused = true }
-        print(ControlLine.text(for: state))
+        print(ControlLine.lines(in: data.directory, state: state).joined(separator: "\n"))
     }
 }
 
@@ -27,7 +27,7 @@ struct ResumeCommand: ParsableCommand {
 
     func run() throws {
         let state = try RecordingControl(dataDirectory: data.directory).update { $0.paused = false }
-        print(ControlLine.text(for: state))
+        print(ControlLine.lines(in: data.directory, state: state).joined(separator: "\n"))
     }
 }
 
@@ -49,16 +49,6 @@ struct CallModeCommand: ParsableCommand {
     func run() throws {
         let control = RecordingControl(dataDirectory: data.directory)
         let state = try control.update { $0.callMode = setting == .on }
-        print(ControlLine.text(for: state))
-    }
-}
-
-enum ControlLine {
-    static func text(for state: RecordingState) -> String {
-        [
-            state.paused ? "paused" : "recording",
-            "call mode \(state.callMode ? "on" : "off")",
-            "visual record \(state.visualRecordEnabled ? "on" : "off")",
-        ].joined(separator: ", ")
+        print(ControlLine.lines(in: data.directory, state: state).joined(separator: "\n"))
     }
 }

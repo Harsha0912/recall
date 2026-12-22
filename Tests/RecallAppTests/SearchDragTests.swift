@@ -537,7 +537,11 @@ private final class DragStage {
         #expect(markedRows(stage.marks) == [3])
         #expect(!children[0].isAccessibilitySelected())
         let actions = try #require(children[6].accessibilityCustomActions())
-        #expect(actions.map(\.name) == ["Add to selection", "Select through here"])
+        #expect(
+            actions.map(\.name) == [
+                "Add to selection", "Select through here", "Show in Timeline", "Copy text",
+            ]
+        )
         #expect(actions[1].handler?() == true)
         #expect(markedRows(stage.marks) == [3, 4, 5, 6])
         #expect(children[4].accessibilityCustomActions()?.first?.name == "Remove from selection")
