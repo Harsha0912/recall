@@ -104,6 +104,11 @@ struct PerfSplit {
 
     func questions() async throws {
         let words = PerfText.words
+        func slip(_ word: String) -> String {
+            var letters = Array(word)
+            letters.remove(at: letters.count / 2)
+            return String(letters)
+        }
         let kinds: [(String, [String])] = [
             ("one common word", (0..<10).map { words[5 + $0 * 3] }),
             ("two words that match", (0..<10).map { "\(words[60 + $0 * 7]) \(words[140 + $0 * 11])" }),
@@ -112,6 +117,14 @@ struct PerfSplit {
                 (0..<10).map {
                     "\(words[20 + $0]) \(words[90 + $0 * 5]) \(words[300 + $0 * 9]) zzqx\($0) "
                         + words[700 + $0 * 17]
+                }
+            ),
+            ("one misspelled word", (0..<10).map { slip(words[60 + $0 * 7]) }),
+            (
+                "five words, two misspelled",
+                (0..<10).map {
+                    "\(words[20 + $0]) \(slip(words[90 + $0 * 5])) \(words[300 + $0 * 9]) "
+                        + "\(slip(words[400 + $0 * 13])) \(words[700 + $0 * 17])"
                 }
             ),
         ]

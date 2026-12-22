@@ -25,6 +25,7 @@ struct PerfEngine: EmbeddingEngine {
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
         texts.map { PerfText.vector(seed: TextBlocks.hash($0)) }
     }
+    func knownWords(_ words: [String]) async throws -> Set<String>? { [] }
 }
 
 struct PerfRandom: RandomNumberGenerator {
