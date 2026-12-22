@@ -41,7 +41,10 @@ extension SCShareableContent {
         return SCContentFilter(
             display: display,
             including: applications.filter { included.contains($0.processID) },
-            exceptingWindows: windows.filter { plan.exceptedWindowIDs.contains($0.windowID) }
+            exceptingWindows: windows.filter {
+                plan.exceptedWindowIDs.contains($0.windowID)
+                    || plan.ownWindows[$0.windowID] != nil
+            }
         )
     }
 }

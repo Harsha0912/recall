@@ -14,6 +14,8 @@ package struct ClaudeSharing: Sendable {
         try lastFilter.withLock { previous in
             if let current = try ConfigFile.claudeFilter(in: directory) {
                 previous = current
+            } else {
+                previous?.windowCopies = nil
             }
             return previous
         }
@@ -49,7 +51,11 @@ public struct RecallQueries: Sendable {
     {
         do {
             let filter = try (session ?? sharing).current(in: dataDirectory)
-            return filter.map(hiding) ?? self
+            if let filter { return hiding(filter) }
+            var launched = database.sharingRules
+            guard launched.windowCopies != nil else { return self }
+            launched.windowCopies = nil
+            return hiding(launched)
         } catch {
             throw APIError(
                 status: 500,

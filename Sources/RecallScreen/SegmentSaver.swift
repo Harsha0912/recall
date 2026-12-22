@@ -50,9 +50,11 @@ public struct SegmentSaver: Sendable {
                 height: segment.height
             )
             pending = row
-            return try busyRetry.run { try database.insertVideo(row, frames: frames) }
+            return try busyRetry.run {
+                try database.insertVideo(row, frames: frames, showing: segment.copies)
+            }
         } catch {
-            if !BusyRetry.isBusy(error) {
+            if !BusyRetry.isBusy(error) || !segment.copies.isEmpty {
                 try? files.delete(path)
             } else if let pending {
                 PendingMediaRows.keepOrRecordLoss(.video(pending, frames: frames), in: files)

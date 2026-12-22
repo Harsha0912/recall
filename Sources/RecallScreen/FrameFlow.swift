@@ -24,9 +24,15 @@ actor FrameFlow {
         exclusions: ExclusionList,
         ledger: FrameLedger,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        ownWindows: OwnWindows = .shared
     ) {
-        gate = CaptureGate(exclusions: exclusions, listWindows: listWindows)
+        gate = CaptureGate(
+            exclusions: exclusions,
+            listWindows: listWindows,
+            ownWindows: ownWindows,
+            now: now
+        )
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
@@ -74,6 +80,25 @@ actor FrameFlow {
         }
         switch gate.admission(onDisplay: frame.displayID, at: displayFrame) {
         case .allowed(let admitted):
+            let drawn = frame.drawnAt ?? frame.earliestCapture
+            if admitted.ownWindow == nil,
+                gate.mayShowOwnWindow(on: frame.displayID, at: displayFrame, drawn: drawn)
+            {
+                witness.forget(frame.displayID)
+                ledger.dropped(.filterChanging)
+                return false
+            }
+            if let token = admitted.ownWindow,
+                !gate.wasApprovedWhenDrawn(
+                    token,
+                    at: drawn,
+                    untilNow: frame.fillTicket != nil || !frame.hasDrawnTime
+                )
+            {
+                witness.forget(frame.displayID)
+                ledger.dropped(.filterChanging)
+                return false
+            }
             let front = gate.frontWindow()
             if let ticket = frame.fillTicket,
                 let refusal = ticket.refusal(
@@ -104,14 +129,22 @@ actor FrameFlow {
                 witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
             }
             stamped.arrivedFront = FrontWindowStamp(front)
-            stamped.front = front.map {
-                FrameFront(
-                    windowID: $0.windowID,
-                    place: WindowPlace(processID: $0.processID, frame: $0.frame, title: $0.title),
-                    display: displayFrame
-                )
-            }
-            held.add(stamped)
+            stamped.ownWindow = admitted.ownWindow
+            stamped.front =
+                admitted.ownWindow != nil
+                ? nil
+                : front.map {
+                    FrameFront(
+                        windowID: $0.windowID,
+                        place: WindowPlace(
+                            processID: $0.processID,
+                            frame: $0.frame,
+                            title: $0.title
+                        ),
+                        display: displayFrame
+                    )
+                }
+            if held.add(stamped), let token = admitted.ownWindow { gate.ownWindowPictured(token) }
             return false
         case .filterChanging:
             witness.forget(frame.displayID)
@@ -185,6 +218,7 @@ actor FrameFlow {
             appliedAt: appliedAt,
             tightened: tightened
         )
+        gate.released(result.released)
         ledger.report()
         return result
     }

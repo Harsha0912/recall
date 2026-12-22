@@ -1,0 +1,239 @@
+import AppKit
+import Combine
+import Observation
+import RecallCore
+import RecallKit
+import RecallStorage
+
+@MainActor
+final class OwnWindowScene {
+    static let recordedSections: Set<SettingsSection> = [
+        .general, .recording, .aiApps, .storage, .permissions, .advanced,
+    ]
+    static let margin: TimeInterval = 8
+
+    var recorder: OwnWindowRecorder? {
+        didSet {
+            recorder?.setMarking(marking)
+            refresh()
+        }
+    }
+    var isFocused: @MainActor (NSWindow) -> Bool = {
+        $0.isVisible && $0.isKeyWindow && NSApp.isActive && $0.attachedSheet == nil
+            && NSApp.modalWindow == nil
+    }
+    private weak var panel: SearchPanelController?
+    private weak var followed: SearchPanelModel?
+    private var changes: AnyCancellable?
+    private var isScheduled = false
+    private var tracking = 0
+    private var marking = false
+
+    func attach(to panel: SearchPanelController) {
+        self.panel = panel
+        panel.windowChanged = { [weak self] in self?.refresh() }
+    }
+
+    func setMarking(_ marking: Bool) {
+        self.marking = marking
+        recorder?.setMarking(marking)
+    }
+
+    func follow(_ control: RecordingState) {
+        recorder?.follow(control)
+    }
+
+    func refresh() {
+        guard let recorder else { return }
+        if followed !== panel?.model {
+            followed = panel?.model
+            changes = panel?.model?.objectWillChange.sink { [weak self] _ in self?.contentChanges()
+            }
+        }
+        tracking += 1
+        let current = tracking
+        let (view, waits) = withObservationTracking {
+            (shownView(), isWaiting())
+        } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.tracking == current else { return }
+                self.contentChanges()
+            }
+        }
+        if waits { recorder.hold() } else { recorder.show(view) }
+    }
+
+    private func isWaiting() -> Bool {
+        guard let window = panel?.window, let model = panel?.model, isFocused(window) else {
+            return false
+        }
+        return Self.waits(for: model)
+    }
+
+    static func waits(for model: SearchPanelModel) -> Bool {
+        guard model.settings == nil else { return false }
+        if let timeline = model.timeline {
+            return !timeline.isRecent && timeline.player.frameLoading && !timeline.player.playing
+        }
+        guard model.detail != nil else { return false }
+        guard let player = model.detailPlayer else { return true }
+        return !player.playing && (player.frameLoading || player.loading)
+    }
+
+    private func contentChanges() {
+        recorder?.hold()
+        guard !isScheduled else { return }
+        isScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.isScheduled = false
+                self?.refresh()
+            }
+        }
+    }
+
+    private func shownView() -> OwnWindowView? {
+        guard let window = panel?.window, let model = panel?.model, isFocused(window),
+            window.windowNumber > 0
+        else { return nil }
+        return Self.view(of: model, windowID: UInt32(window.windowNumber))
+    }
+
+    static func view(of model: SearchPanelModel, windowID: UInt32) -> OwnWindowView? {
+        if let settings = model.settings { return view(of: settings, windowID: windowID) }
+        if let timeline = model.timeline { return view(of: timeline, windowID: windowID) }
+        if let item = model.detail {
+            guard let player = model.detailPlayer else { return nil }
+            return view(of: item, player: player, windowID: windowID)
+        }
+        let items = model.loading ? [] : model.items
+        guard vouches(for: model.request.app, in: items) else { return nil }
+        var lines = ["Quick Search", model.listTitle]
+        let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { lines.append("Search: \(query)") }
+        lines += items.map(line)
+        return view(windowID: windowID, title: "Quick Search", lines: lines, items: items)
+    }
+
+    private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
+        let section = settings.section
+        guard settings.page == nil, recordedSections.contains(section),
+            section != .recording || settings.meetings?.status.offer == nil
+        else { return nil }
+        var lines = ["Settings", section.rawValue]
+        if section == .recording {
+            lines.append(
+                "\(OwnWindowRecording.settingsTitle): \(settings.state.control.ownWindows.title)"
+            )
+        }
+        for entry in settings.entries {
+            switch entry {
+            case .info(let text): lines.append(text)
+            case .button(let button):
+                lines.append(button.isChecked ? "\(button.title): on" : button.title)
+            case .separator, .submenu: break
+            }
+        }
+        return view(windowID: windowID, title: "Settings: \(section.rawValue)", lines: lines)
+    }
+
+    private static func view(of timeline: TimelineSession, windowID: UInt32) -> OwnWindowView? {
+        let player = timeline.player
+        guard !timeline.isRecent, player.localPicture == nil, !player.playing, !player.frameLoading,
+            player.sound != .asking
+        else { return nil }
+        let periods = TimelineSelection.periods(from: timeline.items)
+        guard periods.rejected == 0 else { return nil }
+        let spans = TimelineSelection(periods: periods.kept).stretches.map {
+            $0.start.addingTimeInterval(-margin)...$0.end.addingTimeInterval(margin)
+        }
+        return view(
+            windowID: windowID,
+            title: "Timeline",
+            lines: ["Timeline"] + timeline.items.map(line),
+            items: timeline.items,
+            spans: spans,
+            frames: player.frame.map { [$0.record] } ?? []
+        )
+    }
+
+    private static func view(
+        of item: SearchItem,
+        player: MomentDetailModel,
+        windowID: UInt32
+    ) -> OwnWindowView? {
+        guard let snapshot = player.snapshot, player.localPicture == nil, !player.playing,
+            !player.frameLoading, player.sound != .asking
+        else { return nil }
+        var lines = ["Opened memory", line(item)]
+        switch item.source {
+        case .screen(let moment): lines.append(moment.text)
+        case .audio(let record): lines.append(record.text)
+        }
+        var view = view(
+            windowID: windowID,
+            title: "Opened memory",
+            lines: lines,
+            items: [item],
+            frames: [player.frame, player.screenFrame?.record].compactMap { $0 }
+        )
+        view.moments += snapshot.moments
+        view.transcripts += snapshot.transcripts
+        return view
+    }
+
+    private static func view(
+        windowID: UInt32,
+        title: String,
+        lines: [String],
+        items: [SearchItem] = [],
+        spans: [ClosedRange<Date>] = [],
+        frames: [FrameRecord] = []
+    ) -> OwnWindowView {
+        var view = OwnWindowView(
+            windowID: windowID,
+            title: title,
+            text: lines.filter { !$0.isEmpty }.joined(separator: "\n"),
+            spans: spans,
+            frames: frames
+        )
+        for item in items {
+            switch item.source {
+            case .screen(let moment): view.moments.append(moment)
+            case .audio(let record): view.transcripts.append(record)
+            }
+        }
+        return view
+    }
+
+    static func vouches(for app: String?, in items: [SearchItem]) -> Bool {
+        app == nil
+            || items.contains {
+                if case .screen = $0.source { true } else { false }
+            }
+    }
+
+    private static func line(_ item: SearchItem) -> String {
+        let time = item.time.formatted(date: .abbreviated, time: .standard)
+        let name =
+            switch item.source {
+            case .screen(let moment): "\(moment.appName) · \(moment.windowTitle)"
+            case .audio(let record): record.speaker ?? "Audio"
+            }
+        return "\(time) · \(name)\n\(item.snippet)"
+    }
+}
+
+extension OwnWindowRecording {
+    static let settingsTitle = "Record Recall’s Own Windows"
+    static let settingsNote =
+        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .whileMarking: "While Marking"
+        case .always: "Always"
+        }
+    }
+}

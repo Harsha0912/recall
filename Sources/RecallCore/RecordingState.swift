@@ -14,6 +14,12 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var isAway = false
     public var screenAway = false
     private var trial: VisualTrial?
+    private var ownWindowChoice: OwnWindowRecording?
+
+    public var ownWindows: OwnWindowRecording {
+        get { ownWindowChoice ?? .off }
+        set { ownWindowChoice = newValue == .off ? nil : newValue }
+    }
 
     public var visualTrial: VisualTrial {
         get { trial ?? .off }
@@ -51,6 +57,9 @@ public struct RecordingState: Equatable, Codable, Sendable {
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
         updateStop = try? container.decodeIfPresent(UpdateStopRequest.self, forKey: .updateStop)
         visualTrial = (try? container.decodeIfPresent(VisualTrial.self, forKey: .trial)) ?? .off
+        ownWindows =
+            (try? container.decodeIfPresent(OwnWindowRecording.self, forKey: .ownWindowChoice))
+            ?? .off
     }
 
     public static let unreadable = RecordingState(paused: true)
@@ -72,5 +81,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
         case trial = "visualTrial"
+        case ownWindowChoice = "ownWindows"
     }
 }

@@ -13,6 +13,11 @@ protocol CapturedDisplay: AnyObject, Sendable {
     func update(_ filter: SCContentFilter) async -> Bool
     func takeTicketDenial() -> Bool
     func steadyCounts() -> SteadyCounts?
+    func picture(ownWindow: Bool)
+}
+
+extension CapturedDisplay {
+    func picture(ownWindow: Bool) {}
 }
 
 private final class DisplayReference: @unchecked Sendable {
@@ -175,6 +180,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         flow = nil
         deliver = nil
         for stream in closing { stream.retire() }
+        if previous != nil { OwnWindows.shared.onChange(nil) }
         refreshTask?.cancel()
         refreshTask = nil
         retryTask?.cancel()
@@ -212,6 +218,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         guard self.flow === flow, !Task.isCancelled else { return }
         await restStreams(resting)
         guard self.flow === flow, !Task.isCancelled else { return }
+        flow.gate.lookForOwnWindow()
         let denied = streams.map { $0.takeTicketDenial() }.contains(true)
         let due = surveyPace.due(
             resting: resting,
@@ -220,6 +227,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
             ticketDenied: denied
         )
         if due { await refresh(for: flow) }
+        guard self.flow === flow, !Task.isCancelled else { return }
+        for stream in streams where flow.gate.owesPicture(on: stream.displayID) {
+            stream.picture(ownWindow: false)
+        }
     }
 
     static func surveyDue(resting: Bool, heldFrames: Int, sinceLast: Duration) -> Bool {
@@ -344,6 +355,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         for frame in result.released {
             deliver?(frame)
         }
+        if flow.gate.ownWindowNeedsPicture {
+            for stream in streams { stream.picture(ownWindow: true) }
+        }
     }
 
     static func updateFilters(
@@ -386,6 +400,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         windowEvents = events
         events.start { [weak self] in
             flow.windowAppeared(at: ContinuousClock.now)
+            Task { await self?.refresh(for: flow) }
+        }
+        OwnWindows.shared.onChange { [weak self] in
             Task { await self?.refresh(for: flow) }
         }
         observers.append(

@@ -78,7 +78,9 @@ final class SearchPanelModel: ObservableObject {
     @Published var speakers: [String] = []
     @Published var selection = 0
     @Published var detail: SearchItem?
-    weak var detailPlayer: MomentDetailModel?
+    weak var detailPlayer: MomentDetailModel? {
+        willSet { if newValue !== detailPlayer { objectWillChange.send() } }
+    }
     @Published var timeline: TimelineSession?
     @Published var focus = 0
     let marks = SearchSelectionModel()

@@ -3,6 +3,7 @@ import RecallCore
 import RecallStorage
 import Testing
 
+@testable import RecallKit
 @testable import RecallServer
 
 private func attest(
@@ -180,6 +181,88 @@ struct MCPVisualCoverageTests {
             #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(attribution)")
             #expect(!fixture.hasPlaintextMedia, "\(attribution)")
         }
+    }
+
+    @Test(
+        arguments: [
+            (nil, [OwnApp.bundleID], true, true),
+            ("com.example.Vault", [OwnApp.bundleID], true, true),
+            ("com.example.Vault", [OwnApp.bundleID, "example.sketch"], true, true),
+            ("com.example.Vault", [OwnApp.bundleID], false, false),
+            ("com.example.Vault", [OwnApp.bundleID, "com.example.Vault"], true, false),
+            (OwnApp.bundleID, [OwnApp.bundleID], true, false),
+        ] as [(String?, [String], Bool, Bool)]
+    )
+    func aRecallWindowsPictureFollowsItsOwnRow(
+        hiding: String?,
+        apps: [String],
+        isNoted: Bool,
+        isShown: Bool
+    ) async throws {
+        let fixture = try await VisualFixture.make(moments: { start in
+            [
+                VisualFixture.moment(
+                    at: start.addingTimeInterval(-1),
+                    until: start.addingTimeInterval(9),
+                    bundleID: OwnApp.bundleID
+                )
+            ]
+        })
+        defer { fixture.remove() }
+        if let hiding { try fixture.configure(#"{"claudeHiddenBundleIDs":["\#(hiding)"]}"#) }
+        let database = fixture.database
+        let copy = try #require(
+            try database.moments.moments(from: .distantPast, to: .distantFuture).first
+        )
+        if isNoted {
+            _ = try WindowCopyRules.note(
+                copy.id,
+                under: ConfigFile.load(dataDirectory: fixture.folder),
+                in: fixture.folder,
+                database: database
+            )
+        }
+        let old = try #require(
+            try database.video.segments(from: .distantPast, to: .distantFuture).first
+        )
+        try database.video.deleteSegment(id: try #require(old.id))
+        var movie = old
+        movie.id = nil
+        let segment = try database.insertVideo(
+            movie,
+            frames: fixture.frames.map {
+                PendingFrame(
+                    capturedAt: $0.capturedAt,
+                    offsetMilliseconds: $0.offsetMilliseconds
+                )
+            },
+            showing: [copy.id]
+        )
+        let writer = CoverageWriter(
+            database: database,
+            files: VisualFixture.media(fixture.folder, fixture.mediaKey)
+        )
+        try writer.attest(
+            segment,
+            evidence: SegmentEvidence(
+                session: CaptureSessionID(),
+                slots: fixture.frames.map {
+                    CoverageSlot(
+                        start: $0.capturedAt,
+                        end: $0.capturedAt.addingTimeInterval(0.001),
+                        state: .fresh(offsetMilliseconds: $0.offsetMilliseconds, source: .stream),
+                        apps: VisibleApps(bundleIDs: apps.sorted(), browserWindows: 0)
+                    )
+                },
+                attribution: .captureFilter
+            )
+        )
+        let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
+        #expect(frames.count == fixture.frames.count)
+        let preview = try await fixture.queries()
+            .visualPreview(frameID: try #require(frames[1].id), origin: VisualCoverageOrigin())
+        let isGiven = (try? preview.get()) != nil
+        #expect(isGiven == isShown, "\(preview)")
     }
 
     @Test func theCaptureReaderUsesTheHideRulesInEffectAtEachCheck() async throws {

@@ -232,6 +232,11 @@ struct SettingsView: View {
                         review: { model.handle(.reviewMeeting($0)) }
                     )
                 }
+                if model.section == .recording {
+                    OwnWindowSettings(choice: model.state.control.ownWindows) {
+                        model.handle(.control(.recordOwnWindows($0)))
+                    }
+                }
                 if model.section == .permissions { permissionRows }
                 if model.section == .aiApps {
                     firstSearch
