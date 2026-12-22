@@ -44,6 +44,8 @@ public protocol AudioChunkHandler: Sendable {
 
     func finishStretches() async
 
+    func retryModel(whileRecording: Bool)
+
     func discardBuffered() async
 
     func discardWaiting() async -> Set<AudioSegment.Identity>
@@ -51,6 +53,7 @@ public protocol AudioChunkHandler: Sendable {
 
 extension AudioChunkHandler {
     public func finishStretches() async {}
+    public func retryModel(whileRecording: Bool) {}
     public func discardBuffered() async {}
     public func discardWaiting() async -> Set<AudioSegment.Identity> { [] }
 }
