@@ -93,6 +93,12 @@ struct StuckCaptureWatch: Sendable {
         lastTry = nil
     }
 
+    mutating func startOver(at time: ContinuousClock.Instant) {
+        pause()
+        waitStep = 0
+        nextTry = nextTry.map { min($0, time + Self.waits[0]) }
+    }
+
     static func plays(_ app: ListedApp, in processes: [AudioProcess]) -> Bool {
         processes.contains { $0.isRunningOutput && belongs($0, to: app) }
     }

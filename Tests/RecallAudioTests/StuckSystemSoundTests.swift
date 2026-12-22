@@ -37,6 +37,8 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
     private var spareClosings = 0
     private var switches = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var holdsClosing = false
+    private var closing: [CheckedContinuation<Void, Never>] = []
 
     init(clock: TestClock) { self.clock = clock }
 
@@ -55,6 +57,31 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
     var isOpeningSpare: Bool { lock.withLock { !waiting.isEmpty } }
 
     var isListening: Bool { lock.withLock { spare.map { $0.soundPieces < 4 } ?? false } }
+
+    var mainFilter: SystemAudioFilter? { lock.withLock { main?.filter } }
+
+    var isClosingOld: Bool { lock.withLock { !closing.isEmpty } }
+
+    func holdClosing() { lock.withLock { holdsClosing = true } }
+
+    func finishClosing() {
+        let resumed = lock.withLock {
+            defer { closing = [] }
+            return closing
+        }
+        resumed.forEach { $0.resume() }
+    }
+
+    func push(_ level: Float, at date: Date) {
+        let send = lock.withLock { main?.onSamples }
+        send?(
+            AudioSamples(
+                samples: Array(repeating: level, count: perSecond / 10),
+                startedAt: date,
+                heardAt: clock.heard(at: date)
+            )
+        )
+    }
 
     func setSpare(_ behavior: SpareBehavior) {
         lock.withLock { self.behavior = behavior }
@@ -121,7 +148,12 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
             main = spare
             self.spare = nil
             switches += 1
-            return Task {}
+            guard holdsClosing else { return Task {} }
+            return Task {
+                await withCheckedContinuation { continuation in
+                    lock.withLock { closing.append(continuation) }
+                }
+            }
         }
     }
 
@@ -215,12 +247,13 @@ private final class Conditions: @unchecked Sendable {
 
     func pause() { lock.withLock { paused = true } }
     func leave() { lock.withLock { away = true } }
-    func delete() { lock.withLock { epoch += 1 } }
+    func sleep() { lock.withLock { epoch += 1 } }
 }
 
 private enum Interruption: CaseIterable {
     case pause
     case lock
+    case sleep
     case delete
     case exclusion
     case privateWindow
@@ -238,6 +271,7 @@ private struct StuckRig {
     let listenTimer = TestTimer()
     let surveyTimer = TestTimer()
     let handler = CollectingHandler()
+    let windowEvents = FakeWindowEvents()
     let recorder: AudioRecorder
 
     init(playing: [ListedApp]) async throws {
@@ -260,6 +294,7 @@ private struct StuckRig {
             source: source,
             audioEpoch: { conditions.audioEpoch },
             savedControl: { conditions.control },
+            windowEvents: windowEvents,
             runningApps: { [call, player] },
             now: { clock.instant },
             refreshInterval: nil,
@@ -329,7 +364,8 @@ private struct StuckRig {
         switch interruption {
         case .pause: conditions.pause()
         case .lock: conditions.leave()
-        case .delete: conditions.delete()
+        case .sleep: conditions.sleep()
+        case .delete: await recorder.discardBuffered()
         case .exclusion:
             survey.set(AudioSilence(bundleIDs: [player.bundleID, call.bundleID]))
             await input.refreshFilter()
@@ -431,6 +467,10 @@ private func anInterruptionWhileListeningKeepsTheSecondCaptureOut(
     #expect(await rig.tryEnded())
     #expect(rig.source.switchCount == 0)
     #expect(rig.source.closedSpares == 1)
+    #expect(rig.source.openCaptures <= 1)
+    if interruption == .exclusion || interruption == .privateWindow {
+        #expect(rig.source.mainFilter != .leavingOut([player.processID]))
+    }
     #expect(await rig.savedSeconds(of: callLevel + spareMark) == 0)
     #expect(rig.seconds(of: callLevel) <= 6)
     #expect(rig.source.openCaptures == 0)
@@ -610,4 +650,158 @@ private func anInterruptionWhileOpeningKeepsTheSecondCaptureOut(
     #expect(await eventually(within: 20) { rig.source.startCount == starts + 1 })
     await rig.recorder.stop()
     #expect(rig.source.openCaptures == 0)
+}
+
+@Test(arguments: [false, true])
+func pausingClosesBothCaptures(whileOpening: Bool) async throws {
+    let rig = try await StuckRig(playing: [call])
+    if whileOpening { rig.source.setSpare(.waits) }
+    await rig.getStuckAndTry()
+    try #require(whileOpening ? rig.source.isOpeningSpare : rig.source.openCaptures == 2)
+
+    rig.conditions.pause()
+    let pausing = Task {
+        await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    }
+    _ = await eventually(within: 20) { rig.source.mainFilter == nil }
+    rig.source.finishOpening()
+    await pausing.value
+
+    #expect(rig.source.openCaptures == 0)
+    #expect(rig.source.switchCount == 0)
+    #expect(!rig.input.isStillClosing)
+    await rig.recorder.stop()
+}
+
+@Test(arguments: [false, true])
+func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
+    let rig = try await StuckRig(playing: [call])
+    await rig.play([call.processID: callLevel], from: 0, until: 6)
+    rig.source.setStuck(true)
+    await rig.play([call.processID: callLevel], from: 6, until: 12)
+    #expect(rig.source.spareCount == 0)
+    rig.playOnly([call.processID: callLevel], from: 12, until: 14)
+
+    if windowChanged {
+        rig.survey.onNextAnswer {
+            rig.clock.set(rig.clock.wall(at: 14.2))
+            rig.windowEvents.fire()
+        }
+        await rig.input.refreshFilter()
+    } else {
+        await rig.interrupt(.failedCheck)
+    }
+
+    #expect(rig.source.spareCount == 0)
+    #expect(!rig.isTrying)
+    if windowChanged {
+        rig.clock.set(rig.clock.wall(at: 16))
+        await rig.input.refreshFilter()
+        #expect(await eventually(within: 20) { rig.source.spareCount == 1 })
+    }
+    await rig.recorder.stop()
+    #expect(rig.source.openCaptures == 0)
+}
+
+@Test func aPieceFromBeforeTheSwitchIsLeftOut() async throws {
+    let rig = try await StuckRig(playing: [call])
+    await rig.getStuckAndTry()
+    rig.source.play([call.processID: callLevel], from: rig.clock.wall(at: 14), seconds: 1)
+    #expect(await rig.tryEnded())
+    try #require(rig.source.switchCount == 1)
+
+    rig.source.push(0.6, at: rig.clock.wall(at: 13.9))
+    rig.clock.set(rig.clock.wall(at: 16))
+    await rig.input.refreshFilter()
+    await rig.play([call.processID: callLevel], from: 16, until: 22)
+
+    #expect(await rig.savedSeconds(of: 0.6) == 0)
+    #expect(rig.seconds(of: callLevel) >= 11)
+}
+
+@Test func anOldCaptureThatDoesNotCloseLeavesTheNewOneRecording() async throws {
+    let rig = try await StuckRig(playing: [call])
+    rig.source.holdClosing()
+    await rig.getStuckAndTry()
+    rig.playOnly([call.processID: callLevel], from: 14, until: 16)
+    try #require(await eventually(within: 20) { rig.source.isClosingOld })
+    for second in stride(from: 16, to: 26, by: 2) {
+        rig.playOnly([call.processID: callLevel], from: second, until: second + 2)
+        await rig.input.refreshFilter()
+    }
+    #expect(rig.input.savingNothing() == nil)
+
+    rig.conditions.pause()
+    rig.sourceTimer.setFiresAtOnce(true)
+    rig.sourceTimer.releaseAll()
+    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    #expect(rig.input.isStillClosing)
+    #expect(await eventually(within: 20) { rig.source.openCaptures == 0 })
+
+    rig.source.finishClosing()
+    #expect(await rig.tryEnded())
+    #expect(!rig.input.isStillClosing)
+    #expect(await rig.savedSeconds(of: callLevel) >= 6)
+}
+
+@Test func aStuckMeetingCaptureIsReplaced() async throws {
+    let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+    let source = StickingSource(clock: clock)
+    let watch = FakeOutputWatch([
+        AudioProcess(
+            objectID: 1,
+            processID: call.processID,
+            bundleID: call.bundleID,
+            isRunningOutput: true
+        )
+    ])
+    watch.setReadable(false)
+    let input = SystemAudioInput(
+        silencedApps: { AudioSilence(bundleIDs: []) },
+        source: source,
+        runningApps: { [call, player] },
+        now: { clock.instant },
+        refreshInterval: nil,
+        listenDeadline: SurveyDeadline(timeout: .seconds(60)),
+        outputWatch: watch,
+        ledger: AudioHoldLedger(write: { _ in }),
+        ownApp: nil
+    )
+    input.meeting.useManual(false)
+    input.meeting.renew(call)
+    try await input.start(onSamples: { _ in }, onStop: { _ in })
+    watch.setReadable(true)
+    source.setStuck(true)
+
+    for second in stride(from: 0, to: 12, by: 2) {
+        source.play(
+            [call.processID: callLevel, player.processID: 0.5],
+            from: clock.wall(at: Double(second)),
+            seconds: 2
+        )
+        clock.set(clock.wall(at: Double(second + 2)))
+        input.meeting.renew(call)
+        await input.refreshFilter()
+        _ = await eventually(within: 20) {
+            source.isListening || input.lock.withLock { input.spare == nil }
+        }
+    }
+
+    #expect(source.switchCount == 1)
+    #expect(source.startFilters == [.only(call), .only(call)])
+    #expect(source.mainFilter == .only(call))
+    await input.stop()
+    #expect(source.openCaptures == 0)
+}
+
+@Test func theStatusKeepsBothWarnings() async throws {
+    let rig = try await StuckRig(playing: [call])
+    rig.source.setSpare(.fails)
+    await rig.getStuckAndTry()
+    #expect(await rig.tryEnded())
+
+    rig.input.lock.withLock { rig.input.note = "another note" }
+
+    #expect(rig.input.statusNote() == "another note; " + SystemAudioInput.onlySilence)
+    await rig.recorder.stop()
 }

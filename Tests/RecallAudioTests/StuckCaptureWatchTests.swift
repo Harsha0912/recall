@@ -186,6 +186,21 @@ private func suspectWatch() -> StuckCaptureWatch {
     #expect(watch.shouldTry(at: at(36)))
 }
 
+@Test func aNewSessionShortensALongWait() {
+    var watch = suspectWatch()
+    for time in [5.0, 35, 95, 215, 515] {
+        watch.beginTry()
+        watch.endTry(.onlyZeros, at: at(time))
+    }
+
+    watch.startOver(at: at(520))
+    watch.allowedAppPlays(true, at: at(520))
+    hear(0, from: 520, until: 550, in: &watch)
+
+    #expect(!watch.shouldTry(at: at(549)))
+    #expect(watch.shouldTry(at: at(550)))
+}
+
 @Test func onlyAFailedTryCallsTheCaptureStuck() {
     var watch = suspectWatch()
     #expect(!watch.isStuck)

@@ -141,7 +141,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     func statusNote() -> String? {
         lock.withLock {
             guard blockedRestart == nil else { return "silenced: \(Self.blockedUpdate)" }
-            return note ?? (filter != nil && stuck.isSuspect ? Self.onlySilence : nil)
+            guard filter != nil, stuck.isSuspect else { return note }
+            return [note, Self.onlySilence].compactMap { $0 }.joined(separator: "; ")
         }
     }
 
@@ -174,7 +175,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock {
             guard filter != nil else { return nil }
             guard !needsFilterSurvey else { return "waiting for a safe filter" }
-            return ledger.savingNothing() ?? (stuck.isStuck ? Self.soundMissing : nil)
+            return ledger.savingNothing() ?? (isMissingSound ? Self.soundMissing : nil)
         }
     }
 
@@ -535,7 +536,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func discardHeld() {
-        lock.withLock { ledger.dropped(.away, held.dropAll()) }
+        lock.withLock {
+            spare?.end()
+            stuck.pause()
+            ledger.dropped(.away, held.dropAll())
+        }
     }
 
     var isStillClosing: Bool {

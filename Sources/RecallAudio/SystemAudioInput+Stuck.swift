@@ -70,14 +70,20 @@ extension SystemAudioInput {
     static let onlySilence = "only silence arrives while an app plays"
     static let soundMissing = "an app plays, but its sound does not arrive"
 
+    var isMissingSound: Bool {
+        stuck.isStuck || (stuck.isSuspect && spare != nil && !stuck.isTrying)
+    }
+
     func lookForStuckCapture(session current: Int) {
-        let (applied, playing) = lock.withLock { () -> (SystemAudioFilter?, [AudioProcess]) in
+        let (applied, listed) = lock.withLock { () -> (SystemAudioFilter?, [AudioProcess]) in
             guard session == current, let filter = steadyFilter(), stuck.hearsZeros else {
                 return (nil, [])
             }
             return (filter, history.playing)
         }
         guard let applied else { return }
+        var playing = listed
+        if case .only = applied { playing = outputWatch?.processes() ?? [] }
         let plays = !playing.isEmpty && allowedAppPlays(in: playing, through: applied)
         lock.withLock {
             guard session == current, steadyFilter() == applied else { return }
@@ -86,9 +92,9 @@ extension SystemAudioInput {
                 spare?.end()
                 return
             }
-            guard spare == nil, endingSession != current, stuck.shouldTry(at: now()) else {
-                return
-            }
+            guard spare == nil, endingSession != current, windowEventTimes.isEmpty,
+                stuck.shouldTry(at: now())
+            else { return }
             stuck.beginTry()
             sparesOpened += 1
             let next = SpareCapture(id: sparesOpened, filter: applied)
@@ -140,12 +146,19 @@ extension SystemAudioInput {
             }
             return self.lock.withLock { self.allows(spare, session: current) }
         }
+        let mayOpen: @Sendable () -> Bool = { [weak self] in
+            guard authorized(), let self else { return false }
+            return self.lock.withLock { self.windowEventTimes.isEmpty }
+        }
         let opening = spare.open { [weak self, source] in
-            guard authorized() else { throw CancellationError() }
+            guard mayOpen() else {
+                spare.end()
+                throw CancellationError()
+            }
             try await source.openSpare(
                 session: current,
                 filter: spare.filter,
-                authorized: authorized,
+                authorized: mayOpen,
                 onSamples: { [weak self] in
                     self?.spareHeard($0, from: spare, session: current, epoch: epoch)
                 },
@@ -206,7 +219,7 @@ extension SystemAudioInput {
     ) -> Task<Void, Never>? {
         lock.withLock {
             guard allows(spare, session: current), stuck.isSuspect,
-                endingSession != current, audioEpoch() == streamEpoch, !sessionAway(),
+                endingSession != current, audioEpoch() == streamEpoch,
                 allowsMeetingAudio(generation: captureGeneration),
                 let closing = source.switchToSpare(session: current)
             else { return nil }
@@ -252,7 +265,7 @@ extension SystemAudioInput {
 
     func endSpareWithSession() -> Task<Void, Never>? {
         spare?.end()
-        stuck.pause()
+        stuck.startOver(at: now())
         liveCapture = 0
         liveFrom = nil
         defer { spareTask = nil }
