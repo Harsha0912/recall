@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 package enum MicrophoneEnd {
@@ -59,7 +60,7 @@ extension AudioRecorder {
         until end: Date,
         in database: RecallDatabase,
         now: () -> Date = Date.init,
-        tick: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
+        tick: () async throws -> Void = Waits.oneSecond
     ) async -> Bool {
         let failed = await failedMicrophoneSaves()
         return await MicrophoneEnd.settles(

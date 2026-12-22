@@ -38,7 +38,7 @@ public actor EmbeddingIndexer: CaptureSource {
         batchSize: Int = 16,
         idleSleep: Duration = .seconds(30),
         modelRetry: Duration = .seconds(60),
-        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        sleep: @escaping @Sendable (Duration) async -> Void = Waits.durationUnlessCancelled,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.sleep = sleep

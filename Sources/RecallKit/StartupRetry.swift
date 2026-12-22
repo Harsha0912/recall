@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 public struct StartupRetry: Sendable {
@@ -9,9 +10,7 @@ public struct StartupRetry: Sendable {
 
     public init(
         delays: [TimeInterval] = [2, 4, 8, 15, 30, 30, 30, 30],
-        wait: @escaping @Sendable (TimeInterval) async throws -> Void = {
-            try await Task.sleep(for: .seconds($0))
-        }
+        wait: @escaping @Sendable (TimeInterval) async throws -> Void = Waits.seconds
     ) {
         self.delays = delays
         self.wait = wait
