@@ -21,11 +21,12 @@ A budget set by hand, the tier budget of 20 or 50 GB, the keep-until dates, the 
 ## What it costs
 
 - Recall no longer gives space back when other apps need it. The person frees space, deletes history or sets a budget. Video recording still stops below 5 GB free.
-- **Recall can still grow on a low disk** by text, by up to the size of the oldest recording that doesn't fit yet, and by what it records between a cleanup and the next start. If it never stays open for 6 hours, only the keep-until dates, the 20 or 50 GB budget and the stop on video below 5 GB free hold it back.
+- **Recall can still grow on a low disk** by text, by up to the size of the oldest recording that doesn't fit yet, and by what it records between a cleanup and the next start. With Google Drive off, if it never stays open for 6 hours, only the keep-until dates, the 20 or 50 GB budget and the stop on video below 5 GB free hold it back.
 - What expires isn't given back. After a quiet week on a low disk, Recall stays at the smaller size until it restarts or there is room.
 - With `storage.deleteOldTextWhenFull` on, deleting old text can also delete recordings of Recall's own window, as before. Those don't count toward what was added.
-- With Google Drive on, a low disk now moves only as much old media to Drive as was recorded since the last cleanup. A cleanup that keeps its media for Drive carries nothing over. Otherwise weeks of it could go at once when Drive is turned off or signed in again.
-- What was recorded looks back 10 extra minutes, to catch a recording that was still open. So one cleanup can delete up to about that much more than was recorded, but never more than Recall grew.
+- **With Google Drive on, Recall can grow more on a low disk.** A cleanup moves only as much old media to Drive as was recorded since the last one, and carries nothing over. Otherwise weeks of it could go at once when Drive is turned off or signed in again. So what doesn't fit is forgotten each time, less than one recording, and recordings that can't be uploaded use up the amount.
+- **While Drive is signed out, no video or sound leaves this Mac,** as before, apart from local-only video. Only the stop on video below 5 GB free holds Recall back then. The first cleanup after signing in again can take up to about twice what was recorded since the last one. Only local-only video, or old text if that may be deleted, can go for good that way.
+- What was recorded looks back 10 extra minutes, to catch a recording that was still open. So one cleanup can delete up to about that much more than was recorded.
 
 This replaces the part of `2026-12-12-fit-the-storage-budget-to-free-disk.md` that says Recall deletes more when other apps fill the disk.
 
