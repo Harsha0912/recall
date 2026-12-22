@@ -87,6 +87,8 @@ public struct OwnWindowReview: Sendable {
         var hidden: ShareFilter
         var more: Bool
 
+        var takesPicturesWithNoList: Bool { more }
+
         func allows(_ moment: Moment) -> Bool {
             guard !moment.bundleID.isEmpty, !OwnApp.isRecall(moment.bundleID),
                 exclusions.exclusionReason(
@@ -167,6 +169,14 @@ public struct OwnWindowReview: Sendable {
             && view.frames.allSatisfy { try allows($0, rules: rules, oldestVideo: oldestVideo) }
     }
 
+    static func lacksOnlyItsApps(_ answer: CoverageAnswer?) -> Bool {
+        switch answer {
+        case nil, .unknown(.noRecord): true
+        case .kept(let evidence): !evidence.restriction.isLocalOnly && evidence.apps == nil
+        case .pending, .missing, .blocked, .unknown: false
+        }
+    }
+
     func sources(of view: OwnWindowView) throws -> Sources {
         var found = Sources()
         for span in view.spans {
@@ -203,15 +213,21 @@ public struct OwnWindowReview: Sendable {
         let time = stored.capturedAt
         let around = time.addingTimeInterval(-2)...time.addingTimeInterval(2)
         guard try allows(around, rules: rules) else { return false }
-        let answers = try CoverageReader(database: database, files: mediaFiles).coverage(
+        let reader = CoverageReader(database: database, files: mediaFiles)
+        let answers = try reader.coverage(
             from: time.addingTimeInterval(-0.001),
             to: time.addingTimeInterval(0.001),
             displayID: stored.displayID
         )
         let instant = time.addingTimeInterval(CoverageLimits.timeTolerance)
-        guard let answer = answers.first(where: { $0.start <= instant && $0.end > instant }),
-            case .kept(let evidence) = answer.answer, !evidence.restriction.isLocalOnly,
-            let apps = evidence.apps
+        let shown = answers.first { $0.start <= instant && $0.end > instant }
+        if rules.takesPicturesWithNoList, Self.lacksOnlyItsApps(shown?.answer),
+            Self.lacksOnlyItsApps(try reader.origin(of: stored))
+        {
+            return true
+        }
+        guard let answer = shown, case .kept(let evidence) = answer.answer,
+            !evidence.restriction.isLocalOnly, let apps = evidence.apps
         else { return false }
         return rules.allows(apps, from: answer.start, to: answer.end)
     }
