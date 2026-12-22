@@ -261,6 +261,27 @@ enum Split {
         }
     }
 
+    static func profile(_ folder: URL, _ tool: String, _ file: String) throws {
+        let client = try SplitClient(executable, ["splitserver", folder.path])
+        try client.start()
+        _ = try stats(client)
+        for question in questions().prefix(3) { _ = try call(client, tool, question) }
+        let sampler = Process()
+        sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sampler.arguments = [
+            "\(client.process.processIdentifier)", "12", "-mayDie", "-file", file,
+        ]
+        sampler.standardOutput = FileHandle.nullDevice
+        try sampler.run()
+        var count = 0
+        while sampler.isRunning {
+            _ = try call(client, tool, questions()[count % 12])
+            count += 1
+        }
+        print("PROFILE\t\(tool)\tcalls \(count)")
+        client.stop()
+    }
+
     static func launch(_ recall: String, _ empty: String) throws {
         for round in 1...5 {
             let start = ContinuousClock.now
@@ -332,6 +353,8 @@ enum Split {
         case "splitclient":
             try client(URL(fileURLWithPath: arguments[2]), arguments[3])
         case "splitlaunch": try launch(arguments[2], arguments[3])
+        case "splitprofile":
+            try profile(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
         case "splitlayers": try layers(URL(fileURLWithPath: arguments[2]))
         case "splitrecorder": try await recorder(URL(fileURLWithPath: arguments[2]))
         default: return false

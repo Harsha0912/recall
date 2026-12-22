@@ -146,7 +146,23 @@ enum PerfHistory {
             recent.append(fresh)
             if recent.count > 400 { recent.removeFirst() }
             let shared = recent[Int.random(in: 0..<recent.count, using: &random)]
-            for (chunk, id) in [shared, fresh].enumerated() {
+            var ids = [shared, fresh]
+            if ProcessInfo.processInfo.environment["PERF_CHUNKS"] == "1" {
+                while ids.count < text.utf8.count / 1_200 + 1 {
+                    if ids.count % 2 == 0 {
+                        ids.append(recent[Int.random(in: 0..<recent.count, using: &random)])
+                    } else {
+                        try vector.reset()
+                        try vector.bind(
+                            vectors[Int.random(in: 0..<vectors.count, using: &random)],
+                            at: 1
+                        )
+                        _ = try vector.step()
+                        ids.append(raw.lastInsertRowID)
+                    }
+                }
+            }
+            for (chunk, id) in ids.enumerated() {
                 try link.reset()
                 try link.bind(row, at: 1)
                 try link.bind(PerfEngine.model, at: 2)
