@@ -5,10 +5,14 @@ import { enableArrowKeys, renderResults, resultItem } from "./results.js";
 import { showFrames } from "./scrubber.js";
 import { rememberAmbiguousResults, showTranscript } from "./transcript.js";
 
+const HOUR_MS = 60 * 60_000;
+const AROUND_MS = HOUR_MS / 2;
+
 const form = document.getElementById("search-form");
 const status = document.getElementById("status");
 const results = document.getElementById("results");
 const detail = document.getElementById("detail");
+const query = document.getElementById("query");
 
 let searchAbort = null;
 let detailGeneration = 0;
@@ -53,7 +57,7 @@ async function openResult(result, button) {
   const time = new Date(result.startedAt);
   const heading = document.getElementById("detail-heading");
   const who = result.kind === "audio" ? (result.speaker ?? "Unknown speaker") : result.app;
-  heading.textContent = `${formatDay(time)}, ${formatTime(time)}, ${who ?? ""}`;
+  heading.textContent = [momentName(time), who].filter(Boolean).join(", ");
   detail.hidden = false;
   heading.focus();
   const frameArea = document.getElementById("frame-area");
@@ -75,20 +79,39 @@ function closeDetail() {
   stopFrames();
   stopFrames = () => {};
   detail.hidden = true;
-  openedFrom?.focus();
+  (openedFrom ?? query).focus();
 }
 
-function applyAt(value) {
+function momentName(time) {
+  return `${formatDay(time)}, ${formatTime(time)}`;
+}
+
+function linkedTime(value) {
+  if (!value) return null;
   const at = new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value);
-  if (Number.isNaN(at.getTime())) return;
-  const local = (ms) => new Date(ms - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+function around(at) {
+  return {
+    since: new Date(at.getTime() - AROUND_MS).toISOString(),
+    until: new Date(at.getTime() + AROUND_MS).toISOString(),
+  };
+}
+
+function applyAt(at) {
+  const local = (ms) =>
+    new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   form.elements.when.value = "custom";
-  form.elements.from.value = local(at.getTime() - 30 * 60_000);
-  form.elements.to.value = local(at.getTime() + 30 * 60_000);
+  form.elements.from.value = local(at.getTime() - AROUND_MS);
+  form.elements.to.value = local(at.getTime() + AROUND_MS);
+  if (form.elements.to.value <= form.elements.from.value) {
+    form.elements.to.value = local(at.getTime() + AROUND_MS + HOUR_MS);
+  }
 }
 
 async function start() {
-  const at = new URLSearchParams(location.hash.slice(1)).get("at");
+  const at = linkedTime(new URLSearchParams(location.hash.slice(1)).get("at"));
   try {
     await startSession();
     await loadFilterChoices(form);
@@ -98,9 +121,24 @@ async function start() {
   }
   if (at) applyAt(at);
   syncControls(form);
+  if (at) {
+    showMoment(at);
+    return;
+  }
   status.textContent = "Type a word or a description and press Enter.";
-  document.getElementById("query").focus();
+  query.focus();
   showStartingPoints();
+}
+
+async function showMoment(at) {
+  status.textContent = `Type a word to search the 30 minutes either side of ${momentName(at)}.`;
+  openResult({ kind: "screen", startedAt: at.toISOString() }, null);
+  const { windows } = await getJSON("/v1/activity", { ...around(at), limit: 100 })
+    .catch(() => ({ windows: [] }));
+  const places = placesNear(at, windows);
+  if (!searched && places.length > 0) {
+    results.replaceChildren(windowList(places, "On screen around then", firstSeen));
+  }
 }
 
 async function showStartingPoints() {
@@ -113,7 +151,7 @@ async function showStartingPoints() {
   const windows = activity.status === "fulfilled" ? lastPlaces(activity.value.windows) : [];
   const queries = searches.status === "fulfilled" ? searches.value.searches : [];
   const sections = [];
-  if (windows.length > 0) sections.push(leftOff(windows));
+  if (windows.length > 0) sections.push(windowList(windows, "Pick up where you left off", justBeforeLeaving));
   if (queries.length > 0) sections.push(recentSearches(queries));
   results.replaceChildren(...sections);
   if (recording.status === "fulfilled" && recording.value.paused) {
@@ -123,6 +161,13 @@ async function showStartingPoints() {
     && queries.length === 0) {
     status.textContent = "Nothing saved in the last 2 hours. Search to look further back.";
   }
+}
+
+function placesNear(at, windows) {
+  const gap = (visit) =>
+    Math.max(new Date(visit.firstSeen) - at, at - new Date(visit.lastSeen), 0);
+  return lastPlaces(windows.toSorted((a, b) => gap(a) - gap(b)))
+    .sort((a, b) => firstSeen(b) - firstSeen(a));
 }
 
 function lastPlaces(windows) {
@@ -136,27 +181,30 @@ function lastPlaces(windows) {
   }).slice(0, 5);
 }
 
-function leftOff(windows) {
-  const items = windows.map((visit) => {
-    const first = new Date(visit.firstSeen).getTime();
-    const last = new Date(visit.lastSeen).getTime();
-    return resultItem({
-      kind: "screen",
-      startedAt: new Date(Math.max(first, last - 10_000)).toISOString(),
-      app: visit.app,
-      windowTitle: visit.windowTitle,
-      url: visit.url,
-      snippet: "",
-    }, openResult);
-  });
-  return el("section", { class: "day", "aria-labelledby": "left-off-heading" }, [
-    el("h3", { id: "left-off-heading", text: "Pick up where you left off" }),
+function firstSeen(visit) {
+  return new Date(visit.firstSeen);
+}
+
+function justBeforeLeaving(visit) {
+  return new Date(Math.max(firstSeen(visit).getTime(), new Date(visit.lastSeen).getTime() - 10_000));
+}
+
+function windowList(windows, title, opensAt) {
+  const items = windows.map((visit) => resultItem({
+    kind: "screen",
+    startedAt: opensAt(visit).toISOString(),
+    app: visit.app,
+    windowTitle: visit.windowTitle,
+    url: visit.url,
+    snippet: "",
+  }, openResult));
+  return el("section", { class: "day", "aria-labelledby": "windows-heading" }, [
+    el("h3", { id: "windows-heading", text: title }),
     el("ul", { class: "result-list" }, items),
   ]);
 }
 
 function recentSearches(queries) {
-  const query = document.getElementById("query");
   const pick = (text) => {
     query.value = text;
     query.focus();
@@ -183,7 +231,6 @@ document.addEventListener("keydown", (event) => {
   const typing = event.target.closest("input, select, textarea");
   if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
     event.preventDefault();
-    const query = document.getElementById("query");
     query.focus();
     query.select();
   }
@@ -191,5 +238,5 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => {
   if (location.hash.includes("ticket=")) location.reload();
 });
-enableArrowKeys(results, document.getElementById("query"));
+enableArrowKeys(results, query);
 start();
