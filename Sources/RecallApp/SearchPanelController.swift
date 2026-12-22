@@ -100,10 +100,8 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         NSWorkspace.shared.frontmostApplication
     }
     var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
-    var present: @MainActor (NSWindow) -> Void = { window in
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
+    var present: @MainActor (NSWindow) -> Void = { AskedWindow.show($0) }
+    var presentQuietly: @MainActor (NSWindow) -> Void = { AskedWindow.showQuietly($0) }
     var restore: @MainActor (NSRunningApplication) -> Void = { $0.activate(options: []) }
     let keepOpen = KeepOpen()
     private(set) var window: SearchWindow?
@@ -149,9 +147,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         search: PanelSearch?,
         state: MenuState,
         settings: SettingsModel? = nil,
+        asked: Bool = true,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
         guard let model = prepare(search: search, state: state, settings: settings) else { return }
+        let present = asked ? self.present : self.presentQuietly
         settings?.pageChanged = { [weak self] in
             self?.place()
             self?.windowChanged()

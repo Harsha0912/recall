@@ -1,0 +1,19 @@
+# Windows someone asked for come to the front
+
+Since macOS 14, `NSApp.activate()` is a request that macOS can turn down while another app is
+active. In a test on macOS 26.6.2, Settings opened from the menu, with the item chosen through
+Accessibility, was on top and had the keyboard, but the other app stayed active. macOS then drew the
+whole sidebar gray until the first click.
+
+The same steps on the same Mac were repeated with two other calls. `NSRunningApplication.activate`
+left the other app active too. `activate(ignoringOtherApps: true)` made Recall active every time, with
+the sidebar in its normal colors.
+
+`AskedWindow.show` uses `activate(ignoringOtherApps: true)`. It is for what directly follows a
+person's choice: search and Settings, AI Apps, meeting notes, reopening Recall while the welcome
+window is up, and the questions and answers behind a menu choice or shortcut.
+
+What can appear later or by itself keeps the polite `NSApp.activate()`: the welcome window at launch,
+the cleanup page after a failed quit, an AI app's request to share screen images, a local server that
+failed to start or save its setting, a failed or finished delete, the result of hiding an app when
+its history had to be checked first, and the note about opening Recall from Applications.

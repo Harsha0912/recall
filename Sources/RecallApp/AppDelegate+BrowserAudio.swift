@@ -57,7 +57,7 @@ struct BrowserAudioPrompt {
 
 extension AppDelegate {
     func showBrowserAudioSettings() {
-        NSApp.activate()
+        AskedWindow.comeForward()
         do {
             let saved = try ConfigFile.BrowserAudio(dataDirectory: dataDirectory)
             let prompt = BrowserAudioPrompt(

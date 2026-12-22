@@ -12,8 +12,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         if bounds != range || model.app != app {
             guard model.keepOpenForEdits() else { return false }
         }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        AskedWindow.show(window)
         return true
     }
 
@@ -58,8 +57,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             Task { @MainActor [weak self] in self?.model?.checkCoverage() }
         }
         window.center()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        AskedWindow.show(window)
         model.refresh()
     }
 
