@@ -68,7 +68,16 @@ extension StreamWorker {
         } catch is TranscriptSaver.SourceChanged {
             return true
         } catch {
-            record(failure: error.localizedDescription, segment: attempted)
+            switch error {
+            case TranscriptionError.modelUnreachable:
+                recordOnce(failure: error.localizedDescription, segment: attempted)
+                modelRetry.modelUnreachable()
+            case TranscriptionError.modelUnavailable:
+                record(failure: error.localizedDescription, segment: attempted)
+                modelRetry.modelUnavailable()
+            default:
+                record(failure: error.localizedDescription, segment: attempted)
+            }
             return false
         }
     }
