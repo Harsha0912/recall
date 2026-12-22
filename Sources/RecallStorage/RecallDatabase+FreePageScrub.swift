@@ -16,9 +16,8 @@ extension RecallDatabase {
         try database.locked {
             if try Schema.hasScrubbedFreePages(database) { return .alreadyDone }
             if !rewritten {
-                _ = try emptyJournal()
                 let size = try pragma("page_count") * pragma("page_size")
-                for folder in [fileURL.deletingLastPathComponent(), temporaryFolder] {
+                for folder in [fileURL.deletingLastPathComponent()] {
                     let available = availableBytes(folder) ?? 0
                     guard available >= 2 * size else {
                         return .notEnoughSpace(needed: 2 * size, available: available)
@@ -31,14 +30,13 @@ extension RecallDatabase {
                     throw error
                 }
             }
-            guard try emptyJournal() else { return .waitingForReaders }
             try Schema.markFreePagesScrubbed(database)
+            guard try emptyJournal() else { return .waitingForReaders }
             return .done
         }
     }
 
     private func rewriteUsingDisk() throws {
-        try database.execute("PRAGMA temp_store = FILE")
         defer { try? database.execute("PRAGMA temp_store = DEFAULT") }
         try database.execute("VACUUM")
     }
