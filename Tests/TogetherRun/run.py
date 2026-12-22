@@ -12,7 +12,7 @@ CASES = {
     "timed": ("tavisholm", "C8A0F0", None),
     "after": ("parlogrive", "1FA05A", None),
     "web": ("hesperdune", "8A5A2B", None),
-    "site": ("jolvantrek", "00B5C4", None),
+    "site": ("jolvantrek", "FF7BC0", None),
     "unshared": ("ormeskiff", "9AAE00", None),
     "window": ("wexlanther", "5B2A4E", None),
 }
@@ -239,7 +239,9 @@ def pictures(view, since, until, found):
 
 def app_search(pid, only=None):
     note("open search menu", tool("menu", pid, "Search Recall"))
-    time.sleep(2)
+    time.sleep(1)
+    note("search in front", tool("front", pid))
+    time.sleep(1)
     found = {}
     for case in only or CASES:
         typed = tool("type", pid, CASES[case][0])
@@ -403,12 +405,14 @@ def main():
         time.sleep(6)
         tool("press", pid, "Close")
         say("STEP 6")
+        note("Safari from", stamp(time.time()))
         visits = [("site", blocked)] + ([("unshared", unshared)] if unshared else []) + [("web", shared)]
         for case, host in visits:
             subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://{host}:{web}/{case}"])
             time.sleep(13)
             on_screen(case)
             time.sleep(8)
+            status(f"at {case}")
             subprocess.run(["/usr/bin/open", "-a", "Safari"])
             time.sleep(1)
             tool("close-page")

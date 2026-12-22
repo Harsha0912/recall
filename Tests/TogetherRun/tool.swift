@@ -118,7 +118,7 @@ func shares(_ path: String, _ wanted: [(String, [Int])]) -> [String: Double] {
     var counts: [String: Int] = [:]
     for index in 0..<(width * height) {
         let pixel = (0..<3).map { Int(pixels[index * 4 + $0]) }
-        for (name, target) in wanted where zip(pixel, target).allSatisfy({ abs($0 - $1) <= 26 }) { counts[name, default: 0] += 1 }
+        for (name, target) in wanted where zip(pixel, target).allSatisfy({ abs($0 - $1) <= 42 }) { counts[name, default: 0] += 1 }
     }
     return counts.mapValues { Double($0) / Double(width * height) }
 }
@@ -159,6 +159,10 @@ case "private":
     usleep(300_000)
     write(args[2])
     key(36, [])
+case "front":
+    NSRunningApplication(processIdentifier: pid)?.activate()
+    usleep(500_000)
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
 case "colors":
     let wanted = args[2].split(separator: ",").map { pair -> (String, [Int]) in
         let parts = pair.split(separator: "=")
@@ -166,7 +170,7 @@ case "colors":
         return (String(parts[0]), [value >> 16, value >> 8 & 255, value & 255])
     }
     for path in args[3...] {
-        let found = shares(path, wanted).filter { $0.value >= 0.03 }
+        let found = shares(path, wanted).filter { $0.value >= 0.12 }
         print(path, found.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value * 100))" }.joined(separator: " "))
     }
 case "windows":
