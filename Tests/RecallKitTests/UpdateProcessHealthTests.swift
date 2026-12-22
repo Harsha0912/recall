@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -24,17 +25,15 @@ private func probeExecutable() throws -> URL {
     return probe
 }
 
-private func withoutDebugSymbols(_ executable: URL, in root: URL) throws -> URL {
+private func withoutDebugSymbols(_ executable: URL, in root: URL) async throws -> URL {
     let copy = root.appendingPathComponent("RecallUpdateProbe")
     try FileManager.default.copyItem(at: executable, to: copy)
     for arguments in [["strip", "-S", "-x"], ["codesign", "--force", "--sign", "-"]] {
-        let tool = Process()
-        tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        tool.arguments = arguments + [copy.path]
-        tool.standardError = FileHandle.nullDevice
-        try tool.run()
-        tool.waitUntilExit()
-        try #require(tool.terminationStatus == 0)
+        let tool = try await runProcess(
+            URL(fileURLWithPath: "/usr/bin/xcrun"),
+            arguments + [copy.path]
+        )
+        try #require(tool.status == 0, "\(tool.output)")
     }
     return copy
 }
@@ -152,20 +151,25 @@ private final class Probe {
 }
 
 @Suite(.serialized) struct UpdateProcessHealthTests {
-    @Test func updateProcessHealthPreservesHistoryAcrossRollback() throws {
-        try runUpdateProbe(callBeforeStop: nil)
+    @Test func updateProcessHealthPreservesHistoryAcrossRollback() async throws {
+        try await runUpdateProbe(callBeforeStop: nil)
     }
 
-    @Test func updateProcessHealthRejectsCallBeforeStop() throws {
-        try runUpdateProbe(callBeforeStop: .manual)
-        try runUpdateProbe(callBeforeStop: .daily)
+    @Test func updateProcessHealthRejectsCallBeforeStop() async throws {
+        try await runUpdateProbe(callBeforeStop: .manual)
+        try await runUpdateProbe(callBeforeStop: .daily)
     }
 }
 
-private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
+private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) async throws {
+    let tools = temporaryFolder()
+    try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tools) }
     let built = try probeExecutable()
+    let stripped = try await withoutDebugSymbols(built, in: tools)
     try withProbeDirectory { root in
-        let executable = try withoutDebugSymbols(built, in: root)
+        let executable = root.appendingPathComponent("RecallUpdateProbe")
+        try FileManager.default.copyItem(at: stripped, to: executable)
         let installed = StagedApp(
             root: root.appendingPathComponent("Fixture.app", isDirectory: true)
         )

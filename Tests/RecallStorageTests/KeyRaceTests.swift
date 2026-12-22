@@ -16,7 +16,7 @@ extension ProcessRaceTests {
         let keys = try makeKeysFolder(in: root)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
 
-        let outputs = try await onGCDThread { try race.run("open-media", copies: copies) }
+        let outputs = try await race.run("open-media", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.media.rawValue))
@@ -39,7 +39,7 @@ extension ProcessRaceTests {
         let keys = try makeKeysFolder(in: root)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys, environment: racingKeyStore)
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await race.run("open-database", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))

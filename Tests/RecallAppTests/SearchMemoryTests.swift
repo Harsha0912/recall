@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import RecallServer
 import RecallStorage
 import Testing
@@ -55,19 +56,14 @@ private struct MemoryReport: Encodable {
 }
 
 private func checkScript(_ name: String, input: URL? = nil, args: [String] = []) async throws {
-    let status = try await offTheTestThreads {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        let script = ScriptSandbox.repoRoot.appendingPathComponent("scripts/" + name)
-        process.arguments = ["-IB", script.path] + args
-        let file = try input.map { try FileHandle(forReadingFrom: $0) }
-        defer { try? file?.close() }
-        process.standardInput = file ?? FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
-    }
-    try #require(status == 0)
+    let script = ScriptSandbox.repoRoot.appendingPathComponent("scripts/" + name)
+    let result = try await runProcess(
+        URL(fileURLWithPath: "/usr/bin/python3"),
+        ["-IB", script.path] + args,
+        input: try input.map { try Data(contentsOf: $0) }
+    )
+    print(result.output)
+    try #require(result.status == 0)
 }
 
 private func searchMemory(_ split: String) async throws {

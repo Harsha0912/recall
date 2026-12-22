@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -40,13 +41,9 @@ private struct Segments {
     }
 }
 
-private func removeInAnotherProcess(_ url: URL) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/rm")
-    process.arguments = [url.path]
-    try process.run()
-    process.waitUntilExit()
-    try #require(process.terminationStatus == 0)
+private func removeInAnotherProcess(_ url: URL) async throws {
+    let removal = try await runProcess(URL(fileURLWithPath: "/bin/rm"), [url.path])
+    try #require(removal.status == 0, "\(removal.output)")
 }
 
 @Test(arguments: [false, true])
@@ -61,7 +58,7 @@ func anIdleCopyLastsOnlyAsLongAsItsRecording(anotherProcess: Bool) async throws 
     #expect(segments.copies().count == 1)
 
     if anotherProcess {
-        try removeInAnotherProcess(segments.store.folder.url(for: path))
+        try await removeInAnotherProcess(segments.store.folder.url(for: path))
     } else {
         try segments.store.folder.delete(path)
     }
