@@ -308,8 +308,12 @@ private final class Rig: @unchecked Sendable {
         let rig = try Rig()
         let record = try rig.prepare()
         try rig.install(version: "1.1.0")
+        var checks = 0
         #expect(throws: UpdateWayBack.Failure.historyChanged) {
-            try rig.goBack(record) { try rig.install(version: "1.2.0", schema: 11) }
+            try rig.goBack(record) {
+                checks += 1
+                if checks == 2 { try rig.install(version: "1.2.0", schema: 11) }
+            }
         }
         #expect(rig.installed == "1.2.0")
     }
@@ -392,8 +396,11 @@ private final class Rig: @unchecked Sendable {
         let rig = try Rig()
         let record = try rig.prepare()
         try rig.install(version: "1.1.0")
+        var checks = 0
         #expect(throws: UpdateWayBack.Failure.settingsChanged) {
             try rig.goBack(record) {
+                checks += 1
+                guard checks == 2 else { return }
                 try Data(#"{"paused":true,"laterChoice":true}"#.utf8).write(
                     to: rig.data.appendingPathComponent("control.json")
                 )

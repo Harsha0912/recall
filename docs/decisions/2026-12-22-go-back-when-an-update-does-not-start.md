@@ -26,7 +26,7 @@ The guard is the old version and reads the new version's `app-status.json`. It u
 
 The guard also watches the old version after putting it back. If that one doesn’t work either, it shows a message that nothing is being recorded. Every message about a failed way back says so too.
 
-The guard only puts back the exact app it runs from itself, so another program can’t use it to install something else. In a signed copy, every app it accepts must also be Recall from the same signer. The copy is checked again right before the swap and once more after it, and a wrong one is swapped out. An older genuine Recall on the same schema would still pass. So could a program that changes the copy at the last moment and stops the guard before that last check. There is only ever one copy, and it is deleted once the update works.
+The guard only puts back the exact app it runs from itself, so another program can’t use it to install something else. In a signed copy, every app it accepts must also be Recall from the same signer. The copy is checked again right before the swap and once more after it, and a wrong one is swapped out. An older genuine Recall on the same schema would still pass. A program that changes these files at exactly the right moment could still win that race. There is only ever one copy, and it is deleted once the update works.
 
 ## Limits
 

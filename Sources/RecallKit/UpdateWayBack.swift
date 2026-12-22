@@ -232,20 +232,21 @@ package struct UpdateWayBack: Sendable {
             appropriateFor: parent,
             create: true
         )
-        defer { try? FileManager.default.removeItem(at: staging) }
+        var keepsStaging = false
+        defer { if !keepsStaging { try? FileManager.default.removeItem(at: staging) } }
         let restored = staging.appendingPathComponent(app.lastPathComponent, isDirectory: true)
         try clone(copy, restored)
         guard try seal(restored) == record.code else { throw Failure.changed }
         try beforeSwap()
-        try mayGoBack(record, sawUpdate: sawUpdate)
-        try settingsAreReadable(record)
         guard try seal(restored) == record.code else { throw Failure.changed }
         try beforeSwap()
+        try mayGoBack(record, sawUpdate: sawUpdate)
+        try settingsAreReadable(record)
         let replaces = Self.exists(app)
         let flags = UInt32(replaces ? RENAME_SWAP : RENAME_EXCL)
         guard renamex_np(restored.path, app.path, flags) == 0 else { throw Failure.unavailable }
         guard (try? seal(app)) == record.code else {
-            _ = renamex_np(app.path, restored.path, flags)
+            keepsStaging = renamex_np(app.path, restored.path, flags) != 0
             throw Failure.changed
         }
         let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
