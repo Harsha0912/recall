@@ -68,6 +68,9 @@ extension AppDelegate {
         noteMenuBarItem()
         updateAppHides()
         stopIfDatabaseIsGone()
+        if controller.state.hasEverSaved == false, let database = context?.database {
+            Task { await controller.noticeFirstSave(in: database) }
+        }
         lifecycleCoordinator.reconcile()
         updateRemoteAccess(controller.state)
         if lifecycleCoordinator.running, !awayGate.stopsAudio,
