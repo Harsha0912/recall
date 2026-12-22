@@ -386,7 +386,7 @@ struct SearchPanelView: View {
                         model.reachedRow(index)
                         actions.reachedRow(index)
                     },
-                    trailer: model.hasMore && !model.loading ? AnyView(more) : nil,
+                    trailer: model.showsMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
             }

@@ -408,7 +408,11 @@ final class SearchRowsView: NSView {
                 width: clip.bounds.width,
                 height: max(layout.height(rows.count), clip.bounds.height)
             )
-            if frame.size != size { setFrameSize(size) }
+            if frame.size != size {
+                let lowest = max(0, size.height - clip.bounds.height)
+                if clip.bounds.minY > lowest { marks.placed = lowest }
+                setFrameSize(size)
+            }
         }
         trailerHost?.frame = NSRect(
             x: 0,
@@ -476,6 +480,7 @@ final class SearchRowsView: NSView {
         guard let scroll = enclosingScrollView else { return }
         let clip = scroll.contentView
         let target = min(max(0, frame.height - clip.bounds.height), max(0, y))
+        marks.placed = target
         guard target != clip.bounds.minY else { return }
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
         scroll.reflectScrolledClipView(clip)
@@ -483,12 +488,14 @@ final class SearchRowsView: NSView {
 
     private func revealCursor() {
         guard revealing, let clip = enclosingScrollView?.contentView, clip.bounds.height > 0,
-            marks.rows.ids.indices.contains(cursor)
+            !marks.rows.ids.isEmpty
         else { return }
         revealing = false
         if !restored, let viewport = marks.viewport {
             restored = true
+            let placed = marks.placed
             scroll(to: viewport)
+            marks.placed = placed
             return
         }
         restored = true

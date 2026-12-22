@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallCore
 import RecallEmbeddings
@@ -498,8 +499,8 @@ func noMatchesWaitsForAPauseWhenOnlyWordsCount(phrase: Bool) async throws {
     try await typing.waitFor { !model.items.isEmpty }
     #expect(model.completed?.query == "violet")
 
-    typing.type("violet zebra", pause: .milliseconds(200))
-    try await Task.sleep(for: .milliseconds(50))
+    typing.type("violet zebra", pause: .seconds(3))
+    try await Task.sleep(for: .milliseconds(200))
     #expect(!model.searching)
     #expect(model.completed?.query == "violet")
     try await typing.waitFor { !model.loading }
@@ -556,5 +557,146 @@ func aSecondTimelineAlsoHoldsTheList() async throws {
     #expect(model.items == shown)
     model.closeTimeline()
     try await typing.waitFor { !model.loading }
+    await typing.end()
+}
+
+@MainActor
+private final class ListView {
+    let model: SearchPanelModel
+    let scroll: SearchResultsScrollView
+    private let window: NSWindow
+
+    init(_ model: SearchPanelModel, height: CGFloat = 150) {
+        _ = NSApplication.shared
+        self.model = model
+        scroll = SearchResultsScrollView(marks: model.marks)
+        let frame = NSRect(x: 0, y: 0, width: 480, height: height)
+        window = NSWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        scroll.frame = frame
+        let content = NSView(frame: frame)
+        content.addSubview(scroll)
+        window.contentView = content
+        draw()
+    }
+
+    var offset: CGFloat { scroll.contentView.bounds.minY }
+
+    func draw() {
+        scroll.rows.update(
+            query: model.request.query,
+            cursor: model.selection,
+            completed: model.completed
+        )
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func wheel(to y: CGFloat) {
+        scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func close() { window.close() }
+}
+
+@MainActor @Test func aListThatScrollsItselfToThePickedRowDoesNotHoldTheNextOne() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("viol", pause: .seconds(60))
+    try await typing.waitFor { model.completed?.query == "viol" }
+    let list = ListView(model)
+    model.move(4)
+    list.draw()
+    #expect(list.offset > 0)
+
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    #expect(model.completed?.query == "violet")
+    #expect(model.selection > 1)
+    list.draw()
+    #expect(list.offset > 0)
+    #expect(model.marks.viewport == list.offset)
+
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.held == nil)
+    list.close()
+    await typing.end()
+}
+
+@MainActor @Test func aListSomeoneScrolledThemselvesHoldsTheNextOne() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    let list = ListView(model)
+    list.wheel(to: 80)
+    #expect(model.marks.viewport == 80)
+
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.held == .scrolled }
+    #expect(model.loading)
+
+    list.wheel(to: 0)
+    try await typing.waitFor { !model.loading }
+    list.close()
+    await typing.end()
+}
+
+@MainActor @Test func anAnswerHeldForLongIsLookedUpAgain() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    model.longestHeldAnswer = .milliseconds(100)
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    model.marks.viewport = 900
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.held == .scrolled }
+    try await Task.sleep(for: .milliseconds(200))
+    let kept = typing.fixture.start.addingTimeInterval(4 * 3_600)
+    _ = try typing.fixture.context.database.deleteRecords(from: .distantPast, to: kept)
+
+    model.marks.viewport = 0
+    try await typing.waitFor { !model.loading }
+
+    #expect(!model.items.isEmpty)
+    #expect(model.items.allSatisfy { $0.time >= kept })
+    await typing.end()
+}
+
+@MainActor @Test func theTitlePromisesNothingWhenNothingWasFound() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    model.request.mode = .keyword
+    typing.type("violet")
+    try await typing.waitFor { !model.loading }
+    typing.type("violet zebra")
+    model.marks.viewport = 900
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(model.loading)
+    #expect(model.held == nil)
+    #expect(model.listTitle == "Top matches for “violet”")
+    model.marks.viewport = 0
+    try await typing.waitFor { !model.loading }
+    #expect(model.items.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test func marksFromBeforeTheLastLetterNeverHoldAList() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet", pause: .seconds(60))
+    try await typing.waitFor { model.completed?.query == "violet" }
+    model.marks.extend(from: 0, to: 1)
+    #expect(!model.marks.selection.isEmpty)
+    typing.type("violet in", pause: .seconds(60))
+    model.marks.cursorMoved()
+    try await typing.waitFor { model.completed?.query == "violet in" }
+    #expect(model.marks.selection.isEmpty)
     await typing.end()
 }

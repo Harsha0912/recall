@@ -118,6 +118,7 @@ final class SearchPanelModel: ObservableObject {
     private var shownEarly = false
     private var hasLeft = false
     private var typedOver: (viewport: CGFloat?, marks: SearchSelection) = (nil, SearchSelection())
+    var longestHeldAnswer: Duration = .seconds(3)
     @Published private(set) var held: Hold?
     private var cursor: PanelCursor?
     private var session = 0
@@ -179,6 +180,8 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var loading: Bool { completed != request }
+
+    var showsMore: Bool { hasMore && !loading }
 
     var searching: Bool { loading && !showsEarlierWords }
 
@@ -348,10 +351,14 @@ final class SearchPanelModel: ObservableObject {
 
     private var holding: Hold? {
         guard loading, showsEarlierWords else { return nil }
-        if let viewport = marks.viewport, viewport >= 1, viewport != typedOver.viewport {
+        if let viewport = marks.viewport, viewport >= 1, viewport != typedOver.viewport,
+            viewport != marks.placed
+        {
             return .scrolled
         }
-        return marks.selection.isEmpty || marks.selection == typedOver.marks ? nil : .marked
+        let isMarked =
+            !marks.selection.isEmpty && marks.selection.marks != typedOver.marks.marks
+        return isMarked ? .marked : nil
     }
 
     private func typed() {
@@ -399,10 +406,13 @@ final class SearchPanelModel: ObservableObject {
         mark: LatestMark?,
         using search: PanelSearch
     ) async {
-        let isEmpty = if case .success(let page) = found { page.items.isEmpty } else { false }
+        let count: Int? = if case .success(let page) = found { page.items.count } else { nil }
+        let isEmpty = count == 0
+        let since = ContinuousClock.now
         while running?.id == id {
             let hold = holding
-            if held != hold { held = hold }
+            let hint = (count ?? 0) > 0 ? hold : nil
+            if held != hint { held = hint }
             let isTooSoon =
                 isEmpty && input == request && !Self.isLatest(input)
                 && ContinuousClock.now - typedAt < typingPause
@@ -414,6 +424,10 @@ final class SearchPanelModel: ObservableObject {
         guard running?.id == id else { return }
         if timeline != nil, !typedUnderTimeline { await withCheckedContinuation { uncovered = $0 } }
         guard running?.id == id else { return }
+        guard input != request || ContinuousClock.now - since < longestHeldAnswer else {
+            start(input, using: search)
+            return
+        }
         running = nil
         switch found {
         case .success(let page):
