@@ -11,8 +11,11 @@ git checkout -q --detach "$(git -C "$here" rev-parse HEAD)"
 echo "HEAD $(git rev-parse HEAD)"
 swift build --disable-keychain --cache-path "$p/cache" --build-tests > "$p/build.log" 2>&1 < /dev/null; code=$?
 echo "BUILD EXIT $code"
-[ $code -eq 0 ] || { grep -E 'error:' "$p/build.log" | cut -c1-400 | sort -u | head; rc=1; }
+[ $code -eq 0 ] || { grep -E -B12 'error:' "$p/build.log" | grep -v 'SwiftCompile' | cut -c1-300 | head -60; rc=1; }
 if [ $rc -eq 0 ]; then
+  swift test --disable-keychain --cache-path "$p/cache" --skip-build --filter 'RecallStorageTests.*(aCleanupBeforeTheLock|theLastFileIsLocked|aCleanupThatTakesEvery|anUnfinishedFileIsKept)' > "$p/own.log" 2>&1 < /dev/null; code=$?
+  echo "OWN TESTS EXIT $code"; grep -E '✘|✔|Test run' "$p/own.log" | cut -c1-260 | head -20
+  [ $code -eq 0 ] || rc=2
   for seed in 71000000 72000000 73000000; do
     mkdir -p "$p/tmp$seed"
     TMPDIR="$p/tmp$seed/" RECALL_STRESS_SEED=$seed RECALL_STRESS_SECONDS=360 swift test --disable-keychain --cache-path "$p/cache" --skip-build --no-parallel --filter savesInterruptedAtTheWorst > "$p/run.log" 2>&1 < /dev/null &
