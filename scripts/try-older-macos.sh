@@ -109,16 +109,16 @@ allow() {
   sudo pkill -x tccd; sleep 3
 }
 begin first
-echo "== RECORD, THEN QUIT AND OPEN AGAIN"; child; sleep 10; "$p/ui" press "$pid" "Start recording"; sleep 3; "$p/ui" press "$pid" "Done"; texts; texts; lines before | grep "Visual record"; stop; child; sleep 12; alive; asked reopened
-echo "== PICTURE IN A MOMENT"; seek "purple juniper"; "$p/ui" press "$pid" "Open moment"
+echo "== RECORD, THEN QUIT AND OPEN AGAIN"; child; sleep 10; "$p/ui" press "$pid" "Start recording"; sleep 4; shot 0-done; "$p/ui" press "$pid" "Done"; texts; texts; lines before | grep "Visual record"; stop; child; sleep 12; alive; asked reopened
+echo "== PICTURE IN A MOMENT"; seek "purple marigold"; "$p/ui" press "$pid" "Open moment"
 for i in 1 2 3 4 5 6; do sleep 5; "$p/ui" tree "$pid" | grep -q "Checking for a preview" || break; done; echo "  WAITED $((i*5)) s"; "$p/ui" tree "$pid" | sed -n 18,45p; shot 1-moment
-echo "== TIMELINE"; seek "purple juniper"; "$p/ui" press "$pid" "Show in Timeline"
+echo "== TIMELINE"; seek "purple marigold"; "$p/ui" press "$pid" "Show in Timeline"
 for i in 1 2 3 4 5 6; do sleep 5; "$p/ui" tree "$pid" | grep -q "Looking for saved frames" || break; done; echo "  WAITED $((i*5)) s"; "$p/ui" tree "$pid" | sed -n 18,45p; shot 2-timeline
 "$p/ui" press "$pid" "Play selected moments"; sleep 4; shot 3-played; asked timeline; stop
 echo "== OPENED FROM FINDER, TextEdit was open"; osascript -e 'tell application "Finder" to activate' -e "tell application \"Finder\" to open (POSIX file \"$1\" as alias)" 2>&1 | head -2; sleep 3
 launchctl setenv RECALL_DATA_DIR "$p/finder"; launchctl setenv RECALL_MODELS_DIR "$p/findermodels"; launchctl setenv RECALL_KEYCHAIN_SERVICE "oldermac.finder.$$"
 osascript -e "tell application \"Finder\" to open (POSIX file \"$app\" as alias)" 2>&1 | head -2; sleep 12; pid=$(pgrep -nx RecallApp); echo "  PID $pid"
-lsappinfo info -only name "$(lsappinfo front)"; "$p/ui" windows; shot 4-finder; [ -n "$pid" ] && kill "$pid"
+lsappinfo info -only name "$(lsappinfo front)"; "$p/ui" windows; shot 4-finder; open "$1"; sleep 3; osascript -e 'tell application "Finder" to activate'; sleep 1; osascript -e "tell application \"Finder\" to open (POSIX file \"$app\" as alias)" >/dev/null 2>&1; sleep 4; echo "  OPENED A SECOND TIME"; "$p/ui" windows | head -5; shot 5-finder-again; [ -n "$pid" ] && kill "$pid"
 for v in RECALL_DATA_DIR RECALL_MODELS_DIR RECALL_KEYCHAIN_SERVICE; do launchctl unsetenv $v; done
 echo "== CRASH REPORTS"; ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i recall || echo none
 echo "== DONE"
