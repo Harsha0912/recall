@@ -309,6 +309,21 @@ func timelineTrackTakesThePointerAndScrubsOnlyOntoSelectedTime() async throws {
     #expect(fitted == NSRect(x: 10, y: 10, width: 880, height: 580))
 }
 
+@MainActor @Test func growingAndShrinkingAgainNeverChangesTheCompactSize() {
+    let visible = NSRect(x: 0, y: 71, width: 1_280, height: 699)
+    var window = NSRect(x: 280, y: 213, width: 720, height: 490)
+    for _ in 0..<10 {
+        let grown = TimelineWindowSize.frame(
+            TimelineWindowSize.expandedSize,
+            around: window,
+            within: visible
+        )
+        #expect(grown.size == NSSize(width: 1_180, height: 679))
+        window = TimelineWindowSize.frame(window.size, around: grown, within: visible)
+        #expect(window.size == NSSize(width: 720, height: 490))
+    }
+}
+
 @MainActor @Test func timelineWindowReturnsToItsCompactSize() {
     let visible = NSRect(x: 0, y: 0, width: 1_600, height: 1_000)
     let window = NSWindow(
