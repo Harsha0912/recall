@@ -15,8 +15,10 @@ export PERF_DIR="$p/data" RECALL_MODELS_DIR="$p/models"
 mkdir -p "$PERF_DIR" "$RECALL_MODELS_DIR"
 fluid="$HOME/Library/Application Support/FluidAudio"
 [ -e "$fluid" ] && had=1 || had=0
+products="PerfHunt recall"
+if [ "$shard" = air ]; then echo "SPEECH_MODELS_ALREADY_HERE $had"; had=1; products=PerfHunt; fi
 s=$(date +%s)
-for product in PerfHunt recall; do
+for product in $products; do
   swift build --disable-keychain --cache-path "$p/cache" -c release -Xswiftc -enable-testing --product $product < /dev/null > "$p/build.log" 2>&1
   code=$?
   echo "BUILD $product EXIT $code SECONDS $(($(date +%s) - s))"
@@ -159,6 +161,14 @@ PY
         echo "WINDOWS $w"; PERF_NOWATCH=1 PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff
       done; done
       echo WATCHED; for w in 4 1; do echo "WINDOWS $w"; PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff; done;;
+    air)
+      began=$(date +%s)
+      voices
+      echo WARM; r words 1 30 20 "$p"/v*.aiff
+      for n in 1 2 3; do for at in 4 1; do r words $at 30 20 "$p"/v*.aiff; done; done
+      r speakers two "$p"/v*.aiff
+      for at in 4 1; do echo "WINDOWS $at"; PERF_WINDOWS=$at r backlog 60 "$p"/v*.aiff; done
+      echo "MEASURED_FOR_SECONDS $(($(date +%s) - began))";;
     rows)
       voices
       for n in 1 2 3 4 5; do for at in 4 1; do
