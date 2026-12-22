@@ -117,6 +117,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private var lastFrame: ContinuousClock.Instant?
     private let now: @Sendable () -> ContinuousClock.Instant
     public let surveys: SurveyWatch
+    let screenshots: ScreenshotTimes
     private let write: @Sendable (String) -> Void
 
     public init(
@@ -128,6 +129,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         self.now = now
         self.write = write
         surveys = SurveyWatch(name: "visual filter", now: now, write: write)
+        screenshots = ScreenshotTimes(write: write)
         if reportsSurveyCounts { tally.surveyCounts = ScreenSurveyCounts() }
     }
 
