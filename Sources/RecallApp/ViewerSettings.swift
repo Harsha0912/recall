@@ -11,15 +11,20 @@ struct ViewerSettings: View {
                 if model.page == nil {
                     Button(action: back) {
                         Label("Search", systemImage: "chevron.left")
+                            .padding(.horizontal, PanelMetrics.gap)
+                            .frame(height: PanelMetrics.back)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
                     .help("Return to Search (Escape)")
                     .accessibilityIdentifier("recall.settings.search")
+                    .padding(.leading, -PanelMetrics.gap)
                 } else if !model.cleaningUp {
                     Button(action: model.closePage) {
                         Label(SettingsSection.aiApps.rawValue, systemImage: "chevron.left")
+                            .padding(.horizontal, PanelMetrics.gap)
+                            .frame(height: PanelMetrics.back)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -27,6 +32,7 @@ struct ViewerSettings: View {
                     .help("Back to AI Apps (Escape)")
                     .accessibilityLabel("Back to AI Apps")
                     .accessibilityIdentifier("recall.settings.back")
+                    .padding(.leading, -PanelMetrics.gap)
                 }
                 Spacer()
                 if model.page == nil || model.cleaningUp {

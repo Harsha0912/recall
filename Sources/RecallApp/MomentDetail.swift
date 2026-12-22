@@ -101,9 +101,10 @@ struct MomentDetail: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .buttonStyle(PanelIconButton())
+            .buttonStyle(PanelIconButton(target: PanelMetrics.back))
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
+            .padding(.trailing, PanelMetrics.tight - PanelMetrics.gap)
             if model.canShowDetails {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline).lineLimit(1)
@@ -135,7 +136,7 @@ struct MomentDetail: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.leading, PanelMetrics.gap)
+        .padding(.leading, PanelMetrics.tight)
         .padding(.trailing, PanelMetrics.trailing)
         .frame(height: PanelMetrics.header)
         .background(PanelDragArea())
