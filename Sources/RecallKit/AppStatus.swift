@@ -78,6 +78,7 @@ public struct AppStatus: Codable, Equatable, Sendable {
     public var lastSavedAt: Date?
     public var databaseOpen: Bool?
     public var keychainBlocked: Bool?
+    public var holdsUnsavedChoice: Bool?
 
     public init(
         pid: Int32,

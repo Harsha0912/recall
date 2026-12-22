@@ -96,8 +96,14 @@ private struct NoSpace: Error {}
         let denied = try #require(try AppStatusFile.read(in: folder))
         #expect(denied.keychainBlocked == true)
         #expect(denied.databaseOpen == false)
+        #expect(denied.holdsUnsavedChoice == nil)
+
+        state.initialPauseUnconfirmed = true
+        writer.write(state)
+        #expect(try AppStatusFile.read(in: folder)?.holdsUnsavedChoice == true)
 
         state.openFailure = nil
+        state.initialPauseUnconfirmed = false
         state.isDatabaseOpen = true
         writer.write(state)
         let open = try #require(try AppStatusFile.read(in: folder))

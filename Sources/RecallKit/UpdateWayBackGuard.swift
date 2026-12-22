@@ -6,6 +6,7 @@ struct UpdateReportedStatus {
     var writtenAt: Date
     var databaseOpen = false
     var failed = false
+    var holdsUnsavedChoice = false
 
     static func read(in dataDirectory: URL) -> Self? {
         let url = AppStatusFile.url(in: dataDirectory)
@@ -27,7 +28,8 @@ struct UpdateReportedStatus {
             writtenAt: written ?? changed,
             databaseOpen: fields["databaseOpen"] as? Bool == true,
             failed: fields["state"] as? String == AppStatus.State.error.rawValue
-                && fields["keychainBlocked"] as? Bool != true
+                && fields["keychainBlocked"] as? Bool != true,
+            holdsUnsavedChoice: fields["holdsUnsavedChoice"] as? Bool == true
         )
     }
 }
@@ -176,6 +178,13 @@ package struct UpdateWayBackGuard {
         return ending
     }
 
+    private func choicesAreSaved(_ record: UpdateWayBack.Record) throws {
+        guard let status = platform.status(), status.holdsUnsavedChoice,
+            status.writtenAt >= record.savedAt.addingTimeInterval(-1)
+        else { return }
+        throw UpdateWayBack.Failure.choiceNotSaved
+    }
+
     private func goBack(
         _ record: UpdateWayBack.Record,
         _ watch: UpdateWayBackWatch,
@@ -186,6 +195,7 @@ package struct UpdateWayBackGuard {
         do {
             try store.mayGoBack(record, sawUpdate: sawUpdate)
             try store.settingsAreReadable(record)
+            try choicesAreSaved(record)
             try store.finish(ending)
             if let pid, !platform.stop(pid, record.app) {
                 throw UpdateWayBack.Failure.unavailable
@@ -194,6 +204,7 @@ package struct UpdateWayBackGuard {
                 guard platform.running(record.app) == nil, !platform.installing(record.app) else {
                     throw UpdateWayBack.Failure.inUse
                 }
+                try choicesAreSaved(record)
                 try store.finish(ending)
             }
         } catch UpdateWayBack.Failure.inUse {
@@ -201,6 +212,8 @@ package struct UpdateWayBackGuard {
             return nil
         } catch UpdateWayBack.Failure.historyChanged {
             return stay(result(.historyChanged, record, watch))
+        } catch UpdateWayBack.Failure.choiceNotSaved {
+            return stay(result(.choiceNotSaved, record, watch))
         } catch UpdateWayBack.Failure.settingsChanged {
             return stay(result(.settingsChanged, record, watch))
         } catch {

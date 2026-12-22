@@ -20,6 +20,7 @@ package struct UpdateWayBack: Sendable {
             case wentBack = "went-back"
             case historyChanged = "history-changed"
             case settingsChanged = "settings-changed"
+            case choiceNotSaved = "choice-not-saved"
             case couldNotGoBack = "could-not-go-back"
         }
 
@@ -41,6 +42,8 @@ package struct UpdateWayBack: Sendable {
                 "Recall \(failed) didn’t start, so Recall went back to \(version). Your history and settings are still here. Recall won’t install \(failed) by itself again."
             case .settingsChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because it can’t read a setting that \(failed) saved and might record or share something you chose to keep out. Your history is still on this Mac. Install the newest Recall when it’s available."
+            case .choiceNotSaved:
+                "Recall \(failed) didn’t start properly. Recall didn’t go back to \(version), because your last change to recording isn’t saved yet and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
             case .historyChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
             case .couldNotGoBack:
@@ -50,7 +53,8 @@ package struct UpdateWayBack: Sendable {
     }
 
     package enum Failure: Error, Equatable {
-        case unavailable, invalidBundle, changed, historyChanged, settingsChanged, inUse
+        case unavailable, invalidBundle, changed, historyChanged, settingsChanged, choiceNotSaved,
+            inUse
     }
 
     package static let folderName = "update-way-back"

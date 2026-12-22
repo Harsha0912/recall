@@ -361,16 +361,19 @@ private final class Rig: @unchecked Sendable {
         )
         status.databaseOpen = true
         status.keychainBlocked = true
+        status.holdsUnsavedChoice = true
         let json =
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(status)) as? [String: Any]
         #expect(json?["databaseOpen"] as? Bool == true)
         #expect(json?["keychainBlocked"] as? Bool == true)
+        #expect(json?["holdsUnsavedChoice"] as? Bool == true)
         #expect(json?["pid"] as? Int == 1)
         #expect(json?["state"] as? String == "paused")
         #expect(AppStatus.State.error.rawValue == "error")
         try AppStatusFile.write(status, in: rig.data)
         let read = try #require(UpdateReportedStatus.read(in: rig.data))
         #expect(read.pid == 1 && read.databaseOpen && !read.failed)
+        #expect(read.holdsUnsavedChoice)
         #expect(read.writtenAt == status.writtenAt)
     }
 }
@@ -402,7 +405,8 @@ private final class World {
         _ pid: Int32,
         open: Bool,
         state: AppStatus.State = .paused,
-        keychain: Bool = false
+        keychain: Bool = false,
+        unsaved: Bool = false
     ) {
         var next = AppStatus(
             pid: pid,
@@ -413,6 +417,7 @@ private final class World {
         )
         next.databaseOpen = open
         next.keychainBlocked = keychain ? true : nil
+        next.holdsUnsavedChoice = unsaved ? true : nil
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         status = (try? encoder.encode(next)).map {
@@ -876,6 +881,48 @@ private final class World {
         #expect(try run(rig, world) == nil)
         #expect(rig.installed == "1.1.0")
         #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func goingBackNeverEndsAPauseThatIsNotSaved(stillRunning: Bool) throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: false, state: .error, unsaved: true)
+        }
+        if !stillRunning { world.at(30) { world.process = nil } }
+
+        let result = try run(rig, world)
+
+        #expect(result?.outcome == .choiceNotSaved)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty)
+        #expect(world.told == [result?.line])
+    }
+
+    @Test func aPauseMadeWhileGoingBackStopsTheSwap() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: false, state: .error)
+        }
+        var platform = world.platform
+        let stop = platform.stop
+        platform.stop = { pid, app in
+            world.report(20, open: false, state: .error, unsaved: true)
+            return stop(pid, app)
+        }
+        let code = try rig.store.record().code
+        world.own = code
+        let result = try UpdateWayBackGuard(store: rig.store, platform: platform)
+            .run(expecting: code)
+
+        #expect(result?.outcome == .choiceNotSaved)
+        #expect(rig.installed == "1.1.0")
     }
 
     @Test func anInstallerThatNeverEndsIsReportedInsteadOfTriedForever() throws {
