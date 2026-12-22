@@ -69,6 +69,27 @@ public struct RecordingState: Equatable, Codable, Sendable {
         return now >= pausedUntil
     }
 
+    package mutating func pause(until end: Date) {
+        paused = true
+        pausedUntil = end
+    }
+
+    package func recordsMore(than old: RecordingState) -> Bool {
+        let end = pausedUntil ?? .distantFuture
+        let oldEnd = old.pausedUntil ?? .distantFuture
+        if old.paused, !paused || end < oldEnd { return true }
+        if callMode, !old.callMode { return true }
+        if visualRecordEnabled, !old.visualRecordEnabled { return true }
+        for marking in [false, true]
+        where ownWindows.records(marking: marking) && !old.ownWindows.records(marking: marking) {
+            return true
+        }
+        let trial = visualTrial
+        let oldTrial = old.visualTrial
+        if trial.steadySampling, !oldTrial.steadySampling { return true }
+        return trial.keepUnreadAddressLocally && !oldTrial.keepUnreadAddressLocally
+    }
+
     public var isStopped: Bool { paused || isAway }
 
     public var recordsSystemAudio: Bool { !isStopped && callMode }

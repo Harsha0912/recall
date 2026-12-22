@@ -379,9 +379,18 @@ public struct RecallQueries: Sendable {
     public func control(body: Data) throws -> RecordingState {
         let change = try ControlChange.decode(body)
         do {
+            let pauses = change.paused == true
+            let endsCallMode = change.callMode == false
+            if pauses || endsCallMode {
+                let stopped = try recordingControl.update { state in
+                    if pauses { state.paused = true }
+                    if endsCallMode { state.callMode = false }
+                }
+                guard change.paused == false || change.callMode == true else { return stopped }
+            }
             return try recordingControl.update { state in
-                if let paused = change.paused { state.paused = paused }
-                if let callMode = change.callMode { state.callMode = callMode }
+                if change.paused == false { state.paused = false }
+                if change.callMode == true { state.callMode = true }
             }
         } catch {
             throw APIError(status: 500, code: "control_failed", message: "\(error)")
