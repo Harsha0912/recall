@@ -380,8 +380,8 @@ private func oneCall(_ seed: UInt64) async throws -> Tally {
             call.confirm(at: 20, continuing: false)
             if await call.startsRecording() {
                 tally.again = 1
-                call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20.1))
-                call.confirm(at: 23)
+                call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
+                call.confirm(at: 22)
                 call.hangUp()
                 let next = await call.report(2)
                 let clips = try call.saved()
