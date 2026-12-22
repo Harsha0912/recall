@@ -102,9 +102,25 @@ extension FrameFlow {
         return .ready(ticket)
     }
 
-    nonisolated func hideFirst() {
+    nonisolated func endRequests() {
         wanted.end()
-        gate.filterChanging()
-        held.dropAll(because: .filterChanging)
+        held.drop(because: .filterChanging) { $0.fillTicket?.wanted != nil }
+    }
+
+    nonisolated func dropRequested(
+        refusedBy plan: CaptureFilterPlan,
+        listed: [UInt32: Int32],
+        startedAt: ContinuousClock.Instant
+    ) {
+        held.drop(because: .filterChanging) { frame in
+            guard let ticket = frame.fillTicket, let check = ticket.wanted,
+                check.startedAt < startedAt
+            else { return false }
+            return plan.difference(from: check.plan, listed: listed) == .hides
+                || ticket.windows.contains {
+                    check.plan.windowByWindow.contains($0.processID)
+                        && !plan.allows(windowID: $0.windowID, processID: $0.processID)
+                }
+        }
     }
 }

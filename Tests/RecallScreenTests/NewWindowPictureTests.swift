@@ -231,19 +231,36 @@ private struct Rig {
         finishing.cancel()
     }
 
-    func release(_ found: FoundScreen? = nil) async -> [ScreenFrame] {
+    func survey(
+        _ apply: @escaping @Sendable (UInt32) -> Bool
+    ) async -> FrameFlow.Surveyed {
         desk.pass(.milliseconds(100))
-        let found = found ?? desk.found
+        let found = desk.found
         return await flow.surveyed(
             startedAt: desk.time,
             plan: found.plan,
             displays: displays.map(\.displayID),
             listed: found.listed
-        ) { _ in true }
-        .released
+        ) { apply($0) }
     }
 
+    func release() async -> [ScreenFrame] { await survey { _ in true }.released }
+
     var held: Int { flow.held.count }
+
+    var heldRequests: Int { flow.held.count { $0.fillTicket?.wanted != nil } }
+
+    func holdPictureOfSecondWindow() async throws -> Task<Void, Never> {
+        desk.open(201, "Maps")
+        let checking = try await changing()
+        desk.open(202, "Mail")
+        await windowsChanged()
+        let ticket = try #require(display.asked.last)
+        #expect(ticket.windows.contains { $0.windowID == 202 })
+        answer(ticket)
+        #expect(heldRequests == 1)
+        return checking
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct NewWindowPictureTests {
@@ -304,12 +321,16 @@ private struct Rig {
         let second = try #require(rig.display.asked.last)
         #expect(second != first)
         rig.desk.open(201, "Maps", allowed: false)
+        let requested = rig.heldRequests
+        #expect(requested == 1)
+        let before = rig.held
         await rig.windowsChanged(after: .zero)
         #expect(rig.flow.gate.isClosed)
-        #expect(rig.held == 0)
+        #expect(rig.heldRequests == 0)
+        #expect(rig.held == before - requested)
         rig.answer(second)
         rig.frame()
-        #expect(rig.held == 0)
+        #expect(rig.held == before - requested)
         let asked = rig.display.asked.count
         await rig.step(after: .seconds(3))
         #expect(rig.display.asked.count == asked)
@@ -571,6 +592,154 @@ private struct Rig {
         let ticket = try #require(rig.display.asked.last)
         #expect(ticket.windows.contains { $0.title == "Maps" })
         await rig.finish(checking)
+    }
+
+    enum Next: CaseIterable { case unchanged, adopted, widened, failed }
+
+    @Test(arguments: Next.allCases)
+    func aHeldPictureGoesWhenTheNextCheckRefusesItsWindow(_ next: Next) async throws {
+        let rig = try await Rig()
+        let checking = try await rig.holdPictureOfSecondWindow()
+        rig.desk.open(202, "Mail", allowed: false)
+        await rig.finish(checking)
+        #expect(!rig.flow.gate.isClosed)
+        #expect(rig.heldRequests == 1)
+        switch next {
+        case .unchanged: break
+        case .adopted: rig.desk.open(200, "Docs again")
+        case .widened, .failed: rig.desk.open(203, "Music")
+        }
+        rig.desk.pass(.milliseconds(100))
+        let found = rig.desk.found
+        let result = await rig.flow.surveyed(
+            startedAt: rig.desk.time,
+            plan: found.plan,
+            displays: [1],
+            listed: found.listed
+        ) { _ in next != .failed }
+        #expect(result.filterChanged == (next == .widened))
+        #expect((result.retryIn != nil) == (next == .failed))
+        #expect(result.released.allSatisfy { $0.fillTicket == nil })
+        #expect(rig.heldRequests == 0)
+    }
+
+    @Test func aHeldPictureStaysWhenTheNextCheckStillAllowsItsWindow() async throws {
+        let rig = try await Rig()
+        let checking = try await rig.holdPictureOfSecondWindow()
+        await rig.finish(checking)
+        #expect(rig.heldRequests == 1)
+        let released = await rig.release()
+        #expect(released.contains { $0.fillTicket?.wanted != nil })
+    }
+
+    @Test func aHeldPictureGoesWhenItsWindowIsNoLongerListed() async throws {
+        let rig = try await Rig()
+        let checking = try await rig.holdPictureOfSecondWindow()
+        rig.desk.close(202)
+        await rig.finish(checking)
+        #expect(await rig.release().allSatisfy { $0.fillTicket == nil })
+        #expect(rig.heldRequests == 0)
+    }
+
+    @Test func theGateStaysClosedUntilTheNextCheckHasHiddenIt() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        rig.desk.open(201, "Maps", allowed: false)
+        await rig.windowsChanged()
+        #expect(rig.flow.gate.isClosed)
+        await rig.finish(checking)
+        #expect(rig.flow.gate.isClosed)
+        let before = rig.held
+        rig.frame()
+        #expect(rig.held == before)
+        let failed = await rig.survey { _ in false }
+        #expect(failed.released.isEmpty)
+        #expect(rig.flow.gate.isClosed)
+        rig.desk.pass(.seconds(1))
+        let hidden = await rig.survey { _ in true }
+        #expect(hidden.released.isEmpty)
+        #expect(rig.held == 0)
+        #expect(!rig.flow.gate.isClosed)
+        rig.desk.pass(.seconds(1))
+        rig.frame()
+        #expect(rig.held == 0)
+        rig.desk.pass(.milliseconds(1_100))
+        rig.frame()
+        #expect(rig.held == 1)
+    }
+
+    @Test func aHidingCountsEvenIfTheNextCheckNeedsNoChange() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        rig.frame()
+        rig.desk.open(201, "Maps", allowed: false)
+        await rig.windowsChanged()
+        await rig.finish(checking)
+        rig.desk.close(201)
+        #expect(await rig.release().isEmpty)
+        #expect(rig.display.changes == 1)
+        #expect(rig.held == 0)
+        #expect(!rig.flow.gate.isClosed)
+        rig.desk.pass(.seconds(1))
+        rig.frame()
+        #expect(rig.held == 0)
+        rig.desk.pass(.milliseconds(1_100))
+        rig.frame()
+        #expect(rig.held == 1)
+    }
+
+    @Test func aCheckStillRunningAtTheEndClosesTheGateToo() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let found = rig.desk.found
+        let answer = AsyncStream<Void>.makeStream()
+        defer { answer.continuation.finish() }
+        let checking = Task {
+            await rig.source.use(found, for: rig.flow) { _ in
+                let later = rig.desk.found
+                rig.looks.withLock { $0 += 1 }
+                for await _ in answer.stream {}
+                return later
+            }
+        }
+        try await waitUntil(within: 20) { rig.display.isChanging }
+        rig.answer(try #require(rig.display.asked.first))
+        #expect(rig.heldRequests == 1)
+        rig.desk.open(201, "Maps", allowed: false)
+        let looking = Task { await rig.windowsChanged() }
+        try await waitUntil(within: 20) { rig.looks.withLock { $0 } == 1 }
+        rig.display.finish()
+        try await waitUntil(within: 20) { await rig.flow.shownPlans[1] == found.plan }
+        #expect(!rig.flow.gate.isClosed)
+        answer.continuation.finish()
+        await checking.value
+        #expect(rig.flow.gate.isClosed)
+        #expect(rig.heldRequests == 0)
+        await looking.value
+        #expect(await rig.release().isEmpty)
+        #expect(!rig.flow.gate.isClosed)
+    }
+
+    @Test func onlyRequestedPicturesGoWhenTheStreamNeverShowedTheWindow() async throws {
+        let rig = try await Rig()
+        let checking = try await rig.holdPictureOfSecondWindow()
+        rig.frame()
+        let before = rig.held
+        rig.desk.open(202, "Mail", allowed: false)
+        await rig.windowsChanged()
+        #expect(!rig.flow.gate.isClosed)
+        #expect(rig.heldRequests == 0)
+        #expect(rig.held == before - 1)
+        let asked = rig.display.asked.count
+        await rig.step(after: .seconds(3))
+        #expect(rig.display.asked.count == asked)
+        await rig.finish(checking)
+        #expect(!rig.flow.gate.isClosed)
+        let released = await rig.release()
+        #expect(!released.isEmpty)
+        #expect(released.allSatisfy { $0.fillTicket == nil })
     }
 
     @Test func aCheckStillRunningWhenTheChangeEndsGetsItsOwnTimeLimit() async throws {

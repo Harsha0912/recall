@@ -35,6 +35,8 @@ actor NewWindowPictures {
     private let hidesSomething: @Sendable () -> Void
     private let ask: Ask
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let first: CaptureFilterPlan
+    private let generation: Int
     private var found: FoundScreen
     private var stage = Stage.waiting
     private var changing: Set<UInt32>
@@ -42,7 +44,7 @@ actor NewWindowPictures {
     private var checks = 0
     private var checkedAt: Instant
     private var checkIsWanted = false
-    private var checking: Task<FoundScreen?, Never>?
+    private var checking: Task<Bool, Never>?
     private var loop: Task<Void, Never>?
     private var tookPicture = false
 
@@ -69,6 +71,8 @@ actor NewWindowPictures {
         guard onlyAdds, isNew else { return nil }
         self.flow = flow
         self.found = found
+        first = found.plan
+        generation = flow.gate.generation
         self.shown = shown
         self.isAway = isAway
         self.lookAgain = lookAgain
@@ -168,12 +172,22 @@ actor NewWindowPictures {
         checks += 1
         checkIsWanted = false
         let look = lookAgain
-        let task = Task { await look() }
+        let task = Task { self.use(await look()) }
         checking = task
-        let next = await task.value
+        return await task.value
+    }
+
+    private func use(_ next: FoundScreen?) -> Bool {
         checking = nil
         checkedAt = flow.clock()
         guard let next else { return false }
+        if ([first] + shown.values).contains(where: { hides($0, in: next) }) {
+            stage = .ended
+            flow.gate.mustHide(since: next.startedAt, generation: generation)
+            flow.endRequests()
+            hidesSomething()
+            return false
+        }
         switch next.plan.difference(from: found.plan, listed: next.listed) {
         case .onlyAdds:
             guard isCurrent, flow.wanted.replace(found.check, with: next.check) else {
@@ -182,14 +196,17 @@ actor NewWindowPictures {
             found = next
             return true
         case .hides:
-            if isCurrent { flow.hideFirst() }
             stage = .ended
-            hidesSomething()
+            flow.endRequests()
             return false
         case .other:
             if isCurrent { flow.wanted.end() }
             stage = .ended
             return false
         }
+    }
+
+    private func hides(_ earlier: CaptureFilterPlan, in next: FoundScreen) -> Bool {
+        next.plan.difference(from: earlier, listed: next.listed) == .hides
     }
 }

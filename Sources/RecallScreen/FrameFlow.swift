@@ -235,6 +235,7 @@ actor FrameFlow {
         var result = Surveyed()
         var appliedAt: ContinuousClock.Instant?
         var tightened = false
+        let hides = gate.waitsToHide(by: startedAt)
         switch outcome {
         case .unchanged:
             break
@@ -247,22 +248,24 @@ actor FrameFlow {
             result.filterChanged = true
         case .failed(let delay, let tighter):
             result.retryIn = delay
-            guard !tighter else {
+            guard !tighter, !hides else {
                 held.dropAll(because: .filterFailed)
                 return result
             }
             plan = target
         case .waiting(let tighter):
-            guard !tighter else {
+            guard !tighter, !hides else {
                 held.dropAll(because: .filterFailed)
                 return result
             }
         }
+        dropRequested(refusedBy: target, listed: listed, startedAt: startedAt)
         result.released = held.surveyFinished(
             startedAt: startedAt,
-            appliedAt: appliedAt,
-            tightened: tightened
+            appliedAt: hides ? now() : appliedAt,
+            tightened: tightened || hides
         )
+        if hides { gate.hid(by: startedAt) }
         gate.released(result.released)
         missed?.released(result.released)
         ledger.report()

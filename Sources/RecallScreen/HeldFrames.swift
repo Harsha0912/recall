@@ -76,6 +76,14 @@ final class HeldFrames: @unchecked Sendable {
         return released
     }
 
+    func count(where isMatch: (ScreenFrame) -> Bool) -> Int {
+        lock.withLock { hold.count(where: isMatch) }
+    }
+
+    func drop(because reason: FrameDrop, where isMatch: (ScreenFrame) -> Bool) {
+        tracking { $0.drop(because: reason, where: isMatch) }
+    }
+
     func dropAll(because reason: FrameDrop) {
         tracking { $0.dropAll(because: reason) }
     }

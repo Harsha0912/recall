@@ -37,6 +37,8 @@ struct FrameHold<Item> {
         return checkedFrom > event
     }
 
+    func count(where isMatch: (Item) -> Bool) -> Int { items.count { isMatch($0.item) } }
+
     func holds(_ isMatch: (Item) -> Bool) -> Bool {
         items.contains { isMatch($0.item) }
     }
@@ -106,6 +108,10 @@ struct FrameHold<Item> {
             )
         }
         return released
+    }
+
+    mutating func drop(because reason: FrameDrop, where isMatch: (Item) -> Bool) {
+        remove(reason) { isMatch($0.item) }
     }
 
     mutating func dropAll(because reason: FrameDrop) {
