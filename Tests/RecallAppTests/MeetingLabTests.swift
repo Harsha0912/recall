@@ -131,19 +131,27 @@ struct MeetingLabTests {
             audio[stream.rawValue] = cells
         }
 
-        let before = try await MeetingNotesPreview.load(context: context, range: range, app: .teams)
+        let before = try await MeetingNotesPreview.load(
+            context: context,
+            range: range,
+            micOnly: false
+        )
         if let pending { try submit(pending.0, pending.1) }
         let preview = try await MeetingNotesPreview.load(
             context: context,
             range: range,
-            app: .teams
+            micOnly: false
         )
         var draft = MeetingNotesDraft()
         draft.accept(MeetingInvite(title: nil, invited: [script.invite]))
         draft.notes = MeetingHighlights.draft(lines: preview.lines, partial: preview.partial)
         let exported = draft.export
         let elapsed = (DispatchTime.now().uptimeNanoseconds - began) / 1_000
-        let local = try await MeetingNotesPreview.load(context: context, range: range, app: .zoom)
+        let local = try await MeetingNotesPreview.load(
+            context: context,
+            range: range,
+            micOnly: true
+        )
         let saved = try context.database.transcripts.segments(
             from: range.start,
             to: range.end,
