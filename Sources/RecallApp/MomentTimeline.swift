@@ -116,6 +116,7 @@ struct MomentTimeline: View {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .allowsHitTesting(false)
             Spacer(minLength: 0)
             if let recent = player.recent {
                 Picker(
@@ -153,6 +154,7 @@ struct MomentTimeline: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Encrypted recording")
                 .frame(width: PanelMetrics.control)
+                .allowsHitTesting(false)
         }
         .padding(.leading, PanelMetrics.tight)
         .padding(.trailing, PanelMetrics.trailing)
