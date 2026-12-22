@@ -82,6 +82,54 @@ private final class Seen: @unchecked Sendable {
     #expect(control.currentOrPaused().paused)
 }
 
+@Test(arguments: ["{not json", "", "{\"paused\": \"yes\"}", "folder", "missing link", "unreadable"])
+func noBrokenControlFileMessageSuggestsDeletingIt(problem: String) throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    let files = FileManager.default
+    defer { try? files.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState(paused: true))
+    switch problem {
+    case "folder":
+        try files.removeItem(at: control.fileURL)
+        try files.createDirectory(at: control.fileURL, withIntermediateDirectories: false)
+    case "missing link":
+        try files.removeItem(at: control.fileURL)
+        try files.createSymbolicLink(at: control.fileURL, withDestinationURL: temporaryFolder())
+    case "unreadable":
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: control.fileURL.path)
+    default: try Data(problem.utf8).write(to: control.fileURL)
+    }
+    let uses: [() throws -> Void] = [
+        { _ = try control.read() }, { try control.update { $0.callMode = true } },
+    ]
+    for use in uses {
+        let error = try #require(throws: RecordingControlError.self) { try use() }
+        let message = String(describing: error)
+        #expect(message.contains("Quit Recall from its menu"))
+        #expect(message.contains("Do not delete it"))
+        let rest = message.replacingOccurrences(of: "Do not delete it", with: "").lowercased()
+        for advice in ["delete", "remove the", "reset", "defaults"] {
+            #expect(!rest.contains(advice), "\(message)")
+        }
+    }
+    #expect(control.currentOrPaused().paused)
+}
+
+@Test func theRepairForABrokenControlFileKeepsEverySwitchOff() throws {
+    let control = RecordingControl(dataDirectory: temporaryFolder())
+    defer { try? FileManager.default.removeItem(at: control.dataDirectory) }
+    try control.write(RecordingState())
+    try Data("{not json".utf8).write(to: control.fileURL)
+    let error = try #require(throws: RecordingControlError.self) { try control.read() }
+    let message = String(describing: error)
+    let start = try #require(message.range(of: "holding only "))
+    let end = try #require(message.range(of: "}", range: start.upperBound..<message.endIndex))
+
+    try Data(message[start.upperBound..<end.upperBound].utf8).write(to: control.fileURL)
+    let repaired = RecordingState(paused: true, visualRecordEnabled: false)
+    #expect(try control.read() == repaired)
+}
+
 @Test func anObserverSeesAChangeFromAnotherWriterWithinASecond() async throws {
     let control = RecordingControl(dataDirectory: temporaryFolder())
     let seen = Seen()
