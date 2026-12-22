@@ -246,78 +246,97 @@ func run() async throws {
     let watcher = Watcher(filter: whole, configuration: made())
     let stream = SCStream(filter: whole, configuration: made(), delegate: nil)
     try stream.addStreamOutput(watcher, type: .screen, sampleHandlerQueue: watcher.queue)
-    watcher.begin("still", compares: false)
+    let only = CommandLine.arguments.dropFirst().first ?? "still"
+    watcher.begin("warm", compares: false)
     try await stream.startCapture()
-    await wait(40)
+    await wait(4)
 
-    watcher.begin("still-checked", compares: true)
-    await wait(40)
-
-    watcher.begin("text", compares: true)
-    for step in 0..<24 {
-        watcher.noteChange("text \(step)")
-        label.stringValue = "Notes \(step)"
-        label.displayIfNeeded()
-        CATransaction.flush()
-        await wait(2 + Double(step % 12) * 0.13)
+    if only == "still" {
+        watcher.begin("still", compares: false)
+        await wait(25)
+        watcher.begin("still-checked", compares: true)
+        await wait(25)
     }
 
-    watcher.begin("double", compares: true)
-    for step in 0..<16 {
-        watcher.noteChange("first \(step)")
-        label.stringValue = "Double \(step) a"
-        label.displayIfNeeded()
-        CATransaction.flush()
-        await wait(0.05 + Double(step) * 0.06)
-        watcher.noteChange("second \(step)")
-        label.stringValue = "Double \(step) b"
-        label.displayIfNeeded()
-        CATransaction.flush()
-        await wait(3)
-    }
-
-    watcher.begin("pointer", compares: true)
-    for step in 0..<16 {
-        watcher.noteChange("pointer \(step)")
-        CGWarpMouseCursorPosition(CGPoint(x: 200 + step * 25, y: 300))
-        await wait(2 + Double(step % 8) * 0.17)
-    }
-
-    watcher.begin("window", compares: true)
-    for step in 0..<12 {
-        watcher.noteChange("window \(step)")
-        if step.isMultiple(of: 2) {
-            secret.orderOut(nil)
-        } else {
-            secret.orderFrontRegardless()
+    if only == "text" {
+        watcher.begin("text", compares: true)
+        for step in 0..<24 {
+            watcher.noteChange("text \(step)")
+            label.stringValue = "Notes \(step)"
+            label.displayIfNeeded()
+            CATransaction.flush()
+            await wait(2 + Double(step % 12) * 0.13)
         }
-        CATransaction.flush()
-        await wait(2 + Double(step % 6) * 0.23)
     }
 
-    watcher.begin("filter", compares: true)
-    for step in 0..<12 {
-        let next = step.isMultiple(of: 2) ? without : whole
-        try await stream.updateContentFilter(next)
-        watcher.queue.sync { watcher.filter = next }
-        watcher.noteChange("filter \(step)")
-        await wait(3 + Double(step % 6) * 0.19)
+    if only == "double" {
+        watcher.begin("double", compares: true)
+        for step in 0..<16 {
+            watcher.noteChange("first \(step)")
+            label.stringValue = "Double \(step) a"
+            label.displayIfNeeded()
+            CATransaction.flush()
+            await wait(0.05 + Double(step) * 0.06)
+            watcher.noteChange("second \(step)")
+            label.stringValue = "Double \(step) b"
+            label.displayIfNeeded()
+            CATransaction.flush()
+            await wait(3)
+        }
     }
 
-    watcher.begin("left-out-window-changes", compares: true)
-    try await stream.updateContentFilter(without)
-    watcher.queue.sync { watcher.filter = without }
-    await wait(3)
-    for step in 0..<8 {
-        secret.backgroundColor = step.isMultiple(of: 2) ? .blue : .red
-        CATransaction.flush()
-        await wait(2.3)
+    if only == "pointer" {
+        watcher.begin("pointer", compares: true)
+        for step in 0..<16 {
+            watcher.noteChange("pointer \(step)")
+            CGWarpMouseCursorPosition(CGPoint(x: 200 + step * 25, y: 300))
+            await wait(2 + Double(step % 8) * 0.17)
+        }
     }
 
-    watcher.begin("same-configuration", compares: true)
-    for _ in 0..<5 {
-        try await stream.updateConfiguration(made())
+    if only == "window" {
+        watcher.begin("window", compares: true)
+        for step in 0..<12 {
+            watcher.noteChange("window \(step)")
+            if step.isMultiple(of: 2) {
+                secret.orderOut(nil)
+            } else {
+                secret.orderFrontRegardless()
+            }
+            CATransaction.flush()
+            await wait(2 + Double(step % 6) * 0.23)
+        }
+    }
+
+    if only == "filter" {
+        watcher.begin("filter", compares: true)
+        for step in 0..<12 {
+            let next = step.isMultiple(of: 2) ? without : whole
+            try await stream.updateContentFilter(next)
+            watcher.queue.sync { watcher.filter = next }
+            watcher.noteChange("filter \(step)")
+            await wait(3 + Double(step % 6) * 0.19)
+        }
+    }
+
+    if only == "leftout" {
+        watcher.begin("left-out-window-changes", compares: true)
+        try await stream.updateContentFilter(without)
+        watcher.queue.sync { watcher.filter = without }
         await wait(3)
+        for step in 0..<8 {
+            secret.backgroundColor = step.isMultiple(of: 2) ? .blue : .red
+            CATransaction.flush()
+            await wait(2.3)
+        }
+    }
+
+    if only == "leftout" {
+        watcher.begin("same-configuration", compares: true)
+        for _ in 0..<5 {
+            try await stream.updateConfiguration(made())
+            await wait(3)
+        }
     }
 
     watcher.queue.sync { watcher.finish() }
