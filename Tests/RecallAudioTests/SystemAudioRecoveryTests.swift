@@ -352,7 +352,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
             "system waiting to retry (system audio capture did not respond), 0 clips saved"
         #expect(await recorder.statusLine() == stalled)
         await recorder.apply(RecordingState())
-        #expect(await recorder.statusLine() == "system off, 0 clips saved")
+        #expect(await recorder.statusLine() == "system not answering, 0 clips saved")
         await recorder.apply(RecordingState(callMode: true))
         #expect(await recorder.statusLine() == stalled)
         #expect(source.startCount == 1)

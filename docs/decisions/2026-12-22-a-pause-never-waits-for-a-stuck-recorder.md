@@ -1,0 +1,17 @@
+# A pause never waits for a stuck recorder
+
+`LiveSources` starts, changes and stops the recorders one after another, so an old answer cannot overwrite a newer one. A start that never returned therefore held back everything behind it: a pause, a delete and quitting.
+
+Three rules now apply:
+
+- **Each recorder checks the saved pause itself.** `SavedPause` reads `control.json` through `RecordingControl`. Text checks before it reads and again before it saves. Microphone and system audio check each piece and each save, and the visual record checks each frame and each video before it is saved. A picture that arrives while Recall is paused is dropped at once, before it waits for the window check. A screen text read is thrown away if the switches changed while it was running. A new screen text reading still being saved when a pause arrives is dropped too, because that is the safe side. Text read earlier and held for an update is still saved. A file that cannot be read counts as paused. A video that was already full before the pause is normally kept, even when its file is being closed or its save is waiting. Recall's own windows check the saved pause and the switches too, before a window is saved. Only the answer "recording" is remembered, and only while the file is unchanged.
+- **A pause goes ahead of the line.** A pause goes straight to every recorder at the same moment, so sound that was collected but not saved is dropped at once. The normal change still follows in order. If the switches changed again meanwhile, the recorder gets the newest state afterwards.
+- **No recorder holds the line for more than 10 seconds.** The limit covers starting, changing, dropping what is held and saving early. One that does not answer is set aside, and the others carry on. Reading a recorder's status waits at most 2 seconds, and shows its last status until about 12 seconds have passed. When it answers, it gets the current state. If Recall stops while a call is still running, the recorder is stopped again after that call ends, and only then can it start again.
+
+The status says "not recording" for a recorder that was set aside. After a pause, the menu and `recall status` say "Pausing" until every recorder has confirmed that it closed, and name the ones that take more than 10 seconds. One limit remains: if macOS never confirms that it closed the screen capture, Recall stops waiting after 5 seconds, or 2 after an interruption, and "Paused" can then appear while macOS still has the capture open. Recall drops its pictures. `discardBuffered()` returns whether every recorder confirmed that it dropped what it held.
+
+The microphone and system sound start, stop and drop their sound separately, so a microphone that macOS never opens does not hold back system sound. Clips that wait for transcription are dropped before the pause waits for either stream. A recorder that reopens its microphone by itself, for example after headphones connect, says "not answering" when that takes more than 10 seconds.
+
+Nothing being saved during a delete can return after it. That includes a finished video still waiting to be saved, even when it is older than the deleted range. Screen text, sound and Recall's own windows check for a delete inside the database transaction, before it is committed. A video save still running is taken back when it ends.
+
+A screen recorder whose start never ends is not replaced. Video stays off, and the status says so, until Recall restarts or the call returns.

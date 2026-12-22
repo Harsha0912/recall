@@ -36,10 +36,16 @@ extension AppDelegate {
             logger.log("\(note, privacy: .public)")
         }
         let away = awayGate.stopsAudio
-        if controller.state.isAway != away || controller.state.isAsleep != status.asleep {
+        let stillClosing = status.stillStopping ?? []
+        if controller.state.isAway != away || controller.state.isAsleep != status.asleep
+            || controller.state.stillClosing != stillClosing
+            || controller.state.isPausing != lifecycleCoordinator.isPausing
+        {
             controller.update {
                 $0.isAway = away
                 $0.isAsleep = status.asleep
+                $0.stillClosing = stillClosing
+                $0.isPausing = lifecycleCoordinator.isPausing
             }
         } else {
             statusWriter.write(controller.state)

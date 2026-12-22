@@ -94,9 +94,13 @@ protocol AudioInput: AnyObject, Sendable {
     func savingNothing() -> String?
 
     func discardHeld()
+
+    var isStillClosing: Bool { get }
 }
 
 extension AudioInput {
+    var isStillClosing: Bool { false }
+
     var bufferedGeneration: Int { 0 }
 
     func beginBuffering(generation: Int) {}

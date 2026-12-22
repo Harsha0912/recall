@@ -2,6 +2,7 @@ import Foundation
 import RecallCore
 import RecallScreen
 import RecallStorage
+import os
 
 public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public struct Timing: Sendable {
@@ -22,6 +23,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var view: OwnWindowView
         var token: UUID
         var since: Date
+        var stamp: FileStamp?
     }
 
     private struct Saved {
@@ -48,10 +50,13 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private let review: OwnWindowReview
     private let windows: OwnWindows
     private let isAway: @Sendable () -> Bool
+    private let isPaused: @Sendable () -> Bool
+    private let changes: SwitchChanges
     private let timing: Timing
     private let now: @Sendable () -> Date
     private let redactor = Redactor()
     private let lock = NSLock()
+    private let discards = OSAllocatedUnfairLock(initialState: 0)
     private var state = State()
     private let work = DispatchQueue(label: "io.github.harsha0912.recall.own-windows")
     private var saved: Saved?
@@ -61,6 +66,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         context: CaptureContext,
         windows: OwnWindows = .shared,
         isAway: @escaping @Sendable () -> Bool = { false },
+        isPaused: @escaping @Sendable () -> Bool = { false },
+        changes: SwitchChanges = .none,
         timing: Timing = Timing(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -68,6 +75,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         review = OwnWindowReview(context: context)
         self.windows = windows
         self.isAway = isAway
+        self.isPaused = isPaused
+        self.changes = changes
         self.timing = timing
         self.now = now
         windows.lookUpCopies { [weak self] in self?.copies(of: $0) ?? [] }
@@ -90,6 +99,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     public func discardBuffered() async {
+        discards.withLock { $0 += 1 }
         change { $0.view = nil }
         await settled()
     }
@@ -148,7 +158,9 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             state.leftOut = false
             state.showing =
                 state.heldSince == nil
-                ? wanted.map { Showing(view: $0, token: UUID(), since: now()) } : nil
+                ? wanted.map {
+                    Showing(view: $0, token: UUID(), since: now(), stamp: changes.stamp())
+                } : nil
             if let began = state.showing {
                 windows.show(began.view.windowID, as: began.token)
             } else {
@@ -234,17 +246,35 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         approve(showing.token, checkedAt: holds)
     }
 
+    private func showAgain(_ showing: Showing) {
+        let isStillShown = lock.withLock {
+            guard state.showing?.token == showing.token else { return false }
+            state.showing = nil
+            return true
+        }
+        if isStillShown { change { _ in } }
+    }
+
     private func begin(_ showing: Showing) {
         guard isCurrent(showing.token) else { return }
+        guard !isPaused(), changes.stamp() == showing.stamp else {
+            showAgain(showing)
+            return
+        }
         guard let holds = unheldCount(showing.token) else {
             waitForHold(showing) { self.begin(showing) }
             return
         }
         do {
-            guard !isAway(), try insertIfAllowed(showing, at: showing.since) else {
+            guard !isAway(),
+                try insertIfAllowed(showing, at: showing.since, stamp: showing.stamp)
+            else {
                 leaveOut(showing.token)
                 return
             }
+        } catch is CancellationError {
+            showAgain(showing)
+            return
         } catch  where BusyRetry.isBusy(error) {
             work.asyncAfter(deadline: .now() + timing.settle) { self.begin(showing) }
             return
@@ -264,6 +294,12 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             waitForHold(showing) { self.tick(showing) }
             return
         }
+        let stamp = changes.stamp()
+        guard !isPaused() else {
+            saved = nil
+            showAgain(showing)
+            return
+        }
         let time = now()
         do {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
@@ -279,7 +315,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             if try WindowCopyRules.fingerprint(config) != current.rules
                 || age + 2 * timing.tick >= MomentStore.longestCopy
             {
-                guard try insertIfAllowed(showing, at: time) else {
+                guard try insertIfAllowed(showing, at: time, stamp: stamp) else {
                     leaveOut(showing.token)
                     finish(showing.token, at: time)
                     return
@@ -287,6 +323,10 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             }
             approve(showing.token, checkedAt: holds)
         } catch  where BusyRetry.isBusy(error) {
+        } catch is CancellationError {
+            saved = nil
+            showAgain(showing)
+            return
         } catch {
             leaveOut(showing.token)
             finish(showing.token, at: time)
@@ -302,9 +342,14 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         }
     }
 
-    private func insertIfAllowed(_ showing: Showing, at time: Date) throws -> Bool {
+    private func insertIfAllowed(
+        _ showing: Showing,
+        at time: Date,
+        stamp: FileStamp?
+    ) throws -> Bool {
         let view = showing.view
         let token = showing.token
+        let discardsBefore = discards.withLock { $0 }
         let moment = Moment(
             timestamp: time,
             appName: OwnApp.name,
@@ -318,12 +363,16 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
             guard try allows(view, under: config) else { return nil }
             try database.moments.insert(moment)
-            return try WindowCopyRules.note(
+            let note = try WindowCopyRules.note(
                 moment.id,
                 under: config,
                 in: review.dataDirectory,
                 database: database
             )
+            guard discards.withLock({ $0 }) == discardsBefore, !isPaused(),
+                changes.stamp() == stamp
+            else { throw CancellationError() }
+            return note
         }
         guard let rules else { return false }
         saved = Saved(moment: moment, token: token, rules: rules)

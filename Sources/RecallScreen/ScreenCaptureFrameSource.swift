@@ -162,7 +162,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     filter: filter,
                     settings: settings,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
-                    onFrame: gated(flow: flow, displayFrame: displayFrame),
+                    onFrame: gated(
+                        flow: flow,
+                        displayFrame: displayFrame,
+                        arrival: settings.arrival
+                    ),
                     onStop: stopped
                 )
                 try await startDisplay(stream)
@@ -341,8 +345,17 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func gated(flow: FrameFlow, displayFrame: CGRect) -> @Sendable (ScreenFrame) -> Void {
+    func gated(
+        flow: FrameFlow,
+        displayFrame: CGRect,
+        arrival: ArrivalBlock
+    ) -> @Sendable (ScreenFrame) -> Void {
         { [weak self] frame in
+            guard !arrival.isBlocked() else {
+                flow.ledger.received()
+                flow.ledger.dropped(.away)
+                return
+            }
             if flow.arrived(frame, onDisplayAt: displayFrame) {
                 Task { await self?.refresh(for: flow) }
             }

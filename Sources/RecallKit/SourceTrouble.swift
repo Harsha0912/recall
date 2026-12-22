@@ -14,8 +14,10 @@ public struct SourceTrouble: OptionSet, Equatable, Sendable {
 
     static let sources: Set<String> = ["Screen text", "Visual record", "Audio"]
 
-    private static let notStarted = ["failed to start", "stop still running"]
-    private static let audioProblems = ["waiting to retry", "needs ", "saving nothing"]
+    private static let notStarted = ["failed to start", "stop still running", "not answering"]
+    private static let audioProblems = [
+        "waiting to retry", "needs ", "saving nothing", "not answering",
+    ]
 
     public init(lines: [String]) {
         self = []

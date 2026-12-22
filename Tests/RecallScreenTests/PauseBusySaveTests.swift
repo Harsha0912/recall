@@ -10,11 +10,16 @@ private final class RetryGate: @unchecked Sendable {
     private let lock = NSLock()
     private let release = DispatchSemaphore(value: 0)
     private var holding = false
+    private var held = 0
 
     var isHolding: Bool { lock.withLock { holding } }
+    var holds: Int { lock.withLock { held } }
 
     func hold() {
-        lock.withLock { holding = true }
+        lock.withLock {
+            holding = true
+            held += 1
+        }
         _ = release.wait(timeout: .now() + 60)
     }
 
@@ -102,6 +107,17 @@ private struct BusyPauseRig {
         return stopping
     }
 
+    func fillAMovieWhileBusy() async throws {
+        await recorder.apply(state)
+        try await recorder.start()
+        await recorder.handle(squareFrame(x: 0, at: 1))
+        try writer.database.execute("BEGIN IMMEDIATE")
+        await recorder.handle(squareFrame(x: 100, at: 400))
+        try await waitUntil(within: 10) { gate.holds == 1 }
+        try #require(gate.holds == 1)
+        try #require(await recorder.frameCounts().kept == 2)
+    }
+
     func pause() async throws -> Task<Void, Never> {
         var paused = state
         paused.paused = true
@@ -141,6 +157,56 @@ private struct BusyPauseRig {
         #expect(await rig.recorder.problemLine()?.contains("could not") != true)
         try rig.writer.database.execute("COMMIT")
         #expect(try rig.recoveredFrames() == [moment(-600)])
+        await rig.recorder.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func aBusyPauseKeepsAFinishedMoviePutOffAndDiscardsTheOpenOne(steady: Bool) async throws {
+        let rig = try BusyPauseRig(steady: steady)
+        defer { try? FileManager.default.removeItem(at: rig.test.folder) }
+        defer { rig.gate.open() }
+        try await rig.fillAMovieWhileBusy()
+        rig.gate.open()
+        await rig.recorder.savesFinished()
+        #expect(PendingMediaRows.count(in: rig.folder) == 1)
+
+        rig.space.withLock { $0 = VideoSpace.stop - 1 }
+        let stopping = Task { await rig.recorder.checkVideoSpace() }
+        try await waitUntil(within: 10) { rig.gate.holds == 2 }
+        try #require(rig.gate.holds == 2)
+        let pause = try await rig.pause()
+        rig.gate.open()
+        await stopping.value
+        await pause.value
+
+        #expect(await rig.recorder.frameCounts().savesLeftAfterDelete == 0)
+        try rig.writer.database.execute("COMMIT")
+        #expect(try rig.recoveredFrames() == [moment(1)])
+        #expect(try rig.discarded.files().isEmpty)
+        await rig.recorder.stop()
+    }
+
+    @Test func aBusyPauseKeepsAFinishedMovieBeingSavedAndDiscardsTheOpenOne() async throws {
+        let rig = try BusyPauseRig(steady: false)
+        defer { try? FileManager.default.removeItem(at: rig.test.folder) }
+        defer { rig.gate.open() }
+        try await rig.fillAMovieWhileBusy()
+        rig.space.withLock { $0 = VideoSpace.stop - 1 }
+        let stopping = Task { await rig.recorder.checkVideoSpace() }
+        try await waitUntil(within: 10) {
+            guard await rig.recorder.videoGap.hold != nil else { return false }
+            return await rig.recorder.openSegments.isEmpty
+        }
+        #expect(await rig.recorder.openSegments.isEmpty)
+        let pause = try await rig.pause()
+        rig.gate.open()
+        await stopping.value
+        await pause.value
+
+        #expect(await rig.recorder.frameCounts().savesLeftAfterDelete == 0)
+        try rig.writer.database.execute("COMMIT")
+        #expect(try rig.recoveredFrames() == [moment(1)])
+        #expect(try rig.discarded.files().isEmpty)
         await rig.recorder.stop()
     }
 
