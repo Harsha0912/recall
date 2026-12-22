@@ -12,7 +12,16 @@ enum DeleteDialogs {
     }
 
     private static func prompt(minutes: Int) -> NSApplication.ModalResponse {
-        let span = RecentDuration.phrase(minutes: minutes)
+        show(confirmationAlert(minutes: minutes))
+    }
+
+    static func confirmationAlert(minutes: Int) -> NSAlert {
+        let span =
+            switch minutes {
+            case 60: "hour"
+            case RecentDuration.minutesPerDay: "24 hours"
+            default: RecentDuration.phrase(minutes: minutes)
+            }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete the last \(span)?"
@@ -23,7 +32,7 @@ enum DeleteDialogs {
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
-        return show(alert)
+        return alert
     }
 
     static func showResult(_ text: String, failed: Bool) {
