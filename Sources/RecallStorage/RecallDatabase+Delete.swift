@@ -13,6 +13,7 @@ public struct DeletedRecords: Equatable, Sendable {
     public var purged: Bool
     public var backups: [String] = []
     public var backupErrors: [String] = []
+    public var backupRemovalPending = false
 
     public init(
         moments: Int = 0,
@@ -37,12 +38,14 @@ extension RecallDatabase {
     public func deleteRecords(
         from start: Date,
         to end: Date,
-        discardPendingIn folder: MediaFolder? = nil
+        discardPendingIn folder: MediaFolder? = nil,
+        automatic: Bool = false
     ) throws -> DeletedRecords {
         try deleteRecords(
             from: start,
             to: end,
             discardPendingIn: folder,
+            automatic: automatic,
             removePending: PendingMediaRows.unlinkPending
         )
     }
@@ -51,10 +54,11 @@ extension RecallDatabase {
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder?,
+        automatic: Bool = false,
         removePending: (URL) throws -> Bool
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
-        var deleted = try inTransaction {
+        var deleted = try recordingForBackup(from: start, to: end, unless: automatic) {
             try markPurgePending()
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
@@ -85,6 +89,7 @@ extension RecallDatabase {
             }
             return deleted
         }
+        BackupStaging.clearLeftovers(in: directory)
         deleted.purged = (try? purgeDeletedContent()) ?? false
         do {
             let result = try BackupRetirement.finish(in: database, directory: directory)

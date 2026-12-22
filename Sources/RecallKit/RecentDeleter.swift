@@ -78,6 +78,9 @@ public struct DeletionReport: Equatable, Sendable {
         if driveRemovalQueued {
             notes += " Removal of matching copies on Google Drive is pending."
         }
+        if records.backupRemovalPending {
+            notes += " Removal from your full backup is pending."
+        }
         notes += " Copies shared outside Recall are unaffected."
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "

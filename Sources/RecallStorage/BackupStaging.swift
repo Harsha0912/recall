@@ -33,6 +33,12 @@ final class BackupStaging {
         )
     }
 
+    static func clearLeftovers(in dataDirectory: URL) {
+        let folder = dataDirectory.appendingPathComponent(folderName, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        try? BackupStaging(in: dataDirectory).finish()
+    }
+
     deinit { finish() }
 
     func finish() {

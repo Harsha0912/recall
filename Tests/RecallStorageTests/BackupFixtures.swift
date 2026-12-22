@@ -154,13 +154,17 @@ final class OldMac: @unchecked Sendable {
         )
     }
 
-    func backup(from database: RecallDatabase, in folder: URL) throws -> HistoryBackup {
+    func backup(
+        from database: RecallDatabase,
+        in folder: URL,
+        to other: (any BackupStore)? = nil
+    ) throws -> HistoryBackup {
         HistoryBackup(
             database: database,
             dataDirectory: folder,
             keys: try RecoveryKeys(from: keys),
             lockedKeys: locked,
-            store: store,
+            store: other ?? store,
             partBytes: 100_000
         )
     }
@@ -230,4 +234,24 @@ func expectSame(_ new: RecallDatabase, as old: RecallDatabase) throws {
             == old.video.segments(from: all.0, to: all.1)
     )
     #expect(try new.pins.newest() == old.pins.newest())
+    for table in [
+        "moments", "moment_blocks", "text_blocks", "pins", "transcript_segments",
+        "audio_segments", "video_segments", "frames", "away",
+    ] {
+        let (left, right) = (try rows(of: table, in: new), try rows(of: table, in: old))
+        #expect(left == right, "\(table)")
+    }
+}
+
+private func rows(of table: String, in database: RecallDatabase) throws -> [String] {
+    let info = try database.database.prepare("SELECT name FROM pragma_table_info('\(table)')")
+    var columns: [String] = []
+    while try info.step() { columns.append("quote(\(info.string(at: 0) ?? ""))") }
+    #expect(!columns.isEmpty, "\(table)")
+    let all = try database.database.prepare(
+        "SELECT \(columns.joined(separator: " || ',' || ")) FROM \(table) ORDER BY 1"
+    )
+    var rows: [String] = []
+    while try all.step() { rows.append(all.string(at: 0) ?? "") }
+    return rows
 }
