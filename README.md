@@ -130,7 +130,7 @@ If macOS asks you to **Quit & Reopen** after allowing screen recording, do so an
 
 ### Start at login
 
-Turn on "Start Recall when I log in" in the welcome window, or run:
+On a new install, "Start Recall when I log in" is already on in the welcome window, and you can turn it off there. If Recall was already on this Mac, your setting stays as it was. To check or change it later, use **Settings… > General > Open at Login**, or run:
 
 ```sh
 recall login-item status
@@ -138,7 +138,7 @@ recall login-item enable
 recall login-item disable
 ```
 
-This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval` and Recall opens that page for you. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
+This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval`. When you turn it on yourself, Recall opens that page for you. On a new install, the welcome window tells you instead. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
 
 ## The menu bar
 

@@ -54,12 +54,16 @@ public struct RecallConfig: Equatable, Codable, Sendable {
         defaultDataDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
+    public static func legacyDataDirectory(home: URL) -> URL {
+        home.appendingPathComponent("Recall", isDirectory: true)
+    }
+
     public static func defaultDataDirectory(home: URL) -> URL {
         let current = home.appendingPathComponent(
             "Library/Application Support/Recall",
             isDirectory: true
         )
-        let legacy = home.appendingPathComponent("Recall", isDirectory: true)
+        let legacy = legacyDataDirectory(home: home)
         let files = FileManager.default
         let keepsLegacy =
             !files.fileExists(atPath: current.appendingPathComponent(legacyDatabaseFileName).path)

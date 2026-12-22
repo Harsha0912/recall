@@ -35,6 +35,8 @@ final class OnboardingModel {
         self.loginItem = loginItem
         self.steps = OnboardingStep.steps(for: check(), permissions: permissions)
         self.startsAtLogin = loginItem.isOn
+        let status = loginItem.status
+        self.loginItemMessage = status == .requiresApproval ? LoginItem.describe(status) : nil
     }
 
     var missing: [Permission] {
