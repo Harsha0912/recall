@@ -104,11 +104,13 @@ public struct ScreenFrame: @unchecked Sendable {
 public enum FrameSourceError: Error, Equatable, CustomStringConvertible {
     case permissionMissing
     case noDisplays
+    case notAnswering
 
     public var description: String {
         switch self {
         case .permissionMissing: "needs Screen Recording permission"
         case .noDisplays: "no displays found"
+        case .notAnswering: "macOS stopped answering"
         }
     }
 }
