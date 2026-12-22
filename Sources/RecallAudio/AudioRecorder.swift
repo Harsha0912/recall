@@ -167,7 +167,7 @@ public actor AudioRecorder: CaptureSource {
             meetingExpiry = Task { [weak self] in
                 try? await Task.sleep(for: remaining)
                 guard !Task.isCancelled else { return }
-                await self?.update()
+                Task { await self?.update() }
             }
         }
         await update()

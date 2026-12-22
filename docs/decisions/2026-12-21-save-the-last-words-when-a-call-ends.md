@@ -20,7 +20,7 @@ Capture stops first. Then one more privacy check runs with the same rules as any
 
 A privacy stop at any point before the row is committed clears the grant, and the save rolls back. Pause, lock and permission are read again on every storage attempt, so a stop that has not reached the recorder yet still counts. Automatic saves still create no recovery records.
 
-The check and the save run in a task of their own. Whatever reaches the end first starts them, and that can be the timer for an expired approval, which is cancelled as soon as the end is handled. Before, that cancelled the check too, and the last words were dropped. Cancelling the task that started them no longer stops them. No privacy stop relies on cancellation: each clears the grant, fails one of the checks above, or discards the clip.
+The check and the save run in a task of their own. Whatever reaches the end first starts them, and that can be the timer for an expired approval, which is cancelled as soon as the end is handled. If the cancel came before the check began, the check was refused and the last words were dropped. Cancelling the task that started them no longer stops them, and the timer no longer does this work itself, so it can't cut off the start of the next call either. No privacy stop relies on cancellation: each clears the grant, fails one of the checks above, or discards the clip.
 
 ## What the review says
 
