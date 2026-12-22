@@ -15,6 +15,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+<<<<<<< 9430bbcba992cfbb7d7818a16eaafb5c80997f8f
             Text("Welcome to Recall").font(.title2).bold()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -23,6 +24,17 @@ struct OnboardingView: View {
                             + "You can use local search without an AI app."
                     )
                     .foregroundStyle(.secondary)
+=======
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text("Welcome to Recall").font(.title2).bold()
+            }
+            Text(
+                "Choose what to record. For searchable screen text, allow Accessibility. "
+                    + "You can use local search without an AI app."
+            )
+            .foregroundStyle(.secondary)
+>>>>>>> c0fbe7646d0de09e549802376d2d5e037054c479
 
                     ForEach(model.steps) { step in
                         OnboardingStepRow(step: step) {
