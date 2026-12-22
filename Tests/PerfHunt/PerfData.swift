@@ -43,7 +43,28 @@ enum PerfText {
         "ka", "lo", "mi", "ra", "ten", "vo", "shi", "bra", "qu", "del", "por", "sun", "ex", "ti",
         "gan", "wu",
     ]
+    static let english: [String] = {
+        guard ProcessInfo.processInfo.environment["PERF_ENGLISH"] != nil else { return [] }
+        let everyday = """
+            the and for with from this that will next team week plan notes today meeting design \
+            review budget project update draft final launch travel invoice customer schedule \
+            report quarterly garden kitchen flight hotel recipe lesson music photo family school \
+            weather morning coffee dinner market store price order ticket museum summer winter \
+            window color paper letter answer question history science number figure table chart \
+            sketch layout button screen photo folder message reply thread comment change release \
+            check list first second third early later before after around under between together \
+            simple clear short longer better about other every little large small quick quiet
+            """
+        let start = everyday.split(separator: " ").map(String.init)
+        let all = (try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)) ?? ""
+        let rest = all.split(separator: "\n").filter { word in
+            (4...8).contains(word.count) && word.allSatisfy { $0.isLowercase && $0.isASCII }
+        }
+        var random = PerfRandom(state: 11)
+        return start + rest.shuffled(using: &random).map(String.init)
+    }()
     static let words: [String] = (0..<40_000).map { index in
+        if !english.isEmpty { return english[index % english.count] }
         var rest = index
         var word = ""
         repeat {
