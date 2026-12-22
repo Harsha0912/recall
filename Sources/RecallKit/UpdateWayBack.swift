@@ -1,0 +1,235 @@
+import Darwin
+import Foundation
+import Security
+
+package struct UpdateWayBack: Sendable {
+    package struct Record: Codable, Equatable, Sendable {
+        package let app: String
+        package let version: String
+        package let schema: Int
+        package let code: Data
+        package let owner: Int32
+        package let hadLibrary: Bool
+        package let savedAt: Date
+    }
+
+    package struct Result: Codable, Equatable, Sendable {
+        package enum Outcome: String, Codable, Sendable {
+            case wentBack = "went-back"
+            case historyChanged = "history-changed"
+            case couldNotGoBack = "could-not-go-back"
+        }
+
+        package let outcome: Outcome
+        package let failed: String
+        package let version: String
+        package let at: Date
+
+        package init(outcome: Outcome, failed: String, version: String, at: Date) {
+            self.outcome = outcome
+            self.failed = failed
+            self.version = version
+            self.at = at
+        }
+
+        package var line: String {
+            switch outcome {
+            case .wentBack:
+                "Recall \(failed) didn’t start, so Recall went back to \(version). Your history and settings are still here. Recall won’t install \(failed) by itself again."
+            case .historyChanged:
+                "Recall \(failed) didn’t start. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
+            case .couldNotGoBack:
+                "Recall \(failed) didn’t start, and Recall couldn’t put \(version) back. Your history is still on this Mac. Don’t delete Recall’s data. Download Recall again and replace the copy in the same folder."
+            }
+        }
+    }
+
+    package enum Failure: Error, Equatable {
+        case unavailable, invalidBundle, changed, historyChanged
+    }
+
+    package static let folderName = "update-way-back"
+    static let copyName = "Previous"
+    static let recordName = "record.json"
+    static let resultName = "result.json"
+
+    package let folder: URL
+    let seal: @Sendable (URL) throws -> Data
+    let clone: @Sendable (URL, URL) throws -> Void
+
+    package init(dataDirectory: URL) {
+        self.init(dataDirectory: dataDirectory, seal: Self.codeHash, clone: Self.copy)
+    }
+
+    init(
+        dataDirectory: URL,
+        seal: @escaping @Sendable (URL) throws -> Data,
+        clone: @escaping @Sendable (URL, URL) throws -> Void
+    ) {
+        folder = dataDirectory.appendingPathComponent(Self.folderName, isDirectory: true)
+        self.seal = seal
+        self.clone = clone
+    }
+
+    var copy: URL { folder.appendingPathComponent(Self.copyName, isDirectory: true) }
+
+    package var command: URL { copy.appendingPathComponent("Contents/MacOS/recall") }
+
+    package func prepare(bundle: URL, owner: Int32, hadLibrary: Bool, now: Date) throws {
+        try makeFolder()
+        let facts = try Self.facts(of: bundle)
+        let code = try seal(bundle)
+        if let saved = try? record(), saved.app == bundle.path, saved.code == code,
+            saved.owner == owner, saved.hadLibrary == hadLibrary, (try? seal(copy)) == code
+        {
+            return
+        }
+        try forgetCopy()
+        let staging = folder.appendingPathComponent(".copy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try clone(bundle, staging)
+        guard try seal(staging) == code, try seal(bundle) == code else { throw Failure.changed }
+        guard rename(staging.path, copy.path) == 0 else { throw Failure.unavailable }
+        let record = Record(
+            app: bundle.path,
+            version: facts.version,
+            schema: facts.schema,
+            code: code,
+            owner: owner,
+            hadLibrary: hadLibrary,
+            savedAt: now
+        )
+        try write(record, to: Self.recordName)
+    }
+
+    package func record() throws -> Record {
+        try read(Record.self, from: Self.recordName)
+    }
+
+    package func result() -> Result? {
+        try? read(Result.self, from: Self.resultName)
+    }
+
+    package func finish(_ result: Result) throws {
+        try makeFolder()
+        try write(result, to: Self.resultName)
+    }
+
+    package func forgetResult() {
+        unlink(folder.appendingPathComponent(Self.resultName).path)
+    }
+
+    package func dismiss(pid: Int32) {
+        guard let record = try? record(), record.owner != pid else { return }
+        unlink(folder.appendingPathComponent(Self.recordName).path)
+    }
+
+    package func forgetCopy() throws {
+        let manager = FileManager.default
+        unlink(folder.appendingPathComponent(Self.recordName).path)
+        for name in try manager.contentsOfDirectory(atPath: folder.path)
+        where name == Self.copyName || name.hasPrefix(".copy-") {
+            try manager.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    package func mayGoBack(_ record: Record) throws {
+        let app = URL(fileURLWithPath: record.app)
+        guard Self.exists(app) else { return }
+        guard let facts = try? Self.facts(of: app), facts.schema == record.schema else {
+            throw Failure.historyChanged
+        }
+    }
+
+    package func goBack(_ record: Record) throws {
+        try mayGoBack(record)
+        guard try seal(copy) == record.code else { throw Failure.changed }
+        let app = URL(fileURLWithPath: record.app)
+        let parent = app.deletingLastPathComponent()
+        let staging = try FileManager.default.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: parent,
+            create: true
+        )
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let restored = staging.appendingPathComponent(app.lastPathComponent, isDirectory: true)
+        try clone(copy, restored)
+        guard try seal(restored) == record.code else { throw Failure.changed }
+        try mayGoBack(record)
+        let flags = UInt32(Self.exists(app) ? RENAME_SWAP : RENAME_EXCL)
+        guard renamex_np(restored.path, app.path, flags) == 0 else { throw Failure.unavailable }
+        let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        if descriptor >= 0 {
+            fsync(descriptor)
+            close(descriptor)
+        }
+    }
+
+    package static func facts(of bundle: URL) throws -> (version: String, schema: Int) {
+        let plist = bundle.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+            let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
+                as? [String: Any],
+            let version = info["CFBundleVersion"] as? String,
+            let schema = info["RecallSchemaVersion"] as? NSNumber,
+            CFGetTypeID(schema) != CFBooleanGetTypeID(), schema.intValue > 0
+        else { throw Failure.invalidBundle }
+        return (version, schema.intValue)
+    }
+
+    private static func exists(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
+    }
+
+    private func makeFolder() throws {
+        guard mkdir(folder.path, 0o700) == 0 || errno == EEXIST else { throw Failure.unavailable }
+        var info = stat()
+        guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+            info.st_uid == geteuid(), info.st_mode & 0o077 == 0
+        else { throw Failure.unavailable }
+    }
+
+    private func read<T: Decodable>(_ type: T.Type, from name: String) throws -> T {
+        let url = folder.appendingPathComponent(name)
+        guard let data = try UpdateLocalFile.read(url, limit: 65_536, ownerOnly: true) else {
+            throw Failure.unavailable
+        }
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private func write(_ value: some Encodable, to name: String) throws {
+        let staging = folder.appendingPathComponent(".\(name)-\(UUID().uuidString)")
+        defer { unlink(staging.path) }
+        let descriptor = open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Failure.unavailable }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try file.write(contentsOf: JSONEncoder().encode(value))
+        try file.synchronize()
+        guard rename(staging.path, folder.appendingPathComponent(name).path) == 0 else {
+            throw Failure.unavailable
+        }
+    }
+
+    static func copy(_ source: URL, _ target: URL) throws {
+        if clonefile(source.path, target.path, UInt32(CLONE_NOFOLLOW)) == 0 { return }
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.copyItem(at: source, to: target)
+    }
+
+    static func codeHash(of bundle: URL) throws -> Data {
+        var code: SecStaticCode?
+        var details: CFDictionary?
+        let flags = SecCSFlags(
+            rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode
+                | kSecCSStrictValidate | SecCSFlags.noNetworkAccess.rawValue
+        )
+        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,
+            SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess,
+            SecCodeCopySigningInformation(code, [], &details) == errSecSuccess,
+            let hash = (details as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
+        else { throw Failure.invalidBundle }
+        return hash
+    }
+}

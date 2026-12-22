@@ -71,9 +71,44 @@ extension AppDelegate {
             )
             return values?.volumeAvailableCapacityForImportantUsage
         }
+        keepWayBack(for: updater)
         updater.showsOffers = true
         updater.log = { [logger] line in logger.log("\(line, privacy: .public)") }
         updater.tick()
+    }
+
+    private func keepWayBack(for updater: AppUpdater) {
+        guard ProcessInfo.processInfo.environment[DataDirectory.environmentKey] == nil else {
+            return
+        }
+        let store = UpdateWayBack(dataDirectory: dataDirectory)
+        if let result = store.result() {
+            if [result.version, result.failed].contains(UpdateWayBackKeeper.runningVersion) {
+                updater.returned(result)
+            } else {
+                store.forgetResult()
+            }
+        }
+        let keeper = UpdateWayBackKeeper(store: store)
+        keeper.changed = { [weak updater] in updater?.tick() }
+        updater.wayBack = { [unowned self] in keeper.wait(hadLibrary: context != nil) }
+        updater.watchRelaunch = { [logger] in
+            do {
+                try UpdateGuardLaunch.start(command: store.command)
+            } catch {
+                logger.error("the update guard did not start")
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard self?.context != nil else { return }
+                store.dismiss(pid: getpid())
+            }
+        }
     }
 
     func updateRelaunchWait() -> UpdateWait? {

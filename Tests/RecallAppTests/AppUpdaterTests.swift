@@ -369,6 +369,48 @@ struct UpdateWaitTests {
         )
     }
 
+    @Test func nothingInstallsUntilThisVersionCanComeBack() {
+        let rig = Rig()
+        rig.mayStart = true
+        rig.idle = 1_000
+        let updater = rig.make()
+        var watched = 0
+        updater.watchRelaunch = { watched += 1 }
+        updater.wayBack = { .noWayBack }
+        updater.setConsent(.automatic)
+        rig.download(updater)
+        updater.tick()
+        #expect(rig.installs == 0)
+        #expect(updater.waitingFor == .noWayBack)
+        #expect(updater.postponeRelaunch(version: "2.0", relaunch: { rig.relaunches += 1 }))
+        updater.tick()
+        #expect(rig.relaunches == 0)
+
+        updater.wayBack = { nil }
+        updater.tick()
+        #expect(rig.relaunches == 1)
+        #expect(watched == 0)
+        updater.relaunching()
+        #expect(watched == 1)
+    }
+
+    @Test func aVersionThatFailedIsExplainedAndNotInstalledByItselfAgain() {
+        let rig = Rig()
+        let updater = rig.make()
+        let result = UpdateWayBack.Result(
+            outcome: .wentBack,
+            failed: "2.0",
+            version: "1.0",
+            at: rig.now
+        )
+        updater.returned(result)
+        let menu = AppUpdateMenuState(updater)
+        #expect(menu.menuLines(at: rig.now + 3_600) == [result.line])
+        #expect(menu.menuLines(at: rig.now + 90_000) != [result.line])
+        #expect(updater.refusesInBackground(version: "2.0"))
+        #expect(!updater.refusesInBackground(version: "2.1"))
+    }
+
     @Test func failedStartupAllowsOnlyAnExplicitRestart() {
         #expect(
             UpdateWait.decide(

@@ -49,6 +49,8 @@ enum UpdateWait: Equatable, Sendable {
     case checkingClients
     case restartChoice
     case userActive
+    case savingWayBack
+    case noWayBack
 
     static let quietInput: TimeInterval = 90
 
@@ -81,6 +83,10 @@ enum UpdateWait: Equatable, Sendable {
         case .checkingClients: "Checking that Recall is ready to restart."
         case .restartChoice:
             "Choose Update Now when it suits you. Otherwise it may install when you quit Recall."
+        case .savingWayBack:
+            "Keeping a copy of this version, in case the new one doesn’t start."
+        case .noWayBack:
+            "Recall couldn’t keep a copy of this version, so it hasn’t installed the update. Free up some disk space. Recall tries again every minute."
         case .userActive: "Will restart Recall after a short break from the keyboard and mouse."
         }
     }
