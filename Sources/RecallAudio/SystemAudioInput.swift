@@ -587,7 +587,7 @@ struct FilterUpdateCall {
 }
 
 struct OverdueCalls {
-    static let firstPatience: Duration = .seconds(20)
+    static let firstPatience: Duration = .seconds(5)
     static let longestPatience: Duration = .seconds(120)
 
     private var last = 0

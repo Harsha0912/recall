@@ -362,14 +362,14 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         source.answerNewCalls()
         #expect(await eventually(within: 5) { sourceIsOverdue(input) })
 
-        clock.set(clock.wall(at: 19))
+        clock.set(clock.wall(at: 4))
         await #expect(throws: SystemAudioNotResponding.self) {
             try await input.start(onSamples: { _ in }, onStop: { _ in })
         }
         #expect(source.startCount == 1)
         #expect(source.listingCount == 1)
 
-        clock.set(clock.wall(at: 21))
+        clock.set(clock.wall(at: 6))
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.startCount == 2)
         #expect(source.listingCount == 2)
@@ -400,12 +400,12 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         try await input.start(onSamples: { _ in }, onStop: { stops.record($0) })
         await input.refreshFilter()
         source.answerNewCalls()
-        clock.set(clock.wall(at: 19))
+        clock.set(clock.wall(at: 4))
         await input.refreshFilter()
         #expect(source.listingCount == 2)
         #expect(stops.all.isEmpty)
 
-        clock.set(clock.wall(at: 21))
+        clock.set(clock.wall(at: 6))
         await input.refreshFilter()
         #expect(stops.all == ["system audio capture did not respond"])
         #expect(source.listingCount == 2)
@@ -446,13 +446,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         timer.setFiresAtOnce(false)
         source.stallStops(false)
 
-        clock.set(clock.wall(at: 19))
+        clock.set(clock.wall(at: 4))
         await #expect(throws: SystemAudioNotResponding.self) {
             try await input.start(onSamples: { _ in }, onStop: { _ in })
         }
         #expect(source.startCount == 1)
 
-        clock.set(clock.wall(at: 21))
+        clock.set(clock.wall(at: 6))
         try await input.start(onSamples: { _ in }, onStop: { _ in })
         #expect(source.startCount == 2)
         #expect(source.waitingStops == 1)
@@ -466,7 +466,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         let began = ContinuousClock.now
         var calls = OverdueCalls()
         var now = began
-        for wait in [20, 40, 80, 120, 120] {
+        for wait in [5, 10, 20, 40, 80, 120, 120] {
             let call = calls.beginOverdue(at: now)
             now += .seconds(wait - 1)
             let early = calls.giveUp(at: now)
@@ -481,7 +481,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         }
         calls.answered()
         _ = calls.beginOverdue(at: now)
-        let afterAnAnswer = calls.giveUp(at: now + .seconds(20))
+        let afterAnAnswer = calls.giveUp(at: now + .seconds(5))
         #expect(afterAnAnswer)
     }
 
