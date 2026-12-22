@@ -34,6 +34,10 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
+    var movedNote: String? {
+        permission == .screenRecording && !isDone ? "If macOS asks, choose Quit & Reopen." : nil
+    }
+
     @MainActor var buttonTitle: String {
         switch state {
         case .granted: "Allowed"

@@ -354,3 +354,13 @@ private func guide(
     #expect(record == OnboardingRecord(skipped: [.microphone]))
     #expect(record.isRelease == nil)
 }
+
+@Test func theMovedWindowLeavesTheStepsToThePanel() {
+    func note(_ permission: Permission, _ state: PermissionState) -> String? {
+        OnboardingStep(permission: permission, state: state).movedNote
+    }
+    #expect(note(.accessibility, .denied) == nil)
+    #expect(note(.screenRecording, .denied) == "If macOS asks, choose Quit & Reopen.")
+    #expect(note(.screenRecording, .granted) == nil)
+    #expect(note(.microphone, .denied) == nil)
+}

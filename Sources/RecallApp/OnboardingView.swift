@@ -10,6 +10,7 @@ struct OnboardingView: View {
 
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if model.hasMoved { moved } else { welcome }
@@ -24,10 +25,14 @@ struct OnboardingView: View {
             )
             .foregroundStyle(.secondary)
             if let limit = model.movedLimit {
-                Text(limit).font(.callout).bold()
+                Text(limit).font(.callout).bold().foregroundStyle(warning)
             }
             ForEach(model.steps) { step in
-                OnboardingStepRow(step: step) {
+                OnboardingStepRow(
+                    step: step,
+                    note: step.movedNote,
+                    isNext: step.permission == model.stillWanted.first
+                ) {
                     Task { await model.allow(step.permission) }
                 }
             }
@@ -40,6 +45,10 @@ struct OnboardingView: View {
         .padding(24)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var warning: Color {
+        colorScheme == .dark ? .orange : Color(red: 0.7, green: 0.32, blue: 0)
     }
 
     private var welcome: some View {
@@ -56,7 +65,7 @@ struct OnboardingView: View {
             .foregroundStyle(.secondary)
 
             ForEach(model.steps) { step in
-                OnboardingStepRow(step: step) {
+                OnboardingStepRow(step: step, note: step.note) {
                     Task { await model.allow(step.permission) }
                 }
             }
@@ -235,6 +244,8 @@ struct OnboardingDoneView: View {
 
 struct OnboardingStepRow: View {
     let step: OnboardingStep
+    let note: String?
+    var isNext = false
     let onAllow: () -> Void
 
     var body: some View {
@@ -246,15 +257,23 @@ struct OnboardingStepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
-                if let note = step.note {
+                if let note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(step.buttonTitle, action: onAllow)
-                .disabled(step.isDone)
-                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            if isNext {
+                allow.buttonStyle(.borderedProminent)
+            } else {
+                allow
+            }
         }
+    }
+
+    private var allow: some View {
+        Button(step.buttonTitle, action: onAllow)
+            .disabled(step.isDone)
+            .accessibilityLabel("\(step.title): \(step.buttonTitle)")
     }
 }
