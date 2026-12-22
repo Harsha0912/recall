@@ -46,7 +46,7 @@ private final class Client: Sendable {
 
     func readSlowly() async -> Data {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global().async { [self] in
+            Thread.detachNewThread { [self] in
                 var buffer = [UInt8](repeating: 0, count: 1 << 20)
                 var received = Data()
                 while true {
