@@ -23,7 +23,8 @@ final class PermissionGuideModel {
     }
 
     var stages: [Stage] {
-        stage == .moveFirst ? [.moveFirst] : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen]
+        stage == .moveFirst
+            ? [.moveFirst] : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen]
     }
 
     func sample(at stage: Stage) -> PermissionGuideModel {
