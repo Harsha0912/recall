@@ -170,9 +170,11 @@ struct LowSpaceLimit: Sendable {
     let free: Int64?
     let lastUsed: Int64?
     let recorded: Int64
+    let earlier: Int64?
 
-    func limit(used: Int64) -> Int64? {
-        policy.limit(used: used, free: free, added: min(used - (lastUsed ?? used), recorded))
+    func limit(used now: Int64) -> Int64? {
+        let used = earlier ?? now
+        return policy.limit(used: used, free: free, added: min(used - (lastUsed ?? used), recorded))
     }
 
     func fitted(used: Int64) -> Int64? { policy.budget(used: used, free: free) }
@@ -242,7 +244,7 @@ public struct StorageBudget: Sendable {
         let mediaBytes = visualBytes + Self.bytes(audio)
         if mediaBytes >= excess {
             let whole = plan.keepsHistory
-            let groups = whole ? Self.endingTogether(visual) : visual.map { [$0] }
+            let groups = visual.map { [$0] }
             let chosen = Self.prefix(of: groups, covering: excess, whole: whole) { group in
                 group.reduce(0) { $0 + $1.bytes }
             }.flatMap { $0 }

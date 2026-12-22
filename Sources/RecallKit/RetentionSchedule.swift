@@ -41,7 +41,7 @@ public struct RetentionSchedule: Equatable, Sendable {
         mark = CleanupMark(
             at: date,
             used: min(budget.after, budget.budget),
-            leftOver: budget.leftOver
+            leftOver: 0
         )
     }
 }

@@ -151,11 +151,15 @@ public struct RetentionJob: Sendable {
             deletesOldText: policy.deletesOldTextWhenFull
         )
         if policy.fitsFreeSpace {
+            let earlier = try? StorageUsage.measure(
+                dataDirectory: mediaFolder.dataDirectory, database: database, growth: false
+            ).sizes.total
             budget.lowSpace = LowSpaceLimit(
                 policy: policy,
                 free: freeSpace(mediaFolder.dataDirectory),
                 lastUsed: lastCleanup.flatMap { $0.used > 0 ? $0.used : nil },
-                recorded: recordedSinceLastCleanup()
+                recorded: recordedSinceLastCleanup(),
+                earlier: earlier
             )
         }
         return budget
