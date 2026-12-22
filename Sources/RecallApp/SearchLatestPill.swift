@@ -77,7 +77,7 @@ struct SearchLatestPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 11)
             .frame(height: Self.height)
-            .background(Color.accentColor, in: Capsule())
+            .background(RecallPalette.button, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
