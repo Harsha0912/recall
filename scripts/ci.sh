@@ -100,7 +100,38 @@ build() {
   fi
 }
 
+processes_under() {
+  local child
+  for child in $(pgrep -P "$1"); do
+    echo "$child"
+    processes_under "$child"
+  done
+}
+
+show_a_freeze() {
+  set +e
+  local script=$1 waited=0 tests pid
+  while (( waited < ${FREEZE_AFTER:-360} )); do
+    sleep 5 > /dev/null 2>&1
+    kill -0 "$script" 2> /dev/null || return
+    waited=$(( waited + 5 ))
+  done
+  for tests in $(processes_under "$script"); do
+    [[ "$(ps -ww -o comm= -p "$tests")" == *swiftpm-testing* ]] || continue
+    echo "The main tests are still running after $waited seconds. What they are doing:"
+    ps -ww -o pid,ppid,etime,state,command -p "$tests" $(processes_under "$tests") | cut -c1-200
+    for pid in "$tests" $(processes_under "$tests"); do
+      echo "Process $pid"
+      sudo -n sample "$pid" 2 -mayDie 2>&1 | head -n 3000
+    done
+  done
+}
+
 main_group() {
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    show_a_freeze "$$" &
+    trap "kill $! 2> /dev/null || true" EXIT
+  fi
   log="$RUNNER_TEMP/swift-tests.log"
   swift test --skip-build --skip "$probes|$legacy|$app" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
