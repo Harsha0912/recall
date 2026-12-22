@@ -3,14 +3,13 @@ import Security
 
 struct PlainProblem: Equatable {
     let what: String
-    let help: String
+    var help = ""
+    var pointsToStatus = false
 
-    var sentence: String { "\(what) \(help)" }
+    var advice: String { help.isEmpty ? what : "\(what) \(help)" }
+    var sentence: String { pointsToStatus ? advice + " Check Settings → Status." : advice }
 
-    static let unknown = PlainProblem(
-        what: "something went wrong.",
-        help: "Check Settings → Status."
-    )
+    static let unknown = PlainProblem(what: "something went wrong.", pointsToStatus: true)
 
     static func known(_ error: String, canRetry: Bool) -> PlainProblem? {
         let retry = canRetry ? ", then choose Retry in the Recall menu." : "."
@@ -32,14 +31,8 @@ struct PlainProblem: Equatable {
             return PlainProblem(
                 what: "there is a problem in config.json.",
                 help: "Don’t delete it, because it holds your hidden apps and other privacy "
-                    + "settings. Settings → Status says what to fix."
-            )
-        }
-        if error.hasPrefix("Cannot read "), has("control.json") {
-            return PlainProblem(
-                what: "it couldn’t read control.json in its data folder.",
-                help: "Don’t delete it, because it holds your recording switches. "
-                    + "Settings → Status says how to fix it."
+                    + "settings. Fix it" + retry,
+                pointsToStatus: true
             )
         }
         if has("made by a newer Recall") {
@@ -49,12 +42,19 @@ struct PlainProblem: Equatable {
             "does not open this database",
             "the Keychain has no \"Recall",
             "The database key is ",
-            "did not accept the 32-byte database key",
             "in the Keychain but could not read it back"
         ) {
             return PlainProblem(
                 what: "it couldn’t find the right key for your history in Keychain.",
-                help: "Don’t delete anything. Check Settings → Status."
+                help: "Don’t delete anything.",
+                pointsToStatus: true
+            )
+        }
+        if has("did not accept the 32-byte database key") {
+            return PlainProblem(
+                what: "it couldn’t open your history.",
+                help: "Don’t delete anything.",
+                pointsToStatus: true
             )
         }
         if isKeyDenied(error) {
@@ -70,44 +70,51 @@ struct PlainProblem: Equatable {
                 help: "Unlock your Mac and allow Recall if macOS asks" + retry
             )
         }
-        if database == 5 || database == 6
+        if database == 5
             || has("another Recall process still", "another process still has it open")
         {
             return PlainProblem(
                 what: "another copy of Recall or a connected app is using your history.",
-                help: "Quit it" + retry
+                help: "If macOS asks about a key in Keychain, answer it. Otherwise quit the other "
+                    + "one" + retry
             )
         }
-        if database == 3 || database == 8 || database == 14
+        if database == 3 || database == 14
+            || database == 8 && !has("SQLite error \(movedDatabase):")
             || system(error, "NSCocoaErrorDomain", [257, 513, 642])
             || system(error, "NSPOSIXErrorDomain", [1, 13, 30])
             || has("Permission denied", "Operation not permitted", "Read-only file system")
         {
             return PlainProblem(
                 what: "macOS didn’t let it use a file it needs.",
-                help: "Check the permissions on Recall’s data folder" + retry
+                help: "Check that Recall’s data folder is still there and that you can open it"
+                    + retry
             )
         }
         if has("needs to upgrade its database and copies it") {
             return PlainProblem(
                 what: "it couldn’t copy your history before an upgrade. Nothing was changed.",
-                help: "Free up space on this disk" + retry
+                help: "Check that this disk has enough free space" + retry
             )
         }
         if database == 10 {
             return PlainProblem(
                 what: "it couldn’t read or save your history on this disk.",
-                help: "Check that the disk is connected and has free space" + retry
+                help: "Check that the disk is connected and Recall’s data folder is still there"
+                    + retry
             )
         }
         if database == 11 || database == 26 || has("A saved moment could not be read back") {
             return PlainProblem(
                 what: "it couldn’t read your saved history.",
-                help: "Don’t delete anything. Check Settings → Status."
+                help: "Don’t delete anything.",
+                pointsToStatus: true
             )
         }
         return nil
     }
+
+    private static let movedDatabase = 1032
 
     static func isKeyDenied(_ error: String) -> Bool {
         error == "Keychain error \(errSecUserCanceled)."
@@ -135,7 +142,7 @@ extension MenuState {
         guard !isPlain(error),
             let problem = PlainProblem.known(error, canRetry: canRetryStartup)
         else { return error }
-        return "\(problem.sentence) Details: \(error)"
+        return "\(problem.advice) Details: \(error)"
     }
 
     var isKeyDenied: Bool { openFailure.map(PlainProblem.isKeyDenied) == true }
