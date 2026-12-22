@@ -3,6 +3,7 @@ import RecallCore
 
 struct WindowListing: Equatable, Sendable {
     var owners: [UInt32: Int32] = [:]
+    var apps: [Int32: String] = [:]
     static func == (lhs: WindowListing, rhs: WindowListing) -> Bool { true }
 }
 
@@ -18,6 +19,7 @@ final class FilterChangeCount: @unchecked Sendable {
         case newPageLeftOut = "new browser window left out"
         case newWindowLeftOut = "new other window left out"
         case newApp = "new allowed app"
+        case appBack = "app back in the list"
         case appLeftOut = "app now left out"
         case ownWindow = "own window"
         case other = "other"
@@ -27,6 +29,7 @@ final class FilterChangeCount: @unchecked Sendable {
         let name: String
         let skipsClosed: Bool
         let wait: Duration?
+        var remembersApps = false
         var shown: [UInt32: CaptureFilterPlan] = [:]
         var waitingSince: [UInt32: ContinuousClock.Instant] = [:]
         var changes: [ContinuousClock.Instant] = []
@@ -37,7 +40,7 @@ final class FilterChangeCount: @unchecked Sendable {
         mutating func step(
             _ target: CaptureFilterPlan, on display: UInt32, at time: ContinuousClock.Instant
         ) {
-            guard let old = shown[display] else {
+            guard var old = shown[display] else {
                 shown[display] = target
                 return
             }
@@ -50,6 +53,17 @@ final class FilterChangeCount: @unchecked Sendable {
                         old.listing.owners[$0] == nil && target.listing.owners[$0] != nil
                     }.count
             }
+            if remembersApps {
+                for app in old.includedProcessIDs {
+                    let before = old.listing.apps[app]
+                    if let now = target.listing.apps[app] {
+                        if now != before { old.includedProcessIDs.remove(app) }
+                    } else {
+                        goal.includedProcessIDs.insert(app)
+                        goal.listing.apps[app] = before
+                    }
+                }
+            }
             switch goal.streamChange(from: old) {
             case .none:
                 shown[display] = goal
@@ -60,7 +74,8 @@ final class FilterChangeCount: @unchecked Sendable {
                     let since = waitingSince[display] ?? time
                     waitingSince[display] = since
                     guard time - since >= wait else {
-                        shown[display]?.listing = target.listing
+                        old.listing = goal.listing
+                        shown[display] = old
                         return
                     }
                     longestWait = max(longestWait, time - since)
@@ -94,6 +109,10 @@ final class FilterChangeCount: @unchecked Sendable {
     private var sets: [String: Int] = [:]
     private var reasons: [Reason: Int] = [:]
     private var starts = 0
+    private var known: [Int32: String] = [:]
+    private var shortLists = 0
+    private var shortLived = 0
+    private var arrived: [Int32: Int] = [:]
     private var policies = [
         Policy(name: "today", skipsClosed: false, wait: nil),
         Policy(name: "skip closed", skipsClosed: true, wait: nil),
@@ -103,6 +122,14 @@ final class FilterChangeCount: @unchecked Sendable {
         Policy(name: "skip closed, wait 2 s", skipsClosed: true, wait: .seconds(2)),
         Policy(name: "skip closed, wait 5 s", skipsClosed: true, wait: .seconds(5)),
         Policy(name: "skip closed, wait 10 s", skipsClosed: true, wait: .seconds(10)),
+        Policy(name: "remember apps", skipsClosed: false, wait: nil, remembersApps: true),
+        Policy(
+            name: "skip closed, remember apps", skipsClosed: true, wait: nil, remembersApps: true
+        ),
+        Policy(
+            name: "skip closed, remember apps, wait 2 s", skipsClosed: true, wait: .seconds(2),
+            remembersApps: true
+        ),
     ]
 
     func started(
@@ -111,6 +138,7 @@ final class FilterChangeCount: @unchecked Sendable {
         lock.withLock {
             if began == nil { began = time }
             starts += 1
+            known.merge(plan.listing.apps) { $1 }
             for index in policies.indices {
                 policies[index].waitingSince = [:]
                 policies[index].shown = Dictionary(
@@ -127,6 +155,15 @@ final class FilterChangeCount: @unchecked Sendable {
         lock.withLock {
             surveys += 1
             latest = time
+            let apps = target.listing.apps
+            if let old = shown.values.first, apps.count * 2 < old.listing.apps.count {
+                shortLists += 1
+            }
+            for (app, first) in arrived where apps[app] == nil {
+                if surveys - first <= 2 { shortLived += 1 }
+                arrived[app] = nil
+            }
+            for app in apps.keys where known[app] == nil { arrived[app] = surveys }
             switch outcome {
             case .applied: applied += 1
             case .failed, .waiting: failed += 1
@@ -134,7 +171,7 @@ final class FilterChangeCount: @unchecked Sendable {
             }
             for display in displays {
                 if let old = shown[display], target.streamChange(from: old) != .none {
-                    let found = Self.reasons(from: old, to: target)
+                    let found = Self.reasons(from: old, to: target, known: known)
                     for reason in found { reasons[reason, default: 0] += 1 }
                     let key = found.map(\.rawValue).sorted().joined(separator: " + ")
                     sets[key, default: 0] += 1
@@ -143,10 +180,13 @@ final class FilterChangeCount: @unchecked Sendable {
                     policies[index].step(target, on: display, at: time)
                 }
             }
+            known.merge(apps) { $1 }
         }
     }
 
-    static func reasons(from old: CaptureFilterPlan, to new: CaptureFilterPlan) -> Set<Reason> {
+    static func reasons(
+        from old: CaptureFilterPlan, to new: CaptureFilterPlan, known: [Int32: String] = [:]
+    ) -> Set<Reason> {
         var found = Set<Reason>()
         for window in old.exceptedWindowIDs.subtracting(new.exceptedWindowIDs) {
             guard let owner = new.listing.owners[window] else {
@@ -164,7 +204,10 @@ final class FilterChangeCount: @unchecked Sendable {
                 found.insert(page ? .pageHidden : .windowHidden)
             }
         }
-        if !new.streamProcessIDs.isSubset(of: old.streamProcessIDs) { found.insert(.newApp) }
+        for app in new.streamProcessIDs.subtracting(old.streamProcessIDs) {
+            let back = known[app] != nil && known[app] == new.listing.apps[app]
+            found.insert(back ? .appBack : .newApp)
+        }
         if !new.leftOutProcessIDs.isDisjoint(with: old.includedProcessIDs) {
             found.insert(.appLeftOut)
         }
@@ -179,7 +222,8 @@ final class FilterChangeCount: @unchecked Sendable {
             func text(_ value: Double) -> String { String(format: "%.1f", value) }
             var lines = [
                 "minutes \(text(minutes)) starts \(starts) surveys \(surveys) "
-                    + "applied \(applied) failed or waiting \(failed)"
+                    + "applied \(applied) failed or waiting \(failed) short lists \(shortLists) "
+                    + "apps listed at most twice \(shortLived)"
             ]
             for reason in Reason.allCases where reasons[reason] != nil {
                 lines.append("reason \(reasons[reason] ?? 0) \(reason.rawValue)")

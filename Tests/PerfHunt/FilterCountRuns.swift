@@ -17,6 +17,7 @@ enum FilterCountRuns {
             plan.browserProcessIDs = apps.intersection([browser])
             plan.leftOutProcessIDs = leftOut
             plan.listing.owners = listed
+            for app in apps.union(leftOut) { plan.listing.apps[app] = "app \(app)" }
             return plan
         }
         let base = plan(left: [1], listed: [1: app, 2: browser])
@@ -30,23 +31,32 @@ enum FilterCountRuns {
             ("new window", plan(left: [3], listed: [2: browser, 3: app]), [.newWindowLeftOut]),
             ("window closed", plan(left: [], listed: [2: browser]), [.leftOutWindowClosed]),
             ("number back", plan(left: [], listed: [2: browser, 3: app]), []),
+            ("short list", plan(left: [], listed: [2: browser, 3: app], apps: [11]), []),
+            ("full list", plan(left: [], listed: [2: browser, 3: app]), [.appBack]),
         ]
         var good = true
         var previous = base
+        var known = base.listing.apps
         for (name, next, expected) in steps {
             let changed = next.streamChange(from: previous) != .none
-            let found = changed ? FilterChangeCount.reasons(from: previous, to: next) : []
+            let found =
+                changed ? FilterChangeCount.reasons(from: previous, to: next, known: known) : []
+            known.merge(next.listing.apps) { $1 }
             if found != expected {
                 good = false
                 say("countcheck WRONG \(name): \(found.map(\.rawValue).sorted())")
             }
             previous = next
         }
-        let expected: [(Bool, Duration?, Int, Int, Int)] = [
-            (false, nil, 6, 2, 0), (true, nil, 5, 2, 1), (true, .seconds(100), 2, 2, 1),
+        let expected: [(Bool, Duration?, Bool, Int, Int, Int)] = [
+            (false, nil, false, 7, 2, 0), (true, nil, false, 6, 2, 1),
+            (true, .seconds(100), false, 2, 2, 1), (false, nil, true, 6, 2, 0),
+            (true, nil, true, 5, 2, 1),
         ]
-        for (skips, wait, changes, hiding, back) in expected {
-            var policy = FilterChangeCount.Policy(name: "", skipsClosed: skips, wait: wait)
+        for (skips, wait, remembers, changes, hiding, back) in expected {
+            var policy = FilterChangeCount.Policy(
+                name: "", skipsClosed: skips, wait: wait, remembersApps: remembers
+            )
             policy.shown = [1: base]
             for (index, step) in steps.enumerated() {
                 policy.step(step.1, on: 1, at: start + .seconds(index))
@@ -54,7 +64,7 @@ enum FilterCountRuns {
             let found = (policy.changes.count, policy.hiding, policy.numbersBack)
             if found != (changes, hiding, back) {
                 good = false
-                say("countcheck WRONG policy \(skips) \(String(describing: wait)): \(found)")
+                say("countcheck WRONG policy \(skips) \(remembers) \(String(describing: wait)): \(found)")
             }
         }
         say("countcheck \(good ? "OK" : "FAILED")")

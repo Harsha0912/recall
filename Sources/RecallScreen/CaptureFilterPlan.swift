@@ -48,6 +48,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             ownBundleID: ownBundleID
         )
         for window in windows { plan.listing.owners[window.windowID] = window.processID }
+        for app in apps { plan.listing.apps[app.processID] = app.bundleID }
         var unnamed = Set<Int32>()
         plan.recordingEvidence = recordingEvidence
         if recordingEvidence {
