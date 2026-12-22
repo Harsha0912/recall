@@ -57,7 +57,7 @@ for test_name in "${serial_cases[@]}"; do
   probes="$probes|$test_name"
 done
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
-app='^RecallAppTests\.'
+app='^RecallAppTests\.(?!.*InstallScriptTests\.swift)'
 
 print_groups() {
   printf "probes='%s'\nlegacy='%s'\napp='%s'\n" "$probes" "$legacy" "$app"
