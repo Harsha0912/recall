@@ -23,6 +23,8 @@ struct StuckCaptureWatch: Sendable {
     private var nextTry: ContinuousClock.Instant?
     private var lastTry: Outcome?
     private(set) var isTrying = false
+    private(set) var isReading = false
+    private var checksDuringRead = 0
 
     var hearsZeros: Bool { zerosFrom != nil }
 
@@ -64,6 +66,23 @@ struct StuckCaptureWatch: Sendable {
     func shouldTry(at time: ContinuousClock.Instant) -> Bool {
         guard isSuspect, !isTrying else { return false }
         return nextTry.map { time >= $0 } ?? true
+    }
+
+    var isReadLate: Bool { checksDuringRead == 1 }
+
+    mutating func beginRead() -> Bool {
+        guard !isReading else {
+            checksDuringRead += 1
+            return false
+        }
+        isReading = true
+        checksDuringRead = 0
+        return true
+    }
+
+    mutating func endRead() {
+        isReading = false
+        checksDuringRead = 0
     }
 
     mutating func beginTry() {
