@@ -202,6 +202,10 @@ package final class RemoteMCP: Sendable {
         return Session(server: MCPServer(queries: queries, visual: channel), connection: connection)
     }
 
+    private func unavailable() -> HTTPResponse {
+        queries.database.isInPlace ? HTTPResponse(status: 503) : .error(.historyMoved)
+    }
+
     func respond(_ request: HTTPRequest) async -> HTTPResponse {
         let headers = request.headers
         guard request.path == "/mcp", request.query.isEmpty else {
@@ -217,8 +221,9 @@ package final class RemoteMCP: Sendable {
         else {
             return HTTPResponse(status: 401, headers: ["WWW-Authenticate": "Bearer"])
         }
+        guard queries.database.isInPlace else { return .error(.historyMoved) }
         let epoch = refreshControl()
-        guard available() else { return HTTPResponse(status: 503) }
+        guard available() else { return unavailable() }
         let supplied = headers["mcp-session-id"]
         if request.method == "DELETE", let supplied {
             guard let old = state.withLock({ $0.sessions.removeValue(forKey: supplied) }) else {
@@ -278,7 +283,7 @@ package final class RemoteMCP: Sendable {
                         && (key.map { value.sessions[$0] != nil } ?? true)
                 }
         }
-        guard live() else { return HTTPResponse(status: 503) }
+        guard live() else { return unavailable() }
         guard let reply = await session.server.handle(request.body) else {
             if method == "notifications/initialized", supplied != nil || gate == nil,
                 message["id"] == nil,
@@ -304,7 +309,7 @@ package final class RemoteMCP: Sendable {
         )
         guard delivery.allowed() else {
             delivery.finish(.nothing)
-            return HTTPResponse(status: 503)
+            return unavailable()
         }
         var result = HTTPResponse(
             status: 200,

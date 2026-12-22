@@ -1,5 +1,6 @@
 import Foundation
 import RecallKit
+import RecallStorage
 
 public final class MCPActivity: @unchecked Sendable {
     private let dataDirectory: URL
@@ -7,6 +8,7 @@ public final class MCPActivity: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var status: ClaudeStatus?
+    private var place: HistoryPlace?
 
     public init(
         dataDirectory: URL,
@@ -16,6 +18,15 @@ public final class MCPActivity: @unchecked Sendable {
         self.dataDirectory = dataDirectory
         self.registration = registration
         self.now = now
+        place = HistoryFileID(path: dataDirectory.path).map(HistoryPlace.folder)
+    }
+
+    func follow(_ database: RecallDatabase) {
+        lock.withLock { place = .database(database) }
+    }
+
+    private var isInPlace: Bool {
+        lock.withLock { place }?.holds(dataDirectory) ?? true
     }
 
     func connected(client: String?) {
@@ -25,7 +36,7 @@ public final class MCPActivity: @unchecked Sendable {
     }
 
     func initialized(client: String) {
-        if let registration {
+        if let registration, isInPlace {
             try? AIApp.recordInitialization(
                 registration: registration,
                 client: client,
@@ -51,17 +62,37 @@ public final class MCPActivity: @unchecked Sendable {
     }
 
     private func save(_ change: (inout ClaudeStatus?) -> Void) {
+        guard isInPlace else { return }
         let snapshot = lock.withLock {
             change(&status)
             return status
         }
         guard let snapshot else { return }
         do {
-            try ClaudeStatusFile.write(snapshot, in: dataDirectory)
+            try write(snapshot)
+        } catch is HistoryMoved {
+            return
         } catch {
             FileHandle.standardError.write(
                 Data("recall mcp: could not save \(ClaudeStatusFile.fileName): \(error)\n".utf8)
             )
+        }
+    }
+
+    private func write(_ status: ClaudeStatus) throws {
+        if let place = lock.withLock({ place }) {
+            try place.replace(
+                ClaudeStatusFile.fileName,
+                with: ClaudeStatusFile.encoded(status),
+                in: dataDirectory
+            )
+            return
+        }
+        try ClaudeStatusFile.write(status, in: dataDirectory)
+        lock.withLock {
+            if place == nil {
+                place = HistoryFileID(path: dataDirectory.path).map(HistoryPlace.folder)
+            }
         }
     }
 }

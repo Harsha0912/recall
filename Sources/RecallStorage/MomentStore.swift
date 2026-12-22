@@ -15,7 +15,7 @@ public final class MomentStore: @unchecked Sendable {
 
     public convenience init(databaseURL: URL, keyStore: KeyStore) throws {
         self.init(
-            database: try RecallDatabase.connect(databaseURL: databaseURL, keyStore: keyStore)
+            database: try RecallDatabase.connect(databaseURL: databaseURL, keyStore: keyStore).0
         )
     }
 

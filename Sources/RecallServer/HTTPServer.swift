@@ -29,6 +29,7 @@ public final class HTTPServer: Sendable {
         onFailure: @escaping @Sendable (ServerStartError) -> Void = { _ in }
     ) async throws -> UInt16 {
         let attempt = listener.begin()
+        guard queries.database.isInPlace else { throw HistoryMoved() }
         _ = try token.loadOrCreate()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let page = SearchPageRoutes(

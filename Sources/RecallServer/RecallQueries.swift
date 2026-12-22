@@ -10,9 +10,15 @@ package struct ClaudeSharing: Sendable {
 
     package init() {}
 
-    func current(in directory: URL) throws -> ShareFilter? {
+    func current(in directory: URL, keeping: @Sendable () -> Bool) throws -> ShareFilter? {
         try lastFilter.withLock { previous in
-            if let current = try ConfigFile.claudeFilter(in: directory) {
+            let current = try ConfigFile.claudeFilter(in: directory)
+            guard keeping() else {
+                var passing = current ?? previous
+                passing?.windowCopies = nil
+                return passing
+            }
+            if let current {
                 previous = current
             } else {
                 previous?.windowCopies = nil
@@ -50,7 +56,9 @@ public struct RecallQueries: Sendable {
     package func refreshingClaudeFilter(using session: ClaudeSharing? = nil) throws -> RecallQueries
     {
         do {
-            let filter = try (session ?? sharing).current(in: dataDirectory)
+            let filter = try (session ?? sharing).current(in: dataDirectory) {
+                database.isInPlace
+            }
             if let filter { return hiding(filter) }
             var launched = database.sharingRules
             guard launched.windowCopies != nil else { return self }
@@ -63,6 +71,13 @@ public struct RecallQueries: Sendable {
                 message: "Cannot read the sharing settings."
             )
         }
+    }
+
+    package func contextToCopy(using session: ClaudeSharing) throws -> String {
+        guard database.isInPlace else { throw HistoryMoved() }
+        let note = try refreshingClaudeFilter(using: session).currentContext(QueryParameters([:]))
+        guard database.isInPlace else { throw HistoryMoved() }
+        return note
     }
 
     func hiding(_ filter: ShareFilter) -> RecallQueries {
