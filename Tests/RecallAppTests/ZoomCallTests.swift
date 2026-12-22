@@ -800,4 +800,21 @@ struct ZoomNotesTests {
         state.meeting.microphoneOnly = false
         #expect(state.audioIssue == .unavailable)
     }
+
+    @Test(arguments: [MeetingApp.zoom, .teams, .meet])
+    func theMenuNeverSaysItRecordsACallWhileItsSoundWaits(_ app: MeetingApp) {
+        var state = MenuState()
+        state.isDatabaseOpen = true
+        state.lastTick = .recording
+        let call = MeetingEndpoint(app: app, pid: 14)
+        state.meeting = MeetingStatus(active: call, episode: UUID())
+        let waiting = MenuEntry.info(app.displayName + " · Waiting to record its sound")
+        state.sourceLines = ["Audio: mic recording, system recording, 0 clips saved"]
+        #expect(!MenuModel.entries(for: state).contains(waiting))
+        state.sourceLines = ["Audio: mic recording, system waiting to retry (synthetic)"]
+        #expect(MenuModel.entries(for: state).contains(waiting))
+        #expect(state.audioIssue == .unavailable)
+        state.meeting.microphoneOnly = true
+        #expect(state.meetingCaption == app.displayName + " · Microphone notes")
+    }
 }
