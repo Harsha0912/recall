@@ -4,8 +4,8 @@ import RecallKit
 enum ClaudeStatusLine {
     static func text(for status: ClaudeStatus?) -> String {
         guard let status else {
-            return "Claude:        never connected. Use Connect to Claude Code… in the menu, "
-                + "or see the README."
+            return "Claude:        never connected. In Recall, go to Settings > "
+                + "AI Apps on This Mac > Connect to Claude Code…, or see the README."
         }
         let asked = status.lastCallAt.map { "last asked \(stamp($0))" } ?? "has not asked yet"
         return "Claude:        \(status.client) connected \(stamp(status.connectedAt)), \(asked)"
