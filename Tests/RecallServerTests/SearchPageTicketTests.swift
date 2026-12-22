@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallServer
@@ -67,6 +68,7 @@ import Testing
 @Test func thePageTokenReadsButCannotChangeAnything() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
+    try test.queries.recordingControl.write(RecordingState())
     let pageToken = try await tradeTicket(test)
 
     let (appsStatus, _) = try await test.send("/v1/apps", token: pageToken)

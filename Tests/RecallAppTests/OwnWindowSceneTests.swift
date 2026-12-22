@@ -252,6 +252,7 @@ private final class ClosedRemote: RemoteSetupModel {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-own-window-choice-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
+    try RecordingControl(dataDirectory: folder).write(RecordingState())
     let controller = AppController(control: RecordingControl(dataDirectory: folder))
     #expect(controller.state.control.ownWindows == .off)
     try controller.perform(.recordOwnWindows(.whileMarking))
@@ -281,6 +282,7 @@ private final class ClosedRemote: RemoteSetupModel {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-own-window-more-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
+    try RecordingControl(dataDirectory: folder).write(RecordingState())
     let controller = AppController(control: RecordingControl(dataDirectory: folder))
     #expect(!controller.state.control.ownWindowsMore)
     try controller.perform(.recordMoreOwnWindows(true))
