@@ -45,6 +45,7 @@ struct Perf {
         case "full":
             try Full(folder: folder, hours: Double(arguments[3])!, journal: arguments[4]).run()
         case "ui": await PerfWindow(folder).run()
+        case "split": try await PerfSplit(folder).run()
         case "sentence":
             await PerfTyping(folder).measure()
             PerfMemory.report("sentence")
