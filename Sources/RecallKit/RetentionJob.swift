@@ -156,7 +156,8 @@ public struct RetentionJob: Sendable {
                 dataDirectory: mediaFolder.dataDirectory,
                 database: database,
                 now: now,
-                growth: false
+                growth: false,
+                separatingVectors: false
             ).sizes.total
         else { return policy.budgetBytes }
         return policy.budget(used: used, free: freeSpace(mediaFolder.dataDirectory))

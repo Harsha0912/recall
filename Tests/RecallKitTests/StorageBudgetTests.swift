@@ -750,6 +750,52 @@ private func writeBackup(in fixture: BudgetFixture, daysAgo days: Double, bytes:
     #expect(usage.sizes.journal > 0)
 }
 
+@Test(arguments: [false, true])
+func theBudgetPlansTheSameWithoutSeparatingVectors(deletesOldText: Bool) throws {
+    let fixture = try BudgetFixture()
+    try fixture.addLongText(moments: 200, fromHoursAgo: 300)
+    for hours in [100.0, 80, 60] {
+        try fixture.addVideo(hoursAgo: hours)
+        try fixture.addAudio(hoursAgo: hours - 1)
+    }
+    let store = fixture.database.embeddings
+    for row in try store.pendingMoments(model: "m", settledBefore: fixture.now, limit: 200) {
+        try store.save([[Float](repeating: 0.5, count: 512)], for: row, model: "m")
+    }
+    try fixture.database.purgeDeletedContent(textDeleted: false)
+    try fixture.database.database.execute("DELETE FROM moments WHERE rowid % 4 = 0")
+    try fixture.addMoment(hoursAgo: 2, text: String(repeating: "garden ", count: 8_000))
+    func sizes(separatingVectors: Bool) throws -> StoreSizes {
+        try StorageUsage.measure(
+            dataDirectory: fixture.folder,
+            database: fixture.database,
+            now: fixture.now,
+            growth: false,
+            separatingVectors: separatingVectors
+        ).sizes
+    }
+    let split = try sizes(separatingVectors: true)
+    let joined = try sizes(separatingVectors: false)
+
+    #expect(split.vectors > 200_000)
+    #expect(joined.vectors == 0)
+    #expect(joined.text == split.text + split.vectors)
+    #expect(joined.total == split.total)
+    for budget in stride(from: Int64(0), through: split.total + 100_000, by: 100_000) {
+        let planner = StorageBudget(
+            database: fixture.database,
+            mediaFolder: fixture.media,
+            budget: budget,
+            deletesOldText: deletesOldText
+        )
+        let own = try planner.plan(now: fixture.now)
+        var expected = try planner.plan(now: fixture.now, sizes: split)
+        #expect(own.sizes == joined)
+        expected.sizes = joined
+        #expect(own == expected)
+    }
+}
+
 @Test func aRunThatKeepsMediaDeletesNoRecordings() throws {
     let fixture = try BudgetFixture()
     for hours in [100.0, 80] {

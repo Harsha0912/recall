@@ -28,10 +28,11 @@ extension RecallDatabase {
         "transcript_embeddings", "sqlite_autoindex_transcript_embeddings_1",
     ]
 
-    public func databaseBytes() throws -> DatabaseBytes {
+    public func databaseBytes(separatingVectors: Bool = true) throws -> DatabaseBytes {
         try database.locked {
             let used = try pragma("page_count") - pragma("freelist_count")
             let total = Int64(used) * Int64(try pragma("page_size"))
+            guard separatingVectors else { return DatabaseBytes(text: total, vectors: 0) }
             let tree = try database.prepare(
                 "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = ? AND aggregate = TRUE"
             )

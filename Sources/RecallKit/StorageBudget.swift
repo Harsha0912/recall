@@ -304,7 +304,8 @@ public struct StorageBudget: Sendable {
             dataDirectory: mediaFolder.dataDirectory,
             database: database,
             now: now,
-            growth: false
+            growth: false,
+            separatingVectors: false
         ).sizes
     }
 

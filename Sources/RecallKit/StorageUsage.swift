@@ -54,10 +54,13 @@ public struct StorageUsage: Equatable, Sendable {
         dataDirectory: URL,
         database: RecallDatabase?,
         now: Date = Date(),
-        growth includesGrowth: Bool = true
+        growth includesGrowth: Bool = true,
+        separatingVectors: Bool = true
     ) throws -> StorageUsage {
         let media = MediaFolder(dataDirectory: dataDirectory)
-        let stored = try database?.databaseBytes() ?? DatabaseBytes(text: 0, vectors: 0)
+        let stored =
+            try database?.databaseBytes(separatingVectors: separatingVectors)
+            ?? DatabaseBytes(text: 0, vectors: 0)
         let sizes = StoreSizes(
             text: stored.text,
             vectors: stored.vectors,
