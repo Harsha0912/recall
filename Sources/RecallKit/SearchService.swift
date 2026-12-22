@@ -102,6 +102,7 @@ public struct SearchService: Sendable {
             groupingSpeech: request.groupsRepeatedSpeech,
             query: request.query,
             newerFirst: request.newerFirst,
+            lastWordUnfinished: request.matchLastWordPrefix && !request.phrase,
             now: request.askedAt ?? Date()
         )
         if note == nil, lists.onlyWeakMatches(items) {

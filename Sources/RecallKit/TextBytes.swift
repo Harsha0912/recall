@@ -83,6 +83,54 @@ enum TextBytes {
         }
     }
 
+    static func hasWord(_ word: String, in text: String) -> Bool {
+        let word = Array(word.utf8)
+        if hasWord(word, exactly: text) { return true }
+        var text = text
+        let accented = text.withUTF8 { bytes in
+            var found: [String] = []
+            var start = 0
+            var isPlain = true
+            for index in 0...bytes.count {
+                if index < bytes.count, bytes[index] >= 128 || ascii(bytes[index]) == .word {
+                    isPlain = isPlain && bytes[index] < 128
+                    continue
+                }
+                if !isPlain, index - start >= word.count {
+                    found.append(String(decoding: bytes[start..<index], as: UTF8.self))
+                }
+                start = index + 1
+                isPlain = true
+            }
+            return found
+        }
+        return accented.contains { piece in
+            hasWord(
+                word,
+                exactly: piece.folding(
+                    options: [.caseInsensitive, .diacriticInsensitive],
+                    locale: nil
+                )
+            )
+        }
+    }
+
+    private static func hasWord(_ word: [UInt8], exactly text: String) -> Bool {
+        var text = text
+        return text.withUTF8 { bytes in
+            guard let first = word.first, bytes.count >= word.count else { return false }
+            for start in 0...(bytes.count - word.count)
+            where lowercase(bytes[start]) == first && matches(word, in: bytes, at: start) {
+                let end = start + word.count
+                if end < bytes.count, kind(of: bytes, at: end).0 == .word { continue }
+                var before = start - 1
+                while before > 0, bytes[before] & 0xC0 == 0x80 { before -= 1 }
+                if before < 0 || kind(of: bytes, at: before).0 != .word { return true }
+            }
+            return false
+        }
+    }
+
     static func letterHash(of text: String) -> UInt64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         func add(_ value: UInt64) { hash = (hash ^ value) &* 0x0000_0100_0000_01b3 }
