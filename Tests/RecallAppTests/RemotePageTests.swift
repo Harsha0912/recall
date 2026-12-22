@@ -291,10 +291,12 @@ struct RemotePageTests {
 
     @Test func aFailedQuitShowsOnlyCleanupAndCanBeOpenedAgain() throws {
         let access = access()
-        var opened = 0
-        access.openPage = { opened += 1 }
+        var asked: [Bool] = []
+        access.openPage = { asked.append($0) }
         access.quitFailed()
-        #expect(opened == 1 && access.quitBlocked)
+        #expect(asked == [false] && access.quitBlocked)
+        access.show()
+        #expect(asked == [false, true])
         let page = try SetupPanel(access, frame: "page-cleanup")
         #expect(page.settings.cleaningUp)
         #expect(page.hasButton("Retry Quit"))

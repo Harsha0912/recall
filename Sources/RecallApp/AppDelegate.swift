@@ -27,7 +27,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
     lazy var remoteAccess: RemoteAccess = {
         let access = RemoteAccess(directory: dataDirectory)
+<<<<<<< d3bf4dbc098246b6c70b81c370fdede5bd7ed5be
         access.openPage = { [weak self] in self?.showSettings(.cloudApps, page: .remoteMCP) }
+=======
+        access.openPage = { [weak self] asked in
+            self?.showSettings(.aiApps, page: .remoteMCP, asked: asked)
+        }
+>>>>>>> fd10f03f07709eda05c7fa7ef3c66076d1888710
         return access
     }()
     let awayGate = AwayGate()
