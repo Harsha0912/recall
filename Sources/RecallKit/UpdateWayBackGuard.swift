@@ -44,7 +44,7 @@ package struct UpdateWayBackGuard {
         var uptime: () -> TimeInterval
         var pause: () -> Void
         var ownCode: () throws -> Data
-        var alive: (Int32, Date) -> Bool
+        var alive: (Int32, Date?) -> Bool
         var running: (String) -> (pid: Int32, start: Date)?
         var runningAnywhere: () -> Bool
         var installing: (String) -> Bool
@@ -151,7 +151,7 @@ package struct UpdateWayBackGuard {
 
     func sight(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch.Sight {
         var sight = UpdateWayBackWatch.Sight()
-        sight.ownerAlive = platform.alive(record.owner, record.savedAt)
+        sight.ownerAlive = platform.alive(record.owner, record.ownerStart)
         guard !sight.ownerAlive else { return sight }
         sight.installing = platform.installing(record.app)
         sight.missing = !UpdateWayBack.exists(URL(fileURLWithPath: record.app))
@@ -262,12 +262,9 @@ extension UpdateWayBackGuard.Platform {
                     .deletingLastPathComponent().deletingLastPathComponent()
                 return try UpdateWayBack.codeHash(of: bundle)
             },
-            alive: { pid, savedAt in
-                switch UpdateProcessProbe.inspect(pid) {
-                case .gone: false
-                case .running(_, let start): start <= savedAt
-                case .unknown: false
-                }
+            alive: { pid, began in
+                guard let start = UpdateProcessProbe.inspect(pid).start else { return false }
+                return began == nil || start == began
             },
             running: { app in
                 let path = app + "/Contents/MacOS/RecallApp"

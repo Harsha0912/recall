@@ -991,6 +991,29 @@ private final class World {
         #expect(world.stopped.isEmpty && world.told.isEmpty)
     }
 
+    @Test func theOldAppIsKnownByWhenItStartedEvenIfTheClockMovedBack() throws {
+        let rig = try Rig()
+        let record = try rig.prepare(owner: getpid())
+        let start = try #require(record.ownerStart)
+        let alive = UpdateWayBackGuard.Platform.live(dataDirectory: rig.data).alive
+        #expect(alive(getpid(), start))
+        #expect(!alive(getpid(), start.addingTimeInterval(-1)))
+        #expect(!alive(getpid(), start.addingTimeInterval(1)))
+        #expect(alive(getpid(), nil))
+        #expect(!alive(Int32.max, nil))
+    }
+
+    @Test func aVersionWithAnOpenLibraryAndAFailingRecorderIsNotReplaced() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20, open: true, state: .error) }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
     @Test func theOldCopysLastStatusIsNeverTakenForTheNewOne() throws {
         let rig = try Rig()
         let record = try rig.prepare(owner: 20)
