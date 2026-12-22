@@ -173,7 +173,7 @@ extension SearchDragTests {
         try #require(rows.accessibilityHitTest(at) as? SearchRowElement === row)
         try #require(row.isAccessibilityElement())
         try #require(row.accessibilityLabel() != nil)
-        try #require(actions.count == 2)
+        try #require(actions.count == 4)
         try #require(children[1].accessibilityPerformPress())
         try #require(model.detail == model.items[1])
         try await returnLayout(stage)

@@ -134,7 +134,7 @@ final class MomentDetailModel {
             captured = layout
             snapshot = loaded
             isSaved = {
-                (try? TimelineEvidence.stored(item.source, database: context.database)) != nil
+                TimelineEvidence.isSaved(item.source, database: context.database)
             }
             loading = false
             switch item.source {
