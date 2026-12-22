@@ -59,11 +59,19 @@ enum UpdateNowResult: Equatable, Sendable {
     case libraryFailed(installsOnQuit: String?)
     case busy
     case notSigned
+    case returned(UpdateWayBack.Result)
 
     static let shownFor: TimeInterval = 10 * 60
+    static let returnedShownFor: TimeInterval = 24 * 60 * 60
+
+    var shownFor: TimeInterval {
+        if case .returned = self { return Self.returnedShownFor }
+        return Self.shownFor
+    }
 
     var line: String {
         switch self {
+        case .returned(let result): result.line
         case .upToDate: "Recall is up to date."
         case .canceled(nil): "Update canceled."
         case .canceled(let version?):
@@ -95,6 +103,7 @@ enum UpdateNowResult: Equatable, Sendable {
     var version: String? {
         switch self {
         case .canceled(let version), .libraryFailed(let version): version
+        case .returned(let result): result.failed
         case .needsAttention(let version), .lowSpace(let version, _), .spaceUnknown(let version),
             .notRestarted(let version, _):
             version
@@ -109,7 +118,7 @@ enum UpdateNowResult: Equatable, Sendable {
         case .needsAttention: .attention
         case .notSigned: .unavailable
         case .stopped, .lowSpace, .spaceUnknown, .notRestarted, .libraryUnready, .libraryFailed,
-            .busy:
+            .busy, .returned:
             .stopped
         }
     }
