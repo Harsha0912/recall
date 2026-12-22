@@ -57,17 +57,24 @@ extension AppDelegate {
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
                     meetingDetectionAvailable,
-                    !endpoint.app.usesMicrophoneOnly, let bundleID = endpoint.app.bundleID,
+                    let bundleID = endpoint.bundleID,
                     CGPreflightScreenCaptureAccess(),
                     SystemAudioExclusions.processIDs(
                         running: [(processID: endpoint.pid, bundleID: bundleID)],
                         silenced: context.config.exclusions.effectiveBundleIDs
                     ).isEmpty
                 else { return false }
-                return audio.updateMeetingAudio(
+                return MeetCall.shared.renewSound(
+                    of: endpoint,
                     bundleID: bundleID,
-                    pid: endpoint.pid,
-                    continuing: continuing
+                    hidden: { try TimelineLocalScreen.hidden(in: context) },
+                    update: {
+                        audio.updateMeetingAudio(
+                            bundleID: bundleID,
+                            pid: endpoint.pid,
+                            continuing: continuing
+                        )
+                    }
                 )
             },
             endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() },

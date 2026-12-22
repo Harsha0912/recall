@@ -33,7 +33,6 @@ nonisolated struct MeetingConsent: Sendable {
             let isConfirmed = signal == .confirmed(endpoint)
             guard next != .off,
                 !endpoint.app.asksEveryTime || next == .ask,
-                !endpoint.app.usesMicrophoneOnly || !isConfirmed,
                 !confirmed || isConfirmed,
                 preference != .always || next == .always
             else {
