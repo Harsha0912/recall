@@ -130,7 +130,7 @@ private func shake(seed: UInt64, rounds: Int, likeTheApp: Bool) async throws -> 
             let status = rig.coordinator.status.subsystems
             if !good {
                 let lines = await live.statusLines()
-                print("\(likeTheApp ? "error:" : "Test run with 0 tests:") LIKE APP \(likeTheApp) seed \(seed) round \(round) status \(status) lines \(lines) trouble \(await live.report().trouble.rawValue)")
+                print("\(likeTheApp ? "error:" : "note:") LIKE APP \(likeTheApp) seed \(seed) round \(round) status \(status) lines \(lines) trouble \(await live.report().trouble.rawValue)")
             }
             if likeTheApp { #expect(good, "seed \(seed) round \(round): \(status)") }
         }
@@ -154,8 +154,8 @@ private func shake(seed: UInt64, rounds: Int, likeTheApp: Bool) async throws -> 
 @Suite(.serialized) struct ZZStartTimings {
     @Test(arguments: [true, false])
     func sourcesRecordExactlyWhenTheyShouldAfterRandomTimings(likeTheApp: Bool) async throws {
-        let end = Date().addingTimeInterval(30)
-        var seed = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let end = Date().addingTimeInterval(Night.seconds ?? 30)
+        var seed = Night.seed
         var total = (starts: 0, failures: 0, checks: 0)
         while Date() < end {
             let base = seed
@@ -170,6 +170,7 @@ private func shake(seed: UInt64, rounds: Int, likeTheApp: Bool) async throws -> 
             }
             seed &+= 1_000_003
         }
+        print("NIGHT SOURCES like the app \(likeTheApp) checks \(total.checks) starts \(total.starts) failures \(total.failures)")
         print("Test run with 1 tests: START TIMINGS like the app \(likeTheApp) checks \(total.checks) starts \(total.starts) failures \(total.failures) passed")
         #expect(total.checks > 300 && total.failures > 100, "too little: \(total)")
     }

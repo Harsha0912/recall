@@ -75,7 +75,7 @@ func write(_ fd: Int32, _ data: Data) { _ = data.withUnsafeBytes { send(fd, $0.b
             try test.database.moments.insert(Moment(timestamp: test.now.addingTimeInterval(-Double(i) * 10), appName: "App\(i % 20)", bundleID: "com.example.app\(i % 20)", windowTitle: "Window \(i % 300)", text: "budget line \(i) with several words about project \(i % 77) and review notes", source: .accessibility))
         }
         Probe.line("clients start")
-        let stop = Date().addingTimeInterval(30)
+        let stop = Date().addingTimeInterval(ServerNight.seconds ?? 30)
         final class Tally: @unchecked Sendable {
             let lock = NSLock(); var ok = 0; var bad: [String: Int] = [:]; var slowest = 0.0; var writes = 0; var writeErrors = 0; var slowWrite = 0.0
         }
@@ -98,7 +98,7 @@ func write(_ fd: Int32, _ data: Data) { _ = data.withUnsafeBytes { send(fd, $0.b
                         let request = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\nAuthorization: Bearer \(test.token)\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
                         if turn % 5 == 0 {
                             let fd = openSocket(test.port)
-                            if fd >= 0 { write(fd, Data(request.utf8)); usleep(useconds_t.random(in: 0...20_000)); close(fd) }
+                            if fd >= 0 { write(fd, Data(request.utf8)); usleep(useconds_t((UInt64(turn) &* 7_919 &+ ServerNight.seed) % 20_000)); close(fd) }
                             continue
                         }
                         let began = Date()
@@ -137,6 +137,7 @@ func write(_ fd: Int32, _ data: Data) { _ = data.withUnsafeBytes { send(fd, $0.b
         for (k, v) in tally.bad { print("STRESS bad \(v)x \(k)") }
         try await Task.sleep(for: .seconds(3))
         Probe.line("clients end, busy \(test.server.hasActiveRequests)")
+        print("NIGHT APPS answers \(tally.ok) wrong \(tally.bad.values.reduce(0, +)) slowest \(tally.slowest) writes \(tally.writes) write errors \(tally.writeErrors) memory \(Int(Probe.footprintMB())) MB handles \(Probe.fds())")
         print("Test run with 1 tests: SERVER LOAD ok \(tally.ok) slowest \(tally.slowest) writes \(tally.writes) write errors \(tally.writeErrors) slowest write \(tally.slowWrite) bad \(tally.bad.values.reduce(0, +)) passed")
         for (k, v) in tally.bad { print("error: SERVER LOAD bad \(v)x \(k)") }
         #expect(tally.ok > 300 && tally.bad.isEmpty && tally.writes > 100 && tally.writeErrors == 0)

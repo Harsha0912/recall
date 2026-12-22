@@ -7,6 +7,23 @@ import Testing
 
 @testable import RecallServer
 
+private struct Dice: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+enum ServerNight {
+    static let environment = ProcessInfo.processInfo.environment
+    static let seed = UInt64(environment["RECALL_STRESS_SEED"] ?? "") ?? UInt64(Date().timeIntervalSince1970 * 1_000)
+    static let seconds = Double(environment["RECALL_STRESS_SECONDS"] ?? "")
+}
+
 private func part(_ label: String, of value: Any) -> Any? {
     Mirror(reflecting: value).children.first { $0.label == label }?.value
 }
@@ -47,6 +64,8 @@ private func storm(_ id: Int, likeTheApp: Bool, fixed: Int, until end: Date) asy
         control: RecordingControl(dataDirectory: folder),
         retryWait: { try await Task.sleep(for: .milliseconds($0)) }
     )
+    let seed = ServerNight.seed &+ UInt64(id)
+    var dice = Dice(state: seed)
     var on = false
     var rounds = 0
     var breaks = 0
@@ -57,13 +76,13 @@ private func storm(_ id: Int, likeTheApp: Bool, fixed: Int, until end: Date) asy
         return line.split(separator: ":").last.flatMap { UInt16($0) }
     }
     while Date() < end {
-        for _ in 0..<Int.random(in: 1...6) {
-            switch Int.random(in: 0..<5) {
+        for _ in 0..<Int.random(in: 1...6, using: &dice) {
+            switch Int.random(in: 0..<5, using: &dice) {
             case 0 where likeTheApp && on:
                 breakIfOpen(server)
             case 0:
                 async let first: Void = server.start()
-                if Bool.random() { breakIfOpen(server) }
+                if Bool.random(using: &dice) { breakIfOpen(server) }
                 try await first
                 on = true
             case 1:
@@ -76,7 +95,7 @@ private func storm(_ id: Int, likeTheApp: Bool, fixed: Int, until end: Date) asy
                 breakIfOpen(server)
             }
             if let port = await portNow() { ports.insert(port) }
-            if Bool.random() { try await Task.sleep(for: .microseconds(Int.random(in: 0...3_000))) }
+            if Bool.random(using: &dice) { try await Task.sleep(for: .microseconds(Int.random(in: 0...3_000, using: &dice))) }
         }
         var agreed = false
         var last = ""
@@ -94,7 +113,7 @@ private func storm(_ id: Int, likeTheApp: Bool, fixed: Int, until end: Date) asy
 if !agreed {
             let locked = (part("server", of: server) as? HTTPServer).flatMap { part("listener", of: $0) as? LockedListener }
             let real = locked?.current?.port
-            print("error: LIKE APP \(likeTheApp) storm \(id) round \(rounds) wanted \(on) status \(last) real port \(String(describing: real)) real opens \(real.map(opens) ?? false) loss \(String(describing: locked?.lastLoss))")
+            print("error: LIKE APP \(likeTheApp) seed \(seed) storm \(id) round \(rounds) wanted \(on) status \(last) real port \(String(describing: real)) real opens \(real.map(opens) ?? false) loss \(String(describing: locked?.lastLoss))")
         }
         #expect(agreed)
         rounds += 1
@@ -127,7 +146,7 @@ private func freePort() -> Int {
 @Suite(.serialized) struct ZZServerTimings {
     @Test(arguments: [true, false])
     func statusMatchesThePortAfterRandomFailuresAndStops(likeTheApp: Bool) async throws {
-        let end = Date().addingTimeInterval(30)
+        let end = Date().addingTimeInterval(ServerNight.seconds ?? 30)
         let totals = try await withThrowingTaskGroup(of: (rounds: Int, breaks: Int).self) { group in
             for id in 0..<4 {
                 let port = likeTheApp ? freePort() : 0
@@ -138,6 +157,7 @@ private func freePort() -> Int {
                 $0.breaks += $1.breaks
             }
         }
+        print("NIGHT SERVER like the app \(likeTheApp) rounds \(totals.rounds) breaks \(totals.breaks)")
         print("Test run with 1 tests: SERVER TIMINGS like the app \(likeTheApp) rounds \(totals.rounds) breaks \(totals.breaks) passed")
         #expect(totals.rounds > 100 && totals.breaks > 100, "too little: \(totals)")
     }
