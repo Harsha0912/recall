@@ -29,8 +29,8 @@ private func save(
     )
 }
 
-@Test(arguments: [40, 1_250])
-func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int) async throws {
+@Test(arguments: [(40, 130), (900, 600), (1_250, 130)])
+func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int, visible: Int) async throws {
     let fixture = try MeaningFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }
     try fixture.database.inTransaction {
@@ -44,7 +44,7 @@ func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int) async thro
                 try save(text, bundleID: "com.example.web", url: url, at: at, in: fixture)
             }
         }
-        for index in 0..<130 {
+        for index in 0..<visible {
             let text = "shown Porto trip \(index) with trains and hotels"
             try save(text, bundleID: "com.example.notes", at: 30_000 + Double(index), in: fixture)
         }
@@ -59,26 +59,28 @@ func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int) async thro
         )
     }
     try fixture.addTranscript("shown we said the Porto venue holds eighty", minutes: 700)
-    try await fixture.indexEverything()
+    let engine = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
+    try await EmbeddingIndexer(database: fixture.database, engine: engine, battery: .never)
+        .indexAll(now: { MeaningFixture.start.addingTimeInterval(86_400) })
     try fixture.database.moments.deleteMoments(
         since: MeaningFixture.start.addingTimeInterval(59_000)
     )
 
     let view = fixture.database.hiding(rules)
-    let words = try #require(try await fixture.engine.embed(["Porto venue"], as: .query).first)
-    let straight = try MeaningSearch(store: view.embeddings, model: fixture.engine.modelID)
+    let words = try #require(try await engine.embed(["Porto venue"], as: .query).first)
+    let straight = try MeaningSearch(store: view.embeddings, model: engine.modelID)
         .nearestDirectly(.moment, to: words, filter: VectorFilter(), limit: 300)
     #expect((straight == nil) == (hidden > 1_000))
 
-    let everything = try await fixture.service().search(
+    let everything = try await fixture.service(engine: engine).search(
         SearchRequest(query: "Porto vennue eighty", limit: 5)
     )
     #expect(everything.items.contains { $0.text.hasPrefix("secret") })
 
-    let shared = SearchService(database: view, engine: fixture.engine)
+    let shared = SearchService(database: view, engine: engine)
     let searches: [(query: String, mode: SearchMode)] = [
         ("Porto vennue eighty", .hybrid), ("Porto venue eighty", .hybrid),
-        ("Porto venue eighty", .meaning),
+        ("Porto venue eighty", .meaning), ("zxqvbn flurbleglorp", .hybrid),
     ]
     for (query, mode) in searches {
         for limit in [1, 5, 40, 100] {
@@ -87,9 +89,11 @@ func hiddenAndDeletedMomentsStayOutOfTheRankingForAIApps(hidden: Int) async thro
             request.since = .distantPast
             let slow = try await shared.search(request)
             let label = "\(query), \(mode), \(limit)"
-            #expect(fast.items.map(\.source) == slow.items.map(\.source), "\(label)")
-            #expect(fast.items.map(\.snippet) == slow.items.map(\.snippet), "\(label)")
-            #expect(fast.note == slow.note, "\(label)")
+            #expect(fast == slow, "\(label)")
+            #expect(
+                (fast.note == SearchService.weakMatchNote) == query.hasPrefix("zxqvbn"),
+                "\(label)"
+            )
             #expect(!fast.items.isEmpty, "\(label)")
             #expect(fast.items.allSatisfy { $0.text.hasPrefix("shown") }, "\(label)")
             #expect(
