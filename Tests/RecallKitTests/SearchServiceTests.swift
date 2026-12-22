@@ -193,7 +193,7 @@ import Testing
 @Test func phraseMatchesBeforeLimitsOnBothSources() async throws {
     let f = try MeaningFixture()
     defer { try? FileManager.default.removeItem(at: f.folder) }
-    for index in 1...12 {
+    for index in 1...60 {
         try f.addMoment("harbor cafe", minutes: Double(index))
         try f.addTranscript("cafe near harbor", minutes: Double(index))
     }
