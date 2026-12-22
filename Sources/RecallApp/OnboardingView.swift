@@ -356,7 +356,8 @@ struct OnboardingStepRow: View {
             Image(systemName: step.isDone ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(step.isDone ? .green : .secondary)
                 .font(.title2)
-                .accessibilityLabel(step.isDone ? "Allowed" : "Not allowed yet")
+                .accessibilityLabel("Not granted")
+                .accessibilityHidden(step.isDone)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
@@ -366,10 +367,19 @@ struct OnboardingStepRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
+<<<<<<< ce205ea358ef5c54d6bccb10a8a4de30e2bb68ba
             if isNext {
                 allow.buttonStyle(.borderedProminent)
             } else {
                 allow
+=======
+            if step.isDone {
+                Text(step.buttonTitle)
+                    .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            } else {
+                Button(step.buttonTitle, action: onAllow)
+                    .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+>>>>>>> 28764436e228e047f81e3d771c44c52dc474b915
             }
         }
     }
