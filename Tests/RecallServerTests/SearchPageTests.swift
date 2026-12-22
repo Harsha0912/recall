@@ -176,21 +176,26 @@ func theRootAndBareUIPathLeadToThePage(path: String) async throws {
     #expect(response.headers["location"] == "/ui/")
 }
 
-@Test(arguments: [
-    "/ui/missing.js", "/ui/../server-token", "/ui/%2e%2e/server-token", "/ui/sub/app.js",
-    "/ui/app.swift", "/ui/.hidden.js",
-])
-func onlyThePageFilesCanBeFetched(path: String) async throws {
+@Test func onlyThePageFilesCanBeFetched() async throws {
+    let paths = [
+        "/ui/missing.js", "/ui/../server-token", "/ui/%2e%2e/server-token", "/ui/sub/app.js",
+        "/ui/app.swift", "/ui/.hidden.js",
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let response = try await RawHTTP.send(
-        "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
-        port: test.port
-    )
+    for path in paths {
+        let response = try await RawHTTP.send(
+            "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
+            port: test.port
+        )
 
-    #expect(response.hasPrefix("HTTP/1.1 404") || response.hasPrefix("HTTP/1.1 400"))
-    #expect(!response.contains(test.token))
+        #expect(
+            response.hasPrefix("HTTP/1.1 404") || response.hasPrefix("HTTP/1.1 400"),
+            "\(path)"
+        )
+        #expect(!response.contains(test.token), "\(path)")
+    }
 }
 
 @Test func thePageFilesHoldNoCapturedText() async throws {
