@@ -123,6 +123,12 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "EncodeHunt",
+            dependencies: ["RecallCore", "RecallStorage", "RecallScreen", "RecallKit"],
+            path: "Tests/EncodeHunt"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
