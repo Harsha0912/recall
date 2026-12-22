@@ -8,6 +8,7 @@ public enum FullBackupError: Error, Equatable, Sendable, CustomStringConvertible
     case turningOff
     case otherAccount
     case restoredFromElsewhere
+    case unreadableSettings
     case driveNearlyFull(needed: Int64, free: Int64)
 
     public var description: String {
@@ -20,6 +21,9 @@ public enum FullBackupError: Error, Equatable, Sendable, CustomStringConvertible
         case .restoredFromElsewhere:
             "This history was restored from a backup that is not in this Google account. Sign in "
                 + "to the account it came from, or leave that backup behind."
+        case .unreadableSettings:
+            "Recall can't read its backup settings. In Settings → Storage, turn Back Up Everything "
+                + "off, then on again."
         case .driveNearlyFull(let needed, let free):
             "Google Drive needs \(Bytes.text(needed)) free for the full backup "
                 + "and has \(Bytes.text(free))."
@@ -53,6 +57,9 @@ public struct FullBackup: Sendable {
         now: Date = Date(),
         leavingOldBackup: Bool = false
     ) async throws {
+        guard !FullBackupState.isUnreadable(in: dataDirectory) else {
+            throw FullBackupError.unreadableSettings
+        }
         let account = try await connect().account().id
         let locked = try keys.locked(with: code)
         try FullBackupState.change(in: dataDirectory) { state in

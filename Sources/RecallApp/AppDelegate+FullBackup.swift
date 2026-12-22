@@ -457,8 +457,7 @@ extension AppDelegate {
                 }
                 try await turnOnFullBackup(code, database, session)
             },
-            hasBackupSettings: { [weak self] in self?.isFullBackupOn == true },
-            isBackupOn: { [weak self] in self?.fullBackupState?.isTurningOff == false }
+            settings: { RestoreSettings(in: directory) }
         )
         fullBackupWindow.show(
             title: "Restore",

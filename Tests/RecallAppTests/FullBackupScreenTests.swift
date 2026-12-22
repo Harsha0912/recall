@@ -148,8 +148,7 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
                 signIn: {},
                 restore: { _, _ in restored },
                 keepBackingUp: { _ in },
-                hasBackupSettings: { true },
-                isBackupOn: { isOn }
+                settings: { RestoreSettings(hasBackup: true, isBackupOn: isOn) }
             )
             await model.start()
             model.typed = RecoveryCode().text
@@ -173,8 +172,9 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
                     return RestoredHistory(madeAt: day, bytes: 1)
                 },
                 keepBackingUp: { try calls.use($0) },
-                hasBackupSettings: { calls.isBackupOn },
-                isBackupOn: { calls.isBackupOn }
+                settings: {
+                    RestoreSettings(hasBackup: calls.isBackupOn, isBackupOn: calls.isBackupOn)
+                }
             )
             await model.start()
             model.typed = RecoveryCode().text
@@ -184,6 +184,40 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
             await model.useCode()
             #expect(model.hasRestored)
             #expect(model.turnedOffBackup == wasOn)
+        }
+    }
+
+    @Test func aRestoreReadsTheSettingsThatAreReallyThere() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-restore-settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(FullBackupState.fileName)
+        #expect(RestoreSettings(in: folder) == RestoreSettings())
+        for isTurningOff in [false, true] {
+            let state =
+                """
+                {"id":"\(UUID().uuidString)","account":"a","lockedKeys":"","turnedOnAt":0,
+                "driveIsNearlyFull":false,"isTurningOff":\(isTurningOff)}
+                """
+            try Data(state.utf8).write(to: file)
+            let shown = RestoreSettings(in: folder)
+            #expect(shown == RestoreSettings(hasBackup: true, isBackupOn: !isTurningOff))
+        }
+        try Data("{".utf8).write(to: file)
+        try GoogleDriveSwitch.set(true, in: folder)
+        #expect(
+            RestoreSettings(in: folder) == RestoreSettings(hasBackup: true, keepsRecordings: true)
+        )
+    }
+
+    @Test func aRestoreOnlySaysRecordingsKeepGoingWhenTheyDo() {
+        for keeps in [false, true] {
+            let question = FullRestoreView.question(keepsRecordings: keeps)
+            let leftOff = FullRestoreView.leftOff(keepsRecordings: keeps)
+            #expect(question.contains("still go to Google Drive") == keeps)
+            #expect(leftOff.contains("still go to Google Drive") == keeps)
+            #expect(leftOff.contains("Text and database backups are off"))
         }
     }
 

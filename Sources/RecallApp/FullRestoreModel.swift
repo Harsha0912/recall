@@ -4,6 +4,21 @@ import RecallKit
 import RecallStorage
 import SwiftUI
 
+struct RestoreSettings: Equatable {
+    var hasBackup = false
+    var isBackupOn = false
+    var keepsRecordings = false
+}
+
+extension RestoreSettings {
+    init(in dataDirectory: URL) {
+        let file = dataDirectory.appendingPathComponent(FullBackupState.fileName)
+        hasBackup = FileManager.default.fileExists(atPath: file.path)
+        isBackupOn = (try? FullBackupState.load(in: dataDirectory))?.isTurningOff == false
+        keepsRecordings = GoogleDriveSwitch.isOn(in: dataDirectory)
+    }
+}
+
 @MainActor @Observable
 final class FullRestoreModel {
     enum Step: Equatable {
@@ -15,6 +30,7 @@ final class FullRestoreModel {
     private(set) var step = Step.intro
     private(set) var problem: String?
     private(set) var turnedOffBackup = false
+    private(set) var keepsRecordings = false
     var typed = ""
     private var code: RecoveryCode?
     private var hadBackup = false
@@ -22,21 +38,18 @@ final class FullRestoreModel {
     private let signIn: () async throws -> Void
     private let restore: (RecoveryCode, UUID?) async throws -> RestoredHistory
     private let keepBackingUp: (RecoveryCode) async throws -> Void
-    private let hasBackupSettings: () -> Bool
-    private let isBackupOn: () -> Bool
+    private let settings: () -> RestoreSettings
 
     init(
         signIn: @escaping () async throws -> Void,
         restore: @escaping (RecoveryCode, UUID?) async throws -> RestoredHistory,
         keepBackingUp: @escaping (RecoveryCode) async throws -> Void,
-        hasBackupSettings: @escaping () -> Bool = { false },
-        isBackupOn: @escaping () -> Bool = { false }
+        settings: @escaping () -> RestoreSettings = { RestoreSettings() }
     ) {
         self.signIn = signIn
         self.restore = restore
         self.keepBackingUp = keepBackingUp
-        self.hasBackupSettings = hasBackupSettings
-        self.isBackupOn = isBackupOn
+        self.settings = settings
     }
 
     var isBusy: Bool { [.signingIn, .restoring, .turningOn].contains(step) }
@@ -81,12 +94,14 @@ final class FullRestoreModel {
         guard let code else { return }
         problem = nil
         step = .restoring
-        if hasBackupSettings() { hadBackup = true }
+        if settings().hasBackup { hadBackup = true }
         do {
             let restored = try await restore(code, choice)
             typed = ""
-            turnedOffBackup = hadBackup && !hasBackupSettings()
-            if isBackupOn() {
+            let now = settings()
+            turnedOffBackup = hadBackup && !now.hasBackup
+            keepsRecordings = now.keepsRecordings
+            if now.isBackupOn {
                 self.code = nil
                 step = .stillOn(restored)
             } else {
@@ -226,10 +241,12 @@ struct FullRestoreView: View {
     private func done(_ restored: RestoredHistory) -> some View {
         Group {
             text(Self.result(restored))
-            text(
-                "Video and audio stay on Google Drive and play from there. Browser video that "
-                    + "Recall saved without an address was never uploaded, so it isn’t included."
-            )
+            if restored.madeAt != nil {
+                text(
+                    "Video and audio stay on Google Drive and play from there. Browser video that "
+                        + "Recall saved without an address was never uploaded, so it isn’t included."
+                )
+            }
             if model.turnedOffBackup {
                 text(
                     "Back Up Everything was still set up from before, and restoring turned it off. "
@@ -237,12 +254,7 @@ struct FullRestoreView: View {
                         + "Someone with that Google account and its recovery code could restore it."
                 )
             }
-            text(
-                "Back up this Mac too? Until its first backup finishes, something you delete here "
-                    + "can still be in an older one. If you choose Not Now, new video and audio "
-                    + "still go to Google Drive, because your older ones are only there. You can turn "
-                    + "that off in Settings → Storage."
-            )
+            text(Self.question(keepsRecordings: model.keepsRecordings))
             problem
             HStack {
                 Spacer()
@@ -258,7 +270,9 @@ struct FullRestoreView: View {
             text(Self.result(restored))
             text(
                 "Back Up Everything was already on for this history, so it stays on with the code "
-                    + "you saved when you turned it on. You can change that in Settings → Storage."
+                    + "you saved when you turned it on. If that backup is in another Google "
+                    + "account, sign in to that one in Settings → Storage. You can turn it off there "
+                    + "too."
             )
             HStack {
                 Spacer()
@@ -272,9 +286,7 @@ struct FullRestoreView: View {
             text(
                 isBackingUp
                     ? "Your history is back, and this Mac is backing up with the same code."
-                    : "Your history is back. Text and database backups are off on this Mac. "
-                        + "New video and audio still go to Google Drive. You can change both in "
-                        + "Settings → Storage."
+                    : Self.leftOff(keepsRecordings: model.keepsRecordings)
             )
             HStack {
                 Spacer()
@@ -291,6 +303,24 @@ struct FullRestoreView: View {
 
     private func text(_ text: String) -> some View {
         Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
+    }
+
+    static func question(keepsRecordings: Bool) -> String {
+        "Back up this Mac too? Until its first backup finishes, something you delete here can still "
+            + "be in an older one. "
+            + (keepsRecordings
+                ? "If you choose Not Now, new video and audio still go to Google Drive, because "
+                    + "your older ones may be only there. You can turn that off in Settings → "
+                    + "Storage."
+                : "Backing up also sends all finished video and audio to Google Drive.")
+    }
+
+    static func leftOff(keepsRecordings: Bool) -> String {
+        "Your history is back. Text and database backups are off on this Mac. "
+            + (keepsRecordings
+                ? "New video and audio still go to Google Drive. You can change both in Settings → "
+                    + "Storage."
+                : "You can turn them on in Settings → Storage.")
     }
 
     static func result(_ restored: RestoredHistory) -> String {

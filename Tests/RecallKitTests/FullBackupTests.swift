@@ -827,6 +827,9 @@ private final class BackedUpMac: @unchecked Sendable {
         )
         await #expect(throws: DecodingError.self) { _ = try await mac.backup().run(now: day) }
         await #expect(throws: DecodingError.self) { _ = try await mac.backup().turnOff() }
+        await #expect(throws: FullBackupError.unreadableSettings) {
+            try await mac.backup().turnOn(code: mac.code, now: day)
+        }
         try await mac.backup().turnOffUnreadable()
         #expect(try mac.state() == nil)
         #expect(try mac.tableCount() == 0)
