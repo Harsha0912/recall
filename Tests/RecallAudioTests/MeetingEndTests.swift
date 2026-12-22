@@ -739,7 +739,7 @@ private struct CancelledEnding {
     }
 }
 
-struct CancelledMeetingEndTests {
+@Suite(.timeLimit(.minutes(2))) struct CancelledMeetingEndTests {
     enum Stop: CaseIterable, Sendable {
         case grantCleared, consentWithdrawn, savedPause, lock, lockThenUnlock, permission
         case excluded, privateWindow, appGone, delete, turnedOff
@@ -783,8 +783,14 @@ struct CancelledMeetingEndTests {
         ending.call.survey.hang()
         let task = ending.end()
         try #require(await eventually(within: 10) { ending.call.survey.isWaiting })
-        await apply(stop, to: ending)
+        let stopping = Task { await apply(stop, to: ending) }
+        if stop == .turnedOff {
+            #expect(await eventually(within: 10) { await !ending.stream.isHoldingAudio })
+        } else {
+            await stopping.value
+        }
         ending.call.survey.stopHanging()
+        await stopping.value
         await task.value
         try await ending.expectNothingKept()
     }

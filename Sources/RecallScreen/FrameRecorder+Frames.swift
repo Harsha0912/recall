@@ -112,16 +112,17 @@ extension FrameRecorder {
     }
 
     func saveOpenSegments(endingAt end: Date) async {
-        let discardsBefore = discardCount
+        let discardsBefore = closingDiscards
         await finishEarlySaves()
         let segments = openSegments.values
         openSegments = [:]
+        let isPaused = isSavedPaused
         for segment in segments {
-            guard discardCount == discardsBefore else {
+            guard closingDiscards == discardsBefore, !isPaused else {
                 segment.cancel()
                 continue
             }
-            await save(segment, endingAt: end)
+            await close(segment, endingAt: end)
         }
         await savesFinished()
     }
@@ -141,6 +142,11 @@ extension FrameRecorder {
     }
 
     func discardOpenSegments() {
+        closingDiscards += 1
+        dropOpenSegments()
+    }
+
+    func dropOpenSegments() {
         discardCount += 1
         if !openSegments.isEmpty {
             let from = now().addingTimeInterval(-CoverageLimits.maxSegmentSpan)
@@ -153,15 +159,25 @@ extension FrameRecorder {
         discardEarlySaves()
     }
 
+    private var isSavedPaused: Bool { savedControl?().paused == true }
+
     func save(_ segment: OpenSegment, endingAt end: Date) async {
+        guard !isSavedPaused else {
+            segment.cancel()
+            return
+        }
+        await close(segment, endingAt: end)
+    }
+
+    private func close(_ segment: OpenSegment, endingAt end: Date) async {
         guard !segment.frames.isEmpty, !segment.localOnly || segment.session != nil else {
             segment.cancel()
             return
         }
-        let discardsBefore = discardCount
+        let discardsBefore = closingDiscards
         do {
             let closed = try await segment.finish(at: end)
-            guard discardCount == discardsBefore else {
+            guard closingDiscards == discardsBefore else {
                 segment.releasePending()
                 return
             }
@@ -189,12 +205,16 @@ extension FrameRecorder {
         let queue = saveQueue
         let context = context
         let space = videoSpace
-        let discards = bufferDiscards
-        let retractable = evidence != nil || videoGap.hold != nil
+        let deletesBefore = deletes
+        let discardsBefore = bufferDiscards
+        let isRetractable = evidence != nil || videoGap.hold != nil
         saving = Task {
             await previous?.value
             defer { segment.releasePending() }
-            if retractable, bufferDiscards != discards { return }
+            let isDiscarded = { [self] in
+                deletes != deletesBefore || isRetractable && bufferDiscards != discardsBefore
+            }
+            if isDiscarded() { return }
             let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?, VideoSegment?) =
                 await withCheckedContinuation {
                     continuation in
@@ -223,9 +243,7 @@ extension FrameRecorder {
             } else if let hold {
                 holdAfterSave(hold)
             }
-            if retractable, bufferDiscards != discards,
-                let file = Self.discardedFile(of: result, deferred: deferred)
-            {
+            if isDiscarded(), let file = Self.discardedFile(of: result, deferred: deferred) {
                 await remove(discarded: file)
                 return
             }

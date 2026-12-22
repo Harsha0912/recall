@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saveFramesWhenTimelineOpens()
         wireRecentReplay()
         controller.onChange = { [weak self] state in self?.stateChanged(state) }
+        controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
 
@@ -124,10 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        let opened = window.showIfNeeded(controller: controller, previous: previous)
-        if !opened && !AccessibilityReader.isTrusted {
-            AccessibilityReader.requestPermission()
-        }
+        window.showIfNeeded(controller: controller, previous: previous)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -293,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
+            lifecycleCoordinator.sourceLinesRead(lines, from: sources)
             if lines != controller.state.sourceLines {
                 controller.update { $0.sourceLines = lines }
             }

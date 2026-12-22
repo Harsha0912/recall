@@ -26,12 +26,19 @@ public enum FrameOrigin: String, Sendable {
     case stream, snapshot
 }
 
+struct ArrivalBlock: Equatable, Sendable {
+    var isBlocked: @Sendable () -> Bool = { false }
+
+    static func == (_: ArrivalBlock, _: ArrivalBlock) -> Bool { true }
+}
+
 public struct FrameSourceSettings: Equatable, Sendable {
     public var resolutionScale: Double
     public var maxFramesPerSecond: Double
     public var exclusions: ExclusionList
     public var ledger: FrameLedger
     public var trial: VisualTrial
+    var arrival = ArrivalBlock()
 
     public init(
         resolutionScale: Double,

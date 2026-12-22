@@ -495,7 +495,7 @@ case ":$PATH:" in
 esac
 echo ""
 echo "Start Recall:     open \"$dest\""
-echo "Start at login:   the welcome window, or: recall login-item enable"
+echo "Start at login:   on for new installs. To change it: the welcome window, or recall login-item enable or disable"
 echo "Update later:     Extract the next source ZIP into a new folder or update your Git checkout."
 echo "                  From there, run scripts/install.sh --update with the original --prefix and --bin-dir."
 echo "                  For a ZIP, close Recall connections first. Your chat apps can stay open."

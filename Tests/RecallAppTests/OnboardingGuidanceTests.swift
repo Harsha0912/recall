@@ -9,6 +9,31 @@ import UniformTypeIdentifiers
 
 @testable import RecallApp
 
+private let allAllowed = OnboardingAccess(
+    report: PermissionReport(
+        accessibility: .granted,
+        screenRecording: .granted,
+        microphone: .granted
+    ),
+    permissions: Permission.allCases
+)
+
+private func access(
+    _ accessibility: PermissionState,
+    _ screenRecording: PermissionState,
+    _ microphone: PermissionState,
+    permissions: [Permission] = Permission.allCases
+) -> OnboardingAccess {
+    OnboardingAccess(
+        report: PermissionReport(
+            accessibility: accessibility,
+            screenRecording: screenRecording,
+            microphone: microphone
+        ),
+        permissions: permissions
+    )
+}
+
 @MainActor
 struct OnboardingGuidanceTests {
     private func host(_ view: some View) -> NSWindow {
@@ -49,7 +74,12 @@ struct OnboardingGuidanceTests {
     private func text(in window: NSWindow) -> String {
         elements(in: window).compactMap { element in
             let value: (() -> Any?)? = element.accessibilityValue
-            return value?() as? String
+            let role: (() -> NSAccessibility.Role?)? = element.accessibilityRole
+            guard role?()?.rawValue == "AXHeading" else { return value?() as? String }
+            let label: (() -> String?)? = element.accessibilityLabel
+            let title: (() -> String?)? = element.accessibilityTitle
+            return [value?() as? String, label?(), title?()].compactMap { $0 }
+                .joined(separator: "\n")
         }.joined(separator: "\n")
     }
 
@@ -216,6 +246,7 @@ struct OnboardingGuidanceTests {
             OnboardingDoneView(
                 shortcut: nil,
                 latestSeen: { nil },
+                access: { allAllowed },
                 onAction: { actions.append($0) },
                 onDone: {}
             )
@@ -245,14 +276,106 @@ struct OnboardingGuidanceTests {
         #expect(!settings.firstSearchExpanded)
     }
 
+    @Test func theFinishScreenSaysWhenNothingCanBeRecorded() async throws {
+        var actions: [MenuAction] = []
+        let window = host(
+            OnboardingDoneView(
+                shortcut: nil,
+                latestSeen: { nil },
+                access: { access(.denied, .denied, .notAsked) },
+                onAction: { actions.append($0) },
+                onDone: {}
+            )
+        )
+        let done = text(in: window)
+        #expect(done.contains("Recall can’t record yet"))
+        #expect(!done.contains("Recording requested"))
+        #expect(done.contains(OnboardingAccess.reopenNote))
+        #expect(!done.contains("Settings → Diagnostics"))
+        for permission in Permission.allCases {
+            #expect(done.contains(OnboardingAccess.line(for: permission)))
+            #expect(OnboardingAccess.line(for: permission).hasPrefix(permission.title))
+        }
+        try press("Review Permissions…", in: window)
+        for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(actions == [.settings(.permissions)])
+    }
+
+    @Test func theFinishScreenNamesOnlyWhatIsMissing() {
+        func shown(_ access: OnboardingAccess) -> String {
+            text(
+                in: host(
+                    OnboardingDoneView(
+                        shortcut: nil,
+                        latestSeen: { nil },
+                        access: { access },
+                        onAction: { _ in },
+                        onDone: {}
+                    )
+                )
+            )
+        }
+        let partly = shown(access(.denied, .granted, .granted))
+        #expect(partly.contains("Recording requested"))
+        #expect(partly.contains(OnboardingAccess.line(for: .accessibility)))
+        #expect(!partly.contains(OnboardingAccess.line(for: .microphone)))
+        #expect(!partly.contains(OnboardingAccess.reopenNote))
+        #expect(!partly.contains("Settings → Diagnostics"))
+        let noScreen = shown(access(.granted, .denied, .granted))
+        #expect(noScreen.contains(OnboardingAccess.reopenNote))
+        #expect(noScreen.contains("Settings → Diagnostics"))
+        #expect(!shown(allAllowed).contains("Access needed"))
+        let noMicrophone = access(
+            .granted,
+            .granted,
+            .denied,
+            permissions: Permission.requestable(omittingMicrophone: true)
+        )
+        #expect(noMicrophone == allAllowed)
+    }
+
+    @Test func theFinishScreenFollowsAccessGivenLater() async throws {
+        var current = access(.denied, .denied, .notAsked)
+        var polls = 0
+        let view = OnboardingDoneView(
+            shortcut: nil,
+            latestSeen: {
+                polls += 1
+                return nil
+            },
+            access: { current },
+            onAction: { _ in },
+            onDone: {}
+        )
+        let window = host(view)
+        for _ in 0..<500 where polls == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(polls > 0)
+        #expect(text(in: window).contains("Recall can’t record yet"))
+        current = allAllowed
+        for _ in 0..<1000 where text(in: window).contains("Access needed") {
+            try await Task.sleep(for: .milliseconds(10))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        #expect(text(in: window).contains("Recording requested"))
+        #expect(!text(in: window).contains("Access needed"))
+    }
+
     @Test func returnSearchesAndEscapeDismissesWithoutOpeningSetup() async throws {
-        for (characters, code) in [("\r", UInt16(36)), ("\u{1b}", UInt16(53))] {
+        let nothing = access(.denied, .denied, .notAsked)
+        for (characters, code, shown, wanted) in [
+            ("\r", UInt16(36), allAllowed, [MenuAction.openSearchPage]),
+            ("\r", UInt16(36), nothing, [.settings(.permissions)]),
+            ("\r", UInt16(36), access(.denied, .granted, .granted), [.openSearchPage]),
+            ("\u{1b}", UInt16(53), allAllowed, []),
+            ("\u{1b}", UInt16(53), nothing, []),
+        ] {
             var actions: [MenuAction] = []
             var dismissed = 0
             let window = host(
                 OnboardingDoneView(
                     shortcut: "⌥F",
                     latestSeen: { nil },
+                    access: { shown },
                     onAction: { actions.append($0) },
                     onDone: { dismissed += 1 }
                 )
@@ -275,7 +398,7 @@ struct OnboardingGuidanceTests {
             for _ in 0..<40 where actions.isEmpty && dismissed == 0 {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            #expect(actions == (code == 36 ? [.openSearchPage] : []))
+            #expect(actions == wanted)
             #expect(dismissed == (code == 53 ? 1 : 0))
         }
     }

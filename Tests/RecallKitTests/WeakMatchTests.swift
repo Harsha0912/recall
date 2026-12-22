@@ -58,14 +58,14 @@ func aNonsenseQuerySaysItsMeaningHitsAreWeak(mode: SearchMode) async throws {
     #expect(MeaningSearch.weakMatchFloor(model: "hashing-test") == nil)
 }
 
-@Test func anAudioMatchBeyondThePageCannotHideAWeakScreenResult() async throws {
+@Test func aCloseAudioMatchComesBeforeAWeakScreenResult() async throws {
     let query = "zxqvbn flurbleglorp"
     let service = try await weakMatchService(transcript: query)
     let one = try await service.search(SearchRequest(query: query, mode: .meaning, limit: 1))
     let both = try await service.search(SearchRequest(query: query, mode: .meaning, limit: 2))
 
-    #expect(one.items.map(\.text) == ["the dentist moved my appointment"])
-    #expect(one.note == SearchService.weakMatchNote)
-    #expect(both.items.map(\.text) == ["the dentist moved my appointment", query])
+    #expect(one.items.map(\.text) == [query])
+    #expect(one.note == nil)
+    #expect(both.items.map(\.text) == [query, "the dentist moved my appointment"])
     #expect(both.note == nil)
 }

@@ -122,7 +122,7 @@ In a build with a client, choose **Settings… > Storage > Keep old video and au
 
 Choose the permissions you want in the welcome window. A green check means macOS granted that permission. You can skip the optional Claude Code connection and search locally. **Connect** adds a user-level `recall` entry in Claude Code. If you already have a different one, Recall leaves it alone unless you choose **Replace Entry**. You can [check your current setup](docs/first-run.md#instructions-for-your-agent) first. If setup fails, Recall shows the command without changing your clipboard. For a new entry only, select the command, Control-click it and choose **Copy** to use it in Terminal.
 
-On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
+On first launch, check that Recall is paused. Choose **Start recording** when ready. At **Recording requested**, check the Recall menu for active sources. **Access needed** names what Recall can’t use yet, and **Review Permissions…** opens the right page. **Recall can’t record yet** means it has none of them. Choose **Open search** for local history or **Check your first answer** for a guided search and an optional comparison with your agent. The guide opens without connecting an app.
 
 **Skip for now** and closing the welcome window leave the recording state unchanged. If paused, choose **Resume Recording** in the menu when ready. The window comes back if a permission you had not skipped goes missing. To ask again, choose **Settings → Permissions → Request Missing Permissions…**. On source installs, `recall permissions` lists the steps.
 
@@ -130,7 +130,7 @@ If macOS asks you to **Quit & Reopen** after allowing screen recording, do so an
 
 ### Start at login
 
-Turn on "Start Recall when I log in" in the welcome window, or run:
+On a new install, "Start Recall when I log in" is already on in the welcome window, and you can turn it off there. If Recall was already on this Mac, your setting stays as it was. To check or change it later, use **Settings… > General > Open at Login**, or run:
 
 ```sh
 recall login-item status
@@ -138,7 +138,7 @@ recall login-item enable
 recall login-item disable
 ```
 
-This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval` and Recall opens that page for you. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
+This uses Apple's `SMAppService`, so Recall shows up in System Settings, General, Login Items. Sometimes macOS wants you to approve it there first. Then `status` says `requires-approval`. When you turn it on yourself, Recall opens that page for you. On a new install, the welcome window tells you instead. Use the `recall` that install.sh linked. A copy outside Recall.app, such as `swift run recall`, cannot change the login item and says `not-found`.
 
 ## The menu bar
 
@@ -192,7 +192,7 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 ## Pause
 
-Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. The menu says **Pausing…** while Recall waits for the recorders to close. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
 
 Pause does not go back further than that. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
 

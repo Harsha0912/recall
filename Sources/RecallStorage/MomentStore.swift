@@ -19,6 +19,18 @@ public final class MomentStore: @unchecked Sendable {
         )
     }
 
+    package func saving<Result>(
+        if isAllowed: () -> Bool,
+        _ write: () throws -> Result
+    ) throws -> Result {
+        try database.inWriteScope {
+            guard isAllowed() else { throw CancellationError() }
+            let result = try write()
+            guard isAllowed() else { throw CancellationError() }
+            return result
+        }
+    }
+
     public func insert(_ moment: Moment) throws {
         try database.inWriteScope {
             let statement = try database.prepare(
