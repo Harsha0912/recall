@@ -5,18 +5,21 @@ final class PerfSpeed: @unchecked Sendable {
     private let lock = NSLock()
     private var costs: [Double] = []
     private var stopped = false
+    private var kept: UInt64 = 0
 
     init() {
         let thread = Thread { [self] in
-            var value = 1.0
+            var value = UInt64(getpid())
             while !lock.withLock({ stopped }) {
                 let start = Self.cpu()
-                for step in 1...400_000 { value = (value + Double(step)).squareRoot() }
+                for _ in 0..<2_000_000 { value = value &* 6_364_136_223_846_793_005 &+ (value >> 7) }
                 let cost = Self.cpu() - start
-                lock.withLock { costs.append(cost) }
+                lock.withLock {
+                    costs.append(cost)
+                    kept = value
+                }
                 usleep(200_000)
             }
-            if value < 0 { print(value) }
         }
         thread.qualityOfService = .userInteractive
         thread.start()
@@ -33,7 +36,7 @@ final class PerfSpeed: @unchecked Sendable {
             stopped = true
             let sorted = costs.sorted()
             guard let last = sorted.last else { return "none" }
-            return String(format: "%.1f to %.1f", sorted[sorted.count / 2], last)
+            return String(format: "%.1f to %.1f #%d", sorted[sorted.count / 2], last, Int(kept % 10))
         }
     }
 }

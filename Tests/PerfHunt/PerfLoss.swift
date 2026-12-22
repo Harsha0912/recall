@@ -330,6 +330,27 @@ enum Loss {
             serve.server.stop()
             return
         }
+        if environment["PERF_SCENES"] == "busy" {
+            for clients in [4, 8] {
+                try await scene(
+                    "\(link) ordinary x\(clients)", serve, socket, calls: ordinary,
+                    clients: clients, atLeast: 15, keepAsking: true
+                )
+            }
+            try await scene(
+                "\(link) mixed x24", serve, socket,
+                calls: ordinary + [
+                    call("MCP timeline, everything, 1000"),
+                    call("MCP transcript, everything, 2000"),
+                ], clients: 24, atLeast: 15, keepAsking: true
+            )
+            try await scene(
+                "\(link) errors x8", serve, socket, calls: errors, clients: 8, atLeast: 12
+            )
+            remote?.stop()
+            serve.server.stop()
+            return
+        }
         if environment["PERF_SCENES"] == "outlier" {
             let small = [
                 call("MCP context"), call("MCP timeline, everything, 1000"),
