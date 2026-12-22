@@ -15,7 +15,7 @@ guard words.count >= 4 else {
 
 enum Pages {
     static let buttons = [
-        "menu", "suggest", "download", "ask", "sheet", "popup", "leave", "private",
+        "menu", "suggest", "download", "ask", "sheet", "popup", "leave", "private", "tone",
     ]
 
     static func write(to folder: URL, port: String) throws {
@@ -24,9 +24,9 @@ enum Pages {
         func top(_ index: Int) -> Int { 10 + index * 40 }
         let style = "position:absolute;left:10px;width:180px;height:30px;font-size:14px;"
         let parts = [
-            "<select style='\(style)top:\(top(0))px'>"
+            "<select style='\(style)left:300px;top:\(top(0))px'>"
                 + (1...12).map { "<option>Choice \($0)</option>" }.joined() + "</select>",
-            "<input list=l placeholder=City style='\(style)top:\(top(1))px'><datalist id=l>"
+            "<input list=l placeholder=City style='\(style)left:300px;top:\(top(1))px'><datalist id=l>"
                 + ["Alder", "Aspen", "Ash", "Apple", "Acacia"].map { "<option value='\($0)'>" }
                 .joined() + "</datalist>",
             "<a href='file.bin' download style='\(style)top:\(top(2))px;background:#ccc'>Get</a>",
@@ -39,6 +39,10 @@ enum Pages {
                 + "onclick=\"location.href='\(left)/left.html'\">Leave</button>",
             "<button style='\(style)top:\(top(7))px' onclick=\"document.title='Private Browsing';"
                 + "document.body.style.background='#ff00ff'\">Private</button>",
+            "<button style='\(style)top:\(top(8))px' onclick=\"const a=new AudioContext(),"
+                + "o=a.createOscillator(),g=a.createGain();g.gain.value=0.02;"
+                + "o.frequency.value=330;o.connect(g).connect(a.destination);"
+                + "o.start();o.stop(a.currentTime+20);o.onended=()=>a.close()\">Tone</button>",
         ]
         func page(_ title: String, _ color: String, _ inside: String) -> String {
             "<!doctype html><meta charset=utf-8><title>\(title)</title>"
@@ -49,7 +53,7 @@ enum Pages {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (name, text) in [
             "index.html": page("Generated notes", "#285aa0", parts.joined()),
-            "second.html": page("Second notes", "#285aa0", ""),
+            "second.html": page("Second notes", "#00ff00", ""),
             "new.html": page("New window", "#00ff00", ""),
             "left.html": page("Left out", "#ff00ff", ""),
             "file.bin": String(repeating: "made up ", count: 4_000),
@@ -134,7 +138,10 @@ final class Driver {
             if value(node, kAXRoleAttribute) as? String == "AXWebArea" { return frame(node) }
             queue += value(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
         }
-        return nil
+        guard bundleID == "com.google.Chrome", let place = frame(window) else { return nil }
+        return CGRect(
+            x: place.minX, y: place.minY + 88, width: place.width, height: place.height - 88
+        )
     }
 
     func pause(_ seconds: Double) {
@@ -187,7 +194,7 @@ final class Driver {
         guard let index = Pages.buttons.firstIndex(of: name), let window = front(),
             let area = webArea(in: window)
         else { return false }
-        click(CGPoint(x: area.minX + 100, y: area.minY + CGFloat(25 + index * 40)))
+        click(CGPoint(x: area.minX + (index < 2 ? 390 : 100), y: area.minY + CGFloat(25 + index * 40)))
         return true
     }
 
@@ -239,6 +246,7 @@ final class Driver {
             pause(0.5)
         }
         print("STEP \(String(format: "%.2f", Date().timeIntervalSince1970)) \(name)")
+        mark("step-" + name.replacingOccurrences(of: " ", with: "-"))
         let done = work()
         let front =
             NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
@@ -259,6 +267,13 @@ final class Driver {
         let added = Set(listed().map(\.id)).subtracting(before).count
         print("ADDED \(name) \(added) windows")
         return true
+    }
+
+    func mark(_ name: String) {
+        guard let path = ProcessInfo.processInfo.environment["PERF_MARKS"] else { return }
+        let line = "\(name) \(Date().timeIntervalSince1970)\n"
+        let old = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        try? (old + line).write(toFile: path, atomically: true, encoding: .utf8)
     }
 
     func closeFront() {
@@ -388,9 +403,60 @@ final class Driver {
                     )
                     self.pause(6)
                     let there = self.frame(window)?.minX ?? 0
+                    let before = self.windows().count
+                    if self.press("popup") {
+                        self.pause(0.6)
+                        if self.windows().count > before, let new = self.front() {
+                            self.move(
+                                new,
+                                to: CGRect(
+                                    x: other.frame.minX + 500, y: top + 200, width: 420,
+                                    height: 320
+                                )
+                            )
+                            self.pause(9)
+                            print("SECOND DISPLAY window at \(self.frame(new)?.minX ?? 0)")
+                            self.closeFront()
+                        }
+                    }
                     self.move(window, to: CGRect(x: 40, y: 50, width: 980, height: 640))
                     self.pause(3)
                     return abs(there - other.frame.minX - 40) < 60
+                }
+            ),
+            ("home before tone", home),
+            (
+                "tone",
+                {
+                    guard self.bundleID == "com.google.Chrome" else { return true }
+                    self.pause(12)
+                    self.mark("quiet")
+                    self.pause(20)
+                    guard self.press("tone") else { return false }
+                    self.mark("tone")
+                    self.pause(20)
+                    self.mark("after")
+                    self.pause(12)
+                    self.mark("end")
+                    return true
+                }
+            ),
+            ("home before repeats", home),
+            (
+                "new windows",
+                {
+                    var made = 0
+                    for _ in 0..<10 {
+                        let before = self.windows().count
+                        guard self.pressed("popup", hold: 8) else { return false }
+                        if self.windows().count > before {
+                            made += 1
+                            self.closeFront()
+                        }
+                        self.pause(1.5)
+                    }
+                    print("MADE \(made) of 10 new windows")
+                    return made == 10
                 }
             ),
             ("home before leaving", home),
@@ -434,4 +500,5 @@ guard let driver = Driver(bundleID: words[2], port: port) else {
     print("NOT RUNNING \(words[2])")
     exit(5)
 }
-driver.run(Array(words.dropFirst(4)))
+for _ in 0..<40 where driver.front() == nil { driver.pause(0.5) }
+driver.run(words.dropFirst(4).map { $0.replacingOccurrences(of: "-", with: " ") })

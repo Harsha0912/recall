@@ -14,7 +14,7 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
-if ["browse", "browsestage", "windownumbers", "evenstage", "answers", "outlive", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+if ["singleshots", "realbrowser", "browse", "browsestage", "windownumbers", "evenstage", "answers", "outlive", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
     print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
     exit(3)
 }
@@ -114,6 +114,16 @@ case "browse":
         early: words[4] == "early", go: words[5], steady: words.contains("steady")
     )
     exit(worked ? 0 : 5)
+case "singleshots":
+    exit(
+        try await SingleShots.run(label: words[1], bundleID: words[2], stopFile: words[3]) ? 0 : 5
+    )
+case "realbrowser":
+    let proved = try await RealBrowserRuns.run(
+        label: words[1], bundleID: words[2], delay: number(3, 3.7),
+        checkedOnly: words[4] == "on", stopFile: words[5], steady: words.contains("steady")
+    )
+    exit(proved ? 0 : 5)
 case "windownumbers":
     FilterCountRuns.numbers(Int(number(1, 70_000)), seconds: number(2, 900))
     exit(0)
