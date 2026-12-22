@@ -199,20 +199,16 @@ enum FrontWindowJudge {
         unreadAddress: UnreadAddressPolicy,
         app: (Int32) -> FrontApp?,
         read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
-        arrived: FrontWindowStamp? = nil,
-        display: CGRect? = nil
+        arrived: FrontWindowStamp? = nil
     ) -> FrontWindowVerdict {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID)
         if let arrived, arrived != FrontWindowStamp(front) {
             let name = front.flatMap { app($0.processID)?.name }
             return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: name))
         }
-        guard let front else { return .eligible }
-        let isHidden =
-            filter?.hides(windowID: front.windowID, processID: front.processID) == true
-        guard !isHidden || isEmpty(display, behind: front, in: windows, filter: filter) else {
-            return .eligible
-        }
+        guard let front,
+            filter?.hides(windowID: front.windowID, processID: front.processID) != true
+        else { return .eligible }
         guard let owner = app(front.processID) else {
             return .excluded(FrontWindowBlock(reason: .unidentifiedApp, app: nil))
         }
@@ -235,28 +231,13 @@ enum FrontWindowJudge {
                 exclusions: exclusions,
                 isBrowser: owner.isBrowser
             )
-        else { return isHidden ? block(.frontWindowChanged) : .eligible }
-        guard !isHidden, reason == .browserURLUnavailable, unreadAddress == .keepLocalOnly,
-            let seen,
+        else { return .eligible }
+        guard reason == .browserURLUnavailable, unreadAddress == .keepLocalOnly, let seen,
             seen.page == .unread,
             BrowserWindowAddresses.titleMatches(accessibility: seen.title, windowList: front.title),
             !ScreenPrivacy.isAlwaysPrivate(bundleID: owner.bundleID, exclusions: exclusions)
         else { return block(reason) }
         return .localOnly(windowID: front.windowID, app: owner.name)
-    }
-
-    private static func isEmpty(
-        _ display: CGRect?,
-        behind front: OnScreenWindow,
-        in windows: [OnScreenWindow],
-        filter: FilterInEffect?
-    ) -> Bool {
-        guard let display, let filter, front.frame.intersects(display) else { return false }
-        return !windows.contains { window in
-            window.frame.intersects(display)
-                && !filter.hides(windowID: window.windowID, processID: window.processID)
-                && (filter.ownWindowIDs.contains(window.windowID) || window.mayHoldContent)
-        }
     }
 }
 
@@ -293,8 +274,7 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
             unreadAddress: unreadAddress,
             app: { Self.app(processID: $0, detection: detection) },
             read: read(_:window:),
-            arrived: frame.arrivedFront,
-            display: frame.front?.display
+            arrived: frame.arrivedFront
         )
     }
 

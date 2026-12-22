@@ -256,6 +256,7 @@ final class CaptureGate: @unchecked Sendable {
         var outsidePlan: Set<Int32> = []
         var ownWindow: UUID?
         var ownWindowSeenAt: Date?
+        var hasNothingToSee = false
     }
 
     enum Admission: Equatable, Sendable {
@@ -435,6 +436,10 @@ final class CaptureGate: @unchecked Sendable {
                 return .unjudgedWindow
             }
         }
+        let shown = Set(judged.map(\.windowID))
+        let isAnyLeftOut = windows.contains {
+            $0.isNormal && $0.frame.intersects(displayFrame) && !shown.contains($0.windowID)
+        }
         let processes = Set(judged.map(\.processID))
         let onDisplay = windows.filter { $0.frame.intersects(displayFrame) }.map(\.processID)
         return .allowed(
@@ -446,7 +451,9 @@ final class CaptureGate: @unchecked Sendable {
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
                 outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
                 ownWindow: ownWindow,
-                ownWindowSeenAt: ownWindowSeenAt
+                ownWindowSeenAt: ownWindowSeenAt,
+                hasNothingToSee: isAnyLeftOut && ownWindow == nil
+                    && !judged.contains(where: \.mayHoldContent)
             )
         )
     }
@@ -510,7 +517,7 @@ struct OnScreenWindow: Equatable, Sendable {
     }
 
     var mayHoldContent: Bool {
-        (0..<Int(CGWindowLevelForKey(.dockWindow))).contains(layer)
+        layer >= 0 && layer != Int(CGWindowLevelForKey(.dockWindow))
             && frame.width >= ScreenWindow.normalMinimumSide
             && frame.height >= ScreenWindow.normalMinimumSide
     }

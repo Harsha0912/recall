@@ -93,6 +93,7 @@ public struct ScreenFrame: @unchecked Sendable {
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
     var ownWindow: UUID?
+    var hasNothingToSee = false
     var hasDrawnTime = true
     var drawnAt: ContinuousClock.Instant?
     public var fillTicket: FillTicket?

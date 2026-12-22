@@ -196,7 +196,7 @@ struct SearchPicturesTests {
         #expect(pictures.image(for: shot) != nil)
     }
 
-    @Test(arguments: [(0, false), (6, false), (24, true)])
+    @Test(arguments: [(0, false), (2, false), (24, true)])
     func onlyAFullyBlackPictureIsLeftOut(line: Int, isShown: Bool) throws {
         let canvas = try #require(
             CGContext(
