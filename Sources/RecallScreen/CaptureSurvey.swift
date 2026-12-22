@@ -10,6 +10,7 @@ struct CaptureSurvey: Sendable {
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
     var windowServer = WindowServerProcess()
+    var presence: AppPresence?
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var processBundleID: String? = Bundle.main.bundleIdentifier
 
@@ -24,12 +25,16 @@ struct CaptureSurvey: Sendable {
         phase: (String) -> Void = { _ in }
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         phase("window list")
+        let startedAt = ContinuousClock.now
         let content = try await SCShareableContent.everything()
         phase("reading windows")
-        return (content, plan(of: content))
+        return (content, plan(of: content, listedAt: startedAt))
     }
 
-    func plan(of content: SCShareableContent) -> CaptureFilterPlan {
+    func plan(
+        of content: SCShareableContent,
+        listedAt time: ContinuousClock.Instant = .now
+    ) -> CaptureFilterPlan {
         let apps = identified(content.screenApps(detection: detection))
         let windows = content.screenWindows()
         let deadline = ContinuousClock.now + addresses.budget
@@ -45,7 +50,7 @@ struct CaptureSurvey: Sendable {
             records: records,
             deadline: deadline
         )
-        return CaptureFilterPlan.make(
+        let plan = CaptureFilterPlan.make(
             apps: apps,
             windows: windows,
             exclusions: exclusions,
@@ -55,6 +60,16 @@ struct CaptureSurvey: Sendable {
             titleReads: titleReads,
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence
+        )
+        presence?.surveyed(apps: apps, windows: windows, plan: plan, at: time)
+        return plan
+    }
+
+    func newPresence() -> AppPresence {
+        AppPresence(
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID
         )
     }
 

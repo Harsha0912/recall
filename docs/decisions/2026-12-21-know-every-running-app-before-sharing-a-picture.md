@@ -1,0 +1,22 @@
+# Know every running app before sharing a picture
+
+A picture can be shared with an AI app only when every visible app is known and no excluded app is running. Two things decide that.
+
+**Naming the window server.** ScreenCaptureKit lists macOS's `WindowServer` without a bundle identifier, so with a video trial on, no picture had an app list. `WindowServerProcess` now names it `com.apple.WindowServer` when all of these hold for the running process:
+
+- its program is at `WindowServer`'s path in the sealed system folder
+- it runs as the `_windowserver` user and was started by `launchd`
+- its running code is signed by Apple with that identifier
+
+A window's title or an app's name is never used. If a check fails or can't finish, the process stays unnamed. Any other unnamed process on screen still means no app list. The name is added only while a video trial is on, and not when an exclusion would match it, so the capture filter stays the same.
+
+**Checking the running apps.** `AppPresence` keeps the last minute of answers about which apps are running. A picture keeps its app list only when the answers cover the time from 5 seconds before it until it is released, and in all of them:
+
+- the list of running apps could be read
+- no excluded app or helper was running
+- no excluded, private or unread window was open, on screen or not
+- no Recall window was open
+
+The app list also names running apps that have no window, so hiding or excluding one later applies to earlier pictures too. Recall itself is not added to the list.
+
+The cost is that AI apps get no pictures while an excluded app is running, or for the first few seconds of a recording. What gets recorded, the hide and exclude rules, the tables and the stored formats don't change. Pictures saved without an app list stay that way.

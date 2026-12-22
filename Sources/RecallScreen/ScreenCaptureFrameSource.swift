@@ -34,6 +34,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
+    private var presence: AppPresence?
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -89,6 +90,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
+        let presence = recordingEvidence ? captureSurvey().newPresence() : nil
+        self.presence = presence
+        presence?.look()
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let (content, plan) = try await survey()
@@ -100,7 +104,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
             exclusions: exclusions,
-            ledger: settings.ledger
+            ledger: settings.ledger,
+            presence: presence
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
@@ -257,7 +262,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
-            records: records
+            records: records,
+            presence: presence
         )
     }
 
@@ -401,7 +407,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
             NSWorkspace.didTerminateApplicationNotification,
         ] {
             observers.append(
-                center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey]
+                    flow.presence?.appChanged((app as? NSRunningApplication).map(RunningApp.init))
                     Task { await self?.refresh(for: flow) }
                 }
             )

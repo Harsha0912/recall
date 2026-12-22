@@ -12,6 +12,7 @@ actor FrameFlow {
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
+    nonisolated let presence: AppPresence?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -23,6 +24,7 @@ actor FrameFlow {
         displays: Int,
         exclusions: ExclusionList,
         ledger: FrameLedger,
+        presence: AppPresence? = nil,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
@@ -33,6 +35,7 @@ actor FrameFlow {
             ledger: ledger
         )
         self.ledger = ledger
+        self.presence = presence
         self.exclusions = exclusions
         self.now = now
     }
@@ -67,6 +70,7 @@ actor FrameFlow {
 
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
+        presence?.look()
         guard frame.origin != .snapshot || frame.fillTicket != nil else {
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
@@ -185,6 +189,7 @@ actor FrameFlow {
             appliedAt: appliedAt,
             tightened: tightened
         )
+        if let presence { result.released = result.released.map(presence.sealed) }
         ledger.report()
         return result
     }
