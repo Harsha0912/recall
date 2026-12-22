@@ -655,3 +655,190 @@ func theNewestListLeavesOutAHiddenSite(query: String) async throws {
     #expect(titles.contains("garden.example"))
     #expect(!titles.contains("bank.example"))
 }
+
+private func match(_ text: String, spoken: Bool = false, daysAgo: Double, score: Double = 0.18)
+    -> SearchItem
+{
+    let time = MeaningFixture.start.addingTimeInterval(-daysAgo * 86_400)
+    let source: SearchItem.Source =
+        spoken
+        ? .audio(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: time,
+                endedAt: time.addingTimeInterval(4),
+                speaker: "me",
+                text: text
+            )
+        )
+        : .screen(
+            Moment(
+                timestamp: time,
+                appName: "Notes",
+                bundleID: "com.example.notes",
+                windowTitle: "Page",
+                text: text,
+                source: .accessibility
+            )
+        )
+    return SearchItem(source: source, snippet: "", score: score, foundBy: [.keyword])
+}
+
+private func ordered(
+    _ items: [SearchItem],
+    query: String = "ottilie fence",
+    strength: Double = NewerFirst.forPeople
+) -> [String] {
+    NewerFirst(query: query, matches: 200, strength: strength, now: MeaningFixture.start)
+        .ordered(items).map(\.text)
+}
+
+@Test(arguments: [NewerFirst.forPeople, NewerFirst.forApps])
+func anOldPageStaysBeforeANewerSpokenLineThatMatchesJustAsWell(strength: Double) {
+    let items = [
+        match("page", daysAgo: 20),
+        match("a line said today", spoken: true, daysAgo: 0.1),
+        match("recent page", daysAgo: 0.1, score: 0.175),
+    ]
+
+    #expect(
+        ordered(items, strength: strength) == ["page", "a line said today", "recent page"]
+    )
+}
+
+@Test func aTiedPageNeverPassesAPageThatMatchesBetter() {
+    let items = [
+        match("best page", daysAgo: 1, score: 2.0 / 11),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "best page", "old page"])
+}
+
+@Test(arguments: [2.0 / 11, 2.0 / 12])
+func aTiedPageNeverPassesALineThatWasAheadOfIt(score: Double) {
+    let items = [
+        match("a line said yesterday", spoken: true, daysAgo: 1, score: score),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "a line said yesterday", "old page"])
+}
+
+private struct FixedRandom: RandomNumberGenerator {
+    private var state: UInt64 = 22
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
+}
+
+@Test func keepingTiedPagesFirstOnlyRestoresTheOldOrder() {
+    var random = FixedRandom()
+    for _ in 0..<200 {
+        let items = (0..<30).map { index in
+            match(
+                "\(index)",
+                spoken: Bool.random(using: &random),
+                daysAgo: Double.random(in: 0...20, using: &random),
+                score: Double(Int.random(in: 0...6, using: &random)) / 40
+            )
+        }.sorted { $0.score > $1.score }
+        let newer = NewerFirst(
+            query: "ottilie fence",
+            matches: 200,
+            strength: NewerFirst.forPeople,
+            now: MeaningFixture.start
+        )
+        let old = items.map(\.text)
+        let totals = items.map { newer.score($0, matching: $0.score) }
+        let shown = newer.ordered(items).map { old.firstIndex(of: $0.text)! }
+
+        #expect(shown.sorted() == Array(items.indices))
+        for (place, first) in shown.enumerated() {
+            for second in shown[(place + 1)...] where totals[first] < totals[second] {
+                #expect(first < second)
+            }
+        }
+    }
+}
+
+@Test func aTiedPageMovesUpOnceTheBetterPageHasItsPlace() {
+    let items = [
+        match("best page", daysAgo: 0.01, score: 2.0 / 11),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+        match("weaker page", daysAgo: 0.02, score: 2.0 / 13),
+    ]
+
+    #expect(
+        ordered(items) == ["best page", "old page", "a line said today", "weaker page"]
+    )
+}
+
+@Test func forOneNameTheNewerSpokenLineComesFirst() {
+    let items = [
+        match("page", daysAgo: 20),
+        match("a line said today", spoken: true, daysAgo: 0.1),
+    ]
+
+    #expect(ordered(items, query: "ottilie") == ["a line said today", "page"])
+    #expect(ordered(items, query: "the ottilie") == ["a line said today", "page"])
+}
+
+@Test func tiedPagesStayInTheirNewOrderBeforeTheLine() {
+    let items = [
+        match("old page", daysAgo: 20),
+        match("newer page", daysAgo: 1),
+        match("a line said today", spoken: true, daysAgo: 0.1),
+        match("another line", spoken: true, daysAgo: 0.05),
+    ]
+
+    #expect(
+        ordered(items) == ["newer page", "old page", "another line", "a line said today"]
+    )
+}
+
+@Test func aSpokenLineThatWasAheadAnywayStaysAhead() {
+    let items = [
+        match("a line said today", spoken: true, daysAgo: 0.1),
+        match("equal page", daysAgo: 20),
+        match("weaker page", daysAgo: 20, score: 0.17),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "equal page", "weaker page"])
+}
+
+@Test func matchesFoundOnlyForBeingNewAreNotTies() {
+    let items = [
+        match("page", daysAgo: 3, score: 0),
+        match("a line said today", spoken: true, daysAgo: 0.1, score: 0),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "page"])
+}
+
+@Test func searchingANameAndAWordKeepsTheOldPageFirst() async throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.fixture.addMoment(
+        "Ottilie fence",
+        app: "Browser",
+        title: "Ottilie fence",
+        minutes: -21 * NameHistory.day
+    )
+    try history.fixture.addTranscript("Ottilie fence Ottilie", minutes: -60)
+
+    let answer = try await history.search("ottilie fence")
+    let before = try await history.search("ottilie fence", strength: 0)
+
+    #expect(before.items.first.map(title) == "Ottilie fence")
+    #expect(answer.items.first.map(title) == "Ottilie fence")
+    #expect(answer.items.prefix(2).map(\.text).last == "Ottilie fence Ottilie")
+}
