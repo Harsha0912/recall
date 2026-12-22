@@ -92,7 +92,7 @@ actor FrameFlow {
                 !gate.wasApprovedWhenDrawn(
                     token,
                     at: drawn,
-                    untilNow: frame.fillTicket != nil
+                    untilNow: frame.fillTicket != nil || !frame.hasDrawnTime
                 )
             {
                 witness.forget(frame.displayID)

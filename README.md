@@ -503,7 +503,7 @@ What happens to these recordings:
 - If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them.
 - When a Recall window closes or leaves a display, at most 2 more seconds of that display's video count as part of its recording and are deleted with it. The same goes for a display it crossed on the straight path between two places Recall saw it. No other display is included.
-- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes. Then Recall takes a fresh picture, even if nothing moves. If it can't, for example because recording is paused, those moments have no video. That display's video also waits up to about 4 seconds while a Recall window loads a picture.
+- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes. Then Recall takes a fresh picture, even if nothing moves. If it can't, for example because recording is paused, those moments have no video. That display's video also waits while a Recall window loads a picture, up to about 4 seconds, and for as long as you keep typing or stepping through the timeline.
 - An older version of Recall treats these recordings as ordinary history. Delete them before going back to one, and restart AI apps that were connected before an update.
 
 ### Record private windows

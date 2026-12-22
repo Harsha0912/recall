@@ -163,7 +163,9 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
             displayID: displayID,
             heldAt: heldAt
         )
-        frame.drawnAt = Self.drawnAt(sampleBuffer, heldAt: heldAt)
+        let drawnAt = Self.drawnAt(sampleBuffer, heldAt: heldAt)
+        frame.drawnAt = drawnAt ?? heldAt - .seconds(5)
+        frame.hasDrawnTime = drawnAt != nil
         send(frame)
     }
 
@@ -286,11 +288,11 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     }
 
     private static func drawnAt(_ sampleBuffer: CMSampleBuffer, heldAt: ContinuousClock.Instant)
-        -> ContinuousClock.Instant
+        -> ContinuousClock.Instant?
     {
         let shown = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let age = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), shown).seconds
-        guard age.isFinite, age >= 0 else { return heldAt - .seconds(5) }
+        guard age.isFinite, age >= 0 else { return nil }
         return heldAt - .seconds(age)
     }
 

@@ -40,10 +40,13 @@ extension VideoStore {
         let limit = MomentStore.onScreenLimit
         let at = "frames.captured_at"
         let shown = try "(" + HiddenFunction.shownSQL(hidden, table: "s.", alsoAt: at) + ")"
+        func counts(_ table: String) -> String {
+            "(\(MomentStore.originalSQL(table)) OR \(table)rowid = frames.moment_rowid)"
+        }
         let justRead = """
             coalesce((SELECT \(shown) AND (\(at) <= s.timestamp + \(allowance)
                 OR \(at) BETWEEN s.updated_at AND s.updated_at + \(allowance))
-            FROM moments AS s WHERE s.timestamp <= \(at)
+            FROM moments AS s WHERE s.timestamp <= \(at) AND \(counts("s."))
             ORDER BY s.timestamp DESC LIMIT 1), 0)
             """
         let hiddenNearby = """
@@ -52,16 +55,18 @@ extension VideoStore {
         let nothingHiddenNearby = """
             NOT EXISTS (SELECT 1 FROM moments AS s
             WHERE s.timestamp BETWEEN \(at) - \(limit) AND \(at) + \(allowance)
-                AND \(hiddenNearby))
+                AND \(counts("s.")) AND \(hiddenNearby))
             AND NOT EXISTS (SELECT 1 FROM (SELECT rowid AS rowid, * FROM moments
-                WHERE timestamp <= \(at) ORDER BY timestamp DESC LIMIT 2) AS s
+                WHERE timestamp <= \(at) AND \(counts("moments."))
+                ORDER BY timestamp DESC LIMIT 2) AS s
             WHERE \(hiddenNearby))
             """
         let nextIsShown = """
             NOT EXISTS (SELECT 1 FROM moments AS s
             WHERE s.timestamp = (SELECT min(timestamp) FROM moments
-                    WHERE timestamp > \(at) AND timestamp <= \(at) + \(limit))
-                AND NOT \(shown))
+                    WHERE timestamp > \(at) AND timestamp <= \(at) + \(limit)
+                        AND \(counts("moments.")))
+                AND \(counts("s.")) AND NOT \(shown))
             """
         return [justRead, nothingHiddenNearby, nextIsShown].joined(separator: " AND ")
     }

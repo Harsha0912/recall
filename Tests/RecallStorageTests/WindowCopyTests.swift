@@ -307,3 +307,100 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
     )
     #expect(whole.pendingFilesDeleted == 6)
 }
+
+private func sharedTimes(_ database: RecallDatabase, copies: [UUID], areShown: Bool) throws
+    -> Set<Date>
+{
+    var filter = ShareFilter(bundleIDs: ["com.example.Vault"])
+    if areShown, let last = copies.last {
+        let row = try #require(try database.moments.rowID(for: last))
+        filter.windowCopies = WindowCopyRange(after: 0, through: row, newest: last)
+    }
+    return Set(
+        try database.hiding(filter).video.showingOnlyProvenApps()
+            .frames(from: at(-10_000), to: at(10_000)).map(\.capturedAt)
+    )
+}
+
+private struct Read {
+    var bundleID: String
+    var from: TimeInterval
+    var to: TimeInterval
+}
+
+private func fill(_ reads: [Read], frames: [TimeInterval], in database: RecallDatabase) throws
+    -> [UUID]
+{
+    var copies: [UUID] = []
+    for read in reads {
+        let moment = Moment(
+            timestamp: at(read.from),
+            appName: "App",
+            bundleID: read.bundleID,
+            windowTitle: "window",
+            text: "words",
+            source: .accessibility,
+            updatedAt: at(read.to)
+        )
+        try database.moments.insert(moment)
+        if OwnApp.isRecall(read.bundleID) { copies.append(moment.id) }
+    }
+    for time in frames {
+        try video("\(time)", display: 2, from: time, to: time + 0.4, frames: [time], in: database)
+    }
+    return copies
+}
+
+@Test func aRecallWindowNeverVouchesForAPictureOfSomethingElse() throws {
+    let vault = "com.example.Vault"
+    let notes = "com.apple.Notes"
+    let cases: [([Read], TimeInterval)] = [
+        ([Read(bundleID: notes, from: 0, to: 3)], 8.5),
+        (
+            [
+                Read(bundleID: vault, from: -1_000, to: 4),
+                Read(bundleID: notes, from: 4.4, to: 4.6),
+            ], 5.5
+        ),
+    ]
+    for (reads, frame) in cases {
+        let database = try TempDatabase().openDatabase()
+        let copy = Read(bundleID: OwnApp.bundleID, from: frame - 0.5, to: 20)
+        let copies = try fill(reads + [copy], frames: [frame], in: database)
+        #expect(try sharedTimes(database, copies: copies, areShown: true).isEmpty)
+    }
+}
+
+@Test(arguments: 1...12)
+func otherPicturesAreSharedAsIfNoRecallWindowWasRecorded(seed: UInt64) throws {
+    var state = seed &* 0x9E37_79B9_7F4A_7C15 &+ 1
+    func roll(_ sides: Int) -> Int {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        return Int(state % UInt64(sides))
+    }
+    var others: [Read] = []
+    var copies: [Read] = []
+    var time = 0.0
+    for _ in 0..<60 {
+        time += Double(roll(60)) / 10
+        let end = time + Double(roll(80)) / 10
+        switch roll(6) {
+        case 0: others.append(Read(bundleID: "com.example.Vault", from: time, to: end))
+        case 1, 2: copies.append(Read(bundleID: OwnApp.bundleID, from: time, to: end))
+        default: others.append(Read(bundleID: "com.apple.Notes", from: time, to: end))
+        }
+        time = end
+    }
+    let frames = Set((0..<80).map { _ in Double(roll(Int(time * 10))) / 10 + 0.05 }).sorted()
+    let plain = try TempDatabase().openDatabase()
+    _ = try fill(others, frames: frames, in: plain)
+    let expected = try sharedTimes(plain, copies: [], areShown: false)
+    #expect(!expected.isEmpty)
+    let mixed = try TempDatabase().openDatabase()
+    let saved = try fill(others + copies, frames: frames, in: mixed)
+    for areShown in [true, false] {
+        #expect(try sharedTimes(mixed, copies: saved, areShown: areShown) == expected)
+    }
+}

@@ -747,3 +747,29 @@ func aLateFrameOfARecallWindowIsMarkedOrDropped(late: Int) async {
     #expect(!own.wasApproved(token, at: clock.time))
     #expect(!own.wasApproved(UUID(), at: during))
 }
+
+@Test func aFrameWithNoDrawnTimeNeedsAnApprovalThatStillHolds() async {
+    for isHeld in [false, true] {
+        let both = await TwoDisplays()
+        let desk = both.desk
+        desk.clock.pass(.seconds(10))
+        both.flow.gate.lookForOwnWindow()
+        if isHeld { desk.own.hold(desk.token) }
+        desk.move(to: place.offsetBy(dx: 1_000, dy: 0))
+        var frame = ScreenFrame(
+            pixelBuffer: squareFrame(x: 10, at: 0).pixelBuffer,
+            capturedAt: desk.clock.date,
+            displayID: 1,
+            heldAt: desk.clock.time
+        )
+        frame.drawnAt = desk.clock.time - .seconds(5)
+        frame.hasDrawnTime = false
+        _ = both.flow.arrived(frame, onDisplayAt: display)
+        let kept = await both.flow.surveyed(
+            startedAt: desk.clock.time,
+            plan: plan([9: desk.token]),
+            displays: [1, 2]
+        ) { _ in true }.released
+        #expect(kept.map(\.ownWindow) == (isHeld ? [] : [desk.token]))
+    }
+}
