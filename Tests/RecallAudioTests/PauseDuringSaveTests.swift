@@ -6,10 +6,15 @@ import os
 @testable import RecallAudio
 @testable import RecallStorage
 
-private struct MicSaveRig {
+private struct SaveRig {
     let context: CaptureContext
     let writer: RecallDatabase
+    let stream: AudioStream
     let mic = FakeAudioInput()
+    let system: SystemAudioInput
+    let source: FakeSystemAudioSource
+    let clock: TestClock
+    let surveyTimer = TestTimer()
     let handler = CollectingHandler()
     let recorder: AudioRecorder
     let paused: OSAllocatedUnfairLock<Bool>
@@ -19,7 +24,10 @@ private struct MicSaveRig {
     let onCheck: OSAllocatedUnfairLock<@Sendable () -> Void>
     let start = Date() - 100
 
-    init() throws {
+    init(_ stream: AudioStream = .mic) throws {
+        self.stream = stream
+        let clock = TestClock(start)
+        self.clock = clock
         let base = try makeTestContext()
         let url = base.dataDirectory.appendingPathComponent("busy.db")
         let keys = InMemoryKeyStore()
@@ -43,11 +51,34 @@ private struct MicSaveRig {
         self.busySaves = busySaves
         self.onRetry = onRetry
         self.onCheck = onCheck
+        let savedControl: @Sendable () -> RecordingState = {
+            onCheck.withLock { $0 }()
+            return RecordingState(
+                paused: paused.withLock { $0 },
+                callMode: true,
+                discardBuffersRequestedAt: deleteRequest.withLock { $0 }
+            )
+        }
+        let source = FakeSystemAudioSource(
+            apps: [ListedApp(processID: 10, bundleID: "com.example.call")],
+            heard: { clock.heard(at: $0) }
+        )
+        self.source = source
+        system = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: []) },
+            source: source,
+            savedControl: savedControl,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil,
+            deadline: SurveyDeadline(sleep: { [surveyTimer] _ in await surveyTimer.wait() }),
+            ledger: AudioHoldLedger(write: { _ in })
+        )
         recorder = AudioRecorder(
             context: context,
             chunkHandler: handler,
-            inputs: [.mic: mic],
-            options: AudioRecorderOptions(streams: [.mic]),
+            inputs: [.mic: mic, .system: system],
+            options: AudioRecorderOptions(streams: [stream]),
             timing: .fast,
             workFolder: base.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
@@ -58,21 +89,30 @@ private struct MicSaveRig {
                 }
                 onRetry.withLock { $0 }(save)
             },
-            savedControl: {
-                onCheck.withLock { $0 }()
-                return RecordingState(
-                    paused: paused.withLock { $0 },
-                    discardBuffersRequestedAt: deleteRequest.withLock { $0 }
-                )
-            }
+            savedControl: savedControl
         )
     }
 
     func lock() throws { try writer.database.execute("BEGIN IMMEDIATE") }
     func unlock() throws { try writer.database.execute("COMMIT") }
 
-    func speak(seconds: Double) {
-        mic.push(TestAudio.syllables(seconds: seconds), startingAt: start)
+    func begin() async throws {
+        await recorder.apply(state())
+        try await recorder.start()
+    }
+
+    func state(paused: Bool = false) -> RecordingState {
+        RecordingState(paused: paused, callMode: stream == .system)
+    }
+
+    func speak(seconds: Double) async {
+        let words = TestAudio.syllables(seconds: seconds)
+        guard stream == .system else { return mic.push(words, startingAt: start) }
+        #expect(source.isRunning)
+        let from = clock.now
+        source.push(words, startingAt: from)
+        clock.set(from + seconds + 2)
+        await system.refreshFilter()
     }
 
     func rows() throws -> [AudioSegment] {
@@ -92,7 +132,10 @@ private struct MicSaveRig {
         ).run()
     }
 
-    func remove() { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    func remove() {
+        surveyTimer.releaseAll()
+        try? FileManager.default.removeItem(at: context.dataDirectory)
+    }
 }
 
 private final class StopTask: Sendable {
@@ -109,10 +152,12 @@ private final class StopTask: Sendable {
     }
 }
 
-struct MicPauseSaveTests {
-    @Test(arguments: [false, true])
-    func aPauseDropsTheMicClipStillBeingSaved(databaseFreesUp: Bool) async throws {
-        let rig = try MicSaveRig()
+struct PauseDuringSaveTests {
+    @Test(arguments: [AudioStream.mic, .system], [false, true])
+    func aPauseDropsTheClipStillBeingSaved(stream: AudioStream, databaseFreesUp: Bool)
+        async throws
+    {
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
         let pause = StopTask()
         let (recorder, writer, paused) = (rig.recorder, rig.writer, rig.paused)
@@ -120,12 +165,12 @@ struct MicPauseSaveTests {
             $0 = { _ in
                 paused.withLock { $0 = true }
                 if databaseFreesUp { try? writer.database.execute("COMMIT") }
-                pause.begin { await recorder.apply(RecordingState(paused: true)) }
+                pause.begin { await recorder.apply(rig.state(paused: true)) }
             }
         }
-        try await recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 31)
+        await rig.speak(seconds: 31)
         #expect(await pause.finish())
         if !databaseFreesUp { try rig.unlock() }
 
@@ -138,32 +183,35 @@ struct MicPauseSaveTests {
         #expect(recorder.lastSavedMicrophoneEnd == nil)
     }
 
-    @Test func aPauseUndoneRightAwayStillDropsTheClipBeingSaved() async throws {
-        let rig = try MicSaveRig()
+    @Test(arguments: [AudioStream.mic, .system])
+    func aPauseUndoneRightAwayStillDropsTheClipBeingSaved(
+        stream: AudioStream
+    ) async throws {
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
-        let saves = rig.recorder.micSaves
+        let saves = rig.recorder.saveGate
         rig.onRetry.withLock { $0 = { _ in saves.discardSaves() } }
-        try await rig.recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 31)
+        await rig.speak(seconds: 31)
         #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
-        await rig.recorder.apply(RecordingState(paused: true))
+        await rig.recorder.apply(rig.state(paused: true))
         try rig.unlock()
         #expect(rig.files() == 0)
         #expect(try rig.restart().recovered == 0)
 
-        await rig.recorder.apply(RecordingState())
-        rig.speak(seconds: 31)
+        await rig.recorder.apply(rig.state())
+        await rig.speak(seconds: 31)
         #expect(await eventually { rig.handler.chunks.count == 1 })
         #expect(try rig.rows().count == 1)
         await rig.recorder.stop()
     }
 
     @Test func pausingAndDeletingRecentAudioStopMicSavesAndOtherStopsDoNot() async throws {
-        let rig = try MicSaveRig()
+        let rig = try SaveRig()
         defer { rig.remove() }
-        let saves = rig.recorder.micSaves
-        try await rig.recorder.start()
+        let saves = rig.recorder.saveGate
+        try await rig.begin()
         var away = RecordingState()
         away.isAway = true
         await rig.recorder.apply(away)
@@ -180,11 +228,12 @@ struct MicPauseSaveTests {
         await rig.recorder.stop()
     }
 
-    @Test(arguments: [false, true])
-    func aDeleteCommandDropsMicClipsFromBeforeItUntilTheRecorderAnswers(
+    @Test(arguments: [AudioStream.mic, .system], [false, true])
+    func aDeleteCommandDropsClipsFromBeforeItUntilTheRecorderAnswers(
+        stream: AudioStream,
         databaseFreesUp: Bool
     ) async throws {
-        let rig = try MicSaveRig()
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
         let (writer, deleteRequest) = (rig.writer, rig.deleteRequest)
         rig.onRetry.withLock {
@@ -193,9 +242,9 @@ struct MicPauseSaveTests {
                 if databaseFreesUp { try? writer.database.execute("COMMIT") }
             }
         }
-        try await rig.recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 61)
+        await rig.speak(seconds: 61)
         #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
         await rig.recorder.stop()
         if !databaseFreesUp { try rig.unlock() }
@@ -205,8 +254,61 @@ struct MicPauseSaveTests {
         #expect(try rig.rows().isEmpty)
         #expect(rig.handler.chunks.isEmpty)
 
-        try await rig.recorder.start()
-        rig.speak(seconds: 31)
+        try await rig.begin()
+        await rig.speak(seconds: 31)
+        #expect(await eventually { rig.handler.chunks.count == 1 })
+        await rig.recorder.stop()
+    }
+
+    @Test func deletingRecentAudioDropsTheCallModeClipStillBeingSaved() async throws {
+        let rig = try SaveRig(.system)
+        defer { rig.remove() }
+        let saves = rig.recorder.saveGate
+        rig.onRetry.withLock { $0 = { _ in saves.discardSaves() } }
+        try await rig.begin()
+        try rig.lock()
+        await rig.speak(seconds: 31)
+        #expect(await eventually { rig.busySaves.withLock { $0 } == 1 })
+        await rig.recorder.discardBuffered()
+        try rig.unlock()
+        #expect(rig.files() == 0)
+        #expect(try rig.restart().recovered == 0)
+
+        await rig.speak(seconds: 31)
+        #expect(await eventually { rig.handler.chunks.count == 1 })
+        await rig.recorder.stop()
+    }
+
+    @Test(arguments: [false, true])
+    func turningCallModeOffKeepsTheClipStillBeingSaved(databaseFreesUp: Bool) async throws {
+        let rig = try SaveRig(.system)
+        defer { rig.remove() }
+        let stopping = StopTask()
+        let (recorder, writer) = (rig.recorder, rig.writer)
+        rig.onRetry.withLock {
+            $0 = { _ in
+                if databaseFreesUp { try? writer.database.execute("COMMIT") }
+                stopping.begin { await recorder.apply(RecordingState()) }
+            }
+        }
+        try await rig.begin()
+        try rig.lock()
+        await rig.speak(seconds: 31)
+        #expect(await stopping.finish())
+        await recorder.stop()
+        if !databaseFreesUp { try rig.unlock() }
+        #expect(try rig.restart().errors == [])
+        let first = try #require(try rig.rows().first)
+        #expect(abs(first.startedAt.timeIntervalSince(rig.start)) < 1)
+    }
+
+    @Test func aRequestTheRecorderMissedIsAnsweredWhenItTurnsOn() async throws {
+        let rig = try SaveRig(.system)
+        defer { rig.remove() }
+        try await rig.begin()
+        rig.recorder.saveGate.discardSaves()
+        await rig.recorder.apply(rig.state())
+        await rig.speak(seconds: 31)
         #expect(await eventually { rig.handler.chunks.count == 1 })
         await rig.recorder.stop()
     }
@@ -219,7 +321,7 @@ struct MicPauseSaveTests {
     func otherStopsKeepTheMicClipStillBeingSaved(_ stop: KeptStop, databaseFreesUp: Bool)
         async throws
     {
-        let rig = try MicSaveRig()
+        let rig = try SaveRig()
         defer { rig.remove() }
         let stopping = StopTask()
         let (recorder, writer) = (rig.recorder, rig.writer)
@@ -238,9 +340,9 @@ struct MicPauseSaveTests {
                 }
             }
         }
-        try await recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 31)
+        await rig.speak(seconds: 31)
         #expect(await stopping.finish())
         if !databaseFreesUp { try rig.unlock() }
         #expect(try rig.restart().errors == [])
@@ -250,8 +352,11 @@ struct MicPauseSaveTests {
         await recorder.stop()
     }
 
-    @Test func aPauseKeepsAnEarlierClipThatIsWaitingToBeSaved() async throws {
-        let rig = try MicSaveRig()
+    @Test(arguments: [AudioStream.mic, .system])
+    func aPauseKeepsAnEarlierClipThatIsWaitingToBeSaved(
+        stream: AudioStream
+    ) async throws {
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
         let pause = StopTask()
         let (recorder, paused) = (rig.recorder, rig.paused)
@@ -259,12 +364,12 @@ struct MicPauseSaveTests {
             $0 = { save in
                 guard save == 2 else { return }
                 paused.withLock { $0 = true }
-                pause.begin { await recorder.apply(RecordingState(paused: true)) }
+                pause.begin { await recorder.apply(rig.state(paused: true)) }
             }
         }
-        try await recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 61)
+        await rig.speak(seconds: 61)
         #expect(await pause.finish())
         try rig.unlock()
 
@@ -277,8 +382,11 @@ struct MicPauseSaveTests {
         await recorder.stop()
     }
 
-    @Test func aPauseWhileTheRecoveryNoteIsWrittenRemovesTheNoteAndTheClip() async throws {
-        let rig = try MicSaveRig()
+    @Test(arguments: [AudioStream.mic, .system])
+    func aPauseWhileTheRecoveryNoteIsWrittenRemovesTheNoteAndTheClip(
+        stream: AudioStream
+    ) async throws {
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
         let paused = rig.paused
         let folder = MediaFolder(dataDirectory: rig.context.dataDirectory)
@@ -290,11 +398,11 @@ struct MicPauseSaveTests {
                 paused.withLock { $0 = true }
             }
         }
-        try await rig.recorder.start()
+        try await rig.begin()
         try rig.lock()
-        rig.speak(seconds: 31)
+        await rig.speak(seconds: 31)
         #expect(await eventually { noted.withLock { $0 } })
-        await rig.recorder.apply(RecordingState(paused: true))
+        await rig.recorder.apply(rig.state(paused: true))
         try rig.unlock()
 
         #expect(rig.files() == 0)
@@ -303,8 +411,11 @@ struct MicPauseSaveTests {
         await rig.recorder.stop()
     }
 
-    @Test func aPauseRightAfterTheSaveRemovesTheAudioEvenWhileTheDatabaseIsBusy() async throws {
-        let rig = try MicSaveRig()
+    @Test(arguments: [AudioStream.mic, .system])
+    func aPauseRightAfterTheSaveRemovesTheAudioEvenWhileTheDatabaseIsBusy(
+        stream: AudioStream
+    ) async throws {
+        let rig = try SaveRig(stream)
         defer { rig.remove() }
         let (database, writer, paused) = (rig.context.database, rig.writer, rig.paused)
         let landed = OSAllocatedUnfairLock(initialState: false)
@@ -322,15 +433,15 @@ struct MicPauseSaveTests {
                 }
             }
         }
-        try await rig.recorder.start()
-        rig.speak(seconds: 31)
+        try await rig.begin()
+        await rig.speak(seconds: 31)
         #expect(await eventually { landed.withLock { $0 } })
-        await rig.recorder.apply(RecordingState(paused: true))
+        await rig.recorder.apply(rig.state(paused: true))
 
         #expect(rig.files() == 0)
         #expect(try rig.rows().count == 1)
         try rig.unlock()
-        await rig.recorder.apply(RecordingState(paused: true))
+        await rig.recorder.apply(rig.state(paused: true))
         #expect(try rig.rows().isEmpty)
         await rig.recorder.stop()
         #expect(rig.handler.chunks.isEmpty)

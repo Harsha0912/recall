@@ -2,7 +2,7 @@ import Foundation
 import RecallCore
 import os
 
-final class MicSaveGate: Sendable {
+final class AudioSaveGate: Sendable {
     private struct Discards {
         var requests = 0
         var handledDelete: Date?

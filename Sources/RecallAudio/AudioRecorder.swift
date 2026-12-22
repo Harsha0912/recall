@@ -9,7 +9,7 @@ public actor AudioRecorder: CaptureSource {
     private let saver: AudioSegmentSaver
     private let recorders: [StreamRecorder]
     private nonisolated let systemInput: SystemAudioInput?
-    nonisolated let micSaves: MicSaveGate
+    nonisolated let saveGate: AudioSaveGate
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -80,8 +80,8 @@ public actor AudioRecorder: CaptureSource {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
-        let micSaves = MicSaveGate(savedControl: savedControl)
-        self.micSaves = micSaves
+        let saveGate = AudioSaveGate(savedControl: savedControl)
+        self.saveGate = saveGate
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -100,7 +100,7 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules, replayCut: replayCut),
                 timing: timing,
                 speechCheck: speechCheck,
-                micSaves: stream == .mic ? micSaves : nil,
+                saveGate: saveGate,
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
@@ -185,7 +185,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func start() async throws {
         saver.removeLeftovers()
-        micSaves.handleSavedDelete()
+        saveGate.handleSavedDelete()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
         asleep = false
@@ -217,11 +217,11 @@ public actor AudioRecorder: CaptureSource {
 
     public func discardBuffered() async {
         meetingEnd = nil
-        micSaves.discardSaves()
-        micSaves.handleSavedDelete()
+        saveGate.discardSaves()
+        saveGate.handleSavedDelete()
         queue?.discardWaiting()
         for recorder in recorders {
-            await recorder.discardOpenChunk(answering: micSaves.discardRequests)
+            await recorder.discardOpenChunk(answering: saveGate.discardRequests)
         }
         await chunkHandler.discardBuffered()
         saver.forgetMicEnd()
@@ -246,7 +246,7 @@ public actor AudioRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         self.state = state
-        if state.paused { micSaves.discardSaves() }
+        if state.paused { saveGate.discardSaves() }
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
         if state.isStopped || state.callMode { systemInput?.meeting.end() }
@@ -300,7 +300,7 @@ public actor AudioRecorder: CaptureSource {
         meeting.useManual(state.callMode)
         if let queue = activeQueue(for: .system) {
             streamsOn.insert(.system)
-            await recorder.turnOn(sendingTo: queue)
+            await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
         } else if streamsOn.remove(.system) != nil {
             queue?.finishStretches()
         }
@@ -326,7 +326,7 @@ public actor AudioRecorder: CaptureSource {
             }
             if let queue = activeQueue(for: recorder.stream) {
                 streamsOn.insert(recorder.stream)
-                await recorder.turnOn(sendingTo: queue)
+                await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
             } else {
                 if streamsOn.remove(recorder.stream) != nil { ended = true }
                 let discards =
@@ -334,7 +334,7 @@ public actor AudioRecorder: CaptureSource {
                     && systemInput?.meeting.isEnding == false
                 await recorder.turnOff(
                     keepingOpenChunk: !state.paused && !discards,
-                    answering: micSaves.discardRequests
+                    answering: saveGate.discardRequests
                 )
             }
         }
