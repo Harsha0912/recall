@@ -19,8 +19,16 @@ package struct NewerFirst {
     private let best: Double
     private let namesOneThing: Bool
     private let keepsTiedPagesFirst: Bool
+    private let unfinished: String?
 
-    init(query: String, matches: Int, strength: Double, now: Date, lists: Int = 2) {
+    init(
+        query: String,
+        matches: Int,
+        strength: Double,
+        now: Date,
+        lists: Int = 2,
+        lastWordUnfinished: Bool = false
+    ) {
         best = Double(lists) / (RankFusion.k + 1)
         words = Set(Self.words(in: query))
         self.now = now
@@ -31,10 +39,19 @@ package struct NewerFirst {
         namesOneThing = strength > 0 && words.count == 1
         pull = strength * min(1, max(0, crowd)) / Double(content * content)
         keepsTiedPagesFirst = pull > 0 && content > 1
+        unfinished = lastWordUnfinished && pull > 0 ? Self.words(in: query).last : nil
     }
 
     func ordered(_ matches: [SearchItem]) -> [SearchItem] {
-        let totals = matches.map { score($0, matching: $0.score) }
+        let whole = unfinished.map { word in matches.map { Self.has(word, in: $0) } }
+        let someWhole = whole?.contains(true) == true
+        let totals = matches.indices.map { index in
+            score(
+                matches[index],
+                matching: matches[index].score,
+                pulled: !someWhole || whole?[index] == true
+            )
+        }
         let isBefore = { (left: Int, right: Int) in
             (totals[right], left) < (totals[left], right)
         }
@@ -67,9 +84,19 @@ package struct NewerFirst {
         return page.score > 0 && page.score == line.score
     }
 
-    func score(_ item: SearchItem, matching score: Double) -> Double {
+    private static func has(_ word: String, in item: SearchItem) -> Bool {
+        let texts =
+            switch item.source {
+            case .screen(let moment):
+                [moment.windowTitle, moment.appName, moment.url ?? "", moment.text]
+            case .audio(let record): [record.text, record.speaker ?? ""]
+            }
+        return texts.contains { TextBytes.hasWord(word, in: $0) }
+    }
+
+    func score(_ item: SearchItem, matching score: Double, pulled: Bool = true) -> Double {
         let days = max(0, now.timeIntervalSince(Self.lastSeen(item))) / 86_400
-        let total = score / best + pull / (1 + days / Self.halfAfterDays)
+        let total = score / best + (pulled ? pull / (1 + days / Self.halfAfterDays) : 0)
         return saysLittleElse(item) ? total * Self.tinyLineShare : total
     }
 

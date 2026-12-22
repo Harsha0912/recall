@@ -77,6 +77,7 @@ struct ResultLists {
         groupingSpeech: Bool = false,
         query: String = "",
         newerFirst strength: Double = 0,
+        lastWordUnfinished: Bool = false,
         now: Date = Date()
     ) -> [SearchItem] {
         let scores = RankFusion.fuse(lists)
@@ -96,7 +97,8 @@ struct ResultLists {
             matches: matches.count,
             strength: strength,
             now: now,
-            lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1
+            lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1,
+            lastWordUnfinished: lastWordUnfinished
         )
         let ranked = newer.ordered(matches) + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
