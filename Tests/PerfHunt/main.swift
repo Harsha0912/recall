@@ -14,7 +14,7 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
-if ["answers", "outlive", "marker", "return", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+if ["lists", "lists-once", "answers", "outlive", "marker", "return", "bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
     print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
     exit(3)
 }
@@ -99,6 +99,12 @@ case "workstage":
     WorkStage.run(work: Int(number(1, 10)), quiet: Int(number(2, 6)), hidden: Int(number(3, 100)))
 case "answers":
     try await AnswerRuns.run(words[1], calls: Int(number(2, 8_000)), gap: Int(number(3, 0)))
+    exit(0)
+case "lists":
+    try await ListRuns.run(seconds: number(1, 900))
+    exit(0)
+case "lists-once":
+    await ListRuns.once()
     exit(0)
 case "outlive":
     try await OutliveRuns.run(seconds: Int(number(1, 300)), alone: words.contains("alone"))
