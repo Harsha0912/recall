@@ -129,14 +129,13 @@ final class MeetingController {
     private var sound = Sound.off
     private var loop: Task<Void, Never>?
     private var closed = false
-<<<<<<< 023982c910d5ddf22334ad36633489d106145798
     private var losses: [Loss] = []
     private static let mostLosses = 256
-    private var savingEnd: (id: UUID, app: MeetingApp, episode: UUID?, withdraw: () -> Void)?
-=======
     private var savingEnd:
-        (id: UUID, app: MeetingApp, since: ContinuousClock.Instant, withdraw: () -> Void)?
->>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
+        (
+            id: UUID, app: MeetingApp, episode: UUID?, since: ContinuousClock.Instant,
+            withdraw: () -> Void
+        )?
 
     init(
         preferences: [MeetingApp: MeetingPreference],
@@ -446,11 +445,7 @@ final class MeetingController {
                 }
             }
         }
-<<<<<<< 023982c910d5ddf22334ad36633489d106145798
-        savingEnd = (id, app, status.episode, withdraw)
-=======
-        savingEnd = (id, app, clock(), withdraw)
->>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
+        savingEnd = (id, app, status.episode, clock(), withdraw)
     }
 
     private func reconcile(
