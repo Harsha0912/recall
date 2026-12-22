@@ -120,6 +120,9 @@ enum PerfHistory {
             var text = ""
             for _ in 0..<PerfText.blocks { text += pool[Int.random(in: 0..<pool.count, using: &random)] }
             for _ in 0..<3 { text += PerfText.line(&random) }
+            if ProcessInfo.processInfo.environment["PERF_ERRORS"] == "1", index % 40 < 3 {
+                text += "TypeError: \(PerfText.words[(day * 7 + index / 40) % 500]) is undefined\n"
+            }
             var url: String?
             if app == "Safari" {
                 url = "https://example.test/\(PerfText.word(&random))/\(PerfText.word(&random))"
