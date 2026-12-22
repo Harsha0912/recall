@@ -166,6 +166,14 @@ public final class MomentStore: @unchecked Sendable {
             """
         let sql: String
         if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {
+            let typed = try typedMatches(
+                ftsQuery: ftsQuery,
+                phrase: phrase,
+                limit: limit,
+                excerpt: excerpt,
+                shown: shown
+            )
+            if let typed { return typed }
             sql = """
                 WITH ranked AS MATERIALIZED (
                     SELECT m.rowid AS hit, bm25(moments_fts) AS score
@@ -208,6 +216,53 @@ public final class MomentStore: @unchecked Sendable {
             hits.append(SearchHit(moment: moment, snippet: statement.string(at: 9) ?? ""))
         }
         return hits
+    }
+
+    static let mostTiesRead = 200
+
+    private func typedMatches(
+        ftsQuery: String,
+        phrase: Bool,
+        limit: Int,
+        excerpt: String,
+        shown: String
+    ) throws -> [SearchHit]? {
+        guard limit > 0 else { return nil }
+        let statement = try database.prepare(
+            """
+            SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
+                   m.url, moments_fts.text, m.source, m.updated_at,
+                   \(excerpt), moments_fts.rank, m.rowid
+            FROM moments_fts
+            CROSS JOIN moments AS m ON m.rowid = moments_fts.rowid
+            WHERE moments_fts MATCH ?3
+              AND \(shown)
+            ORDER BY moments_fts.rank
+            """
+        )
+        try statement.bind(phrase ? "" : Self.highlightStart, at: 1)
+        try statement.bind(phrase ? "" : Self.highlightEnd, at: 2)
+        try statement.bind(ftsQuery, at: 3)
+
+        var rows: [(hit: SearchHit, score: Double, time: Double, rowID: Int64)] = []
+        while try statement.step() {
+            let score = statement.double(at: 10)
+            if rows.count >= limit {
+                if score != rows[limit - 1].score { break }
+                guard rows.count - limit < Self.mostTiesRead else { return nil }
+            }
+            let hit = SearchHit(
+                moment: try Self.moment(from: statement),
+                snippet: statement.string(at: 9) ?? ""
+            )
+            rows.append((hit, score, statement.double(at: 1), statement.int64(at: 11)))
+        }
+        rows.sort { first, second in
+            if first.score != second.score { return first.score < second.score }
+            if first.time != second.time { return first.time > second.time }
+            return first.rowID < second.rowID
+        }
+        return rows.prefix(limit).map(\.hit)
     }
 
     public func count() throws -> Int {
