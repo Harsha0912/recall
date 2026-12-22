@@ -337,8 +337,13 @@ func clickLowerPage() {
     else { return say("click no window") }
     let point = CGPoint(x: window.midX, y: window.maxY - 40)
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+        CGEvent(
+            mouseEventSource: nil,
+            mouseType: type,
+            mouseCursorPosition: point,
+            mouseButton: .left
+        )?
+        .post(tap: .cghidEventTap)
         usleep(80_000)
     }
 }
@@ -359,7 +364,8 @@ func compareBrowser(_ copy: Copy) {
     let box = folder.appendingPathComponent("box.html")
     try? "<!doctype html><title>Plain page</title><p>Nothing here</p>"
         .write(to: plain, atomically: true, encoding: .utf8)
-    try? ("<!doctype html><title>Plain box</title><input type=search id=q>"
+    try?
+        ("<!doctype html><title>Plain box</title><input type=search id=q>"
         + "<script>document.getElementById('q').focus()</script>")
         .write(to: box, atomically: true, encoding: .utf8)
     let recall = [
@@ -382,9 +388,247 @@ func compareBrowser(_ copy: Copy) {
     }
 }
 
+func readOutput(_ tool: String, _ arguments: [String]) -> Data {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = arguments
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return Data() }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return data
+}
+
+struct LogLine {
+    let at: Double
+    let message: String
+}
+
+func recallLog(_ pid: pid_t, from start: Date) -> [LogLine] {
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.dateFormat = "yyyy-MM-dd HH:mm:ssZ"
+    let data = readOutput(
+        "/usr/bin/log",
+        [
+            "show", "--info", "--style", "ndjson", "--start",
+            format.string(from: start.addingTimeInterval(-2)), "--predicate",
+            "subsystem == \"io.github.harsha0912.recall\" AND processID == \(pid)",
+        ]
+    )
+    let stamp = DateFormatter()
+    stamp.locale = Locale(identifier: "en_US_POSIX")
+    stamp.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSZ"
+    return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+        guard
+            let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+            let time = object["timestamp"] as? String, let date = stamp.date(from: time),
+            let message = object["eventMessage"] as? String
+        else { return nil }
+        return LogLine(at: date.timeIntervalSince(start) * 1000, message: message)
+    }
+}
+
+final class Typist: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private let file: URL
+    private var pid: pid_t = 0
+
+    init(_ folder: URL) throws {
+        file = folder.appendingPathComponent("screen-\(UUID().uuidString.prefix(6)).txt")
+        try "A page of made-up words".write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    func start() -> Bool {
+        _ = run("/usr/bin/open", ["-a", "TextEdit", file.path])
+        var area: AXUIElement?
+        _ = wait(20, every: 100_000) {
+            guard
+                let app = NSRunningApplication.runningApplications(
+                    withBundleIdentifier: "com.apple.TextEdit"
+                ).first
+            else { return false }
+            self.pid = app.processIdentifier
+            area = search(AXUIElementCreateApplication(app.processIdentifier)) {
+                attribute($0, kAXRoleAttribute) as? String == "AXTextArea"
+            }
+            return area != nil
+        }
+        guard let area else { return false }
+        let box = UncheckedArea(area: area)
+        Thread.detachNewThread { [self] in
+            var lines: [String] = []
+            var step = 0
+            while !lock.withLock({ stopped }) {
+                step += 1
+                lines.append(
+                    (0..<9).map { _ in "word\(Int.random(in: 0..<40_000))" }.joined(separator: " ")
+                )
+                if lines.count > 30 { lines.removeFirst(12) }
+                AXUIElementSetAttributeValue(
+                    box.area,
+                    kAXValueAttribute as CFString,
+                    lines.joined(separator: "\n") as CFString
+                )
+                usleep(1_000_000)
+            }
+        }
+        return true
+    }
+
+    func front() {
+        NSRunningApplication(processIdentifier: pid)?.activate()
+    }
+
+    func stop() {
+        lock.withLock { stopped = true }
+        if pid > 0 { kill(pid, SIGKILL) }
+    }
+}
+
+struct UncheckedArea: @unchecked Sendable { let area: AXUIElement }
+
+func savedTimes(_ log: [LogLine]) -> [Double] {
+    log.filter {
+        $0.message.hasPrefix("capture: saved") || $0.message.hasPrefix("capture: updated")
+    }.map(\.at)
+}
+
+func gaps(_ label: String, _ log: [LogLine], _ from: Double, _ to: Double) {
+    let checks = log.filter { $0.message.hasPrefix("capture:") && $0.at >= from && $0.at <= to }
+    let saves = savedTimes(log).filter { $0 >= from && $0 <= to }
+    func text(_ times: [Double]) -> String {
+        let sizes = zip(times, times.dropFirst()).map { $1 - $0 }.sorted()
+        guard !sizes.isEmpty else { return "n \(times.count)" }
+        return
+            "n \(times.count) gap_ms median \(f(sizes[sizes.count / 2], 0)) worst \(f(sizes.last!, 0))"
+    }
+    say(
+        "saving \(label) seconds \(f((to - from) / 1000, 0)) checks \(text(checks.map(\.at))) saves \(text(saves))"
+    )
+}
+
+func recordRun(_ arguments: [String]) throws {
+    let label = arguments[6]
+    let ending = arguments[7]
+    let folder = URL(fileURLWithPath: arguments[3], isDirectory: true)
+    let typist = try Typist(folder.deletingLastPathComponent())
+    guard typist.start() else { return say("typing did not start") }
+    defer { typist.stop() }
+    sleep(3)
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent("app-status.json"))
+    let begun = Date()
+    let copy = try Copy(
+        app: arguments[2],
+        folder: folder,
+        service: arguments[4],
+        models: arguments[5]
+    )
+    let zero = copy.started
+    let icon = wait(60) { copy.item != nil }.map { _ in now() - zero }
+    let menu = wait(60) { copy.menuItem("Settings") != nil }.map { _ in now() - zero }
+    let recording = wait(90, every: 10_000) { copy.status()["state"] as? String == "recording" }
+        .map { _ in now() - zero }
+    let frame = wait(60, every: 20_000) {
+        (copy.status()["sources"] as? [String] ?? []).contains {
+            $0.hasPrefix("Visual record") && !$0.contains(" 0 frames")
+                && $0.contains("frames kept")
+        }
+    }.map { _ in now() - zero }
+    let early = usage(copy.pid)
+    sleep(12)
+    let later = usage(copy.pid)
+    var log = recallLog(copy.pid, from: begun)
+    func text(_ value: Double?) -> String { value.map { f($0, 0) } ?? "never" }
+    say(
+        "record \(label) icon_ms \(text(icon)) menu_ms \(text(menu)) "
+            + "sources_ms \(text(log.first { $0.message.hasPrefix("started ") }?.at)) "
+            + "recording_ms \(text(recording)) first_save_ms \(text(savedTimes(log).first)) "
+            + "first_frame_status_ms \(text(frame)) cpu_ms \(f(early.cpu, 0)) "
+            + "next12s_cpu_ms \(f(later.cpu - early.cpu, 0)) app_MB \(f(later.footprint, 1)) "
+            + "log_lines \(log.count)"
+    )
+    if label.contains("first") {
+        for line in log.prefix(8) { say("line \(f(line.at, 0)) \(line.message.prefix(130))") }
+        for line in copy.status()["sources"] as? [String] ?? [] {
+            say("source \(line.prefix(160))")
+        }
+    }
+    if ending == "windows" {
+        func mark() -> Double { Date().timeIntervalSince(begun) * 1000 }
+        var phases: [(String, Double, Double)] = []
+        func phase(_ name: String, _ body: () -> Void) {
+            typist.front()
+            sleep(2)
+            let from = mark()
+            body()
+            phases.append((name, from, mark()))
+        }
+        phase("nothing-open") { sleep(30) }
+        phase("menu") {
+            for _ in 0..<12 {
+                openMenu(copy)
+                usleep(1_200_000)
+            }
+        }
+        phase("storage") {
+            guard openSettings(copy, "settings-while-recording"), let window = copy.window else {
+                return
+            }
+            for _ in 0..<8 {
+                for name in ["Storage", "General"] { choose(copy, window, name) }
+                usleep(500_000)
+            }
+        }
+        closeWindow(copy)
+        phase("closed-again") { sleep(20) }
+        log = recallLog(copy.pid, from: begun)
+        for (name, from, to) in phases { gaps(name, log, from, to) }
+    }
+    if ending == "crash" {
+        kill(copy.pid, SIGKILL)
+        copy.process.waitUntilExit()
+    } else {
+        let start = now()
+        copy.quit()
+        say("quit ms \(f(now() - start, 0))")
+    }
+}
+
+func choose(_ copy: Copy, _ window: AXUIElement, _ name: String) {
+    guard
+        let outline = search(window, { attribute($0, kAXRoleAttribute) as? String == "AXOutline" }),
+        let heading = search(window, { attribute($0, kAXRoleAttribute) as? String == "AXHeading" }),
+        let row = elements(outline, kAXRowsAttribute).first(where: { row in
+            search(row, { text($0).contains(name) }) != nil
+        })
+    else { return say("act page missing \(name)") }
+    work(copy, "recording-page:\(name)") {
+        AXUIElementSetAttributeValue(
+            outline,
+            kAXSelectedRowsAttribute as CFString,
+            [row] as CFArray
+        )
+        return wait(20, every: 1_000) {
+            text(heading).contains(name)
+                && (name != "Storage"
+                    || search(window) {
+                        text($0).contains { $0.hasPrefix("Available on this disk") }
+                    } != nil)
+        }
+    }
+}
+
 let arguments = CommandLine.arguments
 guard arguments.count >= 6 else { exit(64) }
 let mode = arguments[1]
+if mode == "record" {
+    try recordRun(arguments)
+    exit(0)
+}
 let folder = URL(fileURLWithPath: arguments[3], isDirectory: true)
 say(
     "allowed accessibility \(AXIsProcessTrusted()) post \(CGPreflightPostEventAccess()) "

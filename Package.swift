@@ -123,6 +123,12 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "HistoryMaker",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "scripts/window_cost/HistoryMaker",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
