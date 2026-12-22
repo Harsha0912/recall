@@ -10,7 +10,7 @@ Measured on five cloud Macs with generated text and the bigger model, 100 search
 
 | Wait for a search | Before | After |
 |---|---:|---:|
-| Middle | 186 to 213 ms | 11 to 17 ms |
-| Longest | 502 to 626 ms | 33 to 41 ms |
+| Middle | 186 to 208 ms | 11 to 17 ms |
+| Longest | 465 to 611 ms | 33 to 41 ms |
 
 With nothing being indexed, a search takes about 3 ms, as before.
