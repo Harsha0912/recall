@@ -74,7 +74,7 @@ final class Soak {
                 storedAudio: EncryptedAudioReader(mediaFiles: context.mediaFiles))
             : TranscriptionPipeline(context: context)
         let meaning = MeaningSetup(tier: context.tier)
-        worker = scripted ? nil : meaning.engine() as? WorkerEmbeddingEngine
+        worker = scripted || profile == "big" ? nil : meaning.engine() as? WorkerEmbeddingEngine
         engine = worker ?? HashEngine()
         say("engines: speech \(scripted ? "scripted" : "real"), meaning \(worker == nil ? "hash" : "real"), tier \(context.tier.rawValue)")
 
@@ -110,7 +110,7 @@ final class Soak {
         )
         let search = ServiceSearch(
             database: database, engine: engine,
-            isReady: { scripted || meaning.folder.isDownloaded(meaning.model) }
+            isReady: { [profile] in scripted || profile == "big" || meaning.folder.isDownloaded(meaning.model) }
         )
         sources = LiveSources(sources: [
             AwayAwareSource(wrapping: screenText, gate: gate),
@@ -125,6 +125,7 @@ final class Soak {
         coordinator = LifecycleCoordinator(
             gate: gate, control: control, lockCheckStore: MemoryLockStore(), builds: MacOSBuild()
         )
+        if profile == "big", try database.moments.count() == 0 { try Self.fill(database) }
         audit = Audit(database)
         try audit.look()
         say("already there: moments \(audit.moments) frames \(audit.frames) clips \(audit.clips) schema \(try database.schemaVersion())")
@@ -137,6 +138,39 @@ final class Soak {
         audit.micSeconds = 0
         audit.systemSeconds = 0
         audit.transcripts = 0
+    }
+
+    static func fill(_ database: RecallDatabase) throws {
+        let begin = Date()
+        let first = begin.addingTimeInterval(-80 * 86_400)
+        let step = 80.0 * 86_400 / 100_000
+        for part in 0..<200 {
+            try autoreleasepool {
+                var maker = ScreenMaker(Scene.allCases[part % Scene.allCases.count], serial: part)
+                try database.inTransaction {
+                    for index in 0..<500 {
+                        let at = first.addingTimeInterval(Double(part * 500 + index) * step)
+                        let shot = maker.next(at: at)
+                        try database.moments.insert(
+                            Moment(
+                                timestamp: at, appName: shot.appName, bundleID: shot.bundleID,
+                                windowTitle: "Old \(shot.windowTitle) \(index / 10)", url: shot.url,
+                                text: String(shot.text.prefix(2_500)), source: .accessibility
+                            )
+                        )
+                        if index % 10 < 3 {
+                            try database.transcripts.insert(
+                                TranscriptRecord(
+                                    stream: .mic, startedAt: at, endedAt: at.addingTimeInterval(8),
+                                    speaker: "You", text: maker.sentence(18)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            if part % 40 == 39 { say("NOTE filled \((part + 1) * 500) screens in \(f(Date().timeIntervalSince(begin))) s") }
+        }
     }
 
     func run() async throws {
