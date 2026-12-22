@@ -545,6 +545,7 @@ struct MeetingEndTests {
         try writer.database.execute("BEGIN IMMEDIATE")
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
         try #require(await eventually(within: 10) { ended.withLock { $0 } })
+        try await Task.sleep(for: .seconds(4))
         await call.recorder.discardBuffered()
         #expect(call.input.meeting.isEnding)
         await call.recorder.apply(RecordingState())
