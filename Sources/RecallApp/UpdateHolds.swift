@@ -43,6 +43,7 @@ enum UpdateWait: Equatable, Sendable {
     case held(UpdateHolds.Reason)
     case locked
     case inCall
+    case onCall
     case backupRemoval
     case busy
     case startupFailed
@@ -53,6 +54,23 @@ enum UpdateWait: Equatable, Sendable {
     case noWayBack
 
     static let quietInput: TimeInterval = 90
+
+    static func app(
+        callMode: Bool,
+        onCall: @autoclosure () -> Bool,
+        savingCall: Bool,
+        backupRemoval: Bool,
+        libraryOpen: Bool,
+        libraryFailed: Bool,
+        workIdle: @autoclosure () -> Bool
+    ) -> UpdateWait? {
+        if callMode { return .inCall }
+        if onCall() { return .onCall }
+        if savingCall { return .held(.recording) }
+        if backupRemoval { return .backupRemoval }
+        guard libraryOpen else { return libraryFailed ? .startupFailed : .busy }
+        return workIdle() ? nil : .busy
+    }
 
     static func decide(
         requested: Bool,
@@ -76,6 +94,7 @@ enum UpdateWait: Equatable, Sendable {
         case .held(.onboarding): "Waiting for setup to finish."
         case .locked: "Waiting until this Mac is unlocked."
         case .inCall: "Waiting for call mode to end."
+        case .onCall: "Waiting for your call to end."
         case .backupRemoval: "Waiting for a backup cleanup to finish."
         case .busy: "Waiting for Recall to finish background work."
         case .startupFailed:

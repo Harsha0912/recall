@@ -14,6 +14,12 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var isAway = false
     public var screenAway = false
     private var trial: VisualTrial?
+    private var ownWindowChoice: OwnWindowRecording?
+
+    public var ownWindows: OwnWindowRecording {
+        get { ownWindowChoice ?? .off }
+        set { ownWindowChoice = newValue == .off ? nil : newValue }
+    }
 
     public var visualTrial: VisualTrial {
         get { trial ?? .off }
@@ -51,6 +57,9 @@ public struct RecordingState: Equatable, Codable, Sendable {
         request = try container.decodeIfPresent(AppRequest.self, forKey: .request)
         updateStop = try? container.decodeIfPresent(UpdateStopRequest.self, forKey: .updateStop)
         visualTrial = (try? container.decodeIfPresent(VisualTrial.self, forKey: .trial)) ?? .off
+        ownWindows =
+            (try? container.decodeIfPresent(OwnWindowRecording.self, forKey: .ownWindowChoice))
+            ?? .off
     }
 
     public static let unreadable = RecordingState(paused: true)
@@ -58,6 +67,27 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public func timedPauseIsOver(at now: Date) -> Bool {
         guard paused, let pausedUntil else { return false }
         return now >= pausedUntil
+    }
+
+    package mutating func pause(until end: Date) {
+        paused = true
+        pausedUntil = end
+    }
+
+    package func recordsMore(than old: RecordingState) -> Bool {
+        let end = pausedUntil ?? .distantFuture
+        let oldEnd = old.pausedUntil ?? .distantFuture
+        if old.paused, !paused || end < oldEnd { return true }
+        if callMode, !old.callMode { return true }
+        if visualRecordEnabled, !old.visualRecordEnabled { return true }
+        for marking in [false, true]
+        where ownWindows.records(marking: marking) && !old.ownWindows.records(marking: marking) {
+            return true
+        }
+        let trial = visualTrial
+        let oldTrial = old.visualTrial
+        if trial.steadySampling, !oldTrial.steadySampling { return true }
+        return trial.keepUnreadAddressLocally && !oldTrial.keepUnreadAddressLocally
     }
 
     public var isStopped: Bool { paused || isAway }
@@ -74,5 +104,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
         case paused, callMode, visualRecordEnabled, discardBuffersRequestedAt, pausedUntil
         case simulation, request, updateStop
         case trial = "visualTrial"
+        case ownWindowChoice = "ownWindows"
     }
 }

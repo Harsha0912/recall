@@ -68,12 +68,15 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
   xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"
   "$RUNNER_TEMP/pattern" check
   xcrun swiftc -swift-version 6 -j 6 -typecheck scripts/visual_loop/Cleanup.swift
   /usr/bin/python3 scripts/test_measure_resources.py
+  /usr/bin/python3 -IB scripts/test_disk_image.py
+  xcrun swiftc -swift-version 6 -j 6 -typecheck scripts/make-install-picture.swift
   /usr/bin/python3 -IB scripts/test_distribute.py
   /usr/bin/python3 -IB scripts/test_release_readiness.py
   bash scripts/test-build-identity.sh
@@ -83,7 +86,14 @@ quick() {
 }
 
 build() {
-  swift build --build-tests -Xswiftc -enable-incremental-file-hashing
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/python3 -IB scripts/ci_times.py restore
+  fi
+  swift build --build-tests -Xswiftc -enable-incremental-file-hashing \
+    --disable-index-store -debug-info-format none
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/python3 -IB scripts/ci_times.py save
+  fi
 }
 
 main_group() {

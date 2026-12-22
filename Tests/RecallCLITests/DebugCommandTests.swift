@@ -55,6 +55,6 @@ import Testing
     #expect(lines.contains("  Note: call mode turned off because the screen locked"))
     #expect(lines.contains("  Start at login: enabled, app at /Applications/Recall.app"))
     #expect(
-        lines.contains("  Still stopping: Visual record (stop did not finish within 10 s)")
+        lines.contains("  Still stopping: Visual record (no answer within 10 s)")
     )
 }

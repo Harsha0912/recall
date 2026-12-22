@@ -12,10 +12,12 @@ public final class LifecycleCoordinator {
         didSet {
             sourcesRunning = false
             stillStopping = []
+            trouble = []
+            pauseConfirmed = true
             if let sources {
                 Task { [weak self] in
-                    await sources.onReport { report in
-                        Task { @MainActor in self?.sourcesReported(report, from: sources) }
+                    await sources.onChange {
+                        Task { @MainActor in self?.readAgain(sources) }
                     }
                 }
             }
@@ -40,6 +42,11 @@ public final class LifecycleCoordinator {
     private var handledSimulation: Date?
     private var sourcesRunning = false
     private var stillStopping: [String] = []
+    private var trouble: SourceTrouble = []
+    private var wasPaused: Bool
+    private var pauseConfirmed = true
+    private var pauseLooks = 0
+    private var pauseLook: Task<Void, Never>?
     private var transitionsInFlight = 0
     private var vetoedNotices: Set<AwayReason> = []
     private var lockNoticed = false
@@ -60,7 +67,9 @@ public final class LifecycleCoordinator {
         self.now = now
         self.wait = wait
         lockCheck = LockCheck(store: lockCheckStore, builds: builds, now: now)
-        handledSimulation = control.currentOrPaused().simulation?.requestedAt
+        let saved = control.currentOrPaused()
+        handledSimulation = saved.simulation?.requestedAt
+        wasPaused = saved.paused
         status = LifecycleStatus(
             subsystems: SubsystemStates.derive(
                 wanted: false,
@@ -152,7 +161,43 @@ public final class LifecycleCoordinator {
         guard reporter === sources else { return }
         sourcesRunning = report.running
         stillStopping = report.stillStopping
+        trouble = report.trouble
+        pauseConfirmed = report.pauseConfirmed
         publish()
+        lookAgainWhilePausing()
+    }
+
+    public var isPausing: Bool { wasPaused && running && !asleep && !pauseConfirmed }
+
+    private func followPause(_ paused: Bool) {
+        guard paused != wasPaused else { return }
+        wasPaused = paused
+        pauseConfirmed = !paused || !running
+        pauseLooks = 0
+        lookAgainWhilePausing()
+    }
+
+    private func lookAgainWhilePausing() {
+        guard isPausing, pauseLook == nil else { return }
+        pauseLooks += 1
+        let delay: Duration = pauseLooks <= 20 ? .milliseconds(250) : .seconds(5)
+        pauseLook = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self else { return }
+            pauseLook = nil
+            guard isPausing, let sources else { return }
+            readAgain(sources)
+        }
+    }
+
+    private func readAgain(_ reporter: LiveSources) {
+        guard reporter === sources else { return }
+        enqueue { _ in }
+    }
+
+    public func sourceLinesRead(_ lines: [String], from reporter: LiveSources) {
+        guard sourcesRunning, SourceTrouble(lines: lines) != trouble else { return }
+        readAgain(reporter)
     }
 
     public func idle() async {
@@ -179,11 +224,13 @@ public final class LifecycleCoordinator {
         resumeOnWake = false
         guard running else { return }
         running = false
+        sources?.endStartRetries()
         enqueue({ await $0.stop() }, transition: true)
         publish()
     }
 
     public func forgetSources() {
+        sources?.endStartRetries()
         running = false
         resumeOnWake = false
         sources = nil
@@ -321,6 +368,7 @@ public final class LifecycleCoordinator {
         resumeOnWake = running
         if running {
             running = false
+            sources?.endStartRetries()
             enqueue({ await $0.stop() }, transition: true)
         }
         return "handled"
@@ -413,9 +461,14 @@ public final class LifecycleCoordinator {
     }
 
     private func endCallMode(because why: String) {
-        guard (try? control.read())?.callMode == true else { return }
+        guard (try? control.read()) != nil else { return }
+        var wasOn = false
         do {
-            try control.update { $0.callMode = false }
+            try control.update {
+                wasOn = wasOn || $0.callMode
+                $0.callMode = false
+            }
+            guard wasOn else { return }
             status.note = "call mode turned off because \(why)"
         } catch {
             status.note = "call mode could not be turned off: \(error)"
@@ -429,6 +482,8 @@ public final class LifecycleCoordinator {
     }
 
     private func publish() {
+        let saved = control.currentOrPaused()
+        followPause(saved.paused)
         status.asleep = asleep
         status.away = gate.activeReasons.map(\.rawValue)
         status.stillStopping = stillStopping.isEmpty ? nil : stillStopping
@@ -438,8 +493,10 @@ public final class LifecycleCoordinator {
             running: transitionsInFlight == 0 ? sourcesRunning : nil,
             asleep: asleep,
             away: gate.activeReasons,
-            control: control.currentOrPaused(),
-            visualRecordAllowed: visualRecordAllowed
+            control: saved,
+            visualRecordAllowed: visualRecordAllowed,
+            trouble: trouble,
+            pausing: isPausing
         )
         onChange(status)
     }

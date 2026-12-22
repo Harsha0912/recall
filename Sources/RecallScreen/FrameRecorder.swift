@@ -27,6 +27,8 @@ public actor FrameRecorder: CaptureSource {
     let videoSpace: VideoSpace
     let savedControl: (@Sendable () -> RecordingState)?
     var spaceWatch: Task<Void, Never>?
+    var removals: Task<Void, Never>?
+    let removalInterval: Duration
     var videoGap = VideoGap()
     let isAway: @Sendable () -> Bool
     let recentFrames: RecentFrames?
@@ -40,9 +42,12 @@ public actor FrameRecorder: CaptureSource {
     var discardedUntil: ContinuousClock.Instant?
     var discardCount = 0
     var bufferDiscards = 0
+    var closingDiscards = 0
+    var deletes = 0
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
     var localOnlyDisplays: Set<UInt32> = []
+    var ownWindowDisplays: [UInt32: UUID] = [:]
 
     var state = RecordingState()
     var trialInEffect = VisualTrial.off
@@ -132,9 +137,11 @@ public actor FrameRecorder: CaptureSource {
         liveCoverage: CaptureCoverage? = nil,
         earlySaveTiming: EarlySaveTiming = EarlySaveTiming(),
         videoSpace: VideoSpace = VideoSpace(),
+        removalInterval: Duration = .seconds(10),
         savedControl: (@Sendable () -> RecordingState)? = nil
     ) {
         self.videoSpace = videoSpace
+        self.removalInterval = removalInterval
         self.savedControl = savedControl
         self.recentFrames = recentFrames
         self.liveCoverage = liveCoverage
@@ -174,12 +181,15 @@ public actor FrameRecorder: CaptureSource {
 
     public func start() async throws {
         started = true
+        finishRemovals()
         await followState()
     }
 
     public func stop() async {
         liveCoverage?.forgetStops()
         started = false
+        removals?.cancel()
+        removals = nil
         restartTask?.cancel()
         restartTask = nil
         await followState()
@@ -187,9 +197,13 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
-        if state.paused && !self.state.paused && videoGap.hold != nil {
-            bufferDiscards += 1
-            discardOpenSegments()
+        if state.paused && !self.state.paused {
+            if videoGap.hold != nil {
+                bufferDiscards += 1
+                discardOpenSegments()
+            } else {
+                dropOpenSegments()
+            }
         }
         self.state = state
         let reason = stopReason
@@ -206,6 +220,12 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func statusLine() async -> String {
+        let line = await recordingLine()
+        guard let leftAfterDelete else { return line }
+        return line + ", \(leftAfterDelete)"
+    }
+
+    private func recordingLine() async -> String {
         if !context.visualRecord.enabled || !state.visualRecordEnabled {
             return "off (text only)"
         }
@@ -238,9 +258,6 @@ public actor FrameRecorder: CaptureSource {
         if behind > 0 {
             line += ", \(behind) frames dropped because saving fell behind"
         }
-        if let leftAfterDelete, lastFailure == nil {
-            line += ", \(leftAfterDelete)"
-        }
         line += videoGap.summary
         guard let lastFailure else { return line }
         return line + ", last failure: \(lastFailure)"
@@ -249,6 +266,7 @@ public actor FrameRecorder: CaptureSource {
     public func discardBuffered() async {
         liveCoverage?.forgetStops()
         bufferDiscards += 1
+        deletes += 1
         discardedUntil = .now
         recentFrames?.forgetAll()
         discardOpenSegments()
@@ -268,13 +286,6 @@ public actor FrameRecorder: CaptureSource {
 
     func problemLine() -> String? {
         problem ?? videoGap.hold?.message ?? lastFailure ?? leftAfterDelete
-    }
-
-    var leftAfterDelete: String? {
-        let count = counts.savesLeftAfterDelete
-        guard count > 0 else { return nil }
-        let videos = count == 1 ? "video" : "videos"
-        return "\(count) \(videos) saved during a delete could not be removed"
     }
 
     public func frameCounts() -> FrameCounts {

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import RecallCore
 
 public struct CaptureFilterPlan: Equatable, Sendable {
@@ -15,6 +16,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
     public var bundleIDs: [Int32: String] = [:]
+    public var ownWindows: [UInt32: UUID] = [:]
+    private(set) var ownProcessID = ScreenWindow.noOwner
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -33,7 +36,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         browserReads: BrowserWindowReads = BrowserWindowReads(),
         titleReads: WindowTitleReads = WindowTitleReads(),
         unreadAddress: UnreadAddressPolicy = .leaveOut,
-        recordingEvidence: Bool = false
+        recordingEvidence: Bool = false,
+        ownWindows: [UInt32: UUID] = [:]
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -69,6 +73,11 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             } else if titleReads.trusted, !exclusions.recordsPrivateWindows {
                 plan.titleCheckedProcessIDs.insert(app.processID)
             }
+        }
+        if !ownWindows.isEmpty, let ownBundleID, !ownBundleID.isEmpty {
+            plan.ownWindows = ownWindows
+            plan.ownProcessID = ownProcessID
+            plan.bundleIDs[ownProcessID] = ownBundleID
         }
         var doubts = Set<AudioDoubt>()
         for window in windows {
@@ -156,16 +165,19 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
             || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
             || makesLocalOnly(beyond: shown)
+            || !Set(shown.ownWindows.keys).isSubset(of: ownWindows.keys)
         {
             return .tightens
         }
         if !streamProcessIDs.isSubset(of: shown.streamProcessIDs)
             || !shown.exceptedWindowIDs.isSubset(of: exceptedWindowIDs)
+            || !Set(ownWindows.keys).isSubset(of: shown.ownWindows.keys)
         {
             return .widens
         }
         if !unnamedBackgroundProcesses.isDisjoint(with: shown.streamProcessIDs)
             || !shown.unnamedOnScreen.isSubset(of: unnamedOnScreen)
+            || shown.ownWindows != ownWindows
         {
             return .refreshesEvidence
         }

@@ -10,11 +10,17 @@ struct MomentDetail: View {
     var request: SearchRequest?
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
+    var onTimeline: (() -> Void)?
+    var onCopy: () -> Void = {}
+    var copied: SearchPanelModel.CopyNotice?
+    var onStep: (Int) -> Void = { _ in }
+    var canStep: (Int) -> Bool = { _ in false }
     var offloaded: OffloadedMedia?
     var audio: @MainActor () -> AudioCapture = { .unknown }
     var onPlayer: (MomentDetailModel) -> Void = { _ in }
 
     @State private var model = MomentDetailModel()
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var title: String {
         switch item.source {
@@ -57,7 +63,7 @@ struct MomentDetail: View {
                             surrounding
                         }
                     }
-                    .padding(24)
+                    .padding(PanelMetrics.edge)
                 }
                 .onChange(of: model.matchJumps) {
                     Task { proxy.scrollTo(MatchedText.mark, anchor: .center) }
@@ -91,20 +97,19 @@ struct MomentDetail: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PanelMetrics.gap) {
             Button {
                 model.stop()
                 onBack()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 30, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelIconButton(target: PanelMetrics.back))
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
-            if model.canShowDetails {
-                VStack(alignment: .leading, spacing: 4) {
+            .padding(.trailing, PanelMetrics.tight - PanelMetrics.gap)
+            if model.message == nil, canAccess() {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).lineLimit(1)
                     HStack(spacing: 6) {
                         if case .screen(let moment) = item.source {
@@ -120,19 +125,56 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                .allowsHitTesting(false)
+                .background(PanelDragArea(help: title))
                 Spacer(minLength: 0)
                 if model.canShowMatch { matchButton }
+                if let onTimeline {
+                    Button(action: onTimeline) {
+                        Label("Timeline", systemImage: "timeline.selection")
+                    }
+                    .fixedSize()
+                    .tint(.secondary)
+                    .help("Show what happened around this moment (⌘R)")
+                    .accessibilityLabel("Show in Timeline")
+                    .accessibilityIdentifier("recall.search.detail.timeline")
+                }
+                HStack(spacing: 0) {
+                    Button {
+                        onStep(-1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .disabled(!canStep(-1))
+                    .help("Previous result (↑)")
+                    .accessibilityLabel("Previous result")
+                    .accessibilityIdentifier("recall.search.detail.previous")
+                    Button {
+                        onStep(1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .disabled(!canStep(1))
+                    .help("Next result (↓)")
+                    .accessibilityLabel("Next result")
+                    .accessibilityIdentifier("recall.search.detail.next")
+                }
+                .buttonStyle(PanelIconButton())
                 Image(systemName: "lock.fill")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
+                    .frame(width: PanelMetrics.control)
+                    .allowsHitTesting(false)
             } else {
-                Text("Moment").font(.headline)
+                Text("Moment").font(.headline).allowsHitTesting(false)
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.leading, PanelMetrics.tight)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var matchButton: some View {
@@ -143,13 +185,13 @@ struct MomentDetail: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("recall.search.match.count")
+                    .allowsHitTesting(false)
             }
             Button {
                 model.showNextMatch()
             } label: {
                 Text(model.match != nil && count > 1 ? "Next match ↩" : "Go to match ↩")
             }
-            .controlSize(.small)
             .help("Go to the words you searched for (Return)")
             .accessibilityLabel(
                 model.match != nil && count > 1 ? "Next match" : "Go to match"
@@ -346,11 +388,30 @@ struct MomentDetail: View {
 
     private func textSection(_ heading: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            HStack {
+                Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !text.isEmpty {
+                    Button(action: onCopy) {
+                        Label(
+                            copied?.text ?? "Copy",
+                            systemImage: copied.map {
+                                $0.worked ? "checkmark" : "exclamationmark.triangle"
+                            } ?? "doc.on.doc"
+                        )
+                        .contentTransition(still ? .identity : .symbolEffect(.replace))
+                    }
+                    .controlSize(.small)
+                    .help("Copy all of this text (⌘C)")
+                    .accessibilityLabel("Copy all text")
+                    .accessibilityIdentifier("recall.search.detail.copy")
+                }
+            }
             MatchedText(
                 text: text.isEmpty ? "No text was captured for this moment." : text,
                 matches: text.isEmpty ? SearchMatches() : model.matches,
-                current: model.match
+                current: model.match,
+                layout: text.isEmpty ? nil : model.captured
             )
             .equatable()
         }

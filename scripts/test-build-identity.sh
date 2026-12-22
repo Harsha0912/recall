@@ -12,6 +12,7 @@ export HOME="$fixture"
 head_sha=0123456789abcdef0123456789abcdef01234567
 fixture_changes=""
 schema_value=17
+commit_date=1797918118
 
 export GIT_DIR="$fixture/other"
 
@@ -20,6 +21,7 @@ git() {
     case "$1" in
         ls-files) return 0 ;;
         rev-parse) printf '%s\n' "$head_sha" ;;
+        log) [[ "$*" == "log -1 --no-show-signature --format=%ct $head_sha" ]] && printf '%s\n' "$commit_date" ;;
         status) printf '%s\n' "$fixture_changes"; return "${status_code:-0}" ;;
         *) return 1 ;;
     esac
@@ -48,8 +50,16 @@ with open("Info.plist", "rb") as file:
     assert plistlib.load(file) == {
         "RecallRevision": "0123456789abcdef0123456789abcdef01234567",
         "RecallSchemaVersion": 17,
+        "RecallCommitDate": 1797918118,
     }
 PY
+
+for commit_date in "" 0 -1797918118 17979181180000 1797918118.5 "1797918118 x" yesterday; do
+    plutil -create xml1 Info.plist
+    stamp_build_identity "$revision" fixture_cli Info.plist
+    /usr/bin/python3 -c 'import plistlib; assert sorted(plistlib.load(open("Info.plist", "rb"))) == ["RecallRevision", "RecallSchemaVersion"]'
+done
+commit_date=1797918118
 
 for fixture_changes in " M Package.swift" "M  Package.swift" "?? Sources/New.swift"; do
     dirty="$(clean_source_revision || true)"
@@ -179,6 +189,7 @@ with open("Shipping.plist", "rb") as file:
     assert plistlib.load(file) == {
         "RecallRevision": "0123456789abcdef0123456789abcdef01234567",
         "RecallSchemaVersion": 17,
+        "RecallCommitDate": 1797918118,
         "RecallUpdateChannel": os.environ["RECALL_UPDATE_CHANNEL"],
         "RecallUpdateReviewKey": os.environ["RECALL_UPDATE_REVIEW_KEY"],
         "RecallUpdateSequence": os.environ["RECALL_UPDATE_SEQUENCE"],

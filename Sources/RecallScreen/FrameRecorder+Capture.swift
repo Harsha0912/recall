@@ -56,7 +56,7 @@ extension FrameRecorder {
             ),
             ledger: ledger
         )
-        let settings = FrameSourceSettings(
+        var settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: rate,
             exclusions: context.config.exclusions,
@@ -65,6 +65,7 @@ extension FrameRecorder {
         )
         let frontWindow = self.frontWindow
         let isAway = self.isAway
+        settings.arrival = ArrivalBlock(isBlocked: isAway)
         ledger.watching()
         do {
             try await source.start(
@@ -110,8 +111,10 @@ extension FrameRecorder {
         }
     }
 
-    func stopCapture(keepOpenSegments: Bool) async {
-        if let capturingSince, restartTiming.ranHealthy(since: capturingSince) {
+    func stopCapture(keepOpenSegments: Bool, unanswered: Bool = false) async {
+        if let capturingSince,
+            restartTiming.ranHealthy(since: capturingSince, unanswered: unanswered)
+        {
             failuresInARow = 0
         }
         capturingSince = nil
@@ -144,8 +147,9 @@ extension FrameRecorder {
         guard capture == captureCount, capturing else { return }
         problem = "stopped (\(reason))"
         let sustained = capturingSince.map { restartTiming.clock() - $0 >= .seconds(3) } ?? false
-        await stopCapture(keepOpenSegments: true)
-        scheduleRestart(because: reason, sustained: sustained)
+        let unanswered = reason == FrameSourceError.notAnswering.description
+        await stopCapture(keepOpenSegments: true, unanswered: unanswered)
+        scheduleRestart(because: reason, sustained: sustained && !unanswered)
     }
 
     private func scheduleRestart(because reason: String, sustained: Bool = false) {
@@ -175,6 +179,7 @@ struct RestartTiming: Sendable {
         try await Task.sleep(for: .seconds($0))
     }
     var healthyRun: TimeInterval = 10
+    var healthyRunBeforeNoAnswer: TimeInterval = 60
     var clock: @Sendable () -> ContinuousClock.Instant = { .now }
 
     func delay(afterFailures failures: Int) -> TimeInterval {
@@ -182,8 +187,8 @@ struct RestartTiming: Sendable {
         return min(longest, first * pow(2, doublings))
     }
 
-    func ranHealthy(since start: ContinuousClock.Instant) -> Bool {
-        clock() - start >= .seconds(healthyRun)
+    func ranHealthy(since start: ContinuousClock.Instant, unanswered: Bool = false) -> Bool {
+        clock() - start >= .seconds(unanswered ? healthyRunBeforeNoAnswer : healthyRun)
     }
 }
 

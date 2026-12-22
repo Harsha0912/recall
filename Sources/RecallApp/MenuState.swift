@@ -41,6 +41,11 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var stillClosing: [String] = []
+    var isPausing = false
+    var showsVideoRemoval: Bool {
+        sourceLines.contains { $0.hasPrefix("Visual record: ") && $0.contains(" discarded video") }
+    }
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
@@ -86,6 +91,7 @@ struct MenuState: Equatable {
         else { return nil }
         let system = systemStatus
         if audio.hasPrefix("Audio: failed to start") || audio.hasPrefix("Audio: stop still running")
+            || audio.hasPrefix("Audio: not answering") || system.hasPrefix("not answering")
             || system.hasPrefix("off") || system.hasPrefix("needs ")
             || system.hasPrefix("waiting to retry") || system.hasPrefix("saving nothing")
             || system.contains(", last save failed:")
@@ -127,14 +133,23 @@ struct MenuState: Equatable {
         switch phase {
         case .starting: "Starting…"
         case .recording: "Recording"
+        case .paused where closingNote != nil: "Pausing. \(closingNote ?? "")"
+        case .paused where isPausing: "Pausing…"
         case .paused(nil): "Paused"
-        case .paused(let until?): "Paused until \(Self.time(until))"
+        case .paused(let until?):
+            "Paused until \(Self.time(until))"
         case .asleep: "Paused while the Mac is asleep"
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
         case .error(let message): "Error: \(message)"
         }
+    }
+
+    var closingNote: String? {
+        guard control.paused, !stillClosing.isEmpty else { return nil }
+        let names = stillClosing.map { $0 == "Audio" ? "Sound recording" : $0 }
+        return "Still closing: \(names.joined(separator: ", ")). Nothing new is saved."
     }
 
     static let preserveHistory =
@@ -184,7 +199,7 @@ struct MenuState: Equatable {
         return switch phase {
         case .starting: (.starting, setup)
         case .recording: (.recording, nil)
-        case .paused: (.paused, setup)
+        case .paused: (.paused, setup ?? closingNote ?? (isPausing ? "Pausing" : nil))
         case .asleep: (.paused, "Mac asleep")
         case .away: (.paused, "screen locked")
         case .needsPermission: (.needsPermission, nil)

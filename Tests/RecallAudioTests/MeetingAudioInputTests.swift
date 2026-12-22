@@ -283,8 +283,8 @@ extension MeetingAudioInputTests {
         let generation = input.bufferedGeneration
         let pause = Task { await recorder.apply(RecordingState(paused: true)) }
         #expect(await eventually(within: 5) { source.hasStopped })
+        #expect(await eventually(within: 5) { !mic.isRunning })
         #expect(source.base.isRunning)
-        #expect(!mic.isRunning)
         #expect(!input.allowsBufferedAudio(generation: generation))
         source.stopTimer.setFiresAtOnce(true)
         source.stopTimer.releaseAll()
@@ -348,7 +348,9 @@ extension MeetingAudioInputTests {
         try #require(await eventually(within: 5) { source.hasStopped })
         let applied = OSAllocatedUnfairLock(initialState: false)
         let generation = input.bufferedGeneration
+        let isPauseDone = OSAllocatedUnfairLock(initialState: false)
         let changes = Task {
+            var pausing: Task<Void, Never>?
             await recorder.apply(RecordingState())
             #expect(input.meeting.isManual)
             #expect(mic.isRunning)
@@ -362,11 +364,18 @@ extension MeetingAudioInputTests {
             }
             if pause {
                 input.meeting.renew(app)
-                await recorder.apply(RecordingState(paused: true))
-                #expect(!mic.isRunning)
-                #expect(input.meeting.approvedApp == nil)
+                pausing = Task {
+                    await recorder.apply(RecordingState(paused: true))
+                    isPauseDone.withLock { $0 = true }
+                }
+                #expect(
+                    await eventually(within: 5) {
+                        guard !mic.isRunning, input.meeting.approvedApp == nil else { return false }
+                        return await !recorder.isHoldingAudio()
+                    }
+                )
                 #expect(!input.allowsBufferedAudio(generation: generation))
-                #expect(await !recorder.isHoldingAudio())
+                #expect(!isPauseDone.withLock { $0 })
             }
             if restart {
                 await recorder.apply(RecordingState(callMode: true))
@@ -376,17 +385,23 @@ extension MeetingAudioInputTests {
             }
             applied.withLock { $0 = true }
             if !pause && !restart { await recorder.stop() }
+            await pausing?.value
         }
         #expect(await eventually(within: 5) { applied.withLock { $0 } })
         if !pause && !restart {
             #expect(await eventually(within: 5) { !mic.isRunning })
         }
-        #expect(await eventually(within: 5) { await recorder.statusLine().contains("system off") })
+        #expect(
+            await eventually(within: 5) {
+                await recorder.statusLine().contains("system still closing")
+            }
+        )
         #expect(!source.base.isRunning)
         #expect(handler.chunks.isEmpty)
         source.stopTimer.setFiresAtOnce(true)
         source.stopTimer.releaseAll()
         await changes.value
+        #expect(isPauseDone.withLock { $0 } == pause)
         if restart {
             #expect(
                 await eventually(within: 5) {

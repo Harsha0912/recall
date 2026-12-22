@@ -27,12 +27,22 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
 
     public var workerProcessIdentifier: Int32? { worker?.processIdentifier }
 
+    var callsWaiting: Int {
+        get async { await turns.waitingCount }
+    }
+
     public func prepare() async throws {
         try await turns.whileHeld { _ = try await self.runningWorker() }
     }
 
     public func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
-        try await turns.whileHeld { try await self.embedEach(texts, as: purpose) }
+        var vectors: [[Float]] = []
+        for text in texts {
+            vectors.append(
+                try await turns.whileHeld { try await self.vector(for: text, as: purpose) }
+            )
+        }
+        return vectors
     }
 
     public func stop() {
@@ -40,23 +50,18 @@ public actor WorkerEmbeddingEngine: EmbeddingEngine {
         worker = nil
     }
 
-    private func embedEach(_ texts: [String], as purpose: EmbeddingPurpose) async throws
-        -> [[Float]]
-    {
-        var vectors: [[Float]] = []
-        for text in texts {
-            let worker = try await runningWorker()
-            let reply = try await exchange(
-                .embed(text, as: purpose),
-                with: worker,
-                timeout: launch.requestTimeout
-            )
-            guard let vector = reply.vector else {
-                throw EmbeddingWorkerError.failed(reply.error ?? "no vector in the reply")
-            }
-            vectors.append(vector)
+    private func vector(for text: String, as purpose: EmbeddingPurpose) async throws -> [Float] {
+        try Task.checkCancellation()
+        let worker = try await runningWorker()
+        let reply = try await exchange(
+            .embed(text, as: purpose),
+            with: worker,
+            timeout: launch.requestTimeout
+        )
+        guard let vector = reply.vector else {
+            throw EmbeddingWorkerError.failed(reply.error ?? "no vector in the reply")
         }
-        return vectors
+        return vector
     }
 
     private func runningWorker() async throws -> WorkerProcess {

@@ -15,7 +15,21 @@ public enum StorageNotes {
         if waiting > 0 {
             lines.append(
                 "Media waiting: \(recordings(waiting)) saved to disk but not yet in the database. "
-                    + "Recall adds them at its next start or retention run."
+                    + "Recall tries again at its next start or retention run, and keeps any "
+                    + "it cannot read yet."
+            )
+        }
+        let discarded = discardedVideos(in: dataDirectory)
+        if discarded == nil {
+            lines.append(
+                "Video leaving: Recall cannot read its list of discarded video, so it hides all "
+                    + "saved video until it can."
+            )
+        }
+        if let discarded, discarded > 0 {
+            lines.append(
+                "Video leaving: \(recordings(discarded)) you discarded cannot be seen or shared, "
+                    + "but removing the last trace did not finish. Recall keeps trying."
             )
         }
         let lost = MediaLossLog(dataDirectory: dataDirectory).entries()
@@ -36,6 +50,14 @@ public enum StorageNotes {
             )
         }
         return lines
+    }
+
+    public static func isRemovingVideo(in dataDirectory: URL) -> Bool {
+        discardedVideos(in: dataDirectory) != 0
+    }
+
+    private static func discardedVideos(in dataDirectory: URL) -> Int? {
+        try? DiscardedVideo(dataDirectory: dataDirectory).files().count
     }
 
     private static func recordings(_ count: Int) -> String {

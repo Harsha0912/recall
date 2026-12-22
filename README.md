@@ -28,7 +28,7 @@ What Recall never records:
 - Password managers, Keychain Access, and a short list of banking and health sites. You can add your own apps and sites (see "Settings").
 - Private browser windows whose title says "Private Browsing", "Incognito" or "InPrivate", in the window list or in the title Accessibility reports, and every Tor Browser window. Setting `"recordPrivateWindows": true` in `config.json` turns this rule off; see "Record private windows".
 - A browser page whose address Recall cannot read, because it cannot check that page against the blocked sites.
-- Password fields, the mouse pointer, and Recall's own menus and windows.
+- Password fields, the mouse pointer, and Recall's own menus, dialogs and approvals. Recall's other windows are left out too, unless you turn on [Record Recall's Own Windows](#recording-recalls-own-windows).
 
 Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
@@ -90,7 +90,7 @@ macOS uses Recall's code signature when deciding whether to allow access to the 
 
 If the build script cannot find an Apple Development certificate, it signs ad hoc. The installer warns before installing an ad hoc or unsigned build. If the installed app has a certificate signature, the installer stops before quitting or replacing it, even with `--force`. Rebuild with the same identity or explicitly accept the risk with `--allow-signature-downgrade`.
 
-To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its name or hash before building.
+To get a free certificate, open Xcode, go to Settings, Accounts, sign in with your Apple ID, then Manage Certificates, +, Apple Development. To pick a different certificate, set `RECALL_SIGN_IDENTITY` to its SHA-1 before building.
 
 ### Build without installing
 
@@ -169,7 +169,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
@@ -183,6 +183,7 @@ The menu shows recording status, whether private windows are included and an act
 | Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
 | AI Apps | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
+| Hidden Apps | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
 | Permissions | Check macOS access or request missing permissions. |
 | Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
 | Diagnostics | See today's activity, recorder details and errors. |
@@ -191,7 +192,7 @@ When the screen locks, the screensaver starts, or another user switches in, Reca
 
 ## Pause
 
-Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
+Click the menu bar icon and pick **Pause Recording**, press Control-Option-Command-R in any app, or run `recall pause`. The shortcut pauses for 1 hour, like **Pause For > 1 Hour**, so one press cannot stop recording all night; the menu item and `recall pause` pause until you resume. Screen text, audio and the visual record all stop within about a second. The menu says **Pausing…** while Recall waits for the recorders to close. Pausing throws away the audio chunk and the 5-minute video file still in memory, and every saved audio chunk still waiting for transcription, clip and row included, because the minutes just before a pause may be private. **Resume Recording**, the same shortcut or `recall resume` starts them again.
 
 Pause does not go back further than that. A clip that is already being transcribed when you pause finishes and stays, and audio and frames saved before the pause stay. Opening Replay starts saving recent speech and frames sooner (see "Replay"), so more of the moments just before a pause may already be saved when you pause. Pause does not delete them. To remove them, use **Delete Recent** or `recall delete`.
 
@@ -271,7 +272,7 @@ recall status --tables                                       # table sizes, sear
 
 - `--mode` is `hybrid`, `keyword` or `meaning`. Hybrid is the default once the meaning model is downloaded. Before that, search runs keyword only and prints one line saying why. `--mode meaning` without a model is an error. In keyword mode every word must match.
 - `--kind` is `screen`, `audio` or `all`. `--app` only applies to screen text and `--speaker` only to audio, so either one alone leaves the other kind out. With both, screen text is searched by app and audio by speaker, and the results are merged.
-- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday`, a date like `2026-11-28`, or a clock time like `14:05` (the latest one that has passed). An impossible date such as `2026-02-31` is an error.
+- `--since` and `--until` take `30m`, `2h`, `3d`, `today`, `yesterday`, a date like `2026-11-28`, a clock time like `14:05` (the latest one that has passed), or `yesterday 10:00`. An impossible date such as `2026-02-31` is an error.
 - Each result shows its kind, its time, and the app, window and URL (screen) or the speaker (audio). Search shows how many similar screen matches it grouped under each result. In JSON, the `similar` field gives this count.
 
 Before anything is recorded, `recall search` prints "No recordings yet." and creates nothing.
@@ -316,7 +317,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 ]
 ```
 
-`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
+`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses. The "Switches" line says "recording" only while Recall.app reports it. While recording is paused it says "paused". Otherwise it says "not paused", and the line under it says why and what to do. A missing permission gets a line there too. `recall resume` prints the same.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
 
@@ -394,6 +395,8 @@ recall frame --at 10m --out frame.png               # ten minutes ago
 recall frame --moment 4211 --out frame.png          # accepts a numeric row ID or a screen result UUID from search --json
 ```
 
+`--at` saves the nearest picture within 10 minutes. If there is none, the command writes no file, names the nearest time that has a picture and exits with an error.
+
 The PNG is written readable by you only.
 
 What it records:
@@ -401,7 +404,7 @@ What it records:
 - One video per display, in files of 5 minutes, encoded with the Mac's hardware HEVC encoder and encrypted with the media key before they touch the disk.
 - By default, a frame only when the picture changed (at least 0.1% of the screen), at most 1 frame a second on the heavy tier and 1 every 2 seconds on the light tier. A blinking cursor or the menu bar clock does not count. When nobody has touched the keyboard, mouse or trackpad for 30 seconds, macOS is asked for at most 1 frame every 5 seconds, until you touch the Mac again. The window check behind the privacy rules then runs once a minute instead of every 2 seconds, or sooner when a frame is waiting, a window Recall has not checked shows up, or an app opens.
 - The optional steady trial aims for one fresh frame a second even on a still screen. The encoder can refer back to earlier frames for up to a minute, so a quiet screen takes less space. Every accepted frame keeps its own timestamp.
-- Never the pointer, never Recall's own menus, never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
+- Never the pointer, never Recall's own menus or windows (unless you [turn its windows on](#recording-recalls-own-windows)), never an app on the exclusion list, and never a window whose title marks it as private. These are left out of the capture itself, not blurred later. `recall visual check-exclusion` shows a magenta square for a second and checks, inside the square only, that the filter removes it two ways: by leaving out the process that owns it, and by leaving out a window whose title marks it private. It builds the filter with the same code as the recording. The check proves the filter removes a window Recall has chosen to leave out. It does not prove that Recall recognises a real private browser window, because that choice reads the browser's Accessibility title and the check's own window is not a browser.
 - No frames while a private window, a blocked site, or a browser page whose address Recall cannot read is in front. `recall status` says so on the visual record line, naming only the app, for example "skipping frames while a private or blocked window of Google Chrome is in front, since 2:14 PM (12 min skipped today)". The total counts the gaps between dropped frames, at most 10 seconds each, and starts again at midnight.
 - A browser window stays in the video only when the last check read it through Accessibility: its address, an allowed site, and a window title without a private marker. Chrome puts "(Incognito)" only in the title Accessibility reports, not in the window list, so Recall reads that one. Every other browser window is left out on every display, in front or not: private windows, blocked sites, pages whose address or title it could not read, new windows not checked yet, and windows not on screen. `recall status` says so on the visual record line, by app and kind only, for example "leaving out of the video a private window in Google Chrome".
 - Each frame waits in memory until a check that started after it has passed, 2 to 5 seconds. A check that finds a newly left-out window drops the waiting frames and 2 seconds more, and a new browser window drops the frames from 1 second before it opened until the filter has caught up.
@@ -431,7 +434,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 ```
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
-- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. Manage active rules in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
+- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
 - `claudeHiddenBundleIDs` holds permanent rules, `aiHiddenIntervals` stores protected periods, and `claudeHiddenHosts` covers sites and their subdomains. Use `recall config show` to check active rules. AI clients, hooks, `recall context`, `recall search` and full-token history requests omit matching screen records. Recording continues, audio transcripts remain available and local search still shows hidden records. New rules apply on the next request or context copy. If the file disappears, running readers keep the last valid rules. Invalid settings block sharing until you fix the file.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and **Settings… > Recording** show the current mode. The menu shows **Private windows included** when enabled. Quit and reopen Recall after changing it.
@@ -469,6 +472,45 @@ For help from an agent in a new chat, choose **Settings → AI Apps → Save Ins
 
 To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. **Quit & Close AI Connections** asks Recall’s registered helpers to stop. Manage manual entries in the client.
 
+### Recording Recall's own windows
+
+Recall leaves its own windows out unless you choose otherwise. **Settings… > Recording > Record Recall’s Own Windows** has three choices:
+
+- **Off**, the default. Nothing changes.
+- **While Marking** records them only between starting and stopping a marked range. They stop as soon as Marking stops.
+- **Always** records them whenever screen recording is on.
+
+With it on, Recall saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text labelled Recall, while one of them is the window in front. This lets you mark a range, show what you mean in Recall, and hand both your words and those windows to an agent.
+
+A Recall window can show old history, so Recall checks each one first, which takes about a second. It leaves the window out when it shows:
+
+- text from an app or site you excluded or hid from AI apps, a browser page with no saved address, or something already deleted
+- a picture showing an app you excluded or hid from AI apps
+- a picture with no saved list of the apps in it. Recall saves that list only while **Steady Video Sampling** or **Keep Browser Video Without an Address** is on, so an opened memory or timeline with pictures needs one of them to have been on when it was recorded
+- a memory or timeline that is playing or still loading its picture
+- a search filtered by app that shows no screen results, since it names an app nothing on screen can vouch for
+- video older than half your video limit
+- an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
+- text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
+
+Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden Apps**, **Diagnostics** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+
+What happens to these recordings:
+
+- The picture is of the whole display, so other apps visible beside the Recall window are in it. That video belongs to the Recall-window recording and goes when it goes.
+- Deleting any history also deletes every Recall-window recording made since the earliest thing you deleted, with its video. Those later recordings might show it. Other apps' text, other video and all audio outside the minutes you chose stay.
+- Changing what's hidden from AI apps, or what's excluded, hides every earlier Recall-window recording from AI apps while any hide rule is on. They stay hidden through later settings changes, clock changes and restored files. They show again only if you go back to the rules they were made under before Recall records another window, or remove every hide rule, which shows the originals too. Hiding Recall itself hides them all. With no hide rule on, changing what's excluded still hides their earlier pictures from AI apps, but not their text.
+- Recall keeps a small file for this, `own-windows.json`. It holds a fingerprint of the rules, the first and last recording they cover and the last one's ID, no history. It's written only when a Recall window is recorded. If it's missing or unreadable, or the last recording it names was deleted, the earlier recordings stay hidden while any hide rule is on.
+- `recall feedback preview` always leaves them out.
+- Their video is deleted after half your video limit: 7 days with the 14-day limit.
+- Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. Changing a setting never deletes them by itself.
+- If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
+- If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
+- They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them, but the list of recent errors never does.
+- When a Recall window closes or leaves a display, at most 2 more seconds of that display's video count as part of its recording and are deleted with it. The same goes for a display it crossed on the straight path between two places Recall saw it. No other display is included.
+- When a recorded Recall window closes or stops being recorded, video of every display skips a few seconds while the capture filter changes. Then Recall takes a fresh picture, even if nothing moves. If it can't, for example because recording is paused, those moments have no video. That display's video also waits while a Recall window loads a picture, up to about 4 seconds, and for as long as you keep typing or stepping through the timeline.
+- An older version of Recall treats these recordings as ordinary history. Delete them before going back to one, and restart AI apps that were connected before an update.
+
 ### Record private windows
 
 By default Recall tries to exclude private browser windows from captured screen text, video and system sound. Private-window detection can miss a window. A microphone can hear your speakers independently. The following changes apply when you set `"recordPrivateWindows": true` in `config.json`.
@@ -496,8 +538,9 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
+- `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
-- `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
+- `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
@@ -506,7 +549,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
-- `recall.db-purge-pending` is an empty file that appears when a delete removed text from search but could not finish scrubbing the database file. The app retries every 5 seconds, and the next delete or retention run tries too. The file goes away when the scrub finishes.
+- `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.
 
 Outside that folder:
 
@@ -608,7 +651,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"paused": true}' http://127.
 
 Search on the server is the same search as `recall search`. `mode` defaults to `hybrid` and runs as keyword, with a note in the answer, until the meaning model is on disk. Until then `mode=meaning` is an error that names the modes you can use. The server never downloads a model; the app's indexer or `recall index run` does.
 
-Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, `30m`, `2h`, `3d` ago, or a clock time like `14:05`, which means the latest 14:05 that has passed, in your time zone, so the start and end times of today's sessions in `get_current_context` work as they are. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. A transcript page that the budget ended before `limit` also carries a `note` saying so. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
+Times take `2026-11-28T14:30:00Z`, `2026-11-28`, `today`, `yesterday`, `30m`, `2h`, `3d` ago, `yesterday 10:00`, or a clock time like `14:05`, which means the latest 14:05 that has passed, in your time zone, so the start and end times of today's sessions in `get_current_context` work as they are. The timeline and transcript show the last hour when you leave out `since`. When a list is cut by `limit`, or by its budget of about 6 KB of entries a page, timestamps and labels included, the answer has `"hasMore": true` and the time to ask from next: `nextSince` for the transcript, and `nextUntil` for the timeline, which goes back in time. A transcript page that the budget ended before `limit` also carries a `note` saying so. An unknown parameter is an error. Errors look like `{"error": {"code": "bad_request", "message": "..."}}`.
 
 Requests from web pages are refused, except from the search page this server serves itself, and so is a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. To let a page you are building call the server, add its origin: `"server": {"allowedOrigins": ["http://localhost:5173"]}`.
 
@@ -756,7 +799,7 @@ recall ui --no-open    # print the link instead of opening the browser
 recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
-`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
+`--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05` or `yesterday 10:00`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
 
 With the server off, `recall ui` starts nothing and prints how to turn it on.
 
@@ -989,7 +1032,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
 - The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
-- After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), optimizes both keyword indexes and tries to empty the WAL file. Deleting recent history also tries to remove local database upgrade backups. What Recall cannot reach: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
+- After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rewrites both keyword indexes and tries to empty the WAL file. Deleting recent history also tries to remove local database upgrade backups. Copies outside Recall's control: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
 - Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
 - The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.

@@ -121,6 +121,24 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         lock.withLock { cadence?.takeDenial() ?? false }
     }
 
+    func picture(ownWindow: Bool) {
+        guard !steady else { return }
+        let requestedAt = Date()
+        lock.withLock {
+            guard let ticket = fillTicket?(displayID),
+                (ticket.ownWindow != nil) == ownWindow
+            else { return }
+            let generation = filterGeneration
+            takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+                [weak self] frame in
+                guard let self, var frame, Self.snapshotFailure(frame) == nil else { return }
+                frame.heldAt = .now
+                let send = lock.withLock { filterGeneration == generation ? onFrame : nil }
+                send?(frame)
+            }
+        }
+    }
+
     func steadyCounts() -> SteadyCounts? {
         lock.withLock { cadence?.report(at: .now) }
     }
@@ -139,14 +157,16 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
             lock.withLock { cadence?.streamReported(reported, at: heldAt) }
         }
         guard let pixelBuffer, let send = lock.withLock({ onFrame }) else { return }
-        send(
-            ScreenFrame(
-                pixelBuffer: pixelBuffer,
-                capturedAt: Date(),
-                displayID: displayID,
-                heldAt: heldAt
-            )
+        var frame = ScreenFrame(
+            pixelBuffer: pixelBuffer,
+            capturedAt: Date(),
+            displayID: displayID,
+            heldAt: heldAt
         )
+        let drawnAt = Self.drawnAt(sampleBuffer, heldAt: heldAt)
+        frame.drawnAt = drawnAt ?? heldAt - .seconds(5)
+        frame.hasDrawnTime = drawnAt != nil
+        send(frame)
     }
 
     private func startSteady() {
@@ -200,6 +220,18 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         requestedAt: Date,
         ticket: FillTicket
     ) {
+        takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+            [weak self] frame in
+            self?.snapshotArrived(frame, token: token)
+        }
+    }
+
+    private func takeSnapshot(
+        filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket,
+        arrived: @escaping @Sendable (ScreenFrame?) -> Void
+    ) {
         let displayID = displayID
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
@@ -218,9 +250,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
                 return frame
             }
             guard let self else { return }
-            queue.async {
-                self.snapshotArrived(frame, token: token)
-            }
+            queue.async { arrived(frame) }
         }
     }
 
@@ -255,6 +285,15 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
             wait.components.seconds * 1_000_000_000
             + wait.components.attoseconds / 1_000_000_000
         return .now() + .nanoseconds(Int(nanoseconds))
+    }
+
+    private static func drawnAt(_ sampleBuffer: CMSampleBuffer, heldAt: ContinuousClock.Instant)
+        -> ContinuousClock.Instant?
+    {
+        let shown = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let age = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), shown).seconds
+        guard age.isFinite, age >= 0 else { return nil }
+        return heldAt - .seconds(age)
     }
 
     private static func frameStatus(_ sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {

@@ -50,6 +50,12 @@ do {
         )
     case "open-many-databases":
         openManyDatabasesAtOnce(in: dataDirectory, count: 16)
+    case "pause-often":
+        print(changeOften(in: dataDirectory, \.paused, stopsAt: true))
+    case "call-mode-often":
+        print(changeOften(in: dataDirectory, \.callMode, stopsAt: false))
+    case "hold-control-lock":
+        try holdControlLock(in: dataDirectory)
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)

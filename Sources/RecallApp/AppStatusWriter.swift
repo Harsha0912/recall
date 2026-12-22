@@ -17,6 +17,7 @@ final class AppStatusWriter {
     var loginItem: LoginItemStatus?
     var updateReady: (() -> Bool)?
     var databaseSchema: (() -> Int?)?
+    var willReplaceStatus: (() -> Void)?
     private var lastSavedAt: Date?
     private var loginItemReadAt = Date.distantPast
     private let readPermissions: () -> PermissionReport
@@ -47,7 +48,8 @@ final class AppStatusWriter {
 
     private func heartbeatDue(at now: Date) -> Bool {
         guard let lastStatus else { return true }
-        return now.timeIntervalSince(lastStatus.writtenAt) >= AppStatus.heartbeat
+        let age = now.timeIntervalSince(lastStatus.writtenAt)
+        return age < 0 || age >= AppStatus.heartbeat
     }
 
     func refreshStartupIfDue(_ state: MenuState, now: Date = Date()) {
@@ -55,7 +57,7 @@ final class AppStatusWriter {
         write(state, now: now)
     }
 
-    func write(_ state: MenuState, now: Date = Date()) {
+    func write(_ state: MenuState, now: Date = Date(), evenIfUnchanged: Bool = false) {
         let permissions = readPermissions()
         let (appState, message) = state.appStatus
         if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {
@@ -96,9 +98,12 @@ final class AppStatusWriter {
         status.appUpdate = state.updateView?.report(at: now)
         status.databaseSchema = databaseSchema?() ?? nil
         status.lastSavedAt = databaseSchema == nil ? nil : lastSavedAt
-        if let last = lastStatus, !heartbeatDue(at: now), Self.sameExceptTimes(last, status) {
+        if !evenIfUnchanged, let last = lastStatus, !heartbeatDue(at: now),
+            Self.sameExceptTimes(last, status)
+        {
             return
         }
+        willReplaceStatus?()
         do {
             try AppStatusFile.write(status, in: dataDirectory)
             lastStatus = status

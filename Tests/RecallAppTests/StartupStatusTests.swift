@@ -170,3 +170,81 @@ func settingsAndStatusShareTheLaunchStamp(verification: Bool) throws {
     #expect(status.buildStamp == state.buildStamp)
     #expect(status.buildStamp?.revision == revision)
 }
+
+@MainActor
+@Test func theStatusIsWrittenAgainWhenTheClockMovesBack() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let writer = AppStatusWriter(
+        dataDirectory: folder,
+        logger: Logger(),
+        readPermissions: {
+            PermissionReport(accessibility: .denied, screenRecording: .denied, microphone: .denied)
+        },
+        readLoginItem: { .disabled }
+    )
+    var replaced: [Date?] = []
+    writer.willReplaceStatus = {
+        replaced.append(try? AppStatusFile.read(in: folder)?.writtenAt)
+    }
+    writer.write(MenuState(), now: start)
+
+    writer.write(MenuState(), now: start.addingTimeInterval(1))
+    #expect(try AppStatusFile.read(in: folder)?.writtenAt == start)
+    writer.write(MenuState(), now: start.addingTimeInterval(-600))
+    #expect(try AppStatusFile.read(in: folder)?.writtenAt == start.addingTimeInterval(-600))
+    #expect(replaced == [nil, start])
+
+    writer.write(MenuState(), now: start.addingTimeInterval(-599), evenIfUnchanged: true)
+    #expect(try AppStatusFile.read(in: folder)?.writtenAt == start.addingTimeInterval(-599))
+}
+
+@MainActor
+@Test(arguments: [false, true])
+func aTimedHideSurvivesAClockChangeJustBeforeQuittingOrOpening(closed: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let steady = ContinuousClock.now
+    var clock: AppHideClock?
+    var wall = start
+    var elapsed = 0.0
+    func writer() -> AppStatusWriter {
+        let writer = AppStatusWriter(
+            dataDirectory: folder,
+            logger: Logger(),
+            readPermissions: {
+                PermissionReport(
+                    accessibility: .denied,
+                    screenRecording: .denied,
+                    microphone: .denied
+                )
+            },
+            readLoginItem: { .disabled }
+        )
+        writer.willReplaceStatus = {
+            let instant = steady + .seconds(elapsed)
+            var checked =
+                clock ?? AppHideClock.resuming(in: folder, now: wall, steady: instant)
+            try? checked.check(dataDirectory: folder, now: wall, steady: instant)
+            clock = checked
+        }
+        return writer
+    }
+    let first = writer()
+    first.write(MenuState(), now: wall)
+    try ConfigFile.setAppHide("example.vault", duration: .oneHour, dataDirectory: folder, now: wall)
+    first.write(MenuState(), now: wall, evenIfUnchanged: true)
+
+    elapsed = 3
+    wall = start.addingTimeInterval(-1_800)
+    if closed { clock = nil } else { first.write(MenuState(), now: wall) }
+    let last = closed ? writer() : first
+    last.write(MenuState(), now: wall)
+
+    let filter = try ConfigFile.load(dataDirectory: folder).claudeHidden
+    #expect(filter.hides(bundleID: "example.vault", url: nil, at: wall))
+    #expect(try AppStatusFile.read(in: folder)?.writtenAt == wall)
+}

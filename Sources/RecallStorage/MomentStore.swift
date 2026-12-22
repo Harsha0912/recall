@@ -19,6 +19,18 @@ public final class MomentStore: @unchecked Sendable {
         )
     }
 
+    package func saving<Result>(
+        if isAllowed: () -> Bool,
+        _ write: () throws -> Result
+    ) throws -> Result {
+        try database.inWriteScope {
+            guard isAllowed() else { throw CancellationError() }
+            let result = try write()
+            guard isAllowed() else { throw CancellationError() }
+            return result
+        }
+    }
+
     public func insert(_ moment: Moment) throws {
         try database.inWriteScope {
             let statement = try database.prepare(
@@ -158,6 +170,7 @@ public final class MomentStore: @unchecked Sendable {
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
               AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
+              AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
               AND \(shown)
             """
         let sql: String

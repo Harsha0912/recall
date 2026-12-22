@@ -11,6 +11,8 @@ struct SpeechStretch {
     private(set) var sources: [AudioSegment] = []
     private(set) var samples: [Float] = []
     var transcripts = TranscribedRows()
+    private var endedBefore: Date?
+    private var samplesBefore = 0
 
     init(startedAt: Date) {
         self.startedAt = startedAt
@@ -25,6 +27,8 @@ struct SpeechStretch {
     }
 
     mutating func append(_ chunk: AudioChunk) {
+        endedBefore = endedAt
+        samplesBefore = samples.count
         let gap = chunk.startedAt.timeIntervalSince(endedAt)
         let gapSamples = Int((gap * Double(chunk.sampleRate)).rounded())
         if gapSamples > 0 {
@@ -33,6 +37,14 @@ struct SpeechStretch {
         if let source = chunk.audioSegment { sources.append(source) }
         samples += chunk.samples
         endedAt = chunk.endedAt
+    }
+
+    mutating func removeLast(_ source: AudioSegment.Identity) {
+        guard let endedBefore, sources.last?.identity == source else { return }
+        sources.removeLast()
+        samples.removeSubrange(samplesBefore...)
+        endedAt = endedBefore
+        self.endedBefore = nil
     }
 }
 

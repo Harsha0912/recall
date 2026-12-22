@@ -19,16 +19,19 @@ struct FilterSync: Sendable {
         var excluded: Set<UInt32>
         var restricted: Set<UInt32>
         var waitingForPrivacy: Bool
+        var ownWindows: Set<UInt32>
 
         init(_ plan: CaptureFilterPlan, tightening: Bool, previous: Unconfirmed?) {
             processes = plan.streamProcessIDs
             excluded = plan.exceptedWindowIDs
             restricted = excluded.union(plan.localOnlyBrowserWindows.keys)
             waitingForPrivacy = tightening
+            ownWindows = Set(plan.ownWindows.keys)
             if let previous {
                 processes.formUnion(previous.processes)
                 excluded.formIntersection(previous.excluded)
                 restricted.formIntersection(previous.restricted)
+                ownWindows.formUnion(previous.ownWindows)
                 waitingForPrivacy = waitingForPrivacy || previous.waitingForPrivacy
             }
         }
@@ -37,6 +40,7 @@ struct FilterSync: Sendable {
             waitingForPrivacy || !plan.leftOutProcessIDs.isDisjoint(with: processes)
                 || !plan.exceptedWindowIDs.isSubset(of: excluded)
                 || !restricted.isSuperset(of: plan.localOnlyBrowserWindows.keys)
+                || !ownWindows.isSubset(of: plan.ownWindows.keys)
         }
     }
 

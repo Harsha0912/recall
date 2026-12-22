@@ -61,7 +61,8 @@ extension TranscriptStore {
         from start: Date,
         to end: Date,
         after cursor: ReplayCursor?,
-        limit: Int
+        limit: Int,
+        withoutAudio: Bool = false
     ) throws -> ReplayPage<TranscriptRecord> {
         try database.locked {
             let range =
@@ -71,11 +72,12 @@ extension TranscriptStore {
                 }
             let after =
                 cursor == nil ? "" : "AND started_at >= ?3 AND (started_at > ?3 OR id > ?4)"
+            let saved = withoutAudio ? "" : "AND audio_segment_id IS NOT NULL"
             let statement = try database.prepare(
                 """
                 SELECT \(Self.columns) FROM transcript_segments
                 WHERE \(range) AND ended_at > ?1 \(after)
-                  AND audio_segment_id IS NOT NULL AND text != ''
+                  \(saved) AND text != ''
                 ORDER BY started_at, id LIMIT ?5
                 """
             )

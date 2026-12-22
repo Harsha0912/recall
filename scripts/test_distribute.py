@@ -137,6 +137,7 @@ class FakeTools(ship.Tools):
         self.accepted = set()
         self.change_requirement = False
         self.count = 0
+        self.picture = b"II*\0 made-up picture"
 
     def run(self, argv):
         argv = [str(a) for a in argv]
@@ -254,6 +255,9 @@ class FakeTools(ship.Tools):
         raise AssertionError(args)
 
     def xcrun(self, args):
+        if args[0] == "swift":
+            Path(args[2]).write_bytes(self.picture)
+            return done()
         if args[:2] == ["notarytool", "submit"]:
             label = "dmg" if args[2].endswith(".dmg") else "app"
             status = self.notary[label]
@@ -292,6 +296,8 @@ class FakeTools(ship.Tools):
             for item in Path(data["snapshot"]).iterdir():
                 if item.is_symlink():
                     os.symlink(os.readlink(item), mount / item.name)
+                elif item.is_file():
+                    shutil.copyfile(item, mount / item.name)
                 else:
                     shutil.copytree(item, mount / item.name, symlinks=True)
             return done()
@@ -586,6 +592,30 @@ class Release(Base):
         self.assertFalse(out.exists())
         self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"]])
 
+    def test_never_repeats_or_keeps_the_signers_name(self):
+        name = "Example Maker"
+        out = self.root / "named"
+        real = self.tools.codesign
+        self.tools.codesign = lambda args: done(1, err=f'unable to build chain for signer "{name}"') if args[0] == "--force" else real(args)
+        code, printed, err = self.release(self.app(), out)
+        self.assertEqual(code, 1)
+        self.assertIn("error: sign: codesign exited 1", err)
+        self.assertNotIn(name, printed + err)
+        self.tools.codesign = real
+        code, printed, err = self.release(self.root / "build" / "Recall.app", out)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(name, printed + err + (out / "release.json").read_text() + (out / "SHA256SUMS").read_text())
+        work = self.root / "work"
+        work.mkdir()
+        self.assertEqual(ship.signing_identity(self.tools, self.root / "build" / "Recall.app", work), IDENTITY)
+        self.assertEqual(list(work.iterdir()), [])
+
+    def test_refuses_a_requirement_that_names_the_signer(self):
+        named = state(ship.BUNDLE_ID)
+        named["requirement"] += ' and certificate leaf[subject.CN] = "Example Maker"'
+        err = self.refused("signature", "preflight", "--app", str(self.app(app_state=named)), "--revision", REVISION)
+        self.assertNotIn("Example Maker", err)
+
     def test_refuses_an_existing_output_folder_before_any_work(self):
         out = self.root / "out"
         out.mkdir()
@@ -726,6 +756,78 @@ class Verify(Base):
         page = Path(data["snapshot"]) / "Recall.app" / "Contents" / "Resources" / "Recall_RecallServer.bundle" / "Contents" / "Resources" / "index.html"
         page.write_text("<!doctype html><p>changed</p>")
         self.refused("disk-image", "verify", str(self.out))
+
+    def image(self):
+        return Path(json.loads((self.out / "Recall-0.2.0.dmg").read_text())["snapshot"])
+
+    def test_the_window_files_are_in_place_before_the_image_is_signed(self):
+        hidden = sorted(p.name for p in self.image().iterdir() if p.name.startswith("."))
+        self.assertEqual(hidden, [".DS_Store", ".background.tiff"])
+        self.assertEqual((self.image() / ".DS_Store").read_bytes(), ship.disk_image.finder_settings("Recall 0.2.0"))
+        steps = [c for c in self.tools.calls if c[1] in ("swift", "create") or c[1:3] == ["notarytool", "submit"]
+                 or c[1] == "--force" and c[-1].endswith(".dmg")]
+        self.assertEqual([c[1] for c in steps], ["swift", "notarytool", "create", "--force", "notarytool"])
+        self.assertEqual(steps[2][steps[2].index("-volname") + 1], "Recall 0.2.0")
+
+    def test_refuses_any_other_hidden_item(self):
+        for make in (lambda p: p.write_text("extra"), lambda p: p.mkdir(), lambda p: os.symlink("/", p)):
+            extra = self.image() / ".extra"
+            make(extra)
+            self.refused("disk-image", "verify", str(self.out))
+            shutil.rmtree(extra) if extra.is_dir() and not extra.is_symlink() else extra.unlink()
+        self.assertEqual(self.main("verify", str(self.out))[0], 0)
+
+    def test_refuses_a_missing_empty_linked_or_folder_window_file(self):
+        for name in (".DS_Store", ".background.tiff"):
+            path = self.image() / name
+            original = path.read_bytes()
+            copy = self.root / f"copy{name}"
+            copy.write_bytes(original)
+            for make in (lambda: None, lambda: path.write_bytes(b""), lambda: os.symlink("/Applications", path),
+                         lambda: os.symlink(copy, path), path.mkdir):
+                path.unlink()
+                make()
+                self.refused("disk-image", "verify", str(self.out))
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                elif path.is_symlink() or path.exists():
+                    path.unlink()
+                path.write_bytes(original)
+        self.assertEqual(self.main("verify", str(self.out))[0], 0)
+
+    def test_refuses_finder_settings_this_script_did_not_write(self):
+        path = self.image() / ".DS_Store"
+        original = path.read_bytes()
+        for data in (b"junk", ship.disk_image.finder_settings("Recall 9.9.9"), original + b"/Volumes/Work", original[:-1]):
+            path.write_bytes(data)
+            self.refused("disk-image", "verify", str(self.out))
+
+    def test_refuses_a_window_picture_that_is_not_one_or_names_the_builder(self):
+        path = self.image() / ".background.tiff"
+        original = path.read_bytes()
+        path.write_bytes(b"hello")
+        self.refused("disk-image", "verify", str(self.out))
+        for text in ("/Users/example/build", f"/Volumes/Work/{self.home.name}/build", "/private/tmp/build", "/var/folders/a/b"):
+            for code in ("utf-8", "utf-16-be"):
+                path.write_bytes(original + text.encode(code))
+                self.refused("builder-path", "verify", str(self.out))
+
+    def test_a_version_too_long_for_finder_is_refused_plainly(self):
+        folder = self.root / "window"
+        with self.assertRaises(ship.Refusal) as refused:
+            ship.draw_window(self.tools, folder, "1." + "2" * 30)
+        self.assertIn("install-window", str(refused.exception))
+        self.assertFalse(any(folder.iterdir()))
+
+    def test_a_window_that_cannot_be_drawn_stops_before_anything_is_sent(self):
+        out = self.root / "other"
+        for picture in (b"", b"hello", b"II*\0 /Users/example/build"):
+            self.tools.picture = picture
+            self.tools.calls.clear()
+            code, _, err = self.release(self.root / "build" / "Recall.app", out)
+            self.assertEqual(code, 1, err)
+            self.assertFalse(out.exists())
+            self.assertFalse([c for c in self.tools.calls if c[1] == "notarytool"])
 
     def test_refuses_a_disk_image_without_a_stapled_ticket(self):
         dmg = self.out / "Recall-0.2.0.dmg"

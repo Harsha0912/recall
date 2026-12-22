@@ -11,7 +11,6 @@ An opened result with no picture near its time now shows its saved screen text. 
 ## What it costs
 
 - Keyboard focus goes to the moment's heading instead of the search box. Pressing `/` or closing the moment moves it to the search box.
-- A page opened with `--at` does not say that recording is paused. The plain page still does.
 - Text is looked up at or just before the time. A link to 14:05 does not show text first saved at 14:05:20, but that window is usually in the list beside it. The list has one row per app or page address, so it can leave some out.
 - When the nearest picture shows a different moment, the page shows two texts: one for the picture and one for the time you opened. Moving the slider can make them match.
 

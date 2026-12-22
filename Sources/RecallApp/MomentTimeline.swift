@@ -33,7 +33,8 @@ struct MomentTimeline: View {
                     transcript(evidence)
                         .frame(maxWidth: staged ? player.expanded ? 340 : 250 : .infinity)
                 }
-                .padding(14)
+                .padding(.horizontal, PanelMetrics.edge)
+                .padding(.vertical, 14)
                 .frame(maxHeight: .infinity)
                 if let recent = player.recent {
                     Divider()
@@ -95,7 +96,7 @@ struct MomentTimeline: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PanelMetrics.tight) {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
@@ -109,12 +110,13 @@ struct MomentTimeline: View {
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .allowsHitTesting(false)
             Spacer(minLength: 0)
             if let recent = player.recent {
                 Picker(
@@ -140,10 +142,8 @@ struct MomentTimeline: View {
                         ? "arrow.down.right.and.arrow.up.left"
                         : "arrow.up.left.and.arrow.down.right"
                 )
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 30, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelIconButton())
             .focused($expandFocused)
             .onChange(of: expandFocused) { player.expandControlFocused = expandFocused }
             .accessibilityLabel(player.expanded ? "Shrink timeline" : "Expand timeline")
@@ -153,8 +153,13 @@ struct MomentTimeline: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Encrypted recording")
+                .frame(width: PanelMetrics.control)
+                .allowsHitTesting(false)
         }
-        .padding(EdgeInsets(top: 14, leading: 12, bottom: 6, trailing: 18))
+        .padding(.leading, PanelMetrics.tight)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var stage: some View {
@@ -171,7 +176,13 @@ struct MomentTimeline: View {
                 case .shown:
                     EmptyView()
                 case .loading:
-                    if !player.playing { ProgressView() }
+                    if let held = player.held {
+                        Image(nsImage: held.image)
+                            .resizable()
+                            .scaledToFit()
+                            .accessibilityHidden(true)
+                    }
+                    if !player.playing { LateSpinner() }
                 case .failed:
                     ContentUnavailableView {
                         Label("Frame not shown", systemImage: "exclamationmark.triangle")
@@ -270,6 +281,14 @@ struct MomentTimeline: View {
                 .background(.black.opacity(0.55), in: Capsule())
                 .padding(8)
                 .accessibilityHidden(true)
+            } else if player.frameStage == .loading, let held = player.held {
+                Text(held.time, format: .dateTime.hour().minute().second())
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(8)
+                    .accessibilityHidden(true)
             } else if player.image != nil, let local = player.localPicture {
                 localTime(local.capturedAt, age: player.localAge)
                     .font(.caption.monospacedDigit())
@@ -379,11 +398,15 @@ struct MomentTimeline: View {
                     .font(.caption.monospacedDigit())
             }
             .foregroundStyle(.secondary)
-            Text(line.text.isEmpty ? "No text was captured for this moment." : line.text)
-                .font(.callout)
-                .lineLimit(line.source.track == .screen ? 4 : 8)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(
+                line.text.isEmpty
+                    ? "No text was captured for this moment."
+                    : line.gist.isEmpty ? line.text : line.gist
+            )
+            .font(.callout)
+            .lineLimit(line.source.track == .screen ? 4 : 8)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if player.silent.contains(line.source) {
                 Label(
                     "Audio is no longer available. Your transcript is still here.",
@@ -447,7 +470,7 @@ struct MomentTimeline: View {
                 step: player.step(by:)
             )
         }
-        .padding(.horizontal, 18).padding(.vertical, 10)
+        .padding(.horizontal, PanelMetrics.edge).padding(.vertical, 10)
     }
 
     private var soundButton: some View {
@@ -524,7 +547,7 @@ struct MomentTimeline: View {
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 10)
+        .padding(.horizontal, PanelMetrics.edge).padding(.vertical, 10)
     }
 
     private func replayButton(_ recent: RecentReplay) -> some View {
@@ -621,5 +644,18 @@ struct MomentTimeline: View {
 
     private var soundHint: [TimelineKeyHints.Hint] {
         player.hasSpeech ? [.init("M", "Sound")] : []
+    }
+}
+
+private struct LateSpinner: View {
+    @State private var late = false
+
+    var body: some View {
+        ProgressView()
+            .opacity(late ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { late = true }
+            }
     }
 }

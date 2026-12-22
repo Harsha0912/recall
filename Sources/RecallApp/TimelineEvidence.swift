@@ -20,6 +20,7 @@ enum TimelineMissing: Equatable, Sendable {
 struct TimelineFrame: Equatable, Sendable {
     let record: FrameRecord
     let momentID: UUID
+    let momentStart: Date
     var until: Date?
 }
 
@@ -57,6 +58,7 @@ struct TimelineLine: Identifiable, Equatable, Sendable {
     let start: Date
     let title: String
     let text: String
+    var gist = ""
 
     var id: TimelineSource { source }
 }
@@ -118,6 +120,12 @@ struct TimelineEvidence: Sendable {
             guard let id = record.id else { return nil }
             return try database.transcripts.segments(ids: [id])[id].map { .audio($0) }
         }
+    }
+
+    static func isSaved(_ source: SearchItem.Source, database: RecallDatabase) -> Bool {
+        guard let saved = try? stored(source, database: database) else { return false }
+        guard case (.audio(let old), .audio(let new)) = (source, saved) else { return true }
+        return old.startedAt == new.startedAt && old.stream == new.stream
     }
 
     static func continues(_ current: SearchItem.Source, from original: SearchItem.Source) -> Bool {
@@ -233,6 +241,31 @@ struct TimelineEvidence: Sendable {
             unavailable: unavailable,
             spoken: spoken
         )
+    }
+
+    static let reach: TimeInterval = 120
+    static let neighbors = 300
+
+    @concurrent
+    static func surroundings(of item: SearchItem, context: CaptureContext) async throws
+        -> [SearchItem]
+    {
+        let span = RecentReplayWindow(
+            start: item.source.span.lowerBound.addingTimeInterval(-reach),
+            end: item.source.span.upperBound.addingTimeInterval(reach)
+        )
+        let found = try await RecentReplayWindow.items(
+            in: span,
+            context: context,
+            withoutAudio: true
+        )
+        let chosen = found.first { $0.rowKey == item.rowKey } ?? item
+        let near = found.filter { $0.rowKey != item.rowKey }
+            .sorted {
+                abs($0.time.timeIntervalSince(item.time))
+                    < abs($1.time.timeIntervalSince(item.time))
+            }
+        return ([chosen] + near.prefix(neighbors)).sorted { $0.time < $1.time }
     }
 
     @concurrent
@@ -437,11 +470,15 @@ struct TimelineEvidence: Sendable {
         }
         let linked = unique.compactMap { frame in
             frame.momentRowID.flatMap { moments[$0] }.map {
-                TimelineFrame(record: frame, momentID: $0.id, until: ends[frame.videoSegmentID])
+                TimelineFrame(
+                    record: frame,
+                    momentID: $0.id,
+                    momentStart: $0.timestamp,
+                    until: ends[frame.videoSegmentID]
+                )
             }
         }
-        let groups =
-            start == nil ? [linked] : Array(Dictionary(grouping: linked, by: \.momentID).values)
+        let groups = Dictionary(grouping: linked, by: \.momentID).values
         return groups.flatMap { Self.onBusiestDisplay($0, from: start) }.sorted {
             $0.record.capturedAt != $1.record.capturedAt
                 ? $0.record.capturedAt < $1.record.capturedAt
@@ -477,7 +514,8 @@ struct TimelineEvidence: Sendable {
                 start: period.start,
                 title: moment.windowTitle.isEmpty || moment.windowTitle == name
                     ? name : "\(name) · \(moment.windowTitle)",
-                text: moment.text
+                text: moment.text,
+                gist: CapturedText.gist(of: moment.text)
             )
         case .audio(let record):
             let track = period.source.track.name
@@ -502,11 +540,14 @@ struct TimelineEvidence: Sendable {
         if stretch.bounded {
             return Self.frame(candidates, at: place.time, in: stretch, holdingText: true)
         }
-        let latest = candidates.last { $0.record.capturedAt <= place.time } ?? candidates.first
-        let newest = selection.stretches[place.stretch].periods
+        let latest = candidates.last {
+            $0.record.capturedAt <= place.time && $0.momentStart <= place.time
+        }
+        let newest = stretch.periods
             .filter { period in
                 let here =
                     period.contains(place.time)
+                    || (place.time == stretch.end && period.end == stretch.end)
                     || (period.isInstant && abs(place.time.timeIntervalSince(period.start)) < 0.001)
                 guard here, case .screen = period.source else { return false }
                 return true
