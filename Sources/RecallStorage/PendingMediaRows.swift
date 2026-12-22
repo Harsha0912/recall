@@ -52,12 +52,14 @@ public enum PendingMediaRows {
     public static func keep(_ row: MediaRow, in files: EncryptedFileStore) throws {
         let data = try JSONEncoder().encode(row)
         try files.write(data, at: sidecarPath(for: row.file))
+        UnsavedMedia.settle(row.file)
     }
 
     public static func keepOrRecordLoss(_ row: MediaRow, in files: EncryptedFileStore) {
         do {
             try keep(row, in: files)
         } catch {
+            UnsavedMedia.settle(row.file)
             MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
         }
     }
