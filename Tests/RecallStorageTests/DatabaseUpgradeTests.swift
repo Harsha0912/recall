@@ -275,7 +275,7 @@ extension ProcessRaceTests {
             environment: ["RECALL_TEST_UPGRADE_BUSY_MS": "100"]
         )
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: 1) }
+        let outputs = try await race.run("open-database", copies: 1)
 
         #expect(outputs.count == 1)
         #expect(outputs.first?.contains("Quit Recall") == true)

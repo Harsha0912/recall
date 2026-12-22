@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallKit
@@ -68,25 +69,19 @@ private func folder() throws -> URL {
     #expect(store.owner(of: claude.id) == .claudeCode)
 }
 
-@Test func codexConnectCommandQuotesBothPathsForTheShell() throws {
+@Test func codexConnectCommandQuotesBothPathsForTheShell() async throws {
     let recall = URL(fileURLWithPath: "/Apps/It's $HOME `id`; Recall.app/Contents/MacOS/recall")
     let data = URL(fileURLWithPath: "/Volumes/a b/'$(x)'/Data/../Data")
     let command = VisualLaunch.codexConnectCommand(recall: recall, dataDirectory: data)
-    let shell = Process()
-    let output = Pipe()
-    shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-    shell.arguments = ["-c", "set -- " + command + #"; printf '%s\n' "$@""#]
-    shell.standardOutput = output
-    try shell.run()
-    let printed = String(
-        decoding: output.fileHandleForReading.readDataToEndOfFile(),
-        as: UTF8.self
+    let shell = try await runProcess(
+        URL(fileURLWithPath: "/bin/sh"),
+        ["-c", "set -- " + command + #"; printf '%s\n' "$@""#],
+        mergingErrors: false
     )
-    shell.waitUntilExit()
 
-    #expect(shell.terminationStatus == 0)
+    #expect(shell.status == 0)
     #expect(
-        printed.split(separator: "\n").map(String.init) == [
+        shell.output.split(separator: "\n").map(String.init) == [
             recall.path, "connect", "--client", "codex", "--visual", "--data-dir",
             "/Volumes/a b/'$(x)'/Data",
         ]
