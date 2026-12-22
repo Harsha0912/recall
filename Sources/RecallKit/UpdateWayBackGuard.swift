@@ -1,6 +1,37 @@
 import Darwin
 import Foundation
 
+struct UpdateReportedStatus {
+    var pid: Int32?
+    var writtenAt: Date
+    var databaseOpen = false
+    var failed = false
+
+    static func read(in dataDirectory: URL) -> Self? {
+        let url = AppStatusFile.url(in: dataDirectory)
+        guard let data = try? Data(contentsOf: url),
+            let changed = try? FileManager.default.attributesOfItem(atPath: url.path)[
+                .modificationDate
+            ] as? Date
+        else { return nil }
+        return read(data, changed: changed)
+    }
+
+    static func read(_ data: Data, changed: Date) -> Self {
+        let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let written = (fields["writtenAt"] as? String).flatMap {
+            try? Date($0, strategy: .iso8601)
+        }
+        return Self(
+            pid: (fields["pid"] as? NSNumber)?.int32Value,
+            writtenAt: written ?? changed,
+            databaseOpen: fields["databaseOpen"] as? Bool == true,
+            failed: fields["state"] as? String == AppStatus.State.error.rawValue
+                && fields["keychainBlocked"] as? Bool != true
+        )
+    }
+}
+
 package struct UpdateWayBackGuard {
     struct Platform {
         var uptime: () -> TimeInterval
@@ -10,7 +41,7 @@ package struct UpdateWayBackGuard {
         var running: (String) -> (pid: Int32, start: Date)?
         var runningAnywhere: () -> Bool
         var installing: (String) -> Bool
-        var status: () -> AppStatus?
+        var status: () -> UpdateReportedStatus?
         var open: (String) -> Void
         var stop: (Int32, String) -> Bool
         var tell: (String) -> Void
@@ -35,6 +66,8 @@ package struct UpdateWayBackGuard {
     static let notRecording =
         "Recall isn’t working after an update, so nothing is being recorded. Your history is still on this Mac. Open Recall to check it. If it doesn’t open, download Recall again and replace the copy in the same folder."
 
+    static let refusalsAllowed = 2
+
     private enum Ending {
         case dismissed
         case working
@@ -49,6 +82,7 @@ package struct UpdateWayBackGuard {
             throw UpdateWayBack.Failure.changed
         }
         var watch = watch(record)
+        var refusals = 0
         while true {
             switch follow(record, &watch) {
             case .dismissed:
@@ -63,6 +97,11 @@ package struct UpdateWayBackGuard {
                 return nil
             case .goBack(let pid):
                 if let result = goBack(record, watch, stopping: pid) { return result }
+                refusals += 1
+                if refusals >= Self.refusalsAllowed, platform.running(record.app) == nil {
+                    return stay(result(.couldNotGoBack, record, watch))
+                }
+                watch.again(at: platform.uptime())
             }
         }
     }
@@ -108,14 +147,33 @@ package struct UpdateWayBackGuard {
         sight.installed = try? UpdateWayBack.facts(of: URL(fileURLWithPath: record.app)).version
         guard let process = platform.running(record.app) else { return sight }
         sight.running = process.pid
-        if let status = platform.status(), status.pid == process.pid,
+        if let status = platform.status(), (status.pid ?? process.pid) == process.pid,
             status.writtenAt >= process.start.addingTimeInterval(-1)
         {
-            let failed = status.state == .error && status.keychainBlocked != true
             sight.health =
-                status.databaseOpen == true ? .working : failed ? .noLibrary : .starting
+                status.databaseOpen ? .working : status.failed ? .noLibrary : .starting
         }
         return sight
+    }
+
+    private func result(
+        _ outcome: UpdateWayBack.Result.Outcome,
+        _ record: UpdateWayBack.Record,
+        _ watch: UpdateWayBackWatch
+    ) -> UpdateWayBack.Result {
+        UpdateWayBack.Result(
+            outcome: outcome,
+            failed: watch.updatedTo ?? "the update",
+            version: record.version,
+            at: platform.now()
+        )
+    }
+
+    private func stay(_ ending: UpdateWayBack.Result) -> UpdateWayBack.Result {
+        store.forgetResult()
+        try? store.finish(ending)
+        platform.tell(ending.line)
+        return ending
     }
 
     private func goBack(
@@ -124,15 +182,7 @@ package struct UpdateWayBackGuard {
         stopping pid: Int32?
     ) -> UpdateWayBack.Result? {
         let sawUpdate = watch.updatedTo != nil
-        func result(_ outcome: UpdateWayBack.Result.Outcome) -> UpdateWayBack.Result {
-            UpdateWayBack.Result(
-                outcome: outcome,
-                failed: watch.updatedTo ?? "the update",
-                version: record.version,
-                at: platform.now()
-            )
-        }
-        var ending = result(.wentBack)
+        let ending = result(.wentBack, record, watch)
         do {
             try store.mayGoBack(record, sawUpdate: sawUpdate)
             try store.settingsAreReadable(record)
@@ -144,22 +194,17 @@ package struct UpdateWayBackGuard {
                 guard platform.running(record.app) == nil, !platform.installing(record.app) else {
                     throw UpdateWayBack.Failure.inUse
                 }
+                try store.finish(ending)
             }
         } catch UpdateWayBack.Failure.inUse {
             store.forgetResult()
             return nil
         } catch UpdateWayBack.Failure.historyChanged {
-            ending = result(.historyChanged)
+            return stay(result(.historyChanged, record, watch))
         } catch UpdateWayBack.Failure.settingsChanged {
-            ending = result(.settingsChanged)
+            return stay(result(.settingsChanged, record, watch))
         } catch {
-            ending = result(.couldNotGoBack)
-        }
-        guard ending.outcome == .wentBack else {
-            store.forgetResult()
-            try? store.finish(ending)
-            platform.tell(ending.line)
-            return ending
+            return stay(result(.couldNotGoBack, record, watch))
         }
         platform.open(record.app)
         var after = self.watch(record)
@@ -167,7 +212,9 @@ package struct UpdateWayBackGuard {
         case .left(let sight):
             try? store.forgetCopy()
             warn(sight)
-        case .dismissed, .working, .goBack: try? store.forgetCopy()
+        case .dismissed:
+            if (try? store.record()) == nil { try? store.forgetCopy() }
+        case .working, .goBack: try? store.forgetCopy()
         }
         return ending
     }
@@ -218,7 +265,7 @@ extension UpdateWayBackGuard.Platform {
                     path(of: pid).map { UpdateWayBackGuard.isInstaller($0, for: app) } == true
                 }
             },
-            status: { try? AppStatusFile.read(in: dataDirectory) },
+            status: { UpdateReportedStatus.read(in: dataDirectory) },
             open: { app in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/open")

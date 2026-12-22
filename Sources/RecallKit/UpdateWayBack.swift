@@ -63,7 +63,7 @@ package struct UpdateWayBack: Sendable {
     let clone: @Sendable (URL, URL) throws -> Void
 
     package init(dataDirectory: URL) {
-        self.init(dataDirectory: dataDirectory, seal: Self.codeHash, clone: Self.copy)
+        self.init(dataDirectory: dataDirectory, seal: { try Self.codeHash(of: $0) }, clone: Self.copy)
     }
 
     init(
@@ -216,6 +216,7 @@ package struct UpdateWayBack: Sendable {
         guard try seal(restored) == record.code else { throw Failure.changed }
         try beforeSwap()
         try mayGoBack(record, sawUpdate: sawUpdate)
+        try settingsAreReadable(record)
         let flags = UInt32(Self.exists(app) ? RENAME_SWAP : RENAME_EXCL)
         guard renamex_np(restored.path, app.path, flags) == 0 else { throw Failure.unavailable }
         let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
@@ -277,7 +278,53 @@ package struct UpdateWayBack: Sendable {
         try FileManager.default.copyItem(at: source, to: target)
     }
 
+    static func rule(team: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    static func appRule(team: String) -> String {
+        rule(team: team) + " and identifier \"io.github.harsha0912.recall\""
+    }
+
+    static func requirement(_ text: String) throws -> SecRequirement {
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess,
+            let requirement
+        else { throw Failure.unavailable }
+        return requirement
+    }
+
+    private static func ownRequirement() throws -> SecRequirement? {
+        var own: SecCode?
+        var file: SecStaticCode?
+        var details: CFDictionary?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own else {
+            throw Failure.unavailable
+        }
+        switch SecCodeCheckValidity(own, [], try requirement("anchor apple generic")) {
+        case errSecSuccess: break
+        case errSecCSReqFailed, errSecCSUnsigned: return nil
+        default: throw Failure.unavailable
+        }
+        guard SecCodeCopyStaticCode(own, [], &file) == errSecSuccess, let file,
+            SecCodeCopySigningInformation(
+                file,
+                SecCSFlags(rawValue: kSecCSSigningInformation),
+                &details
+            ) == errSecSuccess
+        else { throw Failure.unavailable }
+        let team = (details as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+        guard let team, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+            SecCodeCheckValidity(own, [], try requirement(rule(team: team))) == errSecSuccess
+        else { throw Failure.unavailable }
+        return try requirement(appRule(team: team))
+    }
+
     static func codeHash(of bundle: URL) throws -> Data {
+        try codeHash(of: bundle, meeting: ownRequirement())
+    }
+
+    static func codeHash(of bundle: URL, meeting requirement: SecRequirement?) throws -> Data {
         var code: SecStaticCode?
         var details: CFDictionary?
         let flags = SecCSFlags(
@@ -285,7 +332,7 @@ package struct UpdateWayBack: Sendable {
                 | kSecCSStrictValidate | SecCSFlags.noNetworkAccess.rawValue
         )
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,
-            SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess,
+            SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess,
             SecCodeCopySigningInformation(code, [], &details) == errSecSuccess,
             let hash = (details as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
         else { throw Failure.invalidBundle }

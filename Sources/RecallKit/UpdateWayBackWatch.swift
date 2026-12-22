@@ -49,6 +49,8 @@ struct UpdateWayBackWatch {
         since = uptime
     }
 
+    mutating func again(at uptime: TimeInterval) { since = uptime }
+
     mutating func next(_ sight: Sight, at uptime: TimeInterval) -> Step {
         if sight != current {
             current = sight

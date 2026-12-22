@@ -169,7 +169,11 @@ struct MenuState: Equatable {
         return Self.preserveHistory
     }
 
-    var keychainBlocked: Bool { openFailure?.hasPrefix("Keychain error") == true }
+    var keychainBlocked: Bool {
+        guard let openFailure else { return false }
+        return openFailure.hasPrefix("Keychain error")
+            || openFailure.contains("Keychain password prompt")
+    }
 
     var isSetupPending: Bool {
         !isDatabaseOpen && openFailure == nil && lastTick == nil

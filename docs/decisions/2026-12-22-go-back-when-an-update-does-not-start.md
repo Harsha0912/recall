@@ -18,13 +18,13 @@ The guard compares `RecallSchemaVersion` in both apps. If they differ, or it can
 
 The guard never opens the library or reads the Keychain. Signed releases are all on schema 10 today, so this doesn't happen yet. Before the first release that changes the schema, Recall must also say so before the update starts.
 
-`databaseOpen` in `app-status.json` is a contract between versions. A release that stops writing it would be taken for one that never started. A test keeps its name.
+The guard is the old version and reads the new version's `app-status.json`. It uses only `pid`, `writtenAt`, `databaseOpen`, `keychainBlocked` and `state`, and a value it doesn't know never counts as a failure. A release that stops writing `databaseOpen` is left alone, but the guard can't tell that it works and stops watching after 30 minutes. A release that stops writing the file would be taken for one that never started. A test keeps the names.
 
 ## If neither version works
 
 The guard also watches the old version after putting it back. If that one doesn’t work either, it shows a message that nothing is being recorded. Every message about a failed way back says so too.
 
-The guard only puts back the exact app it runs from itself, so another program can’t use it to install something else. There is only ever one copy, and it is deleted once the update works.
+The guard only puts back the exact app it runs from itself, so another program can’t use it to install something else. In a signed copy, every app it accepts must also be Recall from the same signer. An older genuine Recall on the same schema would still pass. There is only ever one copy, and it is deleted once the update works.
 
 ## Limits
 
@@ -35,6 +35,7 @@ The guard only puts back the exact app it runs from itself, so another program c
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
 - If the guard can't start, the update goes ahead without it and the log says so.
 - Other settings files aren't checked, only `config.json` and `control.json`.
+- If Sparkle's installer never ends, the guard tries twice, about 10 minutes apart, and then shows the message that nothing is being recorded.
 - Recall has no check for a second running copy. The guard looks for one right before it swaps.
 - With `RECALL_DATA_DIR` set, no copy is kept and nothing is watched, because the app restarts without that setting.
 - Someone whose account can't change the Applications folder gets the message instead of the old version.

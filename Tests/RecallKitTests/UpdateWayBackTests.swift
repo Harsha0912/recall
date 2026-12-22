@@ -303,7 +303,55 @@ private final class Rig: @unchecked Sendable {
         }
     }
 
+    @Test func onlyAnAppFromTheSameSignerPasses() throws {
+        let rig = try Rig()
+        let program = rig.app.appendingPathComponent("Contents/MacOS/RecallApp")
+        try FileManager.default.removeItem(at: program)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: program)
+        try PropertyListSerialization.data(
+            fromPropertyList: [
+                "CFBundleVersion": "1.0.0",
+                "RecallSchemaVersion": 10,
+                "CFBundleExecutable": "RecallApp",
+                "CFBundleIdentifier": "io.github.harsha0912.recall",
+                "CFBundlePackageType": "APPL",
+            ] as [String: Any],
+            format: .xml,
+            options: 0
+        ).write(to: rig.app.appendingPathComponent("Contents/Info.plist"))
+        let signing = Process()
+        signing.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signing.arguments = ["--force", "--sign", "-", rig.app.path]
+        signing.standardError = FileHandle.nullDevice
+        try signing.run()
+        signing.waitUntilExit()
+        try #require(signing.terminationStatus == 0)
+
+        #expect(try !UpdateWayBack.codeHash(of: rig.app, meeting: nil).isEmpty)
+        let same = try UpdateWayBack.requirement("identifier \"io.github.harsha0912.recall\"")
+        #expect(try !UpdateWayBack.codeHash(of: rig.app, meeting: same).isEmpty)
+        let signer = try UpdateWayBack.requirement(UpdateWayBack.appRule(team: "ABCDE12345"))
+        #expect(throws: UpdateWayBack.Failure.invalidBundle) {
+            _ = try UpdateWayBack.codeHash(of: rig.app, meeting: signer)
+        }
+    }
+
+    @Test func aSettingSavedJustBeforeTheSwapStopsIt() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        try rig.install(version: "1.1.0")
+        #expect(throws: UpdateWayBack.Failure.settingsChanged) {
+            try rig.goBack(record) {
+                try Data(#"{"paused":true,"laterChoice":true}"#.utf8).write(
+                    to: rig.data.appendingPathComponent("control.json")
+                )
+            }
+        }
+        #expect(rig.installed == "1.1.0")
+    }
+
     @Test func theStatusFieldTheGuardReadsKeepsItsName() throws {
+        let rig = try Rig()
         var status = AppStatus(
             pid: 1,
             version: "1.0.0",
@@ -319,13 +367,18 @@ private final class Rig: @unchecked Sendable {
         #expect(json?["keychainBlocked"] as? Bool == true)
         #expect(json?["pid"] as? Int == 1)
         #expect(json?["state"] as? String == "paused")
+        #expect(AppStatus.State.error.rawValue == "error")
+        try AppStatusFile.write(status, in: rig.data)
+        let read = try #require(UpdateReportedStatus.read(in: rig.data))
+        #expect(read.pid == 1 && read.databaseOpen && !read.failed)
+        #expect(read.writtenAt == status.writtenAt)
     }
 }
 
 private final class World {
     var uptime: TimeInterval = 0
     var owner = true
-    var status: AppStatus?
+    var status: UpdateReportedStatus?
     var process: Int32?
     var installing = false
     var opened: [TimeInterval] = []
@@ -360,7 +413,11 @@ private final class World {
         )
         next.databaseOpen = open
         next.keychainBlocked = keychain ? true : nil
-        status = next
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        status = (try? encoder.encode(next)).map {
+            UpdateReportedStatus.read($0, changed: .distantPast)
+        }
     }
 
     var platform: UpdateWayBackGuard.Platform {
@@ -775,6 +832,104 @@ private final class World {
         #expect(try run(rig, world) == nil)
         #expect(world.opened.isEmpty && world.stopped.isEmpty)
         #expect(world.uptime >= UpdateWayBackWatch.ownerFor)
+    }
+
+    @Test func aStatusWithValuesThisVersionDoesNotKnowIsNotAFailure() throws {
+        for (text, health) in [
+            (
+                #"{"pid":20,"writtenAt":"2027-01-15T08:00:00Z","state":"dreaming","screenRecording":"partly","databaseOpen":true}"#,
+                UpdateWayBackWatch.Health.working
+            ),
+            (
+                #"{"pid":20,"writtenAt":"2027-01-15T08:00:00Z","state":{"kind":"new"},"loginItem":7}"#,
+                .starting
+            ),
+            ("a format from later", .starting),
+            (#"{"pid":19,"writtenAt":"2027-01-15T08:00:00Z","databaseOpen":true}"#, .silent),
+        ] {
+            let rig = try Rig()
+            let record = try rig.prepare()
+            let world = World()
+            world.owner = false
+            world.process = 20
+            world.status = UpdateReportedStatus.read(
+                Data(text.utf8),
+                changed: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+            let guardian = UpdateWayBackGuard(store: rig.store, platform: world.platform)
+            #expect(guardian.sight(record).health == health)
+        }
+    }
+
+    @Test func aLaterVersionWithAnUnknownStatusIsNeverStopped() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.status = UpdateReportedStatus.read(
+                Data("a format from later".utf8),
+                changed: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
+    @Test func anInstallerThatNeverEndsIsReportedInsteadOfTriedForever() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        world.installing = true
+        update(rig, world, start: nil)
+
+        let result = try run(rig, world)
+
+        #expect(result?.outcome == .couldNotGoBack)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.told == [result?.line])
+        #expect(rig.store.result() == result)
+        #expect(rig.clones.withLock { $0 } == 3)
+        #expect(world.uptime < 2_000)
+    }
+
+    @Test func theFailedVersionIsRememberedEvenIfItForgetsTheResult() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        let platform = world.platform
+        var checked = platform
+        checked.running = { app in
+            if rig.clones.withLock({ $0 }) == 2, rig.installed == "1.1.0" {
+                rig.store.forgetResult()
+            }
+            return platform.running(app)
+        }
+        world.own = record.code
+        let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
+            .run(expecting: record.code)
+
+        #expect(result?.outcome == .wentBack)
+        #expect(rig.store.result() == result)
+    }
+
+    @Test func aNewUpdateKeepsItsCopyWhenTheFirstWatchEnds() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        world.onOpen = {
+            guard rig.installed == "1.0.0" else { return }
+            world.start(30, open: true)
+            world.at(world.uptime + 5) { _ = try? rig.prepare(owner: 30) }
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(try rig.store.record().owner == 30)
+        #expect(rig.leftovers.contains("Previous"))
     }
 
     @Test func aStatusFromAnotherLaunchIsNotTrusted() throws {

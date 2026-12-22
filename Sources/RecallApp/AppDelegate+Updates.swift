@@ -102,21 +102,7 @@ extension AppDelegate {
                 logger.error("the update guard did not start")
             }
         }
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let state = self?.controller.state,
-                    UpdateWayBack.quitEndsWatch(
-                        openFailure: state.openFailure,
-                        keychainBlocked: state.keychainBlocked
-                    )
-                else { return }
-                store.dismiss(pid: getpid())
-            }
-        }
+        UpdateWayBackKeeper.endWatchOnQuit(store) { [weak self] in self?.controller.state }
     }
 
     func updateRelaunchWait() -> UpdateWait? {

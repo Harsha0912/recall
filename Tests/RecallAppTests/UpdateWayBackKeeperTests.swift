@@ -1,10 +1,12 @@
-import Foundation
-import RecallKit
+import AppKit
+import OSLog
+import RecallCore
 import RecallStorage
 import Testing
 import os
 
 @testable import RecallApp
+@testable import RecallKit
 
 private struct NoSpace: Error {}
 
@@ -64,9 +66,81 @@ private struct NoSpace: Error {}
         var state = MenuState()
         state.openFailure = "\(StorageError.keychain(status: -128))"
         #expect(state.keychainBlocked)
+        state.openFailure = "\(StorageError.lockWaitTimedOut(path: "x", seconds: 5))"
+        #expect(state.keychainBlocked)
         state.openFailure = "\(StorageError.wrongKey)"
         #expect(!state.keychainBlocked)
         state.openFailure = nil
         #expect(!state.keychainBlocked)
+    }
+
+    @Test func theAppReportsWhatTheGuardNeedsToKnow() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let writer = AppStatusWriter(
+            dataDirectory: folder,
+            logger: Logger(),
+            readPermissions: {
+                PermissionReport(
+                    accessibility: .granted,
+                    screenRecording: .granted,
+                    microphone: .granted
+                )
+            },
+            readLoginItem: { .disabled }
+        )
+        var state = MenuState()
+        state.openFailure = "\(StorageError.keychain(status: -128))"
+        writer.write(state)
+        let denied = try #require(try AppStatusFile.read(in: folder))
+        #expect(denied.keychainBlocked == true)
+        #expect(denied.databaseOpen == false)
+
+        state.openFailure = nil
+        state.isDatabaseOpen = true
+        writer.write(state)
+        let open = try #require(try AppStatusFile.read(in: folder))
+        #expect(open.keychainBlocked == nil)
+        #expect(open.databaseOpen == true)
+    }
+
+    @Test func quittingEndsTheWatchOnlyWhenTheVersionDidNotFail() throws {
+        for (failure, ends) in [
+            (nil, true),
+            ("\(StorageError.keychain(status: -128))", true),
+            ("\(StorageError.wrongKey)", false),
+        ] as [(String?, Bool)] {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let bundle = folder.appendingPathComponent("Recall.app")
+            let contents = bundle.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(
+                at: contents,
+                withIntermediateDirectories: true
+            )
+            try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleVersion": "1.0.0", "RecallSchemaVersion": 10],
+                format: .xml,
+                options: 0
+            ).write(to: contents.appendingPathComponent("Info.plist"))
+            let store = UpdateWayBack(
+                dataDirectory: folder,
+                seal: { _ in Data("seal".utf8) },
+                clone: { try FileManager.default.copyItem(at: $0, to: $1) }
+            )
+            try store.prepare(bundle: bundle, owner: 10, hadLibrary: true, now: Date())
+            let center = NotificationCenter()
+            var state = MenuState()
+            state.openFailure = failure
+            let watch = UpdateWayBackKeeper.endWatchOnQuit(store, center: center, pid: 11) {
+                state
+            }
+            defer { center.removeObserver(watch) }
+            #expect((try? store.record()) != nil)
+            center.post(name: NSApplication.willTerminateNotification, object: nil)
+            #expect(((try? store.record()) == nil) == ends)
+        }
     }
 }
