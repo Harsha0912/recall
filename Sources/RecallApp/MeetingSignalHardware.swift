@@ -19,8 +19,16 @@ nonisolated enum MeetingSignalHardware {
         else { return nil }
         var snapshot = MeetingSignalSnapshot(
             processes: activity.processes,
-            assertions: assertions
+            assertions: assertions,
+            zoomCalls: activity.processes.filter { $0.endpoint.app == .zoom && $0.input }
+                .compactMap { ZoomCall.call(of: $0.endpoint.pid) }
         )
+        if enabled.contains(.zoom) {
+            snapshot.zoomGap = ZoomGap.shared.check(
+                snapshot.zoomCalls,
+                isQuiet: activity.processes.isEmpty
+            )
+        }
         if meet {
             snapshot.meet = MeetCall.shared.check(
                 MeetCall.only(activity.meets),
