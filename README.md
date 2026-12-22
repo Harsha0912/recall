@@ -183,7 +183,8 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | --- | --- |
 | Recording | Toggle **Save Screen Video**, the video trials and recording of Recall’s own windows. Turning off video stops video and its OCR fallback. Audio settings stay the same. |
 | Calls & Sound | Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
-| AI Apps on This Mac | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
+| AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
+| Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
 | Shortcuts | Set the Quick Search shortcut, review other shortcuts and use the context time marker. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
@@ -498,7 +499,7 @@ A Recall window can show old history, so Recall checks each one first, which tak
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
-Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
 
 What happens to these recordings:
 
@@ -589,7 +590,7 @@ Afterwards, delete the throwaway Keychain items in Keychain Access: search for t
 
 ## Personal remote MCP
 
-In a build with Remote MCP, open **Settings → AI Apps on This Mac → Remote MCP**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
+In a build with Remote MCP, open **Settings → Cloud AI Apps** and choose **Set Up…**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
 
 1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
 2. Choose **Check Tailscale** and review the proposed address. Choose **Start Personal Funnel** to open the public HTTPS endpoint. When the route is ready, choose **Copy URL** or press **⌘C** on the Remote MCP page. Paste the full HTTPS address, including `:8443/mcp`, into the server URL field of a client that supports Streamable HTTP and custom headers. You can also copy the proposed address before starting or reopen Remote MCP to copy a verified address later.

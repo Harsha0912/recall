@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case recording = "Recording"
     case sound = "Calls & Sound"
     case aiApps = "AI Apps on This Mac"
+    case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
     case shortcuts = "Shortcuts"
     case storage = "Storage"
@@ -18,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     static let sidebar: [[SettingsSection]] = [
         [.recording, .sound],
-        [.aiApps, .hiddenApps],
+        [.aiApps, .cloudApps, .hiddenApps],
         [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
 
@@ -44,6 +45,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .recording: "record.circle"
         case .sound: "waveform"
         case .aiApps: "sparkles"
+        case .cloudApps: "cloud"
         case .hiddenApps: "eye.slash"
         case .storage: "externaldrive"
         case .permissions: "hand.raised"
@@ -58,6 +60,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .recording: "What Recall saves from your screen."
         case .sound: "Sound from other apps, and notes from your calls."
         case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
+        case .cloudApps:
+            "For AI apps that run online instead of on this Mac. Also called Remote MCP."
         case .hiddenApps: "Keep an app’s screens away from AI apps. Recall still records them."
         case .shortcuts: "Keys that work from any app."
         case .storage: "How much space your history takes, where it is and how to remove it."
@@ -152,7 +156,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-            button("Remote MCP…", .remoteMCP)
+        case .cloudApps: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:

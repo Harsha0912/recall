@@ -27,7 +27,7 @@ struct RemotePageTests {
         )
     }
 
-    @Test func leavingThePageReturnsToAIAppsAndKeepsSettingsOpen() throws {
+    @Test func leavingThePageReturnsToCloudAIAppsAndKeepsSettingsOpen() throws {
         for (code, flags) in [(UInt16(53), NSEvent.ModifierFlags()), (13, .command)] {
             let (panel, settings) = try SetupPanel.open(access())
             defer { panel.dismiss() }
@@ -35,7 +35,7 @@ struct RemotePageTests {
             let frame = window.frame
             #expect(panel.handle(code, flags))
             #expect(panel.window?.frame == frame && panel.model?.settings === settings)
-            #expect(settings.page == nil && settings.section == .aiApps)
+            #expect(settings.page == nil && settings.section == .cloudApps)
         }
     }
 
@@ -130,7 +130,7 @@ struct RemotePageTests {
         let page = try SetupPanel(access, frame: "page-proposed")
         defer { page.controller.dismiss() }
         #expect(
-            page.hasButton("Back to AI Apps on This Mac") && !page.hasButton("Close Quick Search")
+            page.hasButton("Back to Cloud AI Apps") && !page.hasButton("Close Quick Search")
         )
         #expect(try page.commandC())
         #expect(board.string(forType: .string) == "https://desk.example.ts.net:8443/mcp")
@@ -260,7 +260,7 @@ struct RemotePageTests {
             )
             #expect(window.performKeyEquivalent(with: event))
         }
-        #expect(panel.window != nil && settings.page == nil && settings.section == .aiApps)
+        #expect(panel.window != nil && settings.page == nil && settings.section == .cloudApps)
     }
 
     @Test func cleanupCanBeReachedWhileTheMacCountsAsLocked() throws {
@@ -299,7 +299,7 @@ struct RemotePageTests {
         #expect(page.settings.cleaningUp)
         #expect(page.hasButton("Retry Quit"))
         #expect(page.contains("Keep Recall open until cleanup succeeds."))
-        #expect(!page.hasButton("Back to AI Apps on This Mac") && !page.contains("Storage"))
+        #expect(!page.hasButton("Back to Cloud AI Apps") && !page.contains("Storage"))
         #expect(!page.hasButton("Check Tailscale"))
         #expect(page.controller.handle(53))
         #expect(page.controller.window == nil && access.quitBlocked)
