@@ -277,6 +277,10 @@ public struct RecordingControlError: Error, Equatable, CustomStringConvertible {
 
     public var description: String {
         guard !isUnsavedChange else { return "Could not change \(path): \(reason)" }
-        return "Cannot read \(path): \(reason) Delete the file to go back to the defaults."
+        return "Cannot read \(path): \(reason) The Recall app stays paused until this is fixed. "
+            + "Quit Recall from its menu. Make sure the file is an ordinary file you can open, "
+            + "holding only {\"paused\": true, \"visualRecordEnabled\": false}. Then open Recall "
+            + "again and choose your switches before you resume. "
+            + "Do not delete it, because it holds your recording switches."
     }
 }
