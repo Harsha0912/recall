@@ -123,9 +123,16 @@ struct TimelineEvidence: Sendable {
     }
 
     static func isSaved(_ source: SearchItem.Source, database: RecallDatabase) -> Bool {
-        guard let saved = try? stored(source, database: database) else { return false }
-        guard case (.audio(let old), .audio(let new)) = (source, saved) else { return true }
-        return old.startedAt == new.startedAt && old.stream == new.stream
+        guard let present = try? database.present([source]) else { return false }
+        return present.has(source)
+    }
+
+    private static func isSame(_ found: SearchItem.Source, as item: SearchItem.Source) -> Bool {
+        switch (found, item) {
+        case (.screen(let new), .screen(let old)): new.id == old.id
+        case (.audio(let new), .audio(let old)): new.isSameSpeech(as: old)
+        default: false
+        }
     }
 
     static func continues(_ current: SearchItem.Source, from original: SearchItem.Source) -> Bool {
@@ -259,7 +266,7 @@ struct TimelineEvidence: Sendable {
             context: context,
             withoutAudio: true
         )
-        let chosen = found.first { $0.rowKey == item.rowKey } ?? item
+        let chosen = found.first { isSame($0.source, as: item.source) } ?? item
         let near = found.filter { $0.rowKey != item.rowKey }
             .sorted {
                 abs($0.time.timeIntervalSince(item.time))

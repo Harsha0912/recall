@@ -250,7 +250,9 @@ actor SearchPictureReader {
                 TimelineFrame(record: $0, momentID: moment.id, momentStart: moment.timestamp)
             }
         case .audio(let record):
-            guard record.endedAt > record.startedAt else { return nil }
+            guard record.endedAt > record.startedAt,
+                TimelineEvidence.isSaved(item.source, database: context.database)
+            else { return nil }
             let screen = try await TimelineEvidence.screen(
                 during: RecentReplayWindow(start: record.startedAt, end: record.endedAt),
                 context: context

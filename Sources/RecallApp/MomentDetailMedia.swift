@@ -55,7 +55,29 @@ struct MomentDetailSnapshot: Sendable {
         if case .screen(let moment) = item.source {
             snapshot.frames = try await frames(for: moment, database: context.database)
         }
+        let present = try await snapshot.present(with: item, database: context.database)
+        guard present.has(item.source) else { throw CocoaError(.fileNoSuchFile) }
+        snapshot.keep(present)
         return snapshot
+    }
+
+    @concurrent
+    func present(with item: SearchItem, showing shown: UUID? = nil, database: RecallDatabase)
+        async throws -> PresentRows
+    {
+        var screens = moments.map(\.id)
+        var speech = transcripts.compactMap(\.id)
+        if let shown { screens.append(shown) }
+        switch item.source {
+        case .screen(let moment): screens.append(moment.id)
+        case .audio(let record): if let id = record.id { speech.append(id) }
+        }
+        return try database.present(moments: screens, transcripts: speech)
+    }
+
+    mutating func keep(_ present: PresentRows) {
+        moments.removeAll { !present.has($0.id) }
+        transcripts.removeAll { !present.has($0) }
     }
 
     @concurrent
