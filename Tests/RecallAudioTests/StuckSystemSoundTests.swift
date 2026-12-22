@@ -818,6 +818,57 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     #expect(!rig.input.isStillClosing)
 }
 
+@Test func aPauseWhileTheOldCaptureClosesSavesNothingMore() async throws {
+    let rig = try await StuckRig(playing: [call])
+    rig.source.holdClosing()
+    await rig.getStuckAndTry()
+    rig.playOnly([call.processID: callLevel], from: 14, until: 16)
+    try #require(await eventually(within: 20) { rig.source.isClosingOld })
+
+    rig.conditions.pause()
+    let pausing = Task {
+        await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    }
+    #expect(await eventually(within: 20) { rig.source.openCaptures == 0 })
+    #expect(!rig.input.isStillClosing)
+    #expect(await rig.recorder.statusLine().hasPrefix("system still closing"))
+    rig.playOnly([call.processID: 0.7], from: 16, until: 18)
+
+    rig.sourceTimer.setFiresAtOnce(true)
+    rig.sourceTimer.releaseAll()
+    await pausing.value
+    #expect(rig.input.isStillClosing)
+    #expect(await rig.recorder.statusLine().hasPrefix("system not answering"))
+
+    rig.source.finishClosing()
+    #expect(await rig.tryEnded())
+    #expect(!rig.input.isStillClosing)
+    #expect(await rig.recorder.statusLine().hasPrefix("system off"))
+    #expect(await rig.savedSeconds(of: 0.7) == 0)
+}
+
+@Test func aDeleteWhileTheOldCaptureClosesKeepsTheNewOneRecording() async throws {
+    let rig = try await StuckRig(playing: [call])
+    rig.source.holdClosing()
+    await rig.getStuckAndTry()
+    rig.playOnly([call.processID: callLevel], from: 14, until: 16)
+    try #require(await eventually(within: 20) { rig.source.isClosingOld })
+    rig.playOnly([call.processID: 0.7], from: 16, until: 18)
+
+    await rig.recorder.discardBuffered()
+    for second in stride(from: 18, to: 26, by: 2) {
+        rig.playOnly([call.processID: callLevel], from: second, until: second + 2)
+        await rig.input.refreshFilter()
+    }
+    #expect(rig.source.switchCount == 1)
+    rig.source.finishClosing()
+    #expect(await rig.tryEnded())
+
+    #expect(await rig.savedSeconds(of: callLevel) >= 4)
+    #expect(rig.seconds(of: 0.7) == 0)
+    #expect(rig.source.openCaptures == 0)
+}
+
 @Test func aStuckMeetingCaptureIsReplaced() async throws {
     let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
     let source = StickingSource(clock: clock)

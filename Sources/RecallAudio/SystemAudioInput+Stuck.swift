@@ -210,7 +210,9 @@ extension SystemAudioInput {
             _ = await opening.result
         }
         lock.withLock {
-            if self.spare === spare { self.spare = nil }
+            guard self.spare === spare else { return }
+            self.spare = nil
+            spareIsLate = false
         }
     }
 
@@ -221,7 +223,7 @@ extension SystemAudioInput {
         switch await sourceDeadline.run({ try await opening.value }) {
         case .finished: break
         case .failed: return spare.hasEnded ? .interrupted : .failed
-        case .timedOut: return .failed
+        case .timedOut: return spare.hasEnded ? .interrupted : .failed
         }
         switch await listenDeadline.run({ await spare.nextSignal() }) {
         case .finished(.sound): return .heardSound
@@ -298,6 +300,7 @@ extension SystemAudioInput {
 
     func waitForSpare(_ closing: Task<Void, Never>?) async {
         guard let closing else { return }
-        _ = await sourceDeadline.run { await closing.value }
+        guard case .timedOut = await sourceDeadline.run({ await closing.value }) else { return }
+        lock.withLock { spareIsLate = spare != nil }
     }
 }

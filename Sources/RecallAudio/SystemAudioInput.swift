@@ -57,6 +57,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var spare: SpareCapture?
     var spareTask: Task<Void, Never>?
     var sparesOpened = 0
+    var spareIsLate = false
     var liveCapture = 0
     var liveFrom: ContinuousClock.Instant?
     let listenDeadline: SurveyDeadline
@@ -554,7 +555,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     var isStillClosing: Bool {
-        lock.withLock { filter == nil && (sourceCalls.anyOverdue || spare != nil) }
+        lock.withLock { filter == nil && (sourceCalls.anyOverdue || spareIsLate) }
     }
 
     var heldSeconds: TimeInterval {

@@ -29,6 +29,7 @@ private final class Capture: @unchecked Sendable {
     let stopReleasesStart: Bool
     var registered: Bool { lock.withLock { additions.count == 2 } }
     var sawStop: Bool { lock.withLock { stops > 0 } }
+    var hasEntered: Bool { lock.withLock { starts > 0 } }
     let failures: Set<Failure>
     let cancelAfterRegistration: Bool
     private let lock = NSLock()
@@ -427,7 +428,7 @@ struct AudioStreamLifecycleTests {
             clock.set(clock.wall(at: second + 2))
             await input.refreshFilter()
         }
-        await source.spareStream.entered.wait()
+        try #require(await eventually(within: 20) { source.spareStream.hasEntered })
         #expect(source.spareStream.registered)
 
         await input.stop()
