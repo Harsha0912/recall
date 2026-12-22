@@ -6,10 +6,10 @@ import Testing
 @testable import RecallApp
 
 private let steadyLine =
-    "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
+    "Saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
 
 private let browserLine =
-    "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
+    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply."
 
 private let notesLine =
     "With either trial on, Recall can save encrypted lists of app identifiers, including background apps, to check whether images can be shared. It can also save when and why a picture was skipped."
@@ -114,6 +114,7 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                     isChecked: true
                 )
             ),
+            .info(SettingsSection.callModeNote),
             .button(
                 MenuButton(
                     title: "Save Screen Video",
@@ -121,7 +122,9 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
                     isChecked: true
                 )
             ),
-            .info("Turning off video still allows screen text capture."),
+            .info(
+                "When off, screen text is still saved, except from apps Recall can only read as a picture."
+            ),
             .button(
                 MenuButton(
                     title: "Steady Video Sampling",
