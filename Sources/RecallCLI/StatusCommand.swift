@@ -67,7 +67,16 @@ struct StatusCommand: ParsableCommand {
         )
         let usage = try StorageUsage.measure(dataDirectory: directory, database: database)
         let free = DatabaseUpgrade.availableBytes(in: directory)
-        let budget = policy.limit(used: usage.sizes.total, free: free, added: 0)
+        let counted =
+            try database.map { database in
+                try StorageBudget.leavingOutEarlier(
+                    usage.sizes,
+                    in: database,
+                    mediaFolder: MediaFolder(dataDirectory: directory),
+                    now: Date()
+                )
+            } ?? usage.sizes
+        let budget = policy.limit(used: counted.total, free: free, added: 0)
         let plan = try database.flatMap { database in
             try budget.map { budget in
                 try StorageBudget(
@@ -81,12 +90,16 @@ struct StatusCommand: ParsableCommand {
         for line in usage.lines(budget: budget, plan: plan) {
             print(line)
         }
-        if policy.keepsHistory(used: usage.sizes.total, free: free) {
+        if policy.keepsHistory(used: counted.total, free: free) {
             print(
                 "Low on space:  Recall stops growing. It deletes only as much old history as it adds."
             )
         }
-        for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
+        for line in StorageNotes.lines(
+            in: directory,
+            purgePending: purgePending,
+            database: database
+        ) {
             print(line)
         }
 

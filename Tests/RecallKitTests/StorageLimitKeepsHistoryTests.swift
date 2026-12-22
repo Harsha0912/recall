@@ -17,6 +17,10 @@ private struct History {
 
     init(videoPerDay: Int64, days: Int) throws {
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        try FileManager.default.setAttributes(
+            [.creationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+            ofItemAtPath: folder.appendingPathComponent(RecallDatabase.fileName).path
+        )
         media = MediaFolder(dataDirectory: folder)
         pieceBytes = videoPerDay / 8
         for day in 0..<days {
@@ -30,7 +34,7 @@ private struct History {
 
     func date(_ hours: Double) -> Date { start.addingTimeInterval(hours * 3_600) }
 
-    private func sparse(_ kind: MediaKind, _ date: Date, _ bytes: Int64, _ type: String) throws
+    func sparse(_ kind: MediaKind, _ date: Date, _ bytes: Int64, _ type: String) throws
         -> String
     {
         let path = media.newRelativePath(kind: kind, date: date, fileExtension: type)
@@ -662,4 +666,243 @@ func whatGoogleDriveHeldBackIsNotDeletedAllAtOnceLater(signsInAgain: Bool) throw
     }
 
     #expect(try history.videoFiles() == before)
+}
+
+extension History {
+    @discardableResult
+    fileprivate func addUnlisted(_ count: Int, bytes: Int64) throws -> [URL] {
+        let urls = try (0..<count).map { piece in
+            let made = date(-72 - Double(piece))
+            let kind = piece.isMultiple(of: 3) ? MediaKind.audio : .video
+            let url = try media.url(for: sparse(kind, made, bytes, "mov"))
+            try FileManager.default.setAttributes(
+                [.creationDate: made, .modificationDate: made],
+                ofItemAtPath: url.path
+            )
+            return url
+        }
+        try FileManager.default.setAttributes(
+            [.creationDate: date(-60)],
+            ofItemAtPath: folder.appendingPathComponent(RecallDatabase.fileName).path
+        )
+        return urls
+    }
+}
+
+private func daysLeftAfterCleanups(
+    unlisted count: Int,
+    _ policy: RetentionPolicy,
+    free: Int64
+) throws -> (video: [Date], audio: [Date], text: [Date], unlisted: Bool) {
+    let history = try History(videoPerDay: 1_600_000_000, days: 5)
+    defer { history.remove() }
+    let unlisted = count == 0 ? [] : try history.addUnlisted(count, bytes: 5 * gigabyte)
+    var schedule = RetentionSchedule()
+    for run in 0..<4 {
+        let hours = Double(run * 6)
+        if run > 0 {
+            for piece in 1...3 { try history.addVideo(at: hours - Double(piece)) }
+            try history.addAudio(at: hours - 1.5)
+            try history.addText(at: hours - 2, "generated note from run \(run)")
+        }
+        let report = try history.clean(&schedule, policy, at: hours, free: free)
+        #expect(report.earlierRecordings == count)
+        #expect(report.budget?.errors == [])
+    }
+    let database = history.database
+    return (
+        try database.video.segments(from: .distantPast, to: .distantFuture)
+            .map(\.startedAt).sorted(),
+        try database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+            .map(\.startedAt).sorted(),
+        try database.moments.moments(from: .distantPast, to: .distantFuture)
+            .map(\.timestamp).sorted(),
+        allThere(unlisted)
+    )
+}
+
+@Test(arguments: [nil, 6.0, 20.0], [200, 1])
+func newRecordingsStayTheSameWithOrWithoutUnlistedOnes(limitGB: Double?, freeGB: Int64) throws {
+    let policy = policy(limitGB, oldText: true)
+    let without = try daysLeftAfterCleanups(unlisted: 0, policy, free: freeGB * gigabyte)
+    let with = try daysLeftAfterCleanups(unlisted: 12, policy, free: freeGB * gigabyte)
+
+    #expect(with.video == without.video)
+    #expect(with.audio == without.audio)
+    #expect(with.text == without.text)
+    #expect(with.unlisted)
+    let isTight = limitGB == 6 || (limitGB == nil && freeGB == 1)
+    #expect((without.video.count < 49) == isTight)
+}
+
+@Test func unlistedRecordingsThatCannotBeReadCostNothingNew() throws {
+    let history = try History(videoPerDay: 1_600_000_000, days: 5)
+    defer { history.remove() }
+    let unlisted = try history.addUnlisted(12, bytes: 5 * gigabyte)
+    let before = try history.videoFiles()
+    let folders = Set(unlisted.map { $0.deletingLastPathComponent().path })
+    func allow(_ permissions: Int) throws {
+        for folder in folders {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: permissions],
+                ofItemAtPath: folder
+            )
+        }
+    }
+    try allow(0)
+    defer { try? allow(0o700) }
+
+    let closed = try history.clean(policy(20, oldText: true), free: 200 * gigabyte)
+    try allow(0o700)
+    let open = try history.clean(policy(20, oldText: true), free: 200 * gigabyte)
+
+    #expect(closed.budget?.before ?? .max < 20 * gigabyte)
+    #expect(open.budget?.before ?? .max < 20 * gigabyte)
+    #expect(open.earlierRecordings == 12)
+    #expect(try history.videoFiles() == before)
+    #expect(try history.audioCount() == 5)
+    #expect(try history.textCount() == 5)
+    #expect(allThere(unlisted))
+}
+
+@Test func aLinkedVideoFolderCountsOnlyWhatTheHistoryLists() throws {
+    let history = try History(videoPerDay: 1_600_000_000, days: 5)
+    let elsewhere = history.folder.appendingPathExtension("elsewhere")
+    defer {
+        history.remove()
+        try? FileManager.default.removeItem(at: elsewhere)
+    }
+    let unlisted = try history.addUnlisted(12, bytes: 5 * gigabyte)
+    let place = history.media.root.appendingPathComponent(MediaKind.video.rawValue)
+    try FileManager.default.moveItem(at: place, to: elsewhere)
+    try FileManager.default.createSymbolicLink(at: place, withDestinationURL: elsewhere)
+    let own = elsewhere.appendingPathComponent("holiday.mov")
+    try Data(repeating: 1, count: 1_000).write(to: own)
+    let made = history.date(-1_000)
+    try FileManager.default.setAttributes(
+        [.creationDate: made, .modificationDate: made],
+        ofItemAtPath: own.path
+    )
+    let before = try history.videoFiles()
+    #expect(before.count == 40)
+
+    let roomy = try history.clean(policy(20), free: 200 * gigabyte)
+    #expect(roomy.budget?.before ?? 0 > 8 * gigabyte)
+    #expect(roomy.budget?.before ?? .max < 9 * gigabyte)
+    #expect(roomy.earlierRecordings == 4)
+    #expect(try history.videoFiles() == before)
+
+    try history.clean(policy(6), free: 200 * gigabyte)
+    #expect(try history.videoFiles().count == 29)
+    try RecentDeleter(database: history.database, mediaFolder: history.media)
+        .delete(from: made - 60, to: made + 60)
+    #expect(allThere(unlisted + [own]))
+}
+
+private func allThere(_ urls: [URL]) -> Bool {
+    urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
+}
+
+@Test(arguments: [nil, 20.0], [200, 1])
+func unlistedRecordingsLargerThanTheLimitCostNothingNew(limitGB: Double?, freeGB: Int64) throws {
+    let history = try History(videoPerDay: 1_600_000_000, days: 5)
+    defer { history.remove() }
+    let unlisted = try history.addUnlisted(12, bytes: 5 * gigabyte)
+    let before = try history.videoFiles()
+    #expect(try history.used() > 60 * gigabyte)
+
+    var schedule = RetentionSchedule()
+    for run in 0..<3 {
+        let report = try history.clean(
+            &schedule,
+            policy(limitGB, oldText: true),
+            at: Double(run * 6),
+            free: freeGB * gigabyte
+        )
+        #expect(report.earlierRecordings == 12)
+        #expect(report.budget?.before ?? .max < 20 * gigabyte)
+        #expect(report.budget?.errors == [])
+    }
+
+    #expect(try history.videoFiles() == before)
+    #expect(try history.audioCount() == 5)
+    #expect(try history.textCount() == 5)
+    #expect(allThere(unlisted))
+}
+
+@Test func unlistedRecordingsAreNotGrowth() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let mark = try #require(schedule.mark)
+    let before = try history.videoFiles()
+
+    let unlisted = try history.addUnlisted(12, bytes: 5 * gigabyte)
+    try history.clean(&schedule, at: 6, free: gigabyte)
+    #expect(try history.videoFiles() == before)
+    #expect(abs(try #require(schedule.mark).used - mark.used) < 10_000_000)
+
+    for piece in 0..<2 { try history.addVideo(at: Double(11 - piece)) }
+    try history.clean(&schedule, at: 12, free: gigabyte)
+    #expect(before.subtracting(try history.videoFiles()).count <= 2)
+    #expect(allThere(unlisted))
+
+    let left = try history.videoFiles()
+    for url in unlisted { try FileManager.default.removeItem(at: url) }
+    try history.clean(&schedule, at: 18, free: gigabyte)
+    #expect(left.subtracting(try history.videoFiles()).count <= 1)
+}
+
+@Test func theLastCopyOfALostHistoryStaysOnALowDisk() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    try history.addUnlisted(2, bytes: gigabyte)
+    let copy = history.folder.appendingPathComponent("recall.db-backup-20200101-080000")
+    try Data(repeating: 1, count: 1_000_000).write(to: copy)
+    let before = try history.videoFiles()
+
+    let report = try history.clean(free: gigabyte)
+
+    #expect(report.backups.isEmpty)
+    #expect(report.budget?.backups == [])
+    #expect(FileManager.default.fileExists(atPath: copy.path))
+    #expect(try history.videoFiles() == before)
+}
+
+@Test func statusCountsUnlistedRecordingsLikeTheCleanupAndSaysTheirSize() throws {
+    let history = try History(videoPerDay: 1_600_000_000, days: 5)
+    defer { history.remove() }
+    try history.addUnlisted(12, bytes: 5 * gigabyte)
+    let usage = try StorageUsage.measure(
+        dataDirectory: history.folder,
+        database: history.database,
+        now: history.start
+    )
+    let counted = try StorageBudget.leavingOutEarlier(
+        usage.sizes,
+        in: history.database,
+        mediaFolder: history.media,
+        now: history.start
+    )
+    #expect(usage.sizes.total - counted.total == 60 * gigabyte)
+    #expect(!automatic().keepsHistory(used: counted.total, free: 200 * gigabyte))
+
+    let plan = try StorageBudget(
+        database: history.database,
+        mediaFolder: history.media,
+        budget: 20 * gigabyte,
+        deletesOldText: false
+    ).plan(now: history.start, sizes: usage.sizes)
+    #expect(plan.sizes == counted)
+    let lines = usage.lines(budget: 20 * gigabyte, plan: plan)
+    #expect(lines.contains { $0.hasPrefix("Not counted:   60.0 GB") })
+    #expect(!lines.contains { $0.hasPrefix("Over budget") })
+
+    let note = EarlierRecordingsNote.find(
+        in: history.database,
+        dataDirectory: history.folder
+    )
+    #expect(note?.text.contains("They use 60.0 GB") == true)
+    #expect(note?.advice.contains("To free the space sooner") == true)
 }

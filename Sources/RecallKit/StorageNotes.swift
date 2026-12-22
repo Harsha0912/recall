@@ -2,7 +2,11 @@ import Foundation
 import RecallStorage
 
 public enum StorageNotes {
-    public static func lines(in dataDirectory: URL, purgePending: Bool) -> [String] {
+    public static func lines(
+        in dataDirectory: URL,
+        purgePending: Bool,
+        database: RecallDatabase? = nil
+    ) -> [String] {
         var lines: [String] = []
         if purgePending {
             lines.append(
@@ -40,12 +44,24 @@ public enum StorageNotes {
                     + "\(last.formatted(date: .abbreviated, time: .shortened))."
             )
         }
+        let earlier = database.flatMap {
+            EarlierRecordingsNote.find(in: $0, dataDirectory: dataDirectory)
+        }
+        if let earlier { lines.append("Not listed:    \(earlier.text) \(earlier.advice)") }
         if let newest = DatabaseUpgrade.backups(in: dataDirectory).last {
             let bytes = Bytes.text(DatabaseUpgrade.backupBytes(in: dataDirectory))
+            let history = database.map {
+                EarlierHistory(database: $0, folder: MediaFolder(dataDirectory: dataDirectory))
+            }
+            let limit =
+                history?.keepsBackup(from: newest.date, now: Date()) == true
+                ? "Recall keeps them for \(EarlierHistory.backupDays) days after this history "
+                    + "began, because they may hold the only text from before it. "
+                : "The retention run removes each after \(DatabaseUpgrade.backupDays) days. "
             lines.append(
                 "Backup:        \(bytes) of database copies from before an upgrade, the newest "
                     + "from \(newest.date.formatted(date: .abbreviated, time: .shortened)) local time. "
-                    + "The retention run removes each after \(DatabaseUpgrade.backupDays) days. "
+                    + limit
                     + "recall delete removes all upgrade backups."
             )
         }
