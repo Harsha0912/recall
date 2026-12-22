@@ -74,6 +74,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var newestDeleted: Date?
     public var keepsHistory = false
     public var leftOver: Int64 = 0
+    public var ranOutOfSpace = false
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -316,6 +317,7 @@ public struct StorageBudget: Sendable {
             report.after = sizes.total
         } catch {
             report.errors.append("\(error)")
+            if RetentionJob.isDiskFull(error) { report.ranOutOfSpace = true }
         }
         return report
     }
@@ -415,8 +417,10 @@ public struct StorageBudget: Sendable {
                 report.noteDeleted(newest ?? cutoff, bytes: expiry.bytes)
             }
             report.errors += expiry.errors
+            if expiry.ranOutOfSpace { report.ranOutOfSpace = true }
         } catch {
             report.errors.append("local-only: \(error)")
+            if RetentionJob.isDiskFull(error) { report.ranOutOfSpace = true }
         }
     }
 

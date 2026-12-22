@@ -5,6 +5,7 @@ public struct MediaSweepReport: Equatable, Sendable {
     public var recovered = 0
     public var lost = 0
     public var errors: [String] = []
+    public var ranOutOfSpace = false
 
     public init(removed: Int = 0, recovered: Int = 0, lost: Int = 0, errors: [String] = []) {
         self.removed = removed
@@ -43,12 +44,13 @@ public struct MediaSweep: Sendable {
             .finish(in: database)
         report.removed += discarded.removed
         report.errors += discarded.errors
+        ReleasedMedia.finish(in: database, folder: mediaFolder, into: &report)
         recoverPendingRows(now: now, into: &report)
         discardCutShortRows(now: now, into: &report)
         let known = try database.mediaFilePaths()
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)
-        for path in paths where !isPending(path, among: all) {
+        for path in paths where !isPending(path, among: all) && !ReleasedMedia.isNote(path) {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
@@ -104,6 +106,7 @@ public struct MediaSweep: Sendable {
             }
         } catch {
             report.errors.append("cut-short check: \(error)")
+            if (error as? StorageError)?.isDiskFull == true { report.ranOutOfSpace = true }
         }
         for file in lost {
             do {

@@ -56,7 +56,10 @@ extension RecallDatabase {
                 attributes: [.posixPermissions: 0o600]
             )
         }
-        guard written else { throw CocoaError(.fileWriteUnknown) }
+        guard written else {
+            try Data().write(to: purgeMarker)
+            throw CocoaError(.fileWriteUnknown)
+        }
         try Self.flush(purgeMarker, O_RDONLY)
         try Self.flush(directory, O_EXEC | O_DIRECTORY)
     }

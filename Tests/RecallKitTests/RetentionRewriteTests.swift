@@ -157,12 +157,14 @@ private struct Cleanup {
     #expect(schedule.isDue(now: cleanup.now))
     schedule.markRun(at: cleanup.now)
 
-    #expect(throws: (any Error).self) { try cleanup.run() }
+    let first = try cleanup.run()
+
+    #expect(first.hasFailures && first.textRecords == 0)
 
     #expect(try database.moments.search("expired").count == 1)
     #expect(try database.transcripts.search("expired").count == 1)
-    #expect(try cleanup.recordings() == 2)
-    #expect(cleanup.filesLeft(files) == 2)
+    #expect(try cleanup.recordings() == 0)
+    #expect(cleanup.filesLeft(files) == 0)
 
     try FileManager.default.removeItem(at: note)
     let next = cleanup.now.addingTimeInterval(6 * 60 * 60)
@@ -171,7 +173,6 @@ private struct Cleanup {
     #expect(report.textRecords == 2)
     #expect(try database.moments.search("expired").isEmpty)
     #expect(try database.transcripts.search("expired").isEmpty)
-    #expect(try cleanup.recordings() == 0)
-    #expect(cleanup.filesLeft(files) == 0)
+    #expect(!report.hasFailures)
     #expect(!database.hasPendingPurge)
 }

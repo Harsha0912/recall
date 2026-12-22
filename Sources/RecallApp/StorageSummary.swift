@@ -1,8 +1,12 @@
 import SwiftUI
 
 struct StorageSummary: View {
+    static let cleanupMessage =
+        "Recall couldn’t finish deleting old history because this disk is full. Free up some space. Recall tries again within 6 hours, or when you reopen it."
+
     let measure: @Sendable () async throws -> StorageSnapshot
     var limitNote: String?
+    var cleanupNeedsSpace = false
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
@@ -21,6 +25,7 @@ struct StorageSummary: View {
                 }
                 .disabled(loading)
             }
+            if cleanupNeedsSpace { warning(Self.cleanupMessage) }
             if let limitNote {
                 Text(limitNote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -34,12 +39,7 @@ struct StorageSummary: View {
                     value: snapshot.available.map(size) ?? "Unknown"
                 )
                 if snapshot.lowSpace {
-                    Label {
-                        Text("Low disk space. Free up space on this disk to keep recording.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
+                    warning("Low disk space. Free up space on this disk to keep recording.")
                 }
             } else if loading {
                 Text("Checking storage…").foregroundStyle(.secondary)
@@ -52,6 +52,14 @@ struct StorageSummary: View {
             guard !Task.isCancelled else { return }
             snapshot = result
             loading = false
+        }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
     }
 

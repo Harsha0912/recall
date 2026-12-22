@@ -3,12 +3,13 @@ import RecallCore
 import RecallStorage
 
 public struct RetentionJob: Sendable {
-    private let database: RecallDatabase
-    private let mediaFolder: MediaFolder
+    let database: RecallDatabase
+    let mediaFolder: MediaFolder
     private let policy: RetentionPolicy
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
+    var beforeStep: @Sendable (Step, Int) throws -> Void = { _, _ in }
 
     public init(
         database: RecallDatabase,
@@ -33,86 +34,11 @@ public struct RetentionJob: Sendable {
         dryRun: Bool = false,
         keepsMedia: Bool = false
     ) throws -> RetentionReport {
-        let audioCutoff = now.addingTimeInterval(-Double(policy.audioDays) * Self.day)
-        let videoCutoff = now.addingTimeInterval(-Double(policy.videoDays) * Self.day)
-        let copyVideoCutoff = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
-        let textCutoff = policy.textDays.map { now.addingTimeInterval(-Double($0) * Self.day) }
-        let local = localOnly(endedBefore: videoCutoff, dryRun: dryRun)
-        let expiring = local.expiring
-        let witnesses = Set(expiring.flatMap(\.files))
-        var copyFiles: [String] = []
-        var report = try database.inTransaction {
-            let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
-            let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
-            let video = try database.video.segments(from: .distantPast, to: videoCutoff)
-                .filter { $0.endedAt < videoCutoff }
-            if dryRun {
-                let copies = try database.copyVideo(endedBefore: copyVideoCutoff)
-                    .filter { $0.endedAt >= videoCutoff }
-                var report = RetentionReport(
-                    policy: policy,
-                    dryRun: true,
-                    audioSegments: audio.filter { $0.startedAt < audioEnd },
-                    videoSegments: video.filter { !witnesses.holdsWitness(of: $0) } + copies
-                )
-                report.localOnly = expiring.count
-                if let textCutoff {
-                    let rows = try database.recentRows(since: textCutoff)
-                    report.textRecords = rows.allTextRows - rows.textRows
-                }
-                return report
-            }
-            var report = RetentionReport(policy: policy, dryRun: false)
-            if !keepsMedia {
-                let framesBefore = try database.video.frameCount()
-                report.videoSegments = try database.video.deleteSegments(endedBefore: videoCutoff)
-                let copies = try database.deleteCopyVideo(endedBefore: copyVideoCutoff)
-                report.videoSegments += copies
-                copyFiles = copies.map(\.file)
-                report.audioSegments = try database.audioSegments.delete(
-                    from: .distantPast,
-                    to: audioEnd
-                )
-                report.frames = framesBefore - (try database.video.frameCount())
-            }
-            if let textCutoff {
-                let kept = now.addingTimeInterval(
-                    -OwnWindowReview.copyLife(textDays: policy.textDays)
-                )
-                let expired = try database.deleteTextWithCopies(
-                    before: textCutoff,
-                    copiesBefore: kept
-                )
-                report.textRecords = expired.records
-                report.videoSegments += expired.videoSegments
-                copyFiles += expired.videoSegments.map(\.file)
-                if report.textRecords > 0 { try database.markPurgePending() }
-            }
-            return report
-        }
+        let limits = Limits(policy: policy, now: now)
+        guard !dryRun else { return try preview(limits, now: now) }
         let directory = mediaFolder.dataDirectory
+        var report = RetentionReport(policy: policy, dryRun: false)
         report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
-        report.localOnly = local.expired?.removed ?? report.localOnly
-        report.fileErrors += local.errors
-        if dryRun {
-            report.budget = storageBudget()?.dryRun(
-                now: now,
-                leaving: StorageBudget.Leaving(
-                    video: report.videoSegments,
-                    audio: report.audioSegments,
-                    localOnly: expiring
-                )
-            )
-            return report
-        }
-        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
-        deleteFiles(of: &report)
-        do {
-            try DriveForgetList.addIfEnabled(copyFiles, in: directory)
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-        }
-        sweepLeftovers(into: &report)
         for name in report.backups {
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -120,8 +46,87 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
+        let playback = EncryptedFileStore.playbackFolder(for: directory)
+        report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playback).errors
+        var local = localOnly(endedBefore: limits.video, dryRun: false)
+        report.localOnly = local.expired?.removed ?? 0
+        let mediaIsDone = keepsMedia || deleteExpiredMedia(limits, into: &report)
+        if !local.errors.isEmpty {
+            local = localOnly(endedBefore: limits.video, dryRun: false)
+            report.localOnly += local.expired?.removed ?? 0
+        }
+        report.fileErrors += local.errors
+        if local.expired?.ranOutOfSpace == true { report.ranOutOfSpace = true }
+        let text = deleteExpiredText(limits, into: &report)
+        sweepLeftovers(into: &report)
+        if mediaIsDone, text.isDone {
+            report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
+            if report.budget?.ranOutOfSpace == true { report.ranOutOfSpace = true }
+        } else if policy.budgetBytes != nil {
+            report.problems.append("the storage limit waits until the next cleanup")
+        }
+        if !text.isPurged { finishPurge() }
         return report
+    }
+
+    struct Limits {
+        let audio: Date
+        let video: Date
+        let text: Date?
+        let copyVideo: Date
+        let copyText: Date
+
+        init(policy: RetentionPolicy, now: Date) {
+            audio = now.addingTimeInterval(-Double(policy.audioDays) * RetentionJob.day)
+            video = now.addingTimeInterval(-Double(policy.videoDays) * RetentionJob.day)
+            text = policy.textDays.map { now.addingTimeInterval(-Double($0) * RetentionJob.day) }
+            copyVideo = OwnWindowReview.oldestVideo(videoDays: policy.videoDays, now: now)
+            copyText = now.addingTimeInterval(-OwnWindowReview.copyLife(textDays: policy.textDays))
+        }
+    }
+
+    private func preview(_ limits: Limits, now: Date) throws -> RetentionReport {
+        let expiring = localOnly(endedBefore: limits.video, dryRun: true)
+        let witnesses = Set(expiring.expiring.flatMap(\.files))
+        var report = try database.inTransaction {
+            let media = try expiredMedia(limits)
+            var report = RetentionReport(
+                policy: policy,
+                dryRun: true,
+                audioSegments: media.audio,
+                videoSegments: media.video.filter { !witnesses.holdsWitness(of: $0) } + media.copies
+            )
+            report.localOnly = expiring.expiring.count
+            if let cutoff = limits.text {
+                let rows = try database.recentRows(since: cutoff)
+                report.textRecords = rows.allTextRows - rows.textRows
+            }
+            return report
+        }
+        report.backups = DatabaseUpgrade.expiredBackups(in: mediaFolder.dataDirectory, now: now)
+        report.fileErrors += expiring.errors
+        report.budget = storageBudget()?.dryRun(
+            now: now,
+            leaving: StorageBudget.Leaving(
+                video: report.videoSegments,
+                audio: report.audioSegments,
+                localOnly: expiring.expiring
+            )
+        )
+        return report
+    }
+
+    func expiredMedia(_ limits: Limits) throws
+        -> (audio: [AudioSegment], video: [VideoSegment], copies: [VideoSegment])
+    {
+        let audio = try database.audioSegments.segments(from: .distantPast, to: limits.audio)
+        let audioEnd = Self.deletionEnd(cutoff: limits.audio, spans: audio.map(Self.span))
+        let video = try database.video.segments(from: .distantPast, to: limits.video)
+        return (
+            audio.filter { $0.startedAt < audioEnd }, video.filter { $0.endedAt < limits.video },
+            try database.copyVideo(endedBefore: limits.copyVideo)
+                .filter { $0.endedAt >= limits.video }
+        )
     }
 
     private var coverage: CoverageRetention {
@@ -135,10 +140,13 @@ public struct RetentionJob: Sendable {
             if dryRun {
                 return (try coverage.localOnly(endedBefore: cutoff), nil, [])
             }
+            try beforeStep(.localOnly, 0)
             let expired = try coverage.expire(endedBefore: cutoff)
             return ([], expired, expired.errors)
         } catch {
-            return ([], nil, ["local-only video: \(error)"])
+            var failed = CoverageExpiry()
+            failed.ranOutOfSpace = Self.isDiskFull(error)
+            return ([], failed, ["local-only video: \(error)"])
         }
     }
 
@@ -175,27 +183,11 @@ public struct RetentionJob: Sendable {
         return min(cutoff, stillKept.min() ?? cutoff)
     }
 
-    private static let day: TimeInterval = 24 * 60 * 60
+    static let day: TimeInterval = 24 * 60 * 60
     private static let longestRecording: TimeInterval = 10 * 60
 
     private static func span(_ segment: AudioSegment) -> (start: Date, end: Date) {
         (segment.startedAt, segment.endedAt)
-    }
-
-    private func deleteFiles(of report: inout RetentionReport) {
-        let files = report.audioSegments.map(\.file) + report.videoSegments.map(\.file)
-        for file in files {
-            do {
-                let present = try FileManager.default.fileExists(
-                    atPath: mediaFolder.url(for: file).path
-                )
-                try mediaFolder.delete(file)
-                if present { report.filesDeleted += 1 }
-                try removeFolderIfEmpty(containing: file)
-            } catch {
-                report.fileErrors.append("\(file): \(error)")
-            }
-        }
     }
 
     private func sweepLeftovers(into report: inout RetentionReport) {
@@ -207,12 +199,14 @@ public struct RetentionJob: Sendable {
             ).run()
             report.sweptFiles = sweep.removed
             report.fileErrors += sweep.errors
+            if sweep.ranOutOfSpace { report.ranOutOfSpace = true }
         } catch {
             report.fileErrors.append("sweep: \(error)")
+            if Self.isDiskFull(error) { report.ranOutOfSpace = true }
         }
     }
 
-    private func removeFolderIfEmpty(containing file: String) throws {
+    func removeFolderIfEmpty(containing file: String) throws {
         let folder = try mediaFolder.url(for: file).deletingLastPathComponent()
         let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         if contents?.isEmpty == true {

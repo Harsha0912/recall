@@ -246,7 +246,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
+Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). If the disk is completely full, Recall may delete an expired recording's file before it removes the recording from the database. To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete
@@ -538,6 +538,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
+- A hidden, empty file in `media/` whose name ends in `.released` marks an expired recording whose file had to go before its database row, because the disk was full. The next cleanup removes the row, and then the marker.
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.

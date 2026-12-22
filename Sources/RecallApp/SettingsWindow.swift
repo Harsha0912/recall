@@ -243,7 +243,11 @@ struct SettingsView: View {
                     AgentInstructionsView()
                 }
                 if model.section == .storage {
-                    StorageSummary(measure: model.storage, limitNote: model.state.storageLimitNote)
+                    StorageSummary(
+                        measure: model.storage,
+                        limitNote: model.state.storageLimitNote,
+                        cleanupNeedsSpace: model.state.cleanupNeedsSpace
+                    )
                 }
                 ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                     switch row {

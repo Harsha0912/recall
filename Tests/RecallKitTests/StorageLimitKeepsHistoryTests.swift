@@ -6,6 +6,7 @@ import Testing
 @testable import RecallStorage
 
 private let gigabyte: Int64 = 1_000_000_000
+private let full = StorageError.sqlite(code: 13, message: "database or disk is full")
 
 private struct History {
     let folder = FileManager.default.temporaryDirectory
@@ -127,9 +128,10 @@ private struct History {
         after mark: CleanupMark? = nil,
         dryRun: Bool = false,
         free: Int64?,
-        meanwhile: @escaping @Sendable () -> Void = {}
+        meanwhile: @escaping @Sendable () -> Void = {},
+        beforeStep: @escaping @Sendable (RetentionJob.Step, Int) throws -> Void = { _, _ in }
     ) throws -> RetentionReport {
-        try RetentionJob(
+        var job = RetentionJob(
             database: database,
             mediaFolder: media,
             policy: policy,
@@ -138,7 +140,9 @@ private struct History {
                 meanwhile()
                 return free
             }
-        ).run(now: date(hours), dryRun: dryRun)
+        )
+        job.beforeStep = beforeStep
+        return try job.run(now: date(hours), dryRun: dryRun)
     }
 
     @discardableResult
@@ -146,9 +150,16 @@ private struct History {
         _ schedule: inout RetentionSchedule,
         _ policy: RetentionPolicy = automatic(),
         at hours: Double,
-        free: Int64?
+        free: Int64?,
+        beforeStep: @escaping @Sendable (RetentionJob.Step, Int) throws -> Void = { _, _ in }
     ) throws -> RetentionReport {
-        let report = try clean(policy, at: hours, after: schedule.mark, free: free)
+        let report = try clean(
+            policy,
+            at: hours,
+            after: schedule.mark,
+            free: free,
+            beforeStep: beforeStep
+        )
         schedule.finished(report, startedAt: date(hours))
         return report
     }
@@ -619,4 +630,52 @@ func whatIsLeftOverCountsTowardTheNextCleanup(added: Int64, runs: Int, lost: Int
     }
 
     #expect(try history.videoFiles() == before)
+}
+
+@Test(arguments: [(4, 0), (10, 2)])
+func expiredFilesDeletedFirstOnAFullDiskCostNothingNewer(added: Int, most: Int) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 13)
+    defer { history.remove() }
+    let media = history.media
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: 200 * gigabyte)
+    let before = try history.videoFiles()
+    for piece in 0..<added { try history.addVideo(at: Double(10 + piece * 3)) }
+    let recorded = try history.videoFiles()
+
+    let report = try history.clean(&schedule, at: 48, free: 0) { kind, _ in
+        let notes = MediaSweep.files(under: media.root).filter(ReleasedMedia.isNote)
+        if kind == .media, notes.isEmpty { throw full }
+    }
+
+    #expect(report.deletedFirst == 8 && report.videoSegments.count == 8)
+    #expect(report.budget?.keepsHistory == true && !report.hasFailures)
+    let left = try history.videoFiles()
+    #expect(before.count == 104 && left.isSubset(of: recorded))
+    #expect(left.isSuperset(of: recorded.subtracting(before)))
+    #expect((0...most).contains(recorded.count - 8 - left.count))
+
+    try history.clean(&schedule, at: 54, free: gigabyte)
+    #expect(try history.videoFiles() == left)
+}
+
+@Test func whatWasAddedStillCountsAfterACleanupThatSkippedTheLimit() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let mark = schedule.mark
+    for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
+    let before = try history.videoFiles()
+
+    let failed = try history.clean(&schedule, at: 6, free: 0) { kind, _ in
+        if kind == .mediaList { throw full }
+    }
+
+    #expect(failed.ranOutOfSpace && failed.budget == nil)
+    #expect(mark != nil && schedule.mark == mark)
+    #expect(try history.videoFiles() == before)
+
+    try history.clean(&schedule, at: 12, free: gigabyte)
+    #expect((3...4).contains(before.count - (try history.videoFiles().count)))
 }
