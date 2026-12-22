@@ -89,7 +89,11 @@ actor FrameFlow {
                 return false
             }
             if let token = admitted.ownWindow,
-                !gate.wasClearedBeforeDrawing(token, at: drawn)
+                !gate.wasApprovedWhenDrawn(
+                    token,
+                    at: drawn,
+                    untilNow: frame.fillTicket != nil
+                )
             {
                 witness.forget(frame.displayID)
                 ledger.dropped(.filterChanging)

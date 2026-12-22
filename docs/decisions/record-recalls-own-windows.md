@@ -20,7 +20,7 @@ What was chosen:
 - When a Recall window closes or leaves a display, frames drawn just before can still arrive. For 2 seconds they count as part of its recording. Its video ends at most 2 seconds after the window was last seen on that display, however long the screen stays still, because deleting the recording deletes that video. Later frames that could still show it are dropped. Then one fresh picture is taken, so a still screen keeps a picture of its own.
 - A display counts as crossed only when the window's straight path between two places Recall saw it touches that display. A display that is only inside the box around both places drops frames drawn before the move was seen, and is never counted.
 - A copy is one row for at most a minute, so a window left open adds about one row a minute.
-- A frame counts only when it was drawn after the window was cleared, not when it arrived.
+- A frame counts only when it was drawn while its window's contents were approved, not when it arrived. Each approval keeps its start and end, so a page that hasn't been checked is never saved under the page before it. A frame that arrives too late to be marked is dropped, for up to 10 seconds after the window moved.
 - An opened memory and a timeline show one picture at a time, so only that picture must be proven, with the text listed around it. Checking the whole stretch left nearly every memory out, because one frame taken while an app was starting has no app list. While either is playing or loading a picture, it is left out.
 - When text that was part of an open timeline disappears, that window is left out until it shows something else.
 

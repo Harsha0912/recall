@@ -252,9 +252,10 @@ struct MCPVisualCoverageTests {
         )
         let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
         #expect(frames.count == fixture.frames.count)
-        let preview = await fixture.queries()
+        let preview = try await fixture.queries()
             .visualPreview(frameID: try #require(frames[1].id), origin: VisualCoverageOrigin())
-        #expect((try? preview.get()) != nil == isShown, "\(preview)")
+        let isGiven = (try? preview.get()) != nil
+        #expect(isGiven == isShown, "\(preview)")
     }
 
     @Test func theCaptureReaderUsesTheHideRulesInEffectAtEachCheck() async throws {

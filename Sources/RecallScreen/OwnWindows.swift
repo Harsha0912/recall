@@ -9,7 +9,6 @@ public final class OwnWindows: @unchecked Sendable {
         var windowID: UInt32
         var token: UUID
         var since: ContinuousClock.Instant
-        var approvedAt: ContinuousClock.Instant?
         var approved = false
         var streams = false
     }
@@ -18,6 +17,13 @@ public final class OwnWindows: @unchecked Sendable {
     private var shown: Shown?
     private var seen: [UUID: [UInt32: Date]] = [:]
     private var seenOrder: [UUID] = []
+    private var approvals: [Approval] = []
+
+    private struct Approval {
+        var token: UUID
+        var start: ContinuousClock.Instant
+        var end: ContinuousClock.Instant?
+    }
     private var changed: (@Sendable () -> Void)?
     private var saved: (@Sendable (UUID) -> [UUID])?
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -33,8 +39,14 @@ public final class OwnWindows: @unchecked Sendable {
     public func show(_ windowID: UInt32, as token: UUID) {
         lock.withLock {
             let streams = shown.map { $0.windowID == windowID && $0.streams } ?? false
+            endApprovalLocked()
             shown = Shown(windowID: windowID, token: token, since: now(), streams: streams)
         }
+    }
+
+    private func endApprovalLocked() {
+        guard let last = approvals.last, last.end == nil else { return }
+        approvals[approvals.count - 1].end = now()
     }
 
     @discardableResult
@@ -43,7 +55,8 @@ public final class OwnWindows: @unchecked Sendable {
             guard let current = shown, current.token == token else { return .none }
             guard !current.approved else { return .some(nil) }
             shown?.approved = true
-            shown?.approvedAt = now()
+            approvals.append(Approval(token: token, start: now()))
+            if approvals.count > 256 { approvals.removeFirst() }
             shown?.streams = true
             return .some(changed)
         }
@@ -55,6 +68,7 @@ public final class OwnWindows: @unchecked Sendable {
     public func hold(_ token: UUID) {
         lock.withLock {
             guard shown?.token == token else { return }
+            endApprovalLocked()
             shown?.approved = false
             shown?.since = now()
         }
@@ -63,6 +77,7 @@ public final class OwnWindows: @unchecked Sendable {
     public func leaveOut(_ token: UUID) {
         let tell: (@Sendable () -> Void)? = lock.withLock {
             guard shown?.token == token else { return nil }
+            endApprovalLocked()
             let streamed = shown?.streams == true
             shown = nil
             return streamed ? changed : nil
@@ -72,6 +87,7 @@ public final class OwnWindows: @unchecked Sendable {
 
     public func clear() {
         let tell: (@Sendable () -> Void)? = lock.withLock {
+            endApprovalLocked()
             let streamed = shown?.streams == true
             shown = nil
             return streamed ? changed : nil
@@ -94,10 +110,16 @@ public final class OwnWindows: @unchecked Sendable {
         }
     }
 
-    func wasApproved(_ token: UUID, before drawn: ContinuousClock.Instant) -> Bool {
+    func wasApproved(
+        _ token: UUID,
+        at drawn: ContinuousClock.Instant,
+        untilNow: Bool = false
+    ) -> Bool {
         lock.withLock {
-            guard let shown, shown.token == token else { return true }
-            return shown.approved && shown.approvedAt.map { $0 <= drawn } ?? false
+            approvals.contains { approval in
+                guard approval.token == token, approval.start <= drawn else { return false }
+                return approval.end.map { !untilNow && drawn < $0 } ?? true
+            }
         }
     }
 

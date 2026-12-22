@@ -151,12 +151,13 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
 
 private struct Desk {
     let token = UUID()
-    let own = OwnWindows()
+    let own: OwnWindows
     let listed = Listed()
     let clock = Clock()
     let gate: CaptureGate
 
     init() {
+        own = OwnWindows(now: { [clock] in clock.time })
         own.show(9, as: token)
         own.approve(token)
         listed.set([search, notes])
@@ -647,4 +648,102 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let saved = try test.context.database.video.segments(from: .distantPast, to: .distantFuture)
     #expect(saved.map(\.startedAt) == [moment(3)])
     #expect(saved.map(\.endedAt) == [moment(100)])
+}
+
+private struct TwoDisplays {
+    let desk = Desk()
+    let flow: FrameFlow
+
+    init() async {
+        flow = FrameFlow(
+            maxFramesPerSecond: 1,
+            displays: 2,
+            exclusions: .defaults,
+            ledger: FrameLedger(),
+            listWindows: { [listed = desk.listed] in listed.get() },
+            now: { [clock = desk.clock] in clock.time },
+            ownWindows: desk.own
+        )
+        await flow.started(plan: plan([9: desk.token]), displays: [1, 2])
+        desk.clock.pass(.seconds(1))
+        _ = flow.gate.admission(onDisplay: 1, at: display)
+        desk.clock.pass(.milliseconds(300))
+    }
+
+    func kept(drawn: ContinuousClock.Instant, showing token: UUID) async -> [UUID?] {
+        let shown = squareFrame(x: 10, at: 0)
+        var frame = ScreenFrame(
+            pixelBuffer: shown.pixelBuffer,
+            capturedAt: desk.clock.date,
+            displayID: 1,
+            heldAt: desk.clock.time
+        )
+        frame.drawnAt = drawn
+        _ = flow.arrived(frame, onDisplayAt: display)
+        desk.clock.pass(.milliseconds(100))
+        return await flow.surveyed(
+            startedAt: desk.clock.time,
+            plan: plan([9: token]),
+            displays: [1, 2]
+        ) { _ in true }.released.map(\.ownWindow)
+    }
+}
+
+@Test(arguments: [false, true], [false, true])
+func anUncheckedPageIsNeverKeptUnderAnEarlierApproval(moves: Bool, isHeld: Bool) async {
+    let both = await TwoDisplays()
+    let desk = both.desk
+    desk.own.hold(desk.token)
+    let next = isHeld ? desk.token : UUID()
+    if !isHeld { desk.own.show(9, as: next) }
+    desk.clock.pass(.milliseconds(300))
+    let drawn = desk.clock.time
+    desk.clock.pass(.milliseconds(50))
+    if moves { desk.move(to: place.offsetBy(dx: 1_000, dy: 0)) }
+    #expect(await both.kept(drawn: drawn, showing: next).isEmpty)
+    desk.own.approve(next)
+    #expect(await both.kept(drawn: drawn, showing: next).isEmpty)
+}
+
+@Test(arguments: [500, 2_500, 9_000])
+func aLateFrameOfARecallWindowIsMarkedOrDropped(late: Int) async {
+    let both = await TwoDisplays()
+    let desk = both.desk
+    let drawn = desk.clock.time
+    desk.clock.pass(.milliseconds(100))
+    desk.move(to: place.offsetBy(dx: 1_000, dy: 0))
+    both.flow.gate.lookForOwnWindow()
+    desk.clock.pass(.milliseconds(late))
+    let kept = await both.kept(drawn: drawn, showing: desk.token)
+    #expect(kept == (late < 2_000 ? [desk.token] : []))
+    let after = await both.kept(drawn: desk.clock.time, showing: desk.token)
+    #expect(after == (late < 1_500 ? [desk.token] : [nil]))
+}
+
+@Test func anApprovalCoversOnlyWhatWasDrawnWhileItLasted() {
+    let clock = Clock()
+    let own = OwnWindows(now: { clock.time })
+    let token = UUID()
+    own.show(9, as: token)
+    let early = clock.time
+    clock.pass(.seconds(1))
+    own.approve(token)
+    let during = clock.time
+    clock.pass(.seconds(1))
+    #expect(!own.wasApproved(token, at: early))
+    #expect(own.wasApproved(token, at: during, untilNow: true))
+    own.hold(token)
+    let held = clock.time
+    clock.pass(.seconds(1))
+    #expect(own.wasApproved(token, at: during))
+    #expect(!own.wasApproved(token, at: during, untilNow: true))
+    #expect(!own.wasApproved(token, at: held))
+    own.approve(token)
+    #expect(!own.wasApproved(token, at: held))
+    #expect(own.wasApproved(token, at: clock.time, untilNow: true))
+    #expect(!own.wasApproved(token, at: during, untilNow: true))
+    clock.pass(.seconds(1))
+    own.clear()
+    #expect(!own.wasApproved(token, at: clock.time))
+    #expect(!own.wasApproved(UUID(), at: during))
 }

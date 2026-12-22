@@ -24,6 +24,7 @@ final class CaptureGate: @unchecked Sendable {
     private var displayFrames: [UInt32: CGRect] = [:]
     private var owed: [UInt32: ContinuousClock.Instant] = [:]
     static let ownFramesInFlight: Duration = .seconds(2)
+    static let latestOwnFrame: Duration = .seconds(10)
 
     private struct OwnPlace {
         var frame: CGRect
@@ -127,8 +128,12 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func wasClearedBeforeDrawing(_ token: UUID, at drawn: ContinuousClock.Instant) -> Bool {
-        ownWindows.wasApproved(token, before: drawn)
+    func wasApprovedWhenDrawn(
+        _ token: UUID,
+        at drawn: ContinuousClock.Instant,
+        untilNow: Bool
+    ) -> Bool {
+        ownWindows.wasApproved(token, at: drawn, untilNow: untilNow)
     }
 
     func ownWindowPictured(_ token: UUID) {
@@ -164,10 +169,11 @@ final class CaptureGate: @unchecked Sendable {
     private func ownTrace(on displayFrame: CGRect) -> OwnTrace {
         lock.withLock {
             let time = now()
-            ownPast.removeAll { $0.found + Self.ownFramesInFlight < time }
-            guard let move = ownPast.last(where: { $0.crosses(displayFrame) }) else {
-                return .none
+            ownPast.removeAll { $0.found + Self.latestOwnFrame < time }
+            let recent = ownPast.last {
+                time - $0.found <= Self.ownFramesInFlight && $0.crosses(displayFrame)
             }
+            guard let move = recent else { return .none }
             guard time - move.from.seen <= Self.ownFramesInFlight else { return .late }
             return .marked(move.from.token, seenAt: move.from.seenAt)
         }
@@ -179,7 +185,9 @@ final class CaptureGate: @unchecked Sendable {
         drawn: ContinuousClock.Instant
     ) -> Bool {
         lock.withLock {
-            let near = ownPast.contains { drawn <= $0.found && $0.isNear(displayFrame) }
+            let near = ownPast.contains {
+                drawn <= $0.found && ($0.crosses(displayFrame) || $0.isNear(displayFrame))
+            }
             if near { owed[displayID] = now() }
             return near
         }
@@ -216,7 +224,10 @@ final class CaptureGate: @unchecked Sendable {
 
     private func noteRefusal(on displayID: UInt32) {
         lock.withLock {
-            guard ownPlace != nil || !ownPast.isEmpty else { return }
+            guard
+                ownPlace != nil
+                    || ownPast.contains(where: { now() - $0.found <= Self.ownFramesInFlight })
+            else { return }
             owed[displayID] = now()
             pictured = nil
         }

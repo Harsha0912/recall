@@ -3,6 +3,8 @@ import RecallCore
 
 public struct WindowCopyGone: Error, Equatable, CustomStringConvertible {
     public var description: String { "the Recall window it shows was deleted" }
+
+    package init() {}
 }
 
 struct DeletedCopies {
