@@ -74,8 +74,9 @@ final class VisualUser: @unchecked Sendable {
     let withheld = VisualLocks<[Int64: VisualWithheld]>([:])
     private let resting = VisualLocks<Set<UUID>>([])
     private let previewing = VisualLocks(0)
-    private let stillPolls = VisualLocks(0)
-    private static let longestStall = 12_000
+    private let stalled = VisualLocks(Duration.zero)
+    private static let longestStall = Duration.seconds(60)
+    private static let glance = Duration.milliseconds(5)
 
     init(queries: RecallQueries, origin: any VisualOrigin) {
         self.queries = queries
@@ -100,12 +101,17 @@ final class VisualUser: @unchecked Sendable {
             } else if isHoldingBack {
                 now.update { $0 += duration }
             } else {
-                let polls = stillPolls.update { count in
-                    count += 1
-                    return count
+                let (before, total) = stalled.update { total in
+                    let before = total
+                    total += duration
+                    return (before, total)
                 }
-                if polls == Self.longestStall { Issue.record("The reviewer never finished.") }
-                if polls >= Self.longestStall { now.update { $0 += limits.wait } }
+                if total >= Self.longestStall {
+                    if before < Self.longestStall {
+                        Issue.record("The reviewer never finished.")
+                    }
+                    now.update { $0 += limits.wait }
+                }
             }
         }
         try await Task.sleep(for: duration)
@@ -118,9 +124,10 @@ final class VisualUser: @unchecked Sendable {
 
     func eventually(_ condition: (VisualUser) -> Bool) async -> Bool {
         var idle = 0
-        for _ in 0..<Self.longestStall where idle < 400 && !condition(self) {
+        let glances = Int(Self.longestStall / Self.glance)
+        for _ in 0..<glances where idle < 400 && !condition(self) {
             if previewing.value == 0 { idle += 1 }
-            try? await Task.sleep(for: .milliseconds(5))
+            try? await Task.sleep(for: Self.glance)
         }
         return condition(self)
     }
@@ -137,7 +144,7 @@ final class VisualUser: @unchecked Sendable {
         defer {
             resting.update { _ = $0.insert(pending.attempt) }
             previewing.update { $0 -= 1 }
-            stillPolls.update { $0 = 0 }
+            stalled.update { $0 = .zero }
         }
         guard let gate = gate.value else { return }
         let wanted = plans.update { plans in
