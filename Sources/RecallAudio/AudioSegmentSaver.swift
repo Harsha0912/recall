@@ -19,6 +19,9 @@ struct AudioSegmentSaver: Sendable {
     let workFolder: URL
     var busyRetry = BusyRetry.standard
     private let micEnd = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    private let unfinishedDeletes = OSAllocatedUnfairLock<Set<AudioSegment.Identity>>(
+        initialState: []
+    )
 
     var lastMicEnd: Date? { micEnd.withLock { $0 } }
     func forgetMicEnd() { micEnd.withLock { $0 = nil } }
@@ -44,6 +47,7 @@ struct AudioSegmentSaver: Sendable {
             fileExtension: "m4a"
         )
         var pending: MediaRow?
+        let saved: AudioSegment
         do {
             let size =
                 try FileManager.default.attributesOfItem(
@@ -57,11 +61,8 @@ struct AudioSegmentSaver: Sendable {
                 bytes: size ?? 0
             )
             if !permission.automatic { pending = .audio(segment) }
-            let saved = try busyRetry.run {
+            saved = try busyRetry.run {
                 try permission.check()
-                guard chunk.stream == .system else {
-                    return try database.audioSegments.insert(segment)
-                }
                 return try database.inTransaction {
                     try permission.check()
                     let inserted = try database.audioSegments.insert(segment)
@@ -69,8 +70,6 @@ struct AudioSegmentSaver: Sendable {
                     return inserted
                 }
             }
-            if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
-            return saved
         } catch {
             if let pending, BusyRetry.isBusy(error) {
                 guard permission.allows() else {
@@ -78,11 +77,21 @@ struct AudioSegmentSaver: Sendable {
                     throw CancellationError()
                 }
                 PendingMediaRows.keepOrRecordLoss(pending, in: store)
+                guard permission.allows() else {
+                    try PendingMediaRows.discard(file, in: store)
+                    throw CancellationError()
+                }
             } else {
                 try? store.delete(file)
             }
             throw error
         }
+        guard permission.allows() else {
+            if let identity = saved.identity { delete(segments: [identity]) }
+            throw CancellationError()
+        }
+        if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
+        return saved
     }
 
     func holds(_ identity: AudioSegment.Identity) -> Bool {
@@ -90,20 +99,39 @@ struct AudioSegmentSaver: Sendable {
     }
 
     func delete(segments: Set<AudioSegment.Identity>) {
-        for identity in segments {
+        let targets = unfinishedDeletes.withLock { unfinished in
+            defer { unfinished = [] }
+            return unfinished.union(segments)
+        }
+        guard !targets.isEmpty else { return }
+        var failures: [any Error] = []
+        for identity in targets {
             do {
-                let removed = try database.inTransaction {
-                    let current = try database.audioSegments.segment(id: identity.id)
-                    guard current?.identity == identity else { return false }
-                    return try database.audioSegments.delete(id: identity.id) != nil
-                }
-                if removed { try mediaFiles.store().delete(identity.file) }
+                try mediaFiles.store().delete(identity.file)
             } catch {
-                AudioLog.logger.error(
-                    "could not delete dropped audio: \(String(describing: error), privacy: .public)"
-                )
+                failures.append(error)
             }
         }
+        do {
+            try database.inTransaction {
+                for identity in targets {
+                    try database.audioSegments.delete(id: identity.id, matchingFile: identity.file)
+                }
+            }
+        } catch {
+            failures.append(error)
+        }
+        guard !failures.isEmpty else { return }
+        unfinishedDeletes.withLock { $0.formUnion(targets) }
+        for error in failures {
+            AudioLog.logger.error(
+                "could not delete dropped audio: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+
+    func finishDeletes() {
+        delete(segments: [])
     }
 
     func removeLeftovers() {
