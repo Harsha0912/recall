@@ -28,7 +28,7 @@ final class Stage: NSObject, NSApplicationDelegate {
             while let line = readLine() {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.show(line) } }
             }
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { NSApp.terminate(nil) } }
         }
         print("READY")
         fflush(stdout)
@@ -54,8 +54,10 @@ final class Stage: NSObject, NSApplicationDelegate {
     }
 }
 
-let app = NSApplication.shared
-let stage = Stage()
-app.setActivationPolicy(.regular)
-app.delegate = stage
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let stage = Stage()
+    app.setActivationPolicy(.regular)
+    app.delegate = stage
+    withExtendedLifetime(stage) { app.run() }
+}
