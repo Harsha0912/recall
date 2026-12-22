@@ -16,6 +16,10 @@ public struct TranscribingChunkHandler: AudioChunkHandler {
         await pipeline.finishStretches()
     }
 
+    public func retryModel(whileRecording: Bool) {
+        pipeline.retryModel(whileRecording: whileRecording)
+    }
+
     public func discardBuffered() async {
         await pipeline.discardBuffered()
     }

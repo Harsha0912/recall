@@ -2,12 +2,19 @@ import Foundation
 import RecallStorage
 
 extension StreamWorker {
+    static let settlingTime: TimeInterval = 60
+
     func catchUp() {
         needsCatchUp = true
         startIfIdle()
     }
 
-    func catchUpOneSegment() async -> Bool {
+    func catchUpSettled() {
+        needsSettledCatchUp = true
+        startIfIdle()
+    }
+
+    func catchUpOneSegment(settledOnly: Bool = false) async -> Bool {
         guard storedAudio != nil else { return false }
         do {
             let pending = try saver.database.transcripts.pendingAudioSegments(
@@ -16,6 +23,10 @@ extension StreamWorker {
                 limit: 1
             )
             guard let segment = pending.first else { return false }
+            if settledOnly, abs(now().timeIntervalSince(segment.endedAt)) < Self.settlingTime {
+                modelRetry.tryAgainLater()
+                return false
+            }
             return await catchUp(segment)
         } catch {
             record(failure: error.localizedDescription)
@@ -81,7 +92,16 @@ extension StreamWorker {
             return true
         } catch {
             modelFailure = Self.modelFailure(error)
-            record(failure: error.localizedDescription, segment: identity)
+            switch error {
+            case TranscriptionError.modelUnreachable:
+                recordOnce(failure: error.localizedDescription, segment: identity)
+                modelRetry.modelUnreachable()
+            case TranscriptionError.modelUnavailable:
+                record(failure: error.localizedDescription, segment: identity)
+                modelRetry.modelUnavailable()
+            default:
+                record(failure: error.localizedDescription, segment: identity)
+            }
             return false
         }
     }
