@@ -8,6 +8,8 @@ struct MeaningSearch {
         var similarity: Float
     }
 
+    static let fewestWithHideRules = 300
+
     let store: EmbeddingStore
     let model: String
 
@@ -61,7 +63,8 @@ struct MeaningSearch {
     ) throws -> [Match]? {
         guard filter == VectorFilter() else { return nil }
         guard limit > 0 else { return [] }
-        let wanted = kind == .moment ? max(limit, min(limit, 100_000) * 4 + 100) : limit
+        let fewest = store.hidesMoments ? max(limit, Self.fewestWithHideRules) : limit
+        let wanted = kind == .moment ? max(fewest, min(fewest, 100_000) * 4 + 100) : limit
         let deletions = try store.deletions()
         var matches = TopMatches(limit: wanted)
         try store.scoreChunks(
@@ -79,8 +82,9 @@ struct MeaningSearch {
         if kind == .moment {
             let all = found.count < wanted
             let searchable = try store.searchableMoments(found.map(\.ownerID))
-            found = Array(found.filter { searchable.contains($0.ownerID) }.prefix(limit))
-            guard all || found.count == limit else { return nil }
+            found = found.filter { searchable.contains($0.ownerID) }
+            guard all || found.count >= fewest else { return nil }
+            found = Array(found.prefix(limit))
         }
         return try store.deletions() == deletions ? found : nil
     }

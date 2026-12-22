@@ -430,6 +430,39 @@ struct MeaningSearchTopKTests {
         }
     }
 
+    @Test(arguments: [999, 1_000, 1_001])
+    func howManyAreHiddenNeverShowsInWhichLimitsStartAgain(hidden: Int) throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<hidden + 400 {
+            try fixture.addMoment(
+                "moment \(index)",
+                app: index < hidden ? "Vault" : "Notes",
+                minutes: Double(index)
+            )
+        }
+        try database.inTransaction {
+            for row in 1...hidden + 400 {
+                try link(Float(-row), to: row, chunk: 0, in: database)
+            }
+        }
+        let view = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+        let search = MeaningSearch(store: view.embeddings, model: model)
+        for limit in [1, 2, 30, 59, 60, 100, 299, 300] {
+            let straight = try search.nearestDirectly(
+                .moment,
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
+            #expect((straight == nil) == (hidden > 1_000))
+            let found = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: limit)
+            #expect(found.map(\.ownerID) == (1...limit).map { Int64(hidden + $0) })
+            #expect(straight == nil || straight == found)
+        }
+    }
+
     @Test func rightAnswersUnderHideRulesComeFromTheStraightScan() throws {
         let fixture = try MeaningFixture()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
