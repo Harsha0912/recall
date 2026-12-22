@@ -209,15 +209,25 @@ func ask(
                     [record.startedAt.timeIntervalSince1970, 1]
                 }
             }
+        } else if way.hasPrefix("joined"), let budget = Int(way.dropFirst(6)) {
+            let found = try await queries.search(
+                QueryParameters(["q": question.q, "limit": "20"]),
+                answerLines: true,
+                phrase: false,
+                groupsRepeatedSpeech: true
+            )
+            reply = try Joined(database: queries.database, budget: budget, window: 60)
+                .reply(found, query: question.q)
         } else {
             var arguments: [String: Any] = ["q": question.q]
+            if way.hasPrefix("limit"), let limit = Int(way.dropFirst(5)) { arguments["limit"] = limit }
             switch way {
             case "search": break
             case "full": arguments["limit"] = 20
             case "five": arguments["limit"] = 5
             case "evidence": arguments["format"] = "evidence"
             case "ask": break
-            default: fatalError("way \(way)")
+            default: if !way.hasPrefix("limit") { fatalError("way \(way)") }
             }
             let body: [String: Any] = [
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
