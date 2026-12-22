@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallStorage
+import os
 
 public actor AudioRecorder: CaptureSource {
     public nonisolated let name = "Audio"
@@ -10,6 +11,7 @@ public actor AudioRecorder: CaptureSource {
     private let recorders: [StreamRecorder]
     private nonisolated let systemInput: SystemAudioInput?
     nonisolated let saveGate: AudioSaveGate
+    private nonisolated let lostSound: OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>
     private var manualDrain: Task<Void, Never>?
     private var meetingExpiry: Task<Void, Never>?
     private let watchesSleep: Bool
@@ -82,6 +84,10 @@ public actor AudioRecorder: CaptureSource {
         systemInput = options.streams.contains(.system) ? inputs[.system] as? SystemAudioInput : nil
         let saveGate = AudioSaveGate(savedControl: savedControl)
         self.saveGate = saveGate
+        let lostSound = OSAllocatedUnfairLock<@Sendable (ClosedRange<Date>) -> Void>(
+            initialState: { _ in }
+        )
+        self.lostSound = lostSound
         let saver = AudioSegmentSaver(
             database: context.database,
             mediaFiles: context.mediaFiles,
@@ -101,11 +107,20 @@ public actor AudioRecorder: CaptureSource {
                 timing: timing,
                 speechCheck: speechCheck,
                 saveGate: saveGate,
+                onLoss: { range in
+                    if stream == .mic { lostSound.withLock { $0 }(range) }
+                },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
             )
         }
+    }
+
+    package nonisolated func onLostSound(
+        _ report: @escaping @Sendable (ClosedRange<Date>) -> Void
+    ) {
+        lostSound.withLock { $0 = report }
     }
 
     @discardableResult
@@ -340,7 +355,8 @@ public actor AudioRecorder: CaptureSource {
         }
         if state.paused, let queue {
             let dropped = await queue.dropWaiting()
-            saver.delete(segments: dropped)
+            let report = lostSound.withLock { $0 }
+            saver.delete(segments: dropped).forEach(report)
             if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
                 meetingEnd.report(false)
             }

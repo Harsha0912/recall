@@ -113,6 +113,8 @@ final class MeetingController {
     private var sound = Sound.off
     private var loop: Task<Void, Never>?
     private var closed = false
+    private var lostRanges: [ClosedRange<Date>] = []
+    private static let mostLostRanges = 256
     private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
 
     init(
@@ -317,6 +319,19 @@ final class MeetingController {
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
+    func audioLost(_ range: ClosedRange<Date>) {
+        lostRanges = lostRanges.suffix(Self.mostLostRanges - 1) + [range]
+        if let review = status.previous { markLostSound(in: review) }
+    }
+
+    private func missesSound(_ review: MeetingReview) -> Bool {
+        lostRanges.contains { $0.overlaps(review.start...review.end) }
+    }
+
+    private func markLostSound(in review: MeetingReview) {
+        if missesSound(review) { incompleteReviews.insert(review.id) }
+    }
+
     private func finishCall(_ review: MeetingReview?, app: MeetingApp) {
         let finish: (@escaping @Sendable (Bool) -> Void) -> () -> Void
         switch sound {
@@ -337,7 +352,7 @@ final class MeetingController {
                 guard let self else { return }
                 if self.savingEnd?.id == id { self.savingEnd = nil }
                 guard let review else { return }
-                if complete {
+                if complete, !self.missesSound(review) {
                     self.incompleteReviews.remove(review.id)
                 } else {
                     self.incompleteReviews.insert(review.id)
@@ -371,6 +386,7 @@ final class MeetingController {
                 )
                 next.previous = ended
                 review = ended
+                markLostSound(in: ended)
             }
             if let review { incompleteReviews.insert(review.id) }
             if callEnded {
@@ -387,6 +403,7 @@ final class MeetingController {
         if next.active != consent.active { finishActive(callEnded: callEnded) }
         if forget {
             incompleteReviews = []
+            lostRanges = []
             next.previous = nil
             next.notice = nil
         }
