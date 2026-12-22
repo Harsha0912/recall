@@ -1,6 +1,7 @@
 import AppKit
 import RecallKit
 import SwiftUI
+import os
 
 @MainActor
 final class PermissionGuide {
@@ -17,12 +18,16 @@ final class PermissionGuide {
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var bundle = Bundle.main.bundleURL
     var isTemporary: (URL) -> Bool = { PermissionGuideModel.isTemporary($0) }
+    var clearOldEntry: @Sendable (Permission, @Sendable () -> Bool) -> PermissionEntry.Outcome = {
+        PermissionEntry.live.clear($0, isStillWanted: $1)
+    }
     var schedules = true
     var displays = true
 
     private(set) var model: PermissionGuideModel?
     private(set) var panel: PermissionGuidePanel?
     private(set) var placement: PermissionGuidePlacement?
+    private var clearing: OSAllocatedUnfairLock<Bool>?
     private(set) var isShown = false
     private var timer: Timer?
     private var lastSettings: CGRect?
@@ -63,7 +68,32 @@ final class PermissionGuide {
         schedule(after: 0.1)
     }
 
+    func begin(_ permission: Permission) async {
+        guard Self.guided.contains(permission), !isGranted(permission), !isTemporary(bundle),
+            model?.permission != permission || model?.hasTriedClearing == false
+        else { return open(permission) }
+        guard clearing == nil else { return }
+        let wanted = OSAllocatedUnfairLock(initialState: true)
+        clearing = wanted
+        let clear = clearOldEntry
+        let outcome = await Task.detached {
+            clear(permission) { wanted.withLock { $0 } }
+        }.value
+        clearing = nil
+        guard wanted.withLock({ $0 }) else { return }
+        if model?.permission == permission, !isGranted(permission) { close() }
+        open(permission)
+        model?.hasTriedClearing = true
+        switch outcome {
+        case .cleared, .refused: break
+        case .alreadyAllowed: model?.askToReopen()
+        case .failed: model?.askToRemove()
+        case .openFromFinder: model?.askToOpenFromFinder()
+        }
+    }
+
     func close() {
+        clearing?.withLock { $0 = false }
         timer?.invalidate()
         timer = nil
         hide()
