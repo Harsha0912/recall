@@ -271,8 +271,15 @@ final class PerfTrace: @unchecked Sendable {
     func take() -> [(sql: String, calls: Int, ms: Double, worst: Double)] {
         lock.withLock {
             defer { total = [:] }
-            return total.map { ($0.key, $0.value.calls, $0.value.ms, $0.value.worst) }
-                .sorted { $0.ms > $1.ms }
+            let entries = total.map { entry in
+                (
+                    sql: entry.key,
+                    calls: entry.value.calls,
+                    ms: entry.value.ms,
+                    worst: entry.value.worst
+                )
+            }
+            return entries.sorted { $0.ms > $1.ms }
         }
     }
 }

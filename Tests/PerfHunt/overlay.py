@@ -26,7 +26,9 @@ if 'name: "PerfHunt"' not in text:
             ],
             path: "Tests/PerfHunt",
             exclude: ["overlay.py"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [
+                .swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals"),
+            ]
         ),
 
 """ + anchor)
