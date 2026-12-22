@@ -260,6 +260,11 @@ struct SettingsView: View {
         .onChange(of: model.quickSearchShortcut?.listening) {
             if model.quickSearchShortcut?.listening == true { searchFocused = false }
         }
+        .onAppear {
+            guard model.isSearching, model.page == nil else { return }
+            searchFocused = true
+            Task { if model.isSearching, model.page == nil { searchFocused = true } }
+        }
         .onDisappear { model.isTyping = false }
         .onChange(of: model.mark) {
             guard let item = model.mark?.item else { return }
@@ -286,6 +291,7 @@ struct SettingsView: View {
             .frame(height: PanelMetrics.header)
             .background(PanelDragArea())
             SettingsSearchField(query: $model.query, focused: $searchFocused)
+                .zIndex(1)
             if model.isSearching {
                 SettingsSearchResults(model: model)
             } else {
