@@ -48,6 +48,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private struct State {
         var started = false
         var recordsScreen = false
+        var appStops = false
+        var follows = 0
         var mode = OwnWindowRecording.off
         var more = false
         var marking = false
@@ -59,6 +61,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var holds = 0
         var rows: [UUID: [UUID]] = [:]
         var order: [UUID] = []
+
+        var records: Bool { started && recordsScreen && !appStops }
     }
 
     private let database: RecallDatabase
@@ -66,6 +70,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private let windows: OwnWindows
     private let isAway: @Sendable () -> Bool
     private let isPaused: @Sendable () -> Bool
+    private let readsPause: Bool
     private let changes: SwitchChanges
     private let timing: Timing
     private let now: @Sendable () -> Date
@@ -81,7 +86,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         context: CaptureContext,
         windows: OwnWindows = .shared,
         isAway: @escaping @Sendable () -> Bool = { false },
-        isPaused: @escaping @Sendable () -> Bool = { false },
+        isPaused: (@Sendable () -> Bool)? = nil,
         changes: SwitchChanges = .none,
         timing: Timing = Timing(),
         now: @escaping @Sendable () -> Date = { Date() }
@@ -90,7 +95,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         review = OwnWindowReview(context: context)
         self.windows = windows
         self.isAway = isAway
-        self.isPaused = isPaused
+        self.isPaused = isPaused ?? { false }
+        readsPause = isPaused != nil
         self.changes = changes
         self.timing = timing
         self.now = now
@@ -107,10 +113,13 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     public func apply(_ state: RecordingState) async {
+        let follows = lock.withLock { self.state.follows }
+        let isResumed = !state.paused && readsPause && !isPaused()
         change {
             $0.recordsScreen = state.recordsScreen
             $0.mode = state.ownWindows
             $0.more = state.ownWindowsMore
+            if isResumed, $0.follows == follows { $0.appStops = false }
         }
     }
 
@@ -121,10 +130,13 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     }
 
     public func follow(_ control: RecordingState) {
+        let isBehind = control.paused && readsPause && !isPaused()
+        let stops = !control.recordsScreen && !isBehind
         change {
             $0.mode = control.ownWindows
             $0.more = control.ownWindowsMore
-            if !control.recordsScreen { $0.recordsScreen = false }
+            $0.appStops = stops
+            $0.follows += 1
         }
     }
 
@@ -147,7 +159,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public func statusLine() async -> String {
         lock.withLock {
             guard state.mode != .off else { return "off" }
-            guard state.started, state.recordsScreen else { return "paused" }
+            guard state.records else { return "paused" }
             guard state.mode.records(marking: state.marking) else { return "waiting for Marking" }
             guard state.view != nil else { return "on, none open that can be recorded" }
             return state.leftOut ? "on, leaving out the open window" : "recording"
@@ -168,8 +180,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
                 let wasHeld = state.heldSince != nil
                 if endsHold { state.heldSince = nil }
                 let wanted =
-                    state.started && state.recordsScreen
-                        && state.mode.records(marking: state.marking)
+                    state.records && state.mode.records(marking: state.marking)
                     ? state.view : nil
                 if let showing = state.showing, showing.view == wanted, showing.more == state.more {
                     return (nil, nil, wasHeld && endsHold ? showing : nil, 0)
