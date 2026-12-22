@@ -35,9 +35,10 @@ struct PermissionGuideView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if model.stage == .drag || model.stage == .dropped {
+            if model.showsTile {
                 Button(model.stepsButton, action: model.showSteps)
                     .controlSize(.small)
+                    .opacity(model.stage == .dragging ? 0 : 1)
             } else if model.stage == .steps {
                 Button("Back to dragging", action: model.showDrag)
                     .controlSize(.small)
@@ -45,7 +46,7 @@ struct PermissionGuideView: View {
         }
         .padding(14)
         .frame(width: width, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
     }
 
@@ -206,7 +207,7 @@ final class PermissionGuideDragView: NSView, NSDraggingSource {
         _ session: NSDraggingSession,
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .link, .generic] : []
+        context == .outsideApplication ? .copy : []
     }
 
     func draggingSession(

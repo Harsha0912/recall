@@ -23,7 +23,8 @@ struct PermissionGuidePlacement: Equatable {
     static func fit(
         settings: CGRect,
         screen: CGRect,
-        height: (CGFloat) -> CGFloat
+        height: (CGFloat) -> CGFloat,
+        tallest: ((CGFloat) -> CGFloat)? = nil
     ) -> Self {
         let long = CGSize(width: wide, height: height(wide))
         let tall = CGSize(width: narrow, height: height(narrow))
@@ -41,7 +42,18 @@ struct PermissionGuidePlacement: Equatable {
             (.left, CGRect(origin: CGPoint(x: settings.minX - gap - tall.width, y: y), size: tall)),
             (.above, CGRect(origin: CGPoint(x: x, y: settings.maxY + gap), size: long)),
         ]
-        if let (side, frame) = options.first(where: { screen.contains($0.1) }) {
+        let tallestLong = max(long.height, tallest?(wide) ?? 0)
+        let fits = { (side: Side, frame: CGRect) -> Bool in
+            let extra = tallestLong - long.height
+            let whole = CGRect(
+                x: frame.minX,
+                y: side == .above ? frame.minY : frame.minY - extra,
+                width: frame.width,
+                height: frame.height + extra
+            )
+            return screen.contains(side == .below || side == .above ? whole : frame)
+        }
+        if let (side, frame) = options.first(where: fits) {
             return Self(side: side, frame: frame)
         }
         let corner = CGPoint(

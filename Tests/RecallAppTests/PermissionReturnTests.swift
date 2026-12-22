@@ -41,12 +41,13 @@ private func returns(
 
 @Test func recallComesBackAfterScreenAccessWasTurnedOn() {
     #expect(returns(status(.denied, secondsAgo: 20)))
-    #expect(returns(status(.denied, secondsAgo: 20), record: nil, isSettingsOpen: false))
+    #expect(returns(status(.denied, secondsAgo: 20), record: nil))
     #expect(returns(status(.granted, secondsAgo: 20), record: nil))
 }
 
 @Test func anOrdinaryStartNeverBringsTheWindowBack() {
     #expect(!returns(nil))
+    #expect(!returns(status(.denied, secondsAgo: 20), isSettingsOpen: false))
     #expect(!returns(status(.granted, secondsAgo: 20)))
     #expect(!returns(status(.granted, secondsAgo: 20), record: nil, isSettingsOpen: false))
     #expect(!returns(status(.denied, secondsAgo: 3_600)))

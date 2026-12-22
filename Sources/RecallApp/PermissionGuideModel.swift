@@ -22,6 +22,21 @@ final class PermissionGuideModel {
         stage = isTemporary ? .moveFirst : .drag
     }
 
+    var stages: [Stage] {
+        stage == .moveFirst ? [.moveFirst] : [.drag, .dragging, .dropped, .steps]
+    }
+
+    func sample(at stage: Stage) -> PermissionGuideModel {
+        let sample = PermissionGuideModel(
+            permission: permission,
+            bundle: bundle,
+            name: name,
+            isTemporary: stage == .moveFirst
+        )
+        sample.stage = stage
+        return sample
+    }
+
     var showsTile: Bool { stage == .drag || stage == .dragging || stage == .dropped }
     var showsArrow: Bool { stage == .drag }
 
@@ -32,7 +47,11 @@ final class PermissionGuideModel {
 
     func dragEnded(accepted: Bool, overSettings: Bool) {
         guard stage == .dragging else { return }
-        stage = accepted ? .dropped : overSettings ? .steps : .drag
+        guard overSettings else {
+            stage = .drag
+            return
+        }
+        stage = accepted ? .dropped : .steps
     }
 
     func showSteps() {
@@ -57,9 +76,10 @@ final class PermissionGuideModel {
     var detail: String {
         switch stage {
         case .drag, .dragging:
-            permission == .screenRecording
-                ? "If you see two lists, use the first one. Already there? Turn on its switch."
-                : "Already there? Turn on its switch."
+            "This is for \(permission.title). "
+                + (permission == .screenRecording
+                    ? "If you see two lists, use the first one. " : "")
+                + "Already there? Turn on its switch."
         case .dropped:
             "macOS may ask for your password first. \(stuck)"
         case .steps:
@@ -71,8 +91,10 @@ final class PermissionGuideModel {
     }
 
     private var stuck: String {
-        "If it’s on but \(name) still needs access, select \(name) in the list, click −, "
-            + "then add it again."
+        let add = "select \(name) in the list, click −, then add it again."
+        return permission == .screenRecording
+            ? "If it’s on, quit \(name) and open it again. If that doesn’t help, \(add)"
+            : "If it’s on but \(name) still needs access, \(add)"
     }
 
     var stepsButton: String { stage == .dropped ? "Not in the list?" : "Can’t drag it?" }

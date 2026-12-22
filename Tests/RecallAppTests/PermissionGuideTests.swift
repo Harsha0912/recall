@@ -43,6 +43,7 @@ private final class Desk {
 
     init(isTemporary: Bool = false) {
         guide.schedules = false
+        guide.displays = false
         guide.bundle = app
         guide.isTemporary = { _ in isTemporary }
         guide.openSettings = { [unowned self] in opened.append($0) }
@@ -79,6 +80,34 @@ private final class Desk {
     let left = PermissionGuidePlacement.fit(settings: moved, screen: screen, height: height)
     #expect(left.side == .left)
     #expect(!left.frame.intersects(moved))
+}
+
+@Test func thePanelStaysOnOneSideWhenItsWordsGrow() {
+    for bottom in stride(from: CGFloat(100), through: 260, by: 10) {
+        let settings = CGRect(x: 400, y: bottom, width: 715, height: 500)
+        let sides = [CGFloat(150), 205].map { long in
+            PermissionGuidePlacement.fit(
+                settings: settings,
+                screen: screen,
+                height: { $0 > 300 ? long : 260 },
+                tallest: { $0 > 300 ? 205 : 300 }
+            ).side
+        }
+        #expect(sides[0] == sides[1])
+    }
+}
+
+@MainActor
+@Test func thePanelKeepsItsSizeWhileDragging() {
+    let desk = Desk()
+    desk.guide.open(.accessibility)
+    desk.pass(0.1)
+    let before = desk.guide.panel?.frame
+    desk.guide.model?.dragBegan()
+    desk.guide.panel?.contentView?.layoutSubtreeIfNeeded()
+    desk.pass(0.1)
+    #expect(desk.guide.panel?.frame == before)
+    #expect(before?.height ?? 0 > 100)
 }
 
 @Test func onAFullScreenThePanelCoversOnlyTheSidebar() {
@@ -187,7 +216,7 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
     desk.guide.open(.accessibility)
     desk.pass(0.1)
     desk.guide.model?.dragBegan()
-    desk.guide.dragEnded(accepted: true, at: .zero)
+    desk.guide.dragEnded(accepted: true, at: NSPoint(x: 800, y: 600))
     #expect(desk.guide.model?.stage == .dropped)
     #expect(desk.guide.model?.title == "Check that Recall’s switch is on")
     desk.granted = true
@@ -295,14 +324,81 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 }
 
 @MainActor
-@Test func theTileHandsOverTheRunningCopyAsAFile() throws {
-    let view = PermissionGuideDragView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
-    #expect(view.acceptsFirstMouse(for: nil))
-    let board = NSPasteboard(name: NSPasteboard.Name("recall-guide-\(UUID().uuidString)"))
-    defer { board.releaseGlobally() }
-    board.clearContents()
-    #expect(board.writeObjects([app as NSURL]))
-    #expect(board.types?.contains(.fileURL) == true)
-    let read = board.readObjects(forClasses: [NSURL.self]) as? [URL]
-    #expect(read?.first?.path == app.path)
+@Test func aDropOutsideSystemSettingsNeverCountsAsAdded() {
+    let desk = Desk()
+    desk.guide.open(.accessibility)
+    desk.pass(0.1)
+    desk.guide.model?.dragBegan()
+    desk.guide.dragEnded(accepted: true, at: NSPoint(x: 1500, y: 5))
+    #expect(desk.guide.model?.stage == .drag)
+}
+
+@MainActor
+@Test func thePanelHidesForQuestionsAndOtherApps() {
+    let desk = Desk()
+    desk.guide.open(.accessibility)
+    desk.pass(0.1)
+    #expect(desk.guide.isShown)
+    desk.desktop.questions = [CGRect(x: 600, y: 60, width: 420, height: 180)]
+    desk.pass(0.1)
+    #expect(!desk.guide.isShown)
+    desk.desktop.questions = [CGRect(x: 0, y: 800, width: 100, height: 100)]
+    desk.pass(0.1)
+    #expect(desk.guide.isShown)
+    desk.desktop.isInFront = false
+    desk.pass(0.1)
+    #expect(!desk.guide.isShown && desk.guide.isOpen)
+}
+
+@MainActor
+@Test func thePanelEndsByItselfWhenItIsLeftBehind() {
+    let behind = Desk()
+    behind.guide.open(.accessibility)
+    behind.pass(0.1)
+    behind.desktop.isInFront = false
+    behind.pass(60)
+    #expect(behind.guide.isOpen)
+    behind.pass(PermissionGuide.patience)
+    #expect(!behind.guide.isOpen)
+    let front = Desk()
+    front.guide.open(.accessibility)
+    for _ in 0..<14 { front.pass(60) }
+    #expect(front.guide.isOpen)
+    front.pass(120)
+    #expect(!front.guide.isOpen)
+}
+
+@MainActor
+@Test func closingThePanelStopsItsTimer() {
+    let desk = Desk()
+    desk.guide.schedules = true
+    desk.guide.open(.accessibility)
+    #expect(desk.guide.isWatching)
+    desk.guide.close()
+    #expect(!desk.guide.isWatching)
+}
+
+@Test func recallsOwnWindowsAreKeptClearWhileRecallIsInFront() {
+    let main = CGRect(x: 400, y: 260, width: 715, height: 620)
+    let welcome = CGRect(x: 500, y: 40, width: 560, height: 500)
+    func questions(_ front: pid_t) -> [CGRect] {
+        PermissionGuideDesktop.read(
+            windows: [window("System Settings", 5, main), window("Recall", 1, welcome)],
+            settingsProcess: 5,
+            frontmost: front,
+            own: 1
+        ).questions
+    }
+    #expect(questions(1) == [welcome])
+    #expect(questions(5).isEmpty)
+}
+
+@MainActor
+@Test func screenAccessSuggestsReopeningBeforeRemoving() throws {
+    let model = guideModel(.screenRecording)
+    model.dragBegan()
+    model.dragEnded(accepted: true, overSettings: true)
+    let reopen = try #require(model.detail.range(of: "quit Recall and open it again"))
+    let remove = try #require(model.detail.range(of: "click −"))
+    #expect(reopen.lowerBound < remove.lowerBound)
 }

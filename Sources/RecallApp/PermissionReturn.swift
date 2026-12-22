@@ -12,10 +12,11 @@ enum PermissionReturn {
         isLoginLaunch: Bool,
         now: Date = Date()
     ) -> Bool {
-        guard !isLoginLaunch, report.screenRecording == .granted, let previous else { return false }
+        guard isSettingsOpen, !isLoginLaunch, report.screenRecording == .granted, let previous
+        else { return false }
         let age = now.timeIntervalSince(previous.writtenAt)
         guard age >= -1, age <= patience else { return false }
-        return previous.screenRecording != .granted || (record == nil && isSettingsOpen)
+        return previous.screenRecording != .granted || (record == nil)
     }
 
     @MainActor

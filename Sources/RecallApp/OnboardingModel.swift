@@ -15,6 +15,7 @@ final class OnboardingModel {
     @ObservationIgnored private let ask: (Permission) async -> Void
     @ObservationIgnored private let openSettings: (URL) -> Void
     @ObservationIgnored private let guide: @MainActor (Permission) -> Void
+    @ObservationIgnored private let endGuide: @MainActor () -> Void
     @ObservationIgnored private let loginItem: LoginItem
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private let menuBarItemShown: () -> Bool?
@@ -26,6 +27,7 @@ final class OnboardingModel {
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
         openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         guide: @escaping @MainActor (Permission) -> Void = { PermissionGuide.shared.open($0) },
+        endGuide: @escaping @MainActor () -> Void = { PermissionGuide.shared.close() },
         menuBarItemShown: @escaping () -> Bool? = { nil }
     ) {
         self.menuBarItemShown = menuBarItemShown
@@ -35,6 +37,7 @@ final class OnboardingModel {
         self.ask = ask
         self.openSettings = openSettings
         self.guide = guide
+        self.endGuide = endGuide
         self.loginItem = loginItem
         self.steps = OnboardingStep.steps(for: check(), permissions: permissions)
         self.startsAtLogin = loginItem.isOn
@@ -76,6 +79,7 @@ final class OnboardingModel {
     }
 
     func stopPolling() {
+        endGuide()
         polling?.cancel()
         polling = nil
     }
@@ -83,6 +87,7 @@ final class OnboardingModel {
     func allow(_ permission: Permission) async {
         guard permissions.contains(permission) else { return }
         guard !PermissionGuide.guided.contains(permission) else { return guide(permission) }
+        endGuide()
         let before = check().state(of: permission)
         await ask(permission)
         refresh()
