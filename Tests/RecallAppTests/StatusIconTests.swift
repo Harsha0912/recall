@@ -25,6 +25,48 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(icons[5].tooltip == "Recall stopped: disk full")
 }
 
+@Test(arguments: [
+    "Audio: mic waiting to retry (private detail), system recording",
+    "Audio: mic recording, last save failed: private detail, system recording",
+    "Visual record: stopped (private detail)",
+])
+func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.sourceLines = [line]
+    let limited = StatusIconModel(state: state)
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(limited.glyph == .recording)
+    #expect(limited.tooltip == "Recall recording is limited.")
+
+    state.control.callMode = true
+    let call = StatusIconModel(state: state)
+    #expect(call.showsCallMark)
+    #expect(call.tooltip == "Recall recording is limited. Call mode is on.")
+    state.control.paused = true
+    #expect(StatusIconModel(state: state).tooltip == "Recall is paused. Call mode is on.")
+
+    state.control.paused = false
+    state.sourceLines = ["Audio: mic recording, system recording", "Visual record: recording"]
+    #expect(StatusIconModel(state: state).tooltip == "Recall is recording. Call mode is on.")
+}
+
+@Test func recordingIconPrioritizesPermissionsAndKeepsSystemAudioWarnings() {
+    let status = icon {
+        $0.lastTick = .recording
+        $0.control.callMode = true
+        $0.sourceLines = [
+            "Audio: mic needs Microphone permission, system waiting to retry (private detail)",
+            "Visual record: stopped (private detail)",
+        ]
+    }
+    #expect(
+        status.tooltip.hasPrefix(
+            "Microphone Access Needed. System audio needs attention. Check Settings → "
+        )
+    )
+}
+
 @Test func callModeAddsAMarkAndSaysSo() {
     let off = icon { $0.lastTick = .recording }
     let on = icon {

@@ -285,6 +285,7 @@ public struct ScreenWindow: Equatable, Sendable {
     public var frame: CGRect
     public var isOnScreen: Bool
     public var layer: Int
+    var titleWithoutSoundMark: String?
 
     public init(
         windowID: UInt32,

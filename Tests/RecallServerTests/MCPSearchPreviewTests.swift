@@ -34,6 +34,101 @@ private func search(_ tools: MCPTools, _ query: String, limit: Int? = nil) async
     return try decoder.decode(SearchReply.self, from: Data(text.utf8))
 }
 
+@Test func shortSpeechCanFinishInsideTheHighlightedPreview() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let text = "If the shelves are full, just leave the returns on the blue cart."
+    let record = TranscriptRecord(
+        stream: .system,
+        startedAt: start,
+        endedAt: start + 5,
+        speaker: "Guest",
+        text: text
+    )
+    try queries.database.transcripts.insert(record)
+    let query = "blue cart"
+    let parameters = QueryParameters(["q": query])
+    let plain = try await queries.search(parameters)
+    var expected = try #require(plain.results.first)
+    #expect(expected.snippet.hasPrefix("…"))
+    #expect(expected.snippet.contains("**blue**"))
+    #expect(text.utf8.count <= expected.snippet.utf8.count)
+    expected.snippet = text
+    #expect(try await search(tools, query).results == [expected])
+    #expect(try await search(tools, query, limit: 5).results == [expected])
+    let lines = await tools.call(
+        "search",
+        arguments: ["q": .string(query), "format": .string("lines")]
+    )
+    guard case .array(let parts) = lines.objectValue?["content"] else {
+        Issue.record("Expected a search result")
+        return
+    }
+    #expect(parts.first?.objectValue?["text"]?.stringValue?.contains(text) == true)
+
+    var other = record
+    other.startedAt = start + 60
+    other.endedAt = start + 65
+    other.speaker = "Host"
+    other.text = "If the shelves are full, just leave the returns on the blue cart!"
+    try queries.database.transcripts.insert(other)
+    let multiple = try await queries.search(parameters)
+    #expect(multiple.results.count == 2)
+    #expect(try await search(tools, query, limit: 5).results == multiple.results)
+    var first = try #require(multiple.results.first)
+    first.snippet = first.startedAt == start ? text : other.text
+    #expect(try await search(tools, query, limit: 1).results == [first])
+}
+
+@Test(arguments: [
+    "4111111111111111", "hidden\u{200B} text", "[REDACTED:card]",
+    "start " + String(repeating: "\"", count: 30) + " end",
+])
+func speechPreviewKeepsFilteredOrEscapedTailsOutOfTheAnswer(_ tail: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let text = String(repeating: "blue cart ", count: 6) + tail
+    if tail.allSatisfy(\.isNumber) {
+        #expect(MCPTools.outgoing(text).hasSuffix("[REDACTED:card]"))
+    }
+    try queries.database.transcripts.insert(
+        TranscriptRecord(stream: .mic, startedAt: start, endedAt: start + 5, text: text)
+    )
+    let query = "blue cart"
+    let plain = try await queries.search(QueryParameters(["q": query]))
+    let snippet = try #require(plain.results.first?.snippet)
+    #expect(snippet.hasSuffix("…"))
+    #expect(text.utf8.count <= snippet.utf8.count)
+    #expect(try await search(tools, query).results == plain.results)
+}
+
+@Test(arguments: [
+    "Take the blue cart outside.",
+    "If the shelves are full, just leave the returns on the blue cart…",
+    "If the shelves are full, just leave the returns on the **blue cart.",
+    "If there is no more space on any of the shelves upstairs, take the returns to the blue cart.",
+])
+func speechKeepsCompleteAmbiguousOrOverBudgetSnippets(_ text: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tools = try searchTools(folder)
+    let queries = try #require(tools.queries)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    try queries.database.transcripts.insert(
+        TranscriptRecord(stream: .mic, startedAt: start, endedAt: start + 5, text: text)
+    )
+    let query = "blue cart"
+    let plain = try await queries.search(QueryParameters(["q": query]))
+    #expect(plain.results.count == 1)
+    #expect(try await search(tools, query).results == plain.results)
+}
+
 @Test func defaultSearchPreviewPreservesRankAndExplicitLimits() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
