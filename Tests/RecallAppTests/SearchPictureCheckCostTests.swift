@@ -115,6 +115,5 @@ private func processSeconds() -> Double {
         )
     }
     pictures.clear()
-    Issue.record("COST | \(lines.joined(separator: " | "))")
-    for line in lines { Issue.record("COST \(line)") }
+    for line in lines { print("error: COST \(line)") }
 }
