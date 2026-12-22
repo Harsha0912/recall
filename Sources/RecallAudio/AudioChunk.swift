@@ -35,6 +35,8 @@ public struct AudioChunk: Equatable, Sendable {
     public var endedAt: Date {
         startedAt.addingTimeInterval(duration)
     }
+
+    var range: ClosedRange<Date> { startedAt...max(startedAt, endedAt) }
 }
 
 public protocol AudioChunkHandler: Sendable {

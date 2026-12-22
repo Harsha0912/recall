@@ -502,6 +502,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         lock.withLock { ledger.dropped(.away, held.dropAll()) }
     }
 
+    func missed(_ samples: ArraySlice<Float>) {
+        lock.withLock { held.miss(samples) }
+    }
+
     var heldSeconds: TimeInterval {
         lock.withLock { held.heldSeconds }
     }
@@ -527,18 +531,22 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             }
             ledger.received(piece.seconds)
             if away {
+                held.miss(piece.samples[...])
                 ledger.dropped(.away, held.dropAll() + piece.seconds)
                 return
             }
             guard !surveyCalls.anyOverdue else {
+                held.miss(piece.samples[...])
                 ledger.dropped(.surveyFailed, piece.seconds)
                 return
             }
             guard filter != .hearingNothing else {
+                held.miss(piece.samples[...])
                 ledger.dropped(silencedBy, piece.seconds)
                 return
             }
             guard filterTask == nil, appliedFilter == filter else {
+                if sourceStarted { held.miss(piece.samples[...]) }
                 ledger.dropped(.settling, piece.seconds)
                 return
             }
