@@ -154,13 +154,17 @@ final class OldMac: @unchecked Sendable {
         )
     }
 
-    func backup(from database: RecallDatabase, in folder: URL) throws -> HistoryBackup {
+    func backup(
+        from database: RecallDatabase,
+        in folder: URL,
+        to other: (any BackupStore)? = nil
+    ) throws -> HistoryBackup {
         HistoryBackup(
             database: database,
             dataDirectory: folder,
             keys: try RecoveryKeys(from: keys),
             lockedKeys: locked,
-            store: store,
+            store: other ?? store,
             partBytes: 100_000
         )
     }

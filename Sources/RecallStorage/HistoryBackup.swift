@@ -41,12 +41,20 @@ public struct HistoryBackup: Sendable {
         }
         let staging = try BackupStaging(in: directory)
         defer { staging.finish() }
+        if try database.recordedLine() != nil { _ = try await sendDeletions(through: staging) }
         let settings = try readSettings()
         try database.keepSafetyCopy(key: keys.database, now: now)
-        let (line, before) = try await ownLine()
-        let names = BackupNames(owner: keys.fingerprint, line: line.id)
+        let (names, before, sent) = try await sendDeletions(through: staging)
         let copy = staging.url(RecallDatabase.fileName)
-        let schema = try database.copyForBackup(to: copy, key: keys.database)
+        let (schema, copied) = try database.copyForBackup(to: copy, key: keys.database)
+        guard let line = copied, line.id == names.line else {
+            throw HistoryBackupError.deletedMeanwhile
+        }
+        if line.deletions > sent {
+            guard try await sendDeletions(through: staging).names == names else {
+                throw HistoryBackupError.deletedMeanwhile
+            }
+        }
 
         let keysName = names.keys(Self.identity(of: lockedKeys))
         if try await !holds(lockedKeys, as: keysName, in: before, staging: staging) {
@@ -61,6 +69,7 @@ public struct HistoryBackup: Sendable {
             number: number,
             madeAt: now,
             schema: schema,
+            deletions: line.deletions,
             parts: [],
             settings: settings
         )
@@ -68,6 +77,7 @@ public struct HistoryBackup: Sendable {
         defer { try? input.close() }
         while let piece = try EncryptedFileStore.read(upTo: partBytes, from: input) {
             try Task.checkCancellation()
+            try await requireNothingDeleted(since: line, staging: staging)
             try await put(
                 piece,
                 as: names.part(manifest.parts.count, of: id),
@@ -77,6 +87,7 @@ public struct HistoryBackup: Sendable {
                 .init(bytes: piece.count, sha256: Data(SHA256.hash(data: piece)))
             )
         }
+        try await requireNothingDeleted(since: line, staging: staging)
         let sealed = try manifest.sealed(with: keys)
         try await put(sealed, as: names.manifest(id), through: staging)
 
@@ -85,7 +96,7 @@ public struct HistoryBackup: Sendable {
             try await holds(sealed, as: names.manifest(id), in: after, staging: staging),
             try await holds(lockedKeys, as: keysName, in: after, staging: staging)
         else { throw HistoryBackupError.incomplete }
-        try database.noteBackupFinished(id)
+        try database.noteBackupFinished(id, covering: line.deletions)
         var receipt = BackupReceipt(madeAt: now, bytes: manifest.databaseBytes)
         receipt.leftovers = try await removeOwnBackups(except: id, names: names, in: after)
         receipt.leftovers += await remove(
@@ -96,16 +107,119 @@ public struct HistoryBackup: Sendable {
             if old.isEmpty { try database.forgetRestoredBackup() }
             receipt.leftovers += old
         }
+        if try database.recordedLine()?.deletions != line.deletions {
+            _ = try? await sendDeletions(through: staging)
+        }
+        guard receipt.leftovers.isEmpty,
+            try !database.mayHaveBackup(coveringFewerDeletionsThan: line.deletions)
+        else { return receipt }
+        receipt.leftovers = await remove(
+            after.map(\.name).filter { name in
+                guard let sent = names.parseDeletion(name) else { return false }
+                return sent.number <= line.deletions
+            }
+        )
+        try database.forgetDeletions(coveredBy: line)
         return receipt
     }
 
-    private func ownLine() async throws -> (line: BackupLine, files: [BackupFile]) {
+    public func sendDeletions() async throws {
+        guard try database.recordedLine() != nil else { return }
+        let staging = try BackupStaging(in: directory)
+        defer { staging.finish() }
+        _ = try await sendDeletions(through: staging)
+    }
+
+    private func sendDeletions(through staging: BackupStaging) async throws
+        -> (names: BackupNames, files: [BackupFile], sent: Int)
+    {
+        while true {
+            let (line, files) = try await ownLine(staging: staging)
+            let names = BackupNames(owner: keys.fingerprint, line: line.id)
+            let waiting = try database.deletionsWaitingForBackup()
+            if try await send(waiting, names: names, files: files, staging: staging) {
+                return (names, files, max(line.deletions, waiting.last?.number ?? 0))
+            }
+            try Task.checkCancellation()
+            _ = try database.leaveSharedLine()
+        }
+    }
+
+    private func send(
+        _ deletions: [BackupDeletion],
+        names: BackupNames,
+        files: [BackupFile],
+        staging: BackupStaging
+    ) async throws -> Bool {
+        let sent = Dictionary(
+            files.compactMap { file in names.parseDeletion(file.name).map { ($0.number, file) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for deletion in deletions {
+            guard deletion.line == names.line else { return false }
+            let name = names.deletion(deletion)
+            if let file = sent[deletion.number] {
+                if let stored = try await open(file, staging: staging) {
+                    guard stored.isSame(as: deletion) else { return false }
+                    continue
+                }
+                try await put(deletion.sealed(with: keys), as: name, through: staging)
+                if file.name != name { try await store.delete(file.name) }
+                continue
+            }
+            try await put(deletion.sealed(with: keys), as: name, through: staging)
+        }
+        return true
+    }
+
+    private func open(_ file: BackupFile, staging: BackupStaging) async throws
+        -> BackupDeletion?
+    {
+        do {
+            let data = try await staging.fetch(
+                file,
+                from: store,
+                limit: BackupDeletion.largestFile
+            )
+            return try BackupDeletion.open(data, with: keys)
+        } catch HistoryBackupError.damaged, HistoryBackupError.deletionsUnreadable {
+            return nil
+        }
+    }
+
+    private func requireNothingDeleted(since line: BackupLine, staging: BackupStaging) async throws
+    {
+        guard try database.recordedLine() != line else { return }
+        _ = try? await sendDeletions(through: staging)
+        throw HistoryBackupError.deletedMeanwhile
+    }
+
+    private func ownLine(staging: BackupStaging) async throws
+        -> (line: BackupLine, files: [BackupFile])
+    {
+        let files = try await store.list()
+        if let recorded = try database.recordedLine() {
+            let names = BackupNames(owner: keys.fingerprint, line: recorded.id)
+            let started = Set(try database.startedBackups())
+            let mine = try await manifests(
+                in: files,
+                names: names,
+                staging: staging,
+                skippingNewer: true
+            )
+            .filter { started.contains($0.id) }
+            _ = try noteNewestComplete(of: mine, names: names, in: files)
+        }
         let line = try database.backupLine()
         let names = BackupNames(owner: keys.fingerprint, line: line.id)
-        let files = try await store.list()
         let mine = Set(try database.startedBackups())
         let stored = files.compactMap { names.backupID(ofManifest: $0.name) }
-        guard mine.isSuperset(of: stored) else { return (try database.leaveSharedLine(), files) }
+        let isAhead = files.contains { file in
+            (names.parseDeletion(file.name)?.number ?? 0) > line.deletions
+        }
+        guard mine.isSuperset(of: stored), !isAhead else {
+            return (try database.leaveSharedLine(), files)
+        }
         return (line, files)
     }
 
@@ -142,11 +256,12 @@ public struct HistoryBackup: Sendable {
         return try await staging.fetch(file, from: store, limit: file.bytes) == data
     }
 
-    private func newestNumber(
+    private func manifests(
         in files: [BackupFile],
         names: BackupNames,
-        staging: BackupStaging
-    ) async throws -> Int {
+        staging: BackupStaging,
+        skippingNewer: Bool = false
+    ) async throws -> [BackupManifest] {
         var manifests: [BackupManifest] = []
         for file in files where names.backupID(ofManifest: file.name) != nil {
             do {
@@ -158,15 +273,35 @@ public struct HistoryBackup: Sendable {
                 manifests.append(try BackupManifest.open(data, with: keys))
             } catch HistoryBackupError.damaged {
                 continue
+            } catch HistoryBackupError.madeByNewerRecall where skippingNewer {
+                continue
             }
         }
-        let started = try database.startedBackups()
+        return manifests
+    }
+
+    private func noteNewestComplete(
+        of manifests: [BackupManifest],
+        names: BackupNames,
+        in files: [BackupFile]
+    ) throws -> BackupManifest? {
         let complete = manifests.filter { holdsEveryPart(of: $0, names: names, in: files) }
+        let newest = complete.max { $0.number < $1.number }
+        if let newest { try database.noteBackupFinished(newest.id, covering: newest.deletions) }
+        return newest
+    }
+
+    private func newestNumber(
+        in files: [BackupFile],
+        names: BackupNames,
+        staging: BackupStaging
+    ) async throws -> Int {
+        let manifests = try await manifests(in: files, names: names, staging: staging)
+        let best = try noteNewestComplete(of: manifests, names: names, in: files)
+        let started = try database.startedBackups()
         let withManifest = Set(files.compactMap { names.backupID(ofManifest: $0.name) })
-        let best = complete.max { $0.number < $1.number }?.id
-        if let best { try database.noteBackupFinished(best) }
         let kept =
-            best
+            best?.id
             ?? started.last(where: withManifest.contains)
         guard try await removeOwnBackups(except: kept, names: names, in: files).isEmpty else {
             throw HistoryBackupError.cannotRemoveOldFiles
