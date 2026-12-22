@@ -50,6 +50,22 @@ private let filter = ShareFilter(bundleIDs: ["com.example.Vault"], hosts: ["bank
     #expect(try shared.appCount(from: start, to: end) == 1)
 }
 
+@Test func aMomentReadByIDFollowsTheSameRules() throws {
+    let database = try seeded()
+    let shared = database.hiding(filter).moments
+    let all = try database.moments.moments(from: start, to: end)
+    #expect(all.count == 3)
+    for moment in all {
+        #expect(try database.moments.moment(id: moment.id) == moment)
+        let shown = try shared.moments(from: start, to: end).first { $0.id == moment.id }
+        #expect(try shared.moment(id: moment.id) == shown)
+    }
+    #expect(try database.moments.moment(id: UUID()) == nil)
+
+    try database.moments.delete(from: start, to: end)
+    #expect(try database.moments.moment(id: all[0].id) == nil)
+}
+
 @Test func theUnfilteredStoreStillSeesEverything() throws {
     let database = try seeded()
     _ = database.hiding(filter)

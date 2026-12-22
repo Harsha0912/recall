@@ -2,6 +2,17 @@ import Foundation
 import RecallCore
 
 extension MomentStore {
+    package func moment(id: UUID) throws -> Moment? {
+        try database.locked {
+            let shown = try shownSQL("m.")
+            let statement = try database.prepare(
+                "SELECT \(Self.columns) FROM moments AS m WHERE m.id = ?1 AND \(shown)"
+            )
+            try statement.bind(id.uuidString, at: 1)
+            return try statement.step() ? Self.moment(from: statement) : nil
+        }
+    }
+
     public func moments(rowIDs: [Int64]) throws -> [Int64: Moment] {
         guard !rowIDs.isEmpty else { return [:] }
         return try database.locked {

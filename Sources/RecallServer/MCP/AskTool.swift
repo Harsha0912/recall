@@ -779,13 +779,15 @@ enum AskTool {
     }
 
     static func current(_ record: Record, in database: RecallDatabase) throws -> Record? {
-        let end = record.time.addingTimeInterval(0.001)
         switch record {
         case .screen(let moment):
-            return try database.moments.moments(from: moment.timestamp, to: end)
-                .first { $0.id == moment.id }.map { .screen($0) }
+            guard let now = try database.moments.moment(id: moment.id),
+                now.timestamp == moment.timestamp
+            else { return nil }
+            return .screen(now)
         case .audio(let segment):
             guard let id = segment.id else { return nil }
+            let end = segment.startedAt.addingTimeInterval(0.001)
             return try database.transcripts.segments(
                 startedFrom: segment.startedAt,
                 to: end,
