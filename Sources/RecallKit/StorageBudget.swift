@@ -281,6 +281,8 @@ public struct StorageBudget: Sendable {
     }
 
     func enforce(now: Date, keepsMedia: Bool = false) -> BudgetReport {
+        let removal = MediaRemoval(in: mediaFolder.dataDirectory)
+        defer { removal.end() }
         var report = BudgetReport(
             budget: budget,
             before: 0,

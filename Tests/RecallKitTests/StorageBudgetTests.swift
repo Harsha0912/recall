@@ -170,7 +170,12 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     let database = fixture.database
     if sweep {
         for file in try database.mediaFilePaths() {
-            try Data([1]).write(to: fixture.media.url(for: file))
+            let clip = try fixture.media.url(for: file)
+            try Data([1]).write(to: clip)
+            try FileManager.default.setAttributes(
+                [.modificationDate: fixture.hoursAgo(1)],
+                ofItemAtPath: clip.path
+            )
         }
     }
     let replacement = try fixture.write(
@@ -201,7 +206,8 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
         let report = try MediaSweep(database: database, mediaFolder: fixture.media)
             .run(now: fixture.now)
         #expect(report.errors.isEmpty)
-        #expect(report.lost == 1)
+        #expect(report.lost == 2)
+        #expect(MediaSweep.files(under: fixture.media.root).count == 1)
     } else {
         let budget = try fixture.total() - Int64(fileBytes) * 3 / 2
         let plan = try fixture.plan(budget: budget)

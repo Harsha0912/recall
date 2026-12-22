@@ -48,6 +48,8 @@ public struct RecentDeleter: Sendable {
 
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
+        let removal = MediaRemoval(in: mediaFolder.dataDirectory)
+        defer { removal.end() }
         var report = DeletionReport(records: DeletedRecords())
         report.records = try database.deleteRecords(
             from: start,
@@ -56,6 +58,7 @@ public struct RecentDeleter: Sendable {
             beforeScrub: {
                 removeFiles(of: $0, into: &report)
                 deleteEarlier(from: start, to: end, into: &report)
+                removal.end()
             },
             readingPendingWith: mediaFiles.map { files in { try files.store() } }
         )

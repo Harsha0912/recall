@@ -11,6 +11,8 @@ public struct VideoRetention: Sendable {
 
     @discardableResult
     public func purgeVideo(olderThan cutoff: Date) throws -> [VideoSegment] {
+        let removal = MediaRemoval(in: mediaFolder.dataDirectory)
+        defer { removal.end() }
         let deleted = try database.inTransaction {
             try database.video.deleteSegments(endedBefore: cutoff)
         }

@@ -5,6 +5,11 @@ enum EncryptedFileFormat {
     static let magic = Data("RCLM".utf8)
     static let version: UInt8 = 1
     static let fileExtension = "enc"
+
+    static func isEncrypted(_ path: String) -> Bool {
+        (path as NSString).pathExtension == fileExtension
+    }
+
     static let headerSize = 4 + 1 + 4 + 16
     static let nonceSize = 12
     static let tagSize = 16

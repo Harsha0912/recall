@@ -271,8 +271,16 @@ enum Unreadable: CaseIterable, Sendable {
         #expect(try rig.sweep().unread == 1)
         #expect(rig.exists(pending.movie))
         try rig.allow(pending.note, 0o600)
-        #expect(try rig.sweep().lost == 1)
+        #expect(try rig.sweep().lost == 0)
         #expect(!rig.exists(pending.note))
+        #expect(rig.exists(pending.movie))
+        try FileManager.default.setAttributes(
+            [.modificationDate: rig.now.addingTimeInterval(-3_600)],
+            ofItemAtPath: pending.movie.path
+        )
+        #expect(try rig.sweep().lost == 1)
+        #expect(!rig.exists(pending.movie))
+        #expect(rig.lossesLogged() == 1)
     }
 
     @Test(arguments: MediaKind.allCases)

@@ -55,25 +55,31 @@ public struct MediaSweep: Sendable {
             .finish(in: database)
         report.removed += discarded.removed
         report.errors += discarded.errors
-        recoverPendingRows(now: now, into: &report)
+        let postponed = recoverPendingRows(now: now, into: &report)
         discardCutShortRows(now: now, into: &report)
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)
         let settled = paths.filter { !isPending($0, among: all) }
         let known = try database.mediaFilePaths()
         let earlier = EarlierHistory(database: database, folder: mediaFolder)
+        let deleteRuns = MediaRemoval.isRunning(in: mediaFolder.dataDirectory)
         try beforeRemoving()
         for path in settled {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
-            guard isPartial || !known.contains(relative) else { continue }
+            guard !postponed.contains(relative),
+                isPartial || (!deleteRuns && !known.contains(relative))
+            else { continue }
             let url = mediaFolder.root.appendingPathComponent(path)
             guard !earlier.holds(url, path: path) else { continue }
-            remove(url, olderThan: cutoff, &report) {
+            let isRemoved = remove(url, olderThan: cutoff, &report) {
                 guard !isPartial else { return true }
                 let note = PendingMediaRows.sidecarPath(for: relative)
                 guard PendingMediaRows.isAbsent(note, in: mediaFolder) else { return false }
                 return try !database.isMediaSaved(relative)
+            }
+            if isRemoved, !isPartial, EncryptedFileFormat.isEncrypted(path) {
+                recordLoss(at: now, into: &report)
             }
         }
         let abandoned = EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder)
@@ -94,8 +100,8 @@ public struct MediaSweep: Sendable {
         return report
     }
 
-    private func recoverPendingRows(now: Date, into report: inout MediaSweepReport) {
-        guard let mediaFiles, PendingMediaRows.count(in: mediaFolder) > 0 else { return }
+    private func recoverPendingRows(now: Date, into report: inout MediaSweepReport) -> Set<String> {
+        guard let mediaFiles, PendingMediaRows.count(in: mediaFolder) > 0 else { return [] }
         do {
             let files = try mediaFiles.store()
             let recovery = PendingMediaRows.recover(into: database, files: files, now: now)
@@ -103,9 +109,11 @@ public struct MediaSweep: Sendable {
             report.lost = recovery.lost
             report.unread = recovery.unread
             report.errors += recovery.errors
+            return recovery.postponed
         } catch {
             report.unread = PendingMediaRows.count(in: mediaFolder)
             report.errors.append("pending rows: \(error)")
+            return []
         }
     }
 
@@ -133,14 +141,18 @@ public struct MediaSweep: Sendable {
         }
         for file in lost {
             do {
-                try mediaFolder.delete(file)
+                if try PendingMediaRows.unlinkPending(mediaFolder.url(for: file)) {
+                    recordLoss(at: now, into: &report)
+                }
             } catch {
                 report.errors.append("\(file): \(error)")
             }
         }
-        guard !lost.isEmpty else { return }
-        report.lost += lost.count
-        MediaLossLog(dataDirectory: mediaFolder.dataDirectory).record(lost.count, at: now)
+    }
+
+    private func recordLoss(at now: Date, into report: inout MediaSweepReport) {
+        report.lost += 1
+        MediaLossLog(dataDirectory: mediaFolder.dataDirectory).record(1, at: now)
     }
 
     private func isCutShort(_ relativePath: String, expected: Int) -> Bool {
@@ -170,20 +182,24 @@ public struct MediaSweep: Sendable {
             || !PendingMediaRows.isAbsent(sidecar, in: mediaFolder)
     }
 
+    @discardableResult
     private func remove(
         _ url: URL,
         olderThan cutoff: Date,
         _ report: inout MediaSweepReport,
         isLoose: () throws -> Bool
-    ) {
+    ) -> Bool {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         guard let changed = attributes?[.modificationDate] as? Date, changed < cutoff else {
-            return
+            return false
         }
         do {
-            if try UnsavedMedia.removeIfLoose(url, isLoose: isLoose) { report.removed += 1 }
+            guard try UnsavedMedia.removeIfLoose(url, isLoose: isLoose) else { return false }
+            report.removed += 1
+            return true
         } catch {
             report.errors.append("\(url.lastPathComponent): \(error)")
+            return false
         }
     }
 

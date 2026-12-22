@@ -43,6 +43,7 @@ public struct MediaRecoveryReport: Equatable, Sendable {
     public var lost = 0
     public var unread = 0
     public var errors: [String] = []
+    var postponed: Set<String> = []
 
     public init(recovered: Int = 0, lost: Int = 0, unread: Int = 0, errors: [String] = []) {
         self.recovered = recovered
@@ -69,6 +70,7 @@ public enum PendingMediaRows {
             return true
         } catch {
             UnsavedMedia.settle(row.file)
+            guard isAbsent(row.file, in: files.folder) else { return false }
             MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
             return false
         }
@@ -308,7 +310,7 @@ public enum PendingMediaRows {
                 report.unread += 1
                 return
             }
-            return giveUp(sidecar, in: files, &report)
+            return giveUp(sidecar, beside: media, of: database, in: files.folder, &report)
         }
         let identity: FileIdentity
         do {
@@ -318,7 +320,7 @@ public enum PendingMediaRows {
                 report.unread += 1
                 return
             }
-            return giveUp(sidecar, in: files, &report)
+            return giveUp(sidecar, beside: row.file, of: database, in: files.folder, &report)
         }
         do {
             let saved = try busyRetry.run {
@@ -350,12 +352,25 @@ public enum PendingMediaRows {
 
     private static func giveUp(
         _ sidecar: String,
-        in files: EncryptedFileStore,
+        beside media: String,
+        of database: RecallDatabase,
+        in folder: MediaFolder,
         _ report: inout MediaRecoveryReport
     ) {
+        guard !MediaRemoval.isRunning(in: folder.dataDirectory) else {
+            report.postponed.insert(sidecar)
+            return
+        }
         do {
-            if try unlinkPending(files.folder.url(for: sidecar)) { report.lost += 1 }
+            let isEarlier = try EarlierHistory(database: database, folder: folder).holds(
+                folder.url(for: media),
+                path: String(media.dropFirst(MediaFolder.folderName.count + 1))
+            )
+            let isKept = try isEarlier && !database.isMediaSaved(media)
+            guard try unlinkPending(folder.url(for: sidecar)) else { return }
+            if isKept || isAbsent(media, in: folder) { report.lost += 1 }
         } catch {
+            report.postponed.insert(sidecar)
             report.errors.append("\(sidecar): \(error)")
         }
     }
@@ -486,18 +501,10 @@ public struct MediaLossLog: Sendable {
 
     public func record(_ count: Int, at date: Date) {
         let line = (0..<count).map { _ in date.ISO8601Format() }.joined(separator: "\n") + "\n"
-        let data = Data(line.utf8)
-        if let handle = try? FileHandle(forWritingTo: url) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-        } else {
-            FileManager.default.createFile(
-                atPath: url.path,
-                contents: data,
-                attributes: [.posixPermissions: 0o600]
-            )
-        }
+        let file = Darwin.open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        try? handle.write(contentsOf: Data(line.utf8))
     }
 
     public func entries() -> [Date] {
