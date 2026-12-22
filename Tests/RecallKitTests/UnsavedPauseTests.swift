@@ -100,6 +100,30 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
     #expect(!pause.isPaused)
 }
 
+@Test func eachHeldPauseIsReportedOnceEvenWhenItEndsAtOnce() throws {
+    let rig = try Rig(RecordingState())
+    defer { rig.finish() }
+    let observation = rig.observe(every: 600)
+    defer { observation.cancel() }
+    let pause = SavedPause(control: rig.control)
+    let reports = OSAllocatedUnfairLock(initialState: [RecordingState]())
+    pause.onPause { state in reports.withLock { $0.append(state) } }
+    #expect(!pause.isPaused)
+    #expect(!pause.isPaused)
+    try rig.allowSaving(false)
+
+    for count in 1...3 {
+        rig.failToPause()
+        #expect(pause.isPaused)
+        #expect(pause.isPaused)
+        #expect(reports.withLock { $0.count } == count)
+        try rig.control.update { $0.paused = false }
+        #expect(!pause.isPaused)
+    }
+    #expect(reports.withLock { $0 }.allSatisfy { $0.paused })
+    #expect(reports.withLock { $0.count } == 3)
+}
+
 @Test func recordersHearAboutItAtOnce() async throws {
     let rig = try Rig(RecordingState())
     defer { rig.finish() }
@@ -118,7 +142,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
     defer { rig.finish() }
     let states = OSAllocatedUnfairLock(initialState: [RecordingState]())
     let resumed = OSAllocatedUnfairLock(initialState: false)
-    let observation = rig.control.observe(
+    let observation = rig.control.observeReads(
         every: 0.05,
         afterRead: {
             guard let last = LastRecordingState.watched(rig.control.fileURL), let hold = last.hold
@@ -126,7 +150,7 @@ func aPauseThatCannotBeSavedHoldsAndIsSavedLater(until: Date?) async throws {
             resumed.withLock { $0 = true }
             last.release(hold)
         },
-        onChange: { state in states.withLock { $0.append(state) } }
+        onRead: { state in states.withLock { $0.append(state ?? .unreadable) } }
     )
     defer { observation.cancel() }
     try rig.allowSaving(false)

@@ -8,6 +8,7 @@ final class AudioSampleBatcher: @unchecked Sendable {
     private let minimumSamples: Int
     private let isAway: @Sendable () -> Bool
     private var interrupted = false
+    private var edge: ResumeEdge
     private let deliver: @Sendable (AudioSamples) -> Void
     private var pending: AudioSamples?
     private var closed = false
@@ -17,12 +18,15 @@ final class AudioSampleBatcher: @unchecked Sendable {
 
     init(
         minimumSamples: Int = AudioSampleBatcher.batchSamples,
+        openedAt: SuspendingClock.Instant = .now,
         isAway: @escaping @Sendable () -> Bool = { false },
         deliver: @escaping @Sendable (AudioSamples) -> Void
     ) {
         self.minimumSamples = minimumSamples
+        edge = ResumeEdge(openedAt: openedAt)
         self.isAway = isAway
         self.deliver = deliver
+        if isAway() { edge.away() }
     }
 
     func started(at instant: ContinuousClock.Instant = .now) {
@@ -44,7 +48,11 @@ final class AudioSampleBatcher: @unchecked Sendable {
         }
     }
 
-    func add(_ piece: AudioSamples, at instant: ContinuousClock.Instant = .now) {
+    func add(
+        _ piece: AudioSamples,
+        at instant: ContinuousClock.Instant = .now,
+        uptime: SuspendingClock.Instant = .now
+    ) {
         let away = isAway()
         lock.withLock {
             lastBuffer = instant
@@ -52,9 +60,11 @@ final class AudioSampleBatcher: @unchecked Sendable {
             guard !away else {
                 pending = nil
                 interrupted = true
+                edge.away()
                 return
             }
-            guard !piece.samples.isEmpty else { return }
+            guard edge.allows(piece, at: instant, uptime: uptime), !piece.samples.isEmpty
+            else { return }
             var piece = piece
             piece.startsAfterGap = interrupted
             interrupted = false
@@ -89,7 +99,10 @@ final class AudioSampleBatcher: @unchecked Sendable {
     }
 
     func discard() {
-        lock.withLock { pending = nil }
+        lock.withLock {
+            pending = nil
+            edge.away()
+        }
     }
 
     static func follows(_ batch: AudioSamples, with piece: AudioSamples) -> Bool {

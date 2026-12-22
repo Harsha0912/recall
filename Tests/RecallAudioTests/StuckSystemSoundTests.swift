@@ -93,6 +93,19 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
         )
     }
 
+    var spareDelivery: (@Sendable (Float, Date) -> Void)? {
+        guard let send = lock.withLock({ spare?.onSamples }) else { return nil }
+        return { [clock] level, date in
+            send(
+                AudioSamples(
+                    samples: Array(repeating: level, count: perSecond / 10),
+                    startedAt: date,
+                    heardAt: clock.heard(at: date)
+                )
+            )
+        }
+    }
+
     func setSpare(_ behavior: SpareBehavior) {
         lock.withLock { self.behavior = behavior }
     }
@@ -264,6 +277,7 @@ private final class Conditions: @unchecked Sendable {
 
     func pause() { lock.withLock { paused = true } }
     func leave() { lock.withLock { away = true } }
+    func comeBack() { lock.withLock { away = false } }
     func sleep() { lock.withLock { epoch += 1 } }
 }
 
@@ -397,6 +411,19 @@ private struct StuckRig {
             surveyTimer.releaseAll()
             await input.refreshFilter()
         }
+    }
+
+    func hearOldThenNewSound(afterPauseFrom start: Int) async {
+        let start = Double(start)
+        clock.set(clock.wall(at: start + 3))
+        for step in 6..<30 {
+            source.push(0.7, at: clock.wall(at: start + Double(step) / 10))
+        }
+        clock.set(clock.wall(at: start + 5))
+        for step in 31..<50 {
+            source.push(0.8, at: clock.wall(at: start + Double(step) / 10))
+        }
+        await play([call.processID: callLevel], from: Int(start) + 5, until: Int(start) + 9)
     }
 
     func savedSeconds(of level: Float) async -> Double {
@@ -718,6 +745,37 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     }
     await rig.recorder.stop()
     #expect(rig.source.openCaptures == 0)
+}
+
+@Test func soundFromAPauseOnlyTheSecondCaptureNoticedIsLeftOut() async throws {
+    let rig = try await StuckRig(playing: [call])
+    await rig.getStuckAndTry()
+    let second = try #require(rig.source.spareDelivery)
+
+    rig.conditions.leave()
+    second(0.5, rig.clock.wall(at: 14.5))
+    rig.conditions.comeBack()
+    await rig.hearOldThenNewSound(afterPauseFrom: 14)
+
+    #expect(await rig.savedSeconds(of: 0.8) >= 1.5)
+    #expect(rig.seconds(of: 0.7) == 0)
+    #expect(rig.seconds(of: 0.5) == 0)
+}
+
+@Test func afterTheSwitchSoundFromAPauseIsLeftOut() async throws {
+    let rig = try await StuckRig(playing: [call])
+    await rig.getStuckAndTry()
+    await rig.play([call.processID: callLevel], from: 14, until: 40)
+    try #require(rig.source.switchCount == 1)
+
+    rig.conditions.leave()
+    rig.source.push(0.5, at: rig.clock.wall(at: 40.5))
+    rig.conditions.comeBack()
+    await rig.hearOldThenNewSound(afterPauseFrom: 40)
+
+    #expect(await rig.savedSeconds(of: 0.8) >= 1.5)
+    #expect(rig.seconds(of: 0.7) == 0)
+    #expect(rig.seconds(of: 0.5) == 0)
 }
 
 @Test func aPieceFromBeforeTheSwitchIsLeftOut() async throws {
