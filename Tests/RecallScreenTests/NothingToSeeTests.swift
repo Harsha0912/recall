@@ -404,3 +404,85 @@ func aLeftOutPageInFullScreenIsNeverSaved(fillsTheScreen: Bool) async throws {
     #expect(!seesNothing([banner, blocked, window(8)], through: both))
     #expect(!seesNothing([window(5, at: display, layer: 21), blocked], through: both))
 }
+
+private func darkFrame(at seconds: Double) -> ScreenFrame {
+    var frame = squareFrame(x: 0, at: seconds)
+    if let black = PixelBuffers.make(
+        width: 320,
+        height: 192,
+        draw: {
+            $0.setFillColor(gray: 0, alpha: 1)
+            $0.fill(CGRect(x: 0, y: 0, width: 320, height: 192))
+        }
+    ) {
+        frame.pixelBuffer = black
+    }
+    return frame
+}
+
+@Test(arguments: [false, true])
+func slowUpdatesForNewAppsLoseOnlyBlackPictures(isBlack: Bool) async throws {
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = FrameFlow(
+        maxFramesPerSecond: 2,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(now: { stage.now }, write: { _ in }),
+        listWindows: { stage.listed },
+        now: { stage.now }
+    )
+    let show: @Sendable (ClosedRange<Int>) -> Void = { seconds in
+        for second in seconds {
+            stage.set(at(Double(second)))
+            var frame =
+                isBlack
+                ? darkFrame(at: Double(second))
+                : squareFrame(x: second % 3 * 90, at: Double(second))
+            frame.heldAt = at(Double(second))
+            _ = flow.arrived(frame, onDisplayAt: display)
+        }
+        stage.set(at(Double(seconds.upperBound + 1)))
+    }
+    await flow.started(plan: plan(), displays: [1])
+
+    stage.set(at(1))
+    var frames = await flow.surveyed(
+        startedAt: at(1),
+        plan: plan(listing: [10, 99]),
+        displays: [1]
+    ) { _ in
+        show(2...6)
+        return true
+    }.released
+    stage.show([window(9, of: 98, at: display)])
+    frames += await flow.surveyed(
+        startedAt: at(7),
+        plan: plan(listing: [10, 98, 99]),
+        displays: [1]
+    ) { _ in
+        show(8...19)
+        return true
+    }.released
+    frames += await flow.surveyed(
+        startedAt: at(21),
+        plan: plan(listing: [10, 98, 99]),
+        displays: [1]
+    ) { _ in true }.released
+    #expect(frames.count == 17)
+
+    let test = try VisualTestFolder()
+    let recorder = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { moment(100) }
+    )
+    try await recorder.start()
+    for frame in frames { await recorder.handle(frame) }
+    await recorder.stop()
+
+    let saved = try test.context.database.video.frames(from: .distantPast, to: .distantFuture)
+    #expect(saved.count == (isBlack ? 0 : 17))
+    #expect(await recorder.ledger.snapshot.drops[.nothingToSee] == (isBlack ? 17 : nil))
+}
