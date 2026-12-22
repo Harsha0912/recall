@@ -8,8 +8,8 @@ macOS runs screen capture in its own process, `replayd`. When that process resta
 - **Listing windows at the start, and starting a stream:** 15 seconds each. Every stream of that attempt is disconnected, and the start fails with "macOS stopped answering".
 - **A window check, a filter change or a rate change while recording:** 20 seconds. The stream is then reported as stopped.
 
-`FrameRecorder` handles each of these like any other stopped stream. It saves the open video, waits, and starts again. The wait begins at 2 seconds and doubles up to a minute when attempts keep failing, so repeated restarts of `replayd` do not turn into a tight loop. Each attempt is a full start with a new window list, new exclusions and a new filter. Nothing from the old stream is used.
+`FrameRecorder` handles each of these like any other stopped stream. It saves the open video, waits, and starts again. The wait begins at 2 seconds and doubles up to a minute when attempts keep failing, so repeated restarts of `replayd` do not turn into a tight loop. When macOS stops answering, a stream must have run for a minute before the wait goes back to 2 seconds. Without that, a stream that starts well and then gets stuck would be replaced every 25 seconds for as long as it lasts. Each attempt is a full start with a new window list, new exclusions and a new filter. Nothing from the old stream is used, and a window list that is answered after it was given up is thrown away before anything is read from it.
 
 This replaces one rule from `2026-12-19-retire-each-display-before-waiting-for-stop.md`: a stalled stop now holds back a new stream for 5 seconds, not until it is answered.
 
-What it costs: a call macOS never answers stays behind in memory, at most a few each minute while macOS keeps failing. A start that would have worked after 15 seconds is tried again instead.
+What it costs: a call macOS never answers stays behind in memory, about one a minute for each display while macOS keeps failing. A start that would have worked after 15 seconds is tried again instead.
