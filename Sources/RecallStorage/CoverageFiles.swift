@@ -33,6 +33,12 @@ package struct CoverageFiles: Equatable, Sendable {
         return [MediaFolder.folderName, localKind, name.day, leaf].joined(separator: "/")
     }
 
+    package static func witness(forLocalMovie file: String) -> String? {
+        let prefix = MediaFolder.folderName + "/"
+        guard file.hasPrefix(prefix) else { return nil }
+        return witness(forStored: String(file.dropFirst(prefix.count)))
+    }
+
     static func witness(forStored path: String) -> String? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3, let id = parts[2].split(separator: ".").first else { return nil }

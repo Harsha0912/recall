@@ -110,8 +110,8 @@ struct TimelineViewport {
         return revealing(new, at: continuous ? 0.1 : 0.5)
     }
 
-    func ticks() -> [TimelineTick] {
-        guard zoomed, width > 0 else { return [] }
+    func ticks(fitted: Bool = false) -> [TimelineTick] {
+        guard zoomed || fitted, width > 0 else { return [] }
         let layout = content
         guard layout.scale > 0 else { return [] }
         let step =
@@ -150,6 +150,7 @@ struct TimelineViewport {
 
 struct TimelineZoomSurface: NSViewRepresentable {
     let zoomed: Bool
+    var hover: @MainActor (CGFloat?) -> Void = { _ in }
     let gesture: @MainActor (TimelineZoomGesture) -> Void
 
     final class Surface: NSView {
@@ -158,6 +159,8 @@ struct TimelineZoomSurface: NSViewRepresentable {
 
         var zoomed = false
         var gesture: @MainActor (TimelineZoomGesture) -> Void = { _ in }
+        var hover: @MainActor (CGFloat?) -> Void = { _ in }
+        private var tracking: NSTrackingArea?
         private(set) var edge: CGFloat = 0
         private var lastScrubX: CGFloat?
         private var monitor: Any?
@@ -197,7 +200,26 @@ struct TimelineZoomSurface: NSViewRepresentable {
             return true
         }
 
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { hover(clamped(location(of: event))) }
+
+        override func mouseMoved(with event: NSEvent) { hover(clamped(location(of: event))) }
+
+        override func mouseExited(with event: NSEvent) { hover(nil) }
+
         override func mouseDown(with event: NSEvent) {
+            hover(nil)
             gesture(.hold(true))
             drag(to: location(of: event))
         }
@@ -285,16 +307,19 @@ struct TimelineZoomSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> Surface {
         let view = Surface()
         view.zoomed = zoomed
+        view.hover = hover
         view.gesture = gesture
         return view
     }
 
     func updateNSView(_ view: Surface, context: Context) {
         view.zoomed = zoomed
+        view.hover = hover
         view.gesture = gesture
     }
 
     static func dismantleNSView(_ view: Surface, coordinator: ()) {
         view.gesture = { _ in }
+        view.hover = { _ in }
     }
 }

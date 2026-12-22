@@ -140,11 +140,12 @@ extension VideoStore {
         everyFrame: Bool = false
     ) throws -> [FrameRecord] {
         let shown = try everyFrame ? "1" : shownSQL()
+        let kept = try keptSQL("video_segment_id")
         return try database.locked {
             let statement = try database.prepare(
                 """
                 SELECT id, captured_at, display_id, video_segment_id, offset_ms, moment_rowid
-                FROM frames WHERE (\(shown)) AND \(condition)
+                FROM frames WHERE (\(shown)) AND (\(kept)) AND \(condition)
                 """
             )
             try bind(statement)

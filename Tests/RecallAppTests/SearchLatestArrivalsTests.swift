@@ -872,3 +872,79 @@ private final class Steps {
             == "Show 40 or more new moments"
     )
 }
+
+@MainActor @Test func theChosenResultStaysWhenANewerCopyWouldReplaceIt() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    try fixture.screen(-60, app: "Browser", text: "Quarterly budget spreadsheet")
+    for index in 0..<3 { try said(fixture, at: Double(index) * 10) }
+    let model = await arrivalsPanel(fixture)
+    let row = try #require(model.items.firstIndex(where: isScreen))
+    #expect(row > 0)
+    model.selection = row
+    let chosen = model.items[row].rowKey
+    try screenNow(fixture, text: "Quarterly budget spreadsheet")
+
+    await model.renewLatest(using: fixture.search)
+    #expect(model.items[model.selection].rowKey == chosen)
+
+    model.selection = 0
+    await model.renewLatest(using: fixture.search)
+    #expect(!model.items.contains { $0.rowKey == chosen })
+}
+
+@MainActor @Test func keysWaitWhenTheChosenResultWasDeleted() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<4 { try said(fixture, at: Double(index) * 10) }
+    let board = NSPasteboard(name: NSPasteboard.Name("recall-arrivals-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    let model = await arrivalsPanel(fixture)
+    model.access = { true }
+    model.clipboard = { board }
+    var now: TimeInterval = 100
+    model.clock = { now }
+    model.selection = 2
+    let chosen = model.items[2].rowKey
+    try fixture.context.database.transcripts.delete(
+        from: fixture.start.addingTimeInterval(9),
+        to: fixture.start.addingTimeInterval(15)
+    )
+    try said(fixture, at: 100)
+    await model.renewLatest(using: fixture.search)
+    #expect(!model.items.contains { $0.rowKey == chosen })
+
+    #expect(!model.copyText())
+    model.open()
+    model.openTimeline()
+    #expect(model.detail == nil && model.timeline == nil)
+    #expect(model.copied?.worked == false)
+    now += SearchPanelModel.selectionGrace
+    #expect(model.copyText())
+    #expect(board.string(forType: .string) == model.items[model.selection].text)
+}
+
+@MainActor @Test func keysWaitWhenArrivalsPushTheFirstResultOutOfSight() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    for index in 0..<4 { try said(fixture, at: Double(index) * 10) }
+    let board = NSPasteboard(name: NSPasteboard.Name("recall-arrivals-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    let model = await arrivalsPanel(fixture)
+    model.access = { true }
+    model.clipboard = { board }
+    var now: TimeInterval = 100
+    model.clock = { now }
+    model.marks.viewportHeight = SearchRowLayout().rowsHeight(2)
+    let first = model.items[0].rowKey
+    for index in 0..<3 { try said(fixture, at: 100 + Double(index) * 10) }
+    await model.renewLatest(using: fixture.search)
+    #expect(model.selection == 0 && model.items[0].rowKey != first)
+    #expect(model.items.contains { $0.rowKey == first })
+
+    #expect(!model.copyText())
+    model.open()
+    #expect(model.detail == nil)
+    now += SearchPanelModel.selectionGrace
+    #expect(model.copyText())
+}

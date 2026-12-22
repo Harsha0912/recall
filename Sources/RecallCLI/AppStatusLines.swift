@@ -13,7 +13,8 @@ enum AppStatusLines {
             return ["Recall app:    no status yet (the app has not run with this data folder)"]
         }
         if status.isStale() {
-            return ["Recall app:    not running (last seen \(ago(status.writtenAt)))"]
+            let word = AppStatus.processIsRunning(status.pid) ? "not reporting" : "not running"
+            return ["Recall app:    \(word) (last seen \(ago(status.writtenAt)))"]
         }
         var parts = [status.state.rawValue, "pid \(status.pid)"]
         if status.version.utf8.count <= 64,

@@ -19,6 +19,7 @@ struct SearchPanelView: View {
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @State private var slow = false
 
     var body: some View {
         ZStack {
@@ -31,11 +32,12 @@ struct SearchPanelView: View {
                     .accessibilityHidden(model.settings != nil)
             }
             if let settings = model.settings {
-                ViewerSettings(model: settings, back: model.returnToSearch, close: dismiss)
+                ViewerSettings(model: settings, back: model.returnToSearch)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { handle }
+        .environment(\.panelMoved, moved)
         .background {
             if solid {
                 Color(nsColor: .windowBackgroundColor)
@@ -43,9 +45,9 @@ struct SearchPanelView: View {
                 Rectangle().fill(.regularMaterial)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous)
                 .strokeBorder(.primary.opacity(0.16))
                 .allowsHitTesting(false)
         }
@@ -85,6 +87,11 @@ struct SearchPanelView: View {
                     request: model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
+                    onTimeline: { model.openTimeline() },
+                    onCopy: { model.copyText() },
+                    copied: model.copied,
+                    onStep: model.step,
+                    canStep: model.canStep,
                     offloaded: model.search?.offloaded,
                     audio: { model.audioCapture },
                     onPlayer: { model.detailPlayer = $0 }
@@ -109,7 +116,10 @@ struct SearchPanelView: View {
                 .accessibilityIdentifier("recall.search.timeline")
             }
         }
-        .task(id: model.search == nil ? nil : model.request) {
+        .task(
+            id: model.search == nil
+                ? nil : SearchTurn(request: model.request, attempt: model.attempt)
+        ) {
             if let search = model.search { await model.refresh(model.request, using: search) }
         }
         .task(id: model.latestWatch) {
@@ -133,11 +143,26 @@ struct SearchPanelView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(focused ? Color.accentColor : .secondary)
-                .accessibilityHidden(true)
+        HStack(spacing: PanelMetrics.gap) {
+            ZStack {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .opacity(slow ? 0 : 1)
+                    .accessibilityHidden(true)
+                if slow {
+                    ProgressView().controlSize(.small).accessibilityLabel("Searching history")
+                }
+            }
+            .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            .task(id: model.loading) {
+                guard model.loading, model.search != nil else {
+                    slow = false
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { slow = true }
+            }
             TextField("Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
@@ -158,10 +183,9 @@ struct SearchPanelView: View {
             }
             Divider().frame(height: 22)
             Button(action: replay) {
-                Image(systemName: "gobackward.30").font(.system(size: 19))
+                Image(systemName: "gobackward.30")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PanelIconButton())
             .disabled(model.search == nil)
             .help("Replay the last 30 seconds (⌥⌘R)")
             .accessibilityLabel("Replay the last 30 seconds")
@@ -169,35 +193,47 @@ struct SearchPanelView: View {
             periodMenu
             filters
             Button(action: openSettings) {
-                Image(systemName: "gearshape").font(.system(size: 20))
-                    .frame(width: 26, height: 28)
-                    .contentShape(Rectangle())
+                Image(systemName: "gearshape")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PanelIconButton())
             .help("Settings (⌘,)")
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("recall.search.settings")
         }
-        .padding(.horizontal, 22)
-        .frame(height: 70)
+        .padding(.leading, PanelMetrics.edge)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var handle: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topTrailing) {
             PanelGrip(moved: moved)
                 .frame(maxWidth: .infinity)
-                .frame(height: 12)
-            Capsule()
-                .fill(.secondary.opacity(0.5))
-                .frame(width: 36, height: 5)
-                .frame(height: 18)
-                .allowsHitTesting(false)
-            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
-                .frame(width: 26, height: 18)
-                .offset(x: 54)
+                .frame(height: PanelMetrics.grip)
+                .padding(
+                    .leading,
+                    model.timeline == nil ? 0 : PanelMetrics.tight + PanelMetrics.back
+                )
+            HStack(spacing: PanelMetrics.tight) {
+                if let settings = model.settings,
+                    settings.cleaningUp || keepOpen.on && settings.page == nil
+                {
+                    Button(action: dismiss) { Image(systemName: "xmark") }
+                        .buttonStyle(PanelIconButton())
+                        .help("Close Quick Search (⌘W)")
+                        .accessibilityLabel("Close Quick Search")
+                }
+                KeepOpenToggle(
+                    keepOpen: keepOpen,
+                    flip: toggleKeepOpen ?? { keepOpen.on.toggle() }
+                )
+                .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            }
+            .padding(.top, (PanelMetrics.header - PanelMetrics.control) / 2)
+            .padding(.trailing, PanelMetrics.edge)
         }
-        .frame(height: 18)
+        .frame(height: PanelMetrics.header, alignment: .top)
     }
 
     private var periodMenu: some View {
@@ -254,8 +290,10 @@ struct SearchPanelView: View {
                 systemName: model.filtered
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
-            .font(.system(size: 21))
+            .font(.system(size: 16, weight: .medium))
             .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
+            .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            .contentShape(Rectangle())
         }
         .pickerStyle(.menu)
         .menuStyle(.borderlessButton)
@@ -293,7 +331,7 @@ struct SearchPanelView: View {
             Spacer(minLength: 0)
             Button("Reset", action: model.resetFilters).buttonStyle(.link)
         }
-        .font(.callout).padding(.horizontal, 22).padding(.bottom, 12)
+        .font(.callout).padding(.horizontal, PanelMetrics.edge).padding(.bottom, 12)
     }
 
     private func chip(_ name: String, remove: @escaping () -> Void) -> some View {
@@ -314,10 +352,12 @@ struct SearchPanelView: View {
             message("History unavailable", guidance, "lock")
         } else if model.search == nil && model.completed == nil {
             ProgressView("Opening history…").controlSize(.small)
-        } else if model.loading {
-            ProgressView().controlSize(.small).accessibilityLabel("Searching history")
         } else if let error = model.error {
-            message("Search unavailable", error, "exclamationmark.circle")
+            message("Search unavailable", error, "exclamationmark.circle") {
+                Button("Try Again", action: model.retry)
+            }
+        } else if model.loading, model.items.isEmpty {
+            Color.clear
         } else if model.items.isEmpty {
             if model.request.phrase
                 && model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -340,25 +380,35 @@ struct SearchPanelView: View {
                     "No matches",
                     model.noMatchAdvice,
                     "magnifyingglass"
-                )
+                ) {
+                    if model.filtered {
+                        Button("Remove Filters", action: model.resetFilters)
+                    }
+                }
             }
         } else {
             results
         }
     }
 
-    private func message(_ title: String, _ subtitle: String, _ icon: String) -> some View {
-        VStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 28)).foregroundStyle(.secondary)
-            Text(title).font(.title3.weight(.semibold))
-            Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    private func message(
+        _ title: String,
+        _ subtitle: String,
+        _ icon: String,
+        @ViewBuilder action: () -> some View = { EmptyView() }
+    ) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(subtitle)
+        } actions: {
+            action()
         }
-        .padding(24)
     }
 
     private var results: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SearchListHeader(
                     title: model.listTitle,
                     summary: marks.isDragging ? SearchSelectionBar.title(marks.summary) : nil,
@@ -366,7 +416,7 @@ struct SearchPanelView: View {
                     busy: model.latestDemand != nil,
                     action: model.requestLatest
                 )
-                .padding(.horizontal, 23).padding(.top, 13)
+                .padding(.horizontal, PanelMetrics.edge).padding(.top, PanelMetrics.gap)
                 SearchResultsList(
                     marks: marks,
                     query: model.request.phrase ? "" : model.request.query,
@@ -374,7 +424,7 @@ struct SearchPanelView: View {
                     completed: model.completed,
                     canInteract: { [weak model] in
                         guard let model else { return false }
-                        return !model.listCovered
+                        return !model.listCovered && !model.loading
                     },
                     open: { index in
                         guard model.detail == nil, model.timeline == nil else { return }
@@ -386,9 +436,17 @@ struct SearchPanelView: View {
                         model.reachedRow(index)
                         actions.reachedRow(index)
                     },
+                    pictures: model.search.map { search in
+                        model.showPictures(from: search.context)
+                    },
+                    commands: SearchRowCommands(
+                        showInTimeline: { model.openTimeline(at: $0) },
+                        copy: { model.copyText(at: $0) }
+                    ),
                     trailer: model.hasMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
+                .opacity(slow ? 0.45 : 1)
             }
             if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
@@ -418,7 +476,7 @@ struct SearchPanelView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: PanelMetrics.gap) {
             Button(action: openMenu) {
                 HStack(spacing: 5) {
                     if model.systemAudioWarning != nil {
@@ -446,15 +504,16 @@ struct SearchPanelView: View {
                 Label(issue, systemImage: "keyboard.badge.exclamationmark")
                     .lineLimit(1).help(issue)
             }
-            if let note = model.note, !model.loading, !model.items.isEmpty {
+            if let note = model.note, !model.loading, !model.items.isEmpty, !model.onlyNearest {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
             let marking = !marks.selection.isEmpty && !model.loading
             if !model.items.isEmpty && !model.loading {
-                hint("↑ ↓", "Select")
-                hint("⇧ ↑ ↓", "Extend")
-                hint("↩", "Open")
+                ViewThatFits(in: .horizontal) {
+                    hints(extend: true)
+                    hints(extend: false)
+                }
             }
             Button {
                 if !marking || !marks.escape() { dismiss() }
@@ -467,7 +526,38 @@ struct SearchPanelView: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 20).frame(height: 41)
+        .padding(.horizontal, PanelMetrics.edge).frame(height: 40)
+    }
+
+    private func hints(extend: Bool) -> some View {
+        HStack(spacing: PanelMetrics.gap) {
+            if extend {
+                hint("↑ ↓", "Select")
+                hint("⇧ ↑ ↓", "Extend")
+            }
+            command("⌘C", copyTitle, "Copy text") {
+                model.copyText()
+            }
+            command("⌘R", "Timeline", "Show in Timeline") { model.openTimeline() }
+            command("↩", "Open", "Open moment", action: model.open)
+        }
+    }
+
+    private var copyTitle: String {
+        guard let copied = model.copied else { return "Copy" }
+        return copied.worked ? "Copied" : copied.text
+    }
+
+    private func command(
+        _ key: String,
+        _ title: String,
+        _ label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) { hint(key, title) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .help(label)
     }
 
     private func hint(_ key: String, _ title: String) -> some View {
@@ -476,14 +566,41 @@ struct SearchPanelView: View {
                 .padding(.horizontal, 5).frame(height: 18)
                 .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
             Text(title)
-        }.fixedSize()
+        }
+        .fixedSize()
+        .frame(minHeight: PanelMetrics.control)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SearchTurn: Equatable {
+    let request: SearchRequest
+    let attempt: Int
+}
+
+extension EnvironmentValues {
+    @Entry var panelMoved: () -> Void = {}
+}
+
+struct PanelDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> PanelGrip.Mover {
+        let view = PanelGrip.Mover()
+        view.moved = context.environment.panelMoved
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: PanelGrip.Mover, context: Context) {
+        view.moved = context.environment.panelMoved
     }
 }
 
 struct PanelGrip: NSViewRepresentable {
     let moved: () -> Void
 
-    final class Handle: NSView {
+    final class Handle: Mover {}
+
+    class Mover: NSView {
         var moved: () -> Void = {}
         private var start: (pointer: NSPoint, origin: NSPoint)?
 
@@ -492,10 +609,6 @@ struct PanelGrip: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
-
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: .openHand)
-        }
 
         override func mouseDown(with event: NSEvent) {
             NSApplication.shared.preventWindowOrdering()
@@ -524,7 +637,6 @@ struct PanelGrip: NSViewRepresentable {
     func makeNSView(context: Context) -> Handle {
         let view = Handle()
         view.moved = moved
-        view.toolTip = "Drag to move Quick Search"
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.handle)
         view.setAccessibilityLabel("Move Quick Search")
@@ -593,7 +705,7 @@ struct KeepOpenToggle: NSViewRepresentable {
             systemSymbolName: on ? "pin.fill" : "pin.slash",
             accessibilityDescription: nil
         )?
-        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")

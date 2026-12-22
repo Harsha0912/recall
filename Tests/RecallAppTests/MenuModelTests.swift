@@ -147,7 +147,9 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(details.contains("Always hides past and future screen data while active"))
     #expect(details.contains("audio transcripts and local search stay available"))
     #expect(details.contains("Changes apply on the next request"))
-    #expect(SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(details)])
+    #expect(
+        SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(FrontApp.hiddenAppsNote)]
+    )
 }
 
 @Test func theMenuOffersScreenFilteringOnlyForAFrontApp() throws {
@@ -717,4 +719,13 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
             $0.contains("deleted history")
         }
     )
+}
+
+@Test func aPausedStatusKeepsRefreshingUntilADiscardedVideoIsGone() {
+    var state = MenuState()
+    #expect(!state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused, 1 discarded video is still being removed"]
+    #expect(state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused"]
+    #expect(!state.showsVideoRemoval)
 }
