@@ -146,6 +146,64 @@ struct OnboardingGuidanceTests {
         }
     }
 
+    private func spoken(in window: NSWindow) -> [String] {
+        elements(in: window).flatMap { element in
+            let label: (() -> String?)? = element.accessibilityLabel
+            let value: (() -> Any?)? = element.accessibilityValue
+            return [label?(), value?() as? String].compactMap { $0 }
+        }
+    }
+
+    @Test func eachPermissionSaysGrantedOnceAndOnlyWhileItIsOn() async throws {
+        var access = PermissionState.denied
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: {
+                PermissionReport(
+                    accessibility: access,
+                    screenRecording: .denied,
+                    microphone: .notAsked
+                )
+            },
+            ask: { _ in Issue.record("Unexpected permission request") },
+            openSettings: { _ in Issue.record("Unexpected settings change") }
+        )
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: nil,
+                runConnect: { _ in .failed(1) },
+                onSkip: {},
+                onFinish: {}
+            )
+        )
+        func settle(granted: Int, missing: Int) async throws {
+            model.refresh()
+            for _ in 0..<80 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                let words = spoken(in: window)
+                if words.filter({ $0.hasSuffix("Granted") }).count == granted,
+                    words.filter({ $0 == "Not granted" }).count == missing
+                {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let words = spoken(in: window)
+            #expect(words.filter { $0.hasSuffix("Granted") }.count == granted, "\(words)")
+            #expect(words.filter { $0 == "Not granted" }.count == missing, "\(words)")
+            #expect(!words.contains { $0.contains("Allowed") })
+        }
+        try await settle(granted: 0, missing: 3)
+        access = .granted
+        try await settle(granted: 1, missing: 2)
+        #expect(spoken(in: window).contains("Accessibility: Granted"))
+        #expect(!spoken(in: window).contains("Accessibility: Allow…"))
+        access = .denied
+        try await settle(granted: 0, missing: 3)
+        #expect(spoken(in: window).contains("Accessibility: Allow…"))
+    }
+
     @Test func welcomeReplacesADifferentEntryOnlyAfterAsking() async throws {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-welcome-\(UUID().uuidString)")
