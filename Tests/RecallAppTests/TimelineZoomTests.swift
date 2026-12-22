@@ -240,7 +240,7 @@ func timelineZoomKeepsTheDefaultScrubAndExactEdges() async throws {
     #expect(!stage.player.playing && stage.ticks.count == 0 && stage.sounds.events.isEmpty)
 }
 
-@MainActor @Test(.timeLimit(.minutes(1)))
+@MainActor @Test(.opensAWindow, .timeLimit(.minutes(1)))
 func timelineZoomButtonsTakeEdgeClicksAndLeaveRoomToCancel() async throws {
     let fixture = try TimelineFixture()
     defer { fixture.clean() }

@@ -35,7 +35,7 @@ Run all six before you push. [CI](.github/workflows/ci.yml) splits the work over
 
 Only pushes to main save the debug build folder and run `scripts/build-app.sh`. That script compiles the release binaries, assembles Recall.app and checks its signature. CI signs ad hoc with `RECALL_SIGN_IDENTITY=-`. Run the script locally when you change `scripts/`, `Package.swift` or bundled resources.
 
-`swift test` never touches the Keychain or your real data. Tests use in-memory keys and temporary folders.
+`swift test` never touches the Keychain or your real data. It also skips the few tests that open a window, unless the Mac is a virtual one, like GitHub's. Tests use in-memory keys and temporary folders.
 
 To look at the command line tool:
 

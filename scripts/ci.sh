@@ -128,10 +128,37 @@ legacy_group() {
   grep -F 'Suite LegacyFrameTests passed' "$log"
 }
 
+window_tests_ran() {
+  if [[ -z "${GITHUB_ACTIONS:-}" ]]; then
+    if [[ "${RECALL_WINDOW_TESTS:-}" == 0 || "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" != 1 ]]; then
+      echo "ci.sh: skipped the tests that open a window"
+      return 0
+    fi
+  fi
+  local names name missed=0
+  if grep -F 'Opens a window, so it runs only on a virtual Mac' "$1" >&2; then
+    echo "ci.sh: these tests open a window and were skipped" >&2
+    missed=1
+  fi
+  names="$(perl -0777 -ne 'print "$1\n" while /\.opensAWindow\b.*?\bfunc\s+(\w+)/gs' Tests/RecallAppTests/*.swift)"
+  if [[ -z "$names" ]]; then
+    echo "ci.sh: found no tests marked .opensAWindow" >&2
+    return 1
+  fi
+  for name in $names; do
+    if ! grep -Eq "Test $name\(.*\) (with [1-9][0-9]* test cases? )?passed after" "$1"; then
+      echo "ci.sh: $name opens a window and did not run" >&2
+      missed=1
+    fi
+  done
+  return "$missed"
+}
+
 app_group() {
   log="$RUNNER_TEMP/app-tests.log"
   swift test --skip-build --no-parallel --filter "$app" --skip "$probes|$legacy" 2>&1 | tee "$log"
   grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$log"
+  window_tests_ran "$log"
 }
 
 mcp() {
