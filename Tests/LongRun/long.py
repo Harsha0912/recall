@@ -344,12 +344,12 @@ def block(kind, length, cycle):
         if not with_safari:
             subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
             time.sleep(2)
-        if arm == "default" and watch.recall:
+        if arm != "steady" and watch.recall:
             say("  CALL MODE", command("call-mode", "on"))
         began = time.time()
         drive("call", length)
         calls.append({"from": began, "to": time.time(), "safari": with_safari, "measured": bool(watch.recall)})
-        if arm == "default" and watch.recall:
+        if arm != "steady" and watch.recall:
             say("  CALL MODE", command("call-mode", "off"))
         if not with_safari:
             subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
@@ -389,10 +389,10 @@ def texts(value):
             yield from texts(part)
 
 
-def find_marks():
+def find_marks(since, until, keep):
     kinds, lost, broken = collections.defaultdict(lambda: [0, 0]), [], 0
     for mark, (at, kind) in sorted(marks.items(), key=lambda item: item[1][0]):
-        if at < started:
+        if not since <= at <= until:
             continue
         kinds[kind][0] += 1
         try:
@@ -404,7 +404,8 @@ def find_marks():
             continue
         if seen:
             kinds[kind][1] += 1
-            found.append(at)
+            if keep:
+                found.append(at)
         else:
             lost.append((at, kind, mark))
     for kind, (shown, kept) in kinds.items():
@@ -414,8 +415,8 @@ def find_marks():
         say("  MISSING", kind, mark, "at minute", round((at - started) / 60, 1))
 
 
-def open_pictures(until):
-    frames, at = {}, started - 5
+def open_pictures(since, until, limit):
+    frames, at = {}, since - 5
     while at < until:
         page = json.loads(ask("/v1/frames", since=stamp(at), until=stamp(min(until, at + 300)), limit=1000))
         for frame in page.get("frames", []):
@@ -427,7 +428,7 @@ def open_pictures(until):
     random.Random(3).shuffle(order)
     good, bad, began = 0, collections.Counter(), time.time()
     for number in order:
-        if time.time() - began > 900:
+        if time.time() - began > limit:
             break
         try:
             image = ask("/v1/frame", id=number)
@@ -457,7 +458,7 @@ def gaps(times):
     say("NOTHING KEPT seconds", round(total), "of", round(moving), "by kind", {k: round(v) for k, v in by_kind.items()}, "longest", sorted(worst, reverse=True)[:8])
 
 
-def hear():
+def hear(since):
     played = []
     try:
         for line in (work / "meeting.log").read_text().splitlines():
@@ -465,7 +466,7 @@ def hear():
             played.append((float(at), name, ok == "true", float(length)))
     except OSError:
         return say("SPEECH nothing was played")
-    for number, one in enumerate(call for call in calls if call["measured"]):
+    for number, one in enumerate(call for call in calls if call["measured"] and call["from"] >= since):
         entries = list(texts(json.loads(ask("/v1/transcript", since=stamp(one["from"] - 30), until=stamp(one["to"] + 60), limit=2000))))
         scores = []
         for at, name, ok, length in played:
@@ -475,6 +476,18 @@ def hear():
             heard = " ".join(text for start, text in entries if at - 25 <= start <= at + length + 10).lower()
             scores.append(sum(word in heard for word in said) / max(1, len(said)))
         say("SPEECH call", number, "Safari open", one["safari"], "pieces said", len(scores), "well heard", sum(s >= 0.7 for s in scores), "not heard", sum(s < 0.2 for s in scores), "average", round(sum(scores) / max(1, len(scores)), 2), "clips with words", len(entries))
+
+
+def interim(since, until):
+    say("INTERIM minutes", round((since - started) / 60), "to", round((until - started) / 60))
+    began = time.time()
+    try:
+        find_marks(since, until, False)
+        open_pictures(since, until, 60)
+        hear(since)
+    except (OSError, ValueError, KeyError) as error:
+        problems[f"interim check: {str(error)[:80]}"] += 1
+    say("INTERIM took", round(time.time() - began), "s")
 
 
 def compare():
@@ -539,6 +552,8 @@ try:
         merge("config.json", {"server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
         made = subprocess.run([str(work / "seed"), str(data), "76000" if hours >= 1 else "5000"], env=env, capture_output=True, text=True, timeout=3600)
         say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
+    if arm == "served":
+        merge("config.json", {"server": {"enabled": True, "port": PORT}})
     recall = start_recall(True)
     if arm == "steady":
         merge("control.json", {"visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False}, "callMode": True})
@@ -547,7 +562,7 @@ try:
         for line in watch.status().get("sources") or []:
             say("  ", line[:260])
         raise SystemExit("NOT RECORDING")
-    started = time.time()
+    started = looked = time.time()
     watch.fresh_block()
     with watch.lock:
         watch.ten = Tally()
@@ -562,6 +577,10 @@ try:
                     raise SystemExit("RECALL KEEPS ENDING")
                 watch.recall = start_recall(False)
             block(kind, minutes * 60 * scale, cycle)
+        if arm != "default" and cycle % 2 == 1 and cycle + 1 < cycles:
+            interim(looked, time.time() - 90)
+            looked = time.time() - 90
+            watch.fresh_block()
     ended = time.time()
     watch.present = False
     time.sleep(90)
@@ -584,10 +603,10 @@ try:
             break
         except (OSError, urllib.error.URLError):
             time.sleep(1)
-    find_marks()
-    times = open_pictures(ended)
+    find_marks(started, ended, True)
+    times = open_pictures(started, ended, 900)
     gaps(sorted(times + found))
-    hear()
+    hear(started)
     compare()
     if arm == "steady":
         say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))

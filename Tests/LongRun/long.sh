@@ -1,11 +1,11 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|steady HOURS WORK_FOLDER"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|served|steady HOURS WORK_FOLDER"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 arm=$2 hours=$3 work=$4
 here=$(cd "$(dirname "$0")" && pwd)
 finish() { echo "LONG FINISHED $1 AT $(date +%s)"; exit "$1"; }
-case "$arm" in default | steady) ;; *) finish 2 ;; esac
+case "$arm" in default | served | steady) ;; *) finish 2 ;; esac
 mkdir -p "$work/models"
 echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824)) FREE_GB $(df -g "$work" | awk 'NR==2{print $4}') MACOS $(sw_vers -productVersion)"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" && cd "$work/app" || finish 20
