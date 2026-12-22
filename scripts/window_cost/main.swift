@@ -600,6 +600,26 @@ func recordRun(_ arguments: [String]) throws {
             say("source \(line.prefix(160))")
         }
     }
+    if ending == "watch" {
+        var last = later.footprint
+        for step in 1...26 {
+            sleep(5)
+            let use = usage(copy.pid)
+            let jump = abs(use.footprint - last) > 15
+            say(
+                "watch s \(f(Date().timeIntervalSince(begun), 0)) app_MB \(f(use.footprint, 1)) "
+                    + "cpu_ms \(f(use.cpu, 0)) step \(step)"
+            )
+            if jump || step == 26 {
+                for line in copy.status()["sources"] as? [String] ?? [] {
+                    say("source \(line.prefix(160))")
+                }
+                let recent = recallLog(copy.pid, from: begun).suffix(6)
+                for line in recent { say("line \(f(line.at, 0)) \(line.message.prefix(130))") }
+            }
+            last = use.footprint
+        }
+    }
     if ending == "windows" {
         func mark() -> Double { Date().timeIntervalSince(begun) * 1000 }
         var phases: [(String, Double, Double)] = []
