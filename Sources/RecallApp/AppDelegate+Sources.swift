@@ -68,6 +68,7 @@ extension AppDelegate {
                 _ = try await restorer.restore(file)
             }
         )
+        panelSearch?.setKeepsCopies(!gate.isAway && statusWriter.lifecycle?.asleep != true)
         let unwrapped: [any StatusSource] = [
             LocalServer(context: context, control: controller.control, searcher: search),
             AwayStoppingSource(
@@ -88,6 +89,7 @@ extension AppDelegate {
     private func buffersDiscarded(at request: Date?) {
         interruptMeetings(forget: true)
         contextRange.cancel()
+        panelSearch?.forgetCopies()
         if let request {
             logger.log("delete request: dropped buffered audio, video and screen text state")
             statusWriter.buffersDiscardedAt = request

@@ -124,6 +124,12 @@ struct PanelSearch: Sendable {
         self.search = search
     }
 
+    func forgetCopies() { search.forgetCopies() }
+
+    func setKeepsCopies(_ keeps: Bool) { search.setKeepsCopies(keeps) }
+
+    func endCopies() { search.endCopies() }
+
     func results(_ request: RecallKit.SearchRequest) async throws -> RecallKit.SearchResponse {
         let page = try await page(request)
         return RecallKit.SearchResponse(items: page.items, mode: page.mode, note: page.note)

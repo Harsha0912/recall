@@ -12,6 +12,7 @@ public struct SearchService: Sendable {
     private let engine: (any EmbeddingEngine)?
     private let unavailableReason: String
     private let repeatedLines: RepeatedLines
+    private let keptVectors: KeptVectors?
 
     public init(
         database: RecallDatabase,
@@ -19,10 +20,27 @@ public struct SearchService: Sendable {
         unavailableReason: String = "Meaning search is off.",
         repeatedLines: RepeatedLines = RepeatedLines()
     ) {
+        self.init(
+            database: database,
+            engine: engine,
+            unavailableReason: unavailableReason,
+            repeatedLines: repeatedLines,
+            keptVectors: nil
+        )
+    }
+
+    package init(
+        database: RecallDatabase,
+        engine: (any EmbeddingEngine)?,
+        unavailableReason: String,
+        repeatedLines: RepeatedLines,
+        keptVectors: KeptVectors?
+    ) {
         self.database = database
         self.engine = engine
         self.unavailableReason = unavailableReason
         self.repeatedLines = repeatedLines
+        self.keptVectors = keptVectors
     }
 
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
@@ -109,7 +127,11 @@ public struct SearchService: Sendable {
             let query = try await engine.embed([request.query], as: .query).first
         else { return }
         let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
-        let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
+        let search = MeaningSearch(
+            store: database.embeddings,
+            model: engine.modelID,
+            kept: keptVectors
+        )
         let candidates = request.limit * Self.candidateFactor
         let filter = request.vectorFilter
         if request.searchesScreen {

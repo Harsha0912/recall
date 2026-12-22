@@ -8,7 +8,8 @@ public struct ServiceSearch: SearchProviding {
     private let engine: (any EmbeddingEngine)?
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
-    private let repeatedLines = RepeatedLines()
+    package let repeatedLines = RepeatedLines()
+    package let keptVectors: KeptVectors?
 
     public init(
         database: RecallDatabase,
@@ -16,10 +17,27 @@ public struct ServiceSearch: SearchProviding {
         isReady: @escaping @Sendable () -> Bool = { true },
         unavailableReason: @escaping @Sendable () -> String = { "Meaning search is off." }
     ) {
+        self.init(
+            database: database,
+            engine: engine,
+            isReady: isReady,
+            unavailableReason: unavailableReason,
+            keptVectors: KeptVectors()
+        )
+    }
+
+    package init(
+        database: RecallDatabase,
+        engine: (any EmbeddingEngine)?,
+        isReady: @escaping @Sendable () -> Bool = { true },
+        unavailableReason: @escaping @Sendable () -> String,
+        keptVectors: KeptVectors?
+    ) {
         self.database = database
         self.engine = engine
         self.isReady = isReady
         self.unavailableReason = unavailableReason
+        self.keptVectors = keptVectors
     }
 
     public func reading(_ database: RecallDatabase) -> any SearchProviding {
@@ -27,8 +45,24 @@ public struct ServiceSearch: SearchProviding {
             database: database,
             engine: engine,
             isReady: isReady,
-            unavailableReason: unavailableReason
+            unavailableReason: unavailableReason,
+            keptVectors: nil
         )
+    }
+
+    public func forgetCopies() {
+        keptVectors?.forget()
+        repeatedLines.forget()
+    }
+
+    public func setKeepsCopies(_ keeps: Bool) {
+        keptVectors?.setStopped(!keeps)
+        repeatedLines.setStopped(!keeps)
+    }
+
+    public func endCopies() {
+        keptVectors?.end()
+        repeatedLines.end()
     }
 
     private var readyEngine: (any EmbeddingEngine)? { isReady() ? engine : nil }
@@ -73,7 +107,8 @@ public struct ServiceSearch: SearchProviding {
             database: database,
             engine: readyEngine,
             unavailableReason: unavailableReason(),
-            repeatedLines: repeatedLines
+            repeatedLines: repeatedLines,
+            keptVectors: keptVectors
         )
         let answer = try await service.search(request)
         try Task.checkCancellation()
@@ -111,7 +146,8 @@ extension ServiceSearch {
         return ServiceSearch(
             database: database,
             engine: setup?.installedEngine(),
-            unavailableReason: { setup?.unavailableReason ?? "Meaning search is off." }
+            unavailableReason: { setup?.unavailableReason ?? "Meaning search is off." },
+            keptVectors: nil
         )
     }
 }

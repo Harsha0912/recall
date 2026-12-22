@@ -242,6 +242,7 @@ extension AppDelegate {
             guard isCurrent() else { return }
             searchPanel.dismiss()
             await sources?.discardBuffered()
+            panelSearch?.forgetCopies()
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
             do {
@@ -249,6 +250,7 @@ extension AppDelegate {
                     guard watch.isStillThere() else { return nil }
                     return try deleter.deleteLast(minutes: minutes)
                 }.value
+                panelSearch?.forgetCopies()
                 guard let report = result else { return }
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
                 await localServer?.clearFrameCache()
@@ -261,6 +263,7 @@ extension AppDelegate {
                     failed: report.hasFailures
                 )
             } catch {
+                panelSearch?.forgetCopies()
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 guard isCurrent() else { return }
                 DeleteDialogs.showResult(
@@ -285,7 +288,10 @@ extension AppDelegate {
         )
         let drive = googleDrive?.session
         Task {
-            defer { isRetentionRunning = false }
+            defer {
+                isRetentionRunning = false
+                panelSearch?.forgetCopies()
+            }
             do {
                 let report = try await runRetention(job, drive: drive, media: media)
                 await localServer?.clearFrameCache()

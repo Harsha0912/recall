@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meetingPrompt.dismiss()
         meetingNotes.close()
         contextRange.shutdown()
+        panelSearch?.endCopies()
         housekeeping?.invalidate()
         updateRequestPoll?.invalidate()
         if closesConnectionsOnQuit { askSessionsToClose() }

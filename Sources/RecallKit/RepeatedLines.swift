@@ -11,12 +11,42 @@ public final class RepeatedLines: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
+    private var stopped = false
+    private var ended = false
+    private var drops = 0
 
     public init() {}
 
-    func byApp(for shown: [Moment], in database: RecallDatabase, now: Date = Date()) throws
-        -> [String: Set<String>]
-    {
+    package func forget() { lock.withLock { drop() } }
+
+    private func drop() {
+        drops += 1
+        entries = [:]
+    }
+
+    package func setStopped(_ stopped: Bool) {
+        lock.withLock {
+            self.stopped = stopped || ended
+            if self.stopped { drop() }
+        }
+    }
+
+    package func end() {
+        lock.withLock {
+            (stopped, ended) = (true, true)
+            drop()
+        }
+    }
+
+    package var isEmpty: Bool { lock.withLock { entries.isEmpty } }
+
+    func byApp(
+        for shown: [Moment],
+        in database: RecallDatabase,
+        now: Date = Date(),
+        beforeKeeping: () -> Void = {}
+    ) throws -> [String: Set<String>] {
+        let drops = lock.withLock { self.drops }
         let deletions = try database.embeddings.deletions()
         var result: [String: Set<String>] = [:]
         var missing: [Moment] = []
@@ -36,7 +66,9 @@ public final class RepeatedLines: @unchecked Sendable {
             }
         }
         let found = try EmbeddingIndexer.chromeByApp(for: missing, moments: database.moments)
+        beforeKeeping()
         lock.withLock {
+            guard !stopped, drops == self.drops else { return }
             for (key, lines) in found {
                 entries[key] = Entry(lines: lines, at: now, deletions: deletions)
             }

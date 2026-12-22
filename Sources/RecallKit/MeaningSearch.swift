@@ -12,6 +12,7 @@ struct MeaningSearch {
 
     let store: EmbeddingStore
     let model: String
+    var kept: KeptVectors?
 
     static func weakMatchFloor(model: String) -> Float? {
         switch model {
@@ -65,9 +66,17 @@ struct MeaningSearch {
         guard limit > 0 else { return [] }
         let hides = kind == .moment && store.hidesMoments
         guard !hides || limit <= Self.mostWithHideRules else { return nil }
+        let deletions = try store.deletions()
+        let few = kind == .moment ? max(limit, min(limit, 100_000) * 5 / 4 + 10) : limit
+        if !store.hidesMoments,
+            let close = try nearestKept(kind, to: query, limit: few),
+            let found = try searchable(close, of: few, kind: kind, fewest: limit),
+            try store.deletions() == deletions
+        {
+            return Array(found.prefix(limit))
+        }
         let fewest = hides ? Self.mostWithHideRules : limit
         let wanted = kind == .moment ? max(fewest, min(fewest, 100_000) * 4 + 100) : limit
-        let deletions = try store.deletions()
         var matches = TopMatches(limit: wanted)
         try store.scoreChunks(
             kind,
@@ -80,15 +89,51 @@ struct MeaningSearch {
                 )
             }
         )
-        var found = matches.top()
-        if kind == .moment {
-            let all = found.count < wanted
-            let searchable = try store.searchableMoments(found.map(\.ownerID))
-            found = found.filter { searchable.contains($0.ownerID) }
-            guard all || found.count >= fewest else { return nil }
-            found = Array(found.prefix(limit))
+        let found = try searchable(matches.top(), of: wanted, kind: kind, fewest: fewest)
+        return try store.deletions() == deletions ? found.map { Array($0.prefix(limit)) } : nil
+    }
+
+    private func searchable(
+        _ best: [Match],
+        of wanted: Int,
+        kind: EmbeddedKind,
+        fewest: Int
+    ) throws -> [Match]? {
+        guard kind == .moment else { return best }
+        let searchable = try store.searchableMoments(best.map(\.ownerID))
+        let found = best.filter { searchable.contains($0.ownerID) }
+        return best.count < wanted || found.count >= fewest ? found : nil
+    }
+
+    private func nearestKept(_ kind: EmbeddedKind, to query: [Float], limit: Int) throws -> [Match]?
+    {
+        guard let kept else { return nil }
+        return try kept.use(kind, model: model, dimensions: query.count, in: store) { table in
+            guard let bounds = table.bounds(near: query) else { return nil }
+            var lowest = TopMatches(limit: limit)
+            table.forEachChunk(bounds) { owner, chunk, _, low, _ in
+                lowest.consider(Match(ownerID: owner, chunk: chunk, similarity: low))
+            }
+            let sure = lowest.top()
+            let floor = sure.count == limit ? sure[limit - 1].similarity : -.infinity
+            var close: [(match: Match, slot: Int)] = []
+            table.forEachChunk(bounds) { owner, chunk, slot, _, high in
+                guard high >= floor, close.count <= KeptVectors.mostCloseChunks else { return }
+                close.append((Match(ownerID: owner, chunk: chunk, similarity: 0), slot))
+            }
+            guard close.count <= KeptVectors.mostCloseChunks else { return nil }
+            let scores = try table.exactScores(of: Set(close.map(\.slot)), in: store) {
+                $0.count == query.count ? VectorMath.dot($0, query) : .nan
+            }
+            guard let scores else { return nil }
+            var matches = TopMatches(limit: limit)
+            for (match, slot) in close {
+                var match = match
+                match.similarity = scores[slot] ?? .nan
+                matches.consider(match)
+            }
+            return matches.top()
         }
-        return try store.deletions() == deletions ? found : nil
     }
 
     private struct TopMatches {
