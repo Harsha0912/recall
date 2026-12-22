@@ -148,12 +148,9 @@ struct FrontWindowStamp: Equatable, Sendable {
         self.title = title
     }
 
-    init(_ window: OnScreenWindow?, in filter: FilterInEffect? = nil) {
+    init(_ window: OnScreenWindow?) {
         windowID = window?.windowID ?? kCGNullWindowID
         title = window?.title ?? ""
-        if let window, let filter {
-            title = filter.plainTitle(window.title, of: window.processID)
-        }
     }
 }
 
@@ -210,7 +207,7 @@ enum FrontWindowJudge {
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowVerdict {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID, filter: filter)
-        if let arrived, arrived != FrontWindowStamp(front, in: filter) {
+        if let arrived, arrived != FrontWindowStamp(front) {
             let name = front.flatMap { app($0.processID)?.name }
             return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: name))
         }

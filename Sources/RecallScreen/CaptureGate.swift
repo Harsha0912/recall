@@ -437,7 +437,7 @@ final class CaptureGate: @unchecked Sendable {
             displayID: displayID,
             filter: admitted.filter,
             windows: admitted.windows,
-            front: FrontWindowStamp(front, in: admitted.filter),
+            front: FrontWindowStamp(front),
             visibility: pending.isEmpty
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
@@ -463,7 +463,6 @@ final class CaptureGate: @unchecked Sendable {
     ) -> Admission {
         let (plan, exclusions, streams) = (snapshot.plan, snapshot.exclusions, snapshot.streams)
         if streams != nil, windows.isEmpty { return .unjudgedWindow }
-        let filter = FilterInEffect(plan, streams: streams)
         if !plan.localOnlyBrowserWindows.isEmpty {
             let listed = Set(windows.map(\.windowID))
             guard plan.localOnlyBrowserWindows.keys.allSatisfy(listed.contains) else {
@@ -518,14 +517,9 @@ final class CaptureGate: @unchecked Sendable {
             if window.isNormal, plan.unnamedBackgroundProcesses.contains(window.processID) {
                 return .unjudgedWindow
             }
-            var seen = window
-            seen.title = filter.plainTitle(window.title, of: window.processID)
-            judged.append(seen)
+            judged.append(window)
             if plan.browserProcessIDs.contains(window.processID) {
-                let cleared = plan.clearedBrowserWindows[window.windowID].map {
-                    filter.plainTitle($0, of: window.processID)
-                }
-                guard cleared != seen.title else { continue }
+                guard plan.clearedBrowserWindows[window.windowID] != window.title else { continue }
                 guard plan.localOnlyBrowserWindows[window.windowID] == window.title else {
                     return .unjudgedWindow
                 }
@@ -546,7 +540,7 @@ final class CaptureGate: @unchecked Sendable {
         let onDisplay = windows.filter { $0.frame.intersects(displayFrame) }.map(\.processID)
         return .allowed(
             Admitted(
-                filter: filter,
+                filter: FilterInEffect(plan, streams: streams),
                 visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },

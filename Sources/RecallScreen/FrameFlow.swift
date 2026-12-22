@@ -124,7 +124,7 @@ actor FrameFlow {
                     change: gate.change,
                     displayID: frame.displayID,
                     admitted: admitted,
-                    front: FrontWindowStamp(front, in: admitted.filter),
+                    front: FrontWindowStamp(front),
                     at: now()
                 )
             {
@@ -146,7 +146,7 @@ actor FrameFlow {
             stamped.shareApps = exact.flatMap {
                 witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
             }
-            stamped.arrivedFront = FrontWindowStamp(front, in: admitted.filter)
+            stamped.arrivedFront = FrontWindowStamp(front)
             stamped.ownWindow = admitted.ownWindow
             stamped.sight = admitted.sight
             stamped.front =

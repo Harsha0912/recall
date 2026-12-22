@@ -32,7 +32,7 @@ Starting again takes a few seconds without pictures, like a display change.
 - **It judges what the filter in use can show,** for each display. While a change is running, and after one that failed, it counts both the old and the new filter, because macOS may be using either.
 - A browser window that none of them can show doesn't block a picture, hold pictures back or count as the front window.
 - A window they can show is judged as before, title included. If it isn't allowed now, the picture is refused. That covers a window number that another app has taken over.
-- A window whose tab starts or stops playing sound stays checked, though the browser adds 🔊 or 🔇 to its listed title. Any other title change counts as unchecked. The marks come from [a tab with sound keeps its window](2026-12-22-a-tab-with-sound-keeps-its-window.md).
+- When a tab starts or stops playing sound, Chrome, Edge and Brave change the window's listed title. That counts like any other title change: the picture is refused and Recall checks the window at once. If its page is still allowed, the window stays named and the filter doesn't change. The check itself still sees past the mark, as in [a tab with sound keeps its window](2026-12-22-a-tab-with-sound-keeps-its-window.md).
 - For two seconds after a window was added, a late picture may still lack it. Until then Recall checks that window as if it's in the picture, but never uses the picture to read its text.
 - If macOS returns no window list, no picture is allowed.
 
@@ -48,6 +48,7 @@ Starting again takes a few seconds without pictures, like a display change.
 - A new browser window is missing from pictures until it's checked and the filter has changed. New tabs aren't affected.
 - In full screen, a browser may show its toolbar in a separate window. That window has no address, so it stays out.
 - One app with a window that Recall can't read keeps the old way in use for as long as that window is open.
+- A picture with nothing in it can be kept a little more often than the old way. After a filter change, the check for such pictures allows for late ones for 0.1 seconds, the gate for 2 seconds.
 - How macOS treats these filters was tested on macOS 26.6 with made-up windows, not on macOS 27 or with real browsers.
 
 Read `FilterContents.swift`, `FilterSync.swift`, `CaptureGate.swift` and `FilterWay.swift`. The tests are in `CheckedWindowFilterTests`, `CheckedWindowRandomTests`, `CheckedWindowPlanTests`, `CheckedWindowSoundTests` and `FilterWayTests`.

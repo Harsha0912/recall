@@ -62,7 +62,6 @@ public struct FilterInEffect: Equatable, Sendable {
     var ownWindowIDs: Set<UInt32> = []
     var windowByWindow: Set<Int32> = []
     var streams: [FilterContents] = []
-    private var marked: [Int32: String] = [:]
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -77,14 +76,6 @@ public struct FilterInEffect: Equatable, Sendable {
         ownWindowIDs = Set(plan.ownWindows.keys)
         windowByWindow = plan.windowByWindow
         self.streams = streams ?? []
-        guard streams != nil else { return }
-        marked = plan.bundleIDs.filter {
-            windowByWindow.contains($0.key) && SoundMark.browsers.contains($0.value)
-        }
-    }
-
-    func plainTitle(_ listed: String, of processID: Int32) -> String {
-        marked[processID].flatMap { SoundMark.removed(from: listed, bundleID: $0) } ?? listed
     }
 
     public func hides(windowID: UInt32, processID: Int32) -> Bool {
