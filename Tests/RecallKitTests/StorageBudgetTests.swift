@@ -510,7 +510,7 @@ func cleanupKeepsReplacementMediaWhenAPlannedIDIsReused(kind: MediaKind, sweep: 
     #expect(left.contains(names[1]))
 }
 
-private func backupStamp(_ date: Date) -> String {
+func backupStamp(_ date: Date) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "UTC")

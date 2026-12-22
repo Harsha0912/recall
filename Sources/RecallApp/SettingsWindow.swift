@@ -227,7 +227,9 @@ struct SettingsView: View {
                     AgentInstructionsView()
                 }
             }
-            if model.section == .storage { StorageSummary(measure: model.storage) }
+            if model.section == .storage {
+                StorageSummary(measure: model.storage, limitNote: model.state.storageLimitNote)
+            }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
                 section(group, first: index == 0)
                 if index == 0, model.section == .recording, let meetings = model.meetings {

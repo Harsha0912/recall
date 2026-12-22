@@ -26,6 +26,22 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(policy.budget(used: 3_000_000_000, free: nil) == 20_000_000_000)
 }
 
+@Test func onALowDiskTheLimitIsWhatRecallUsesLessWhatItJustAdded() {
+    let policy = RetentionPolicy.resolve(config: RecallConfig(), hardware: .light)
+    let used: Int64 = 15_000_000_000
+
+    #expect(policy.limit(used: used, free: 1_000_000_000, added: 0) == used)
+    #expect(policy.limit(used: used, free: 1_000_000_000, added: 400) == used - 400)
+    #expect(policy.limit(used: used, free: 1_000_000_000, added: -400) == used)
+    #expect(policy.limit(used: used, free: 0, added: used) == used / 4)
+    #expect(policy.limit(used: 30_000_000_000, free: 0, added: 0) == 20_000_000_000)
+    #expect(policy.limit(used: used, free: 500_000_000_000, added: 400) == 20_000_000_000)
+    #expect(policy.limit(used: used, free: nil, added: 400) == 20_000_000_000)
+    #expect(policy.keepsHistory(used: used, free: 1_000_000_000))
+    #expect(!policy.keepsHistory(used: used, free: 500_000_000_000))
+    #expect(!policy.keepsHistory(used: 30_000_000_000, free: 0))
+}
+
 @Test func theStorageSettingsSetTheBudgetAndTheTextRule() throws {
     let config = try config(
         from: """
@@ -37,6 +53,8 @@ private func config(from json: String) throws -> RecallConfig {
     let policy = RetentionPolicy.resolve(config: config, hardware: .heavy)
     #expect(policy.budgetBytes == 2_500_000_000)
     #expect(policy.budget(used: 0, free: 1_000_000_000) == 2_500_000_000)
+    #expect(policy.limit(used: 9_000_000_000, free: 0, added: 0) == 2_500_000_000)
+    #expect(!policy.keepsHistory(used: 9_000_000_000, free: 0))
     #expect(policy.deletesOldTextWhenFull)
     #expect(policy.textDays == 365)
 }
