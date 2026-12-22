@@ -608,6 +608,19 @@ func badInputIsA400WithAClearMessage(path: String, expectedText: String) async t
     #expect(saved.paused && saved.callMode)
 }
 
+@Test func aBusyControlFileStillSavesThePauseInACombinedRequest() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let control = test.queries.recordingControl
+    let body = Data(#"{"paused": true, "callMode": true}"#.utf8)
+
+    try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 5) {
+        #expect(throws: APIError.self) { try test.queries.control(body: body) }
+    }
+
+    #expect(try control.read() == RecordingState(paused: true))
+}
+
 @Test(arguments: [#"{"paused": 1}"#, #"{"pause": true}"#, "{}", "not json"])
 func badControlBodiesAre400s(body: String) async throws {
     let test = try await TestServer.start()

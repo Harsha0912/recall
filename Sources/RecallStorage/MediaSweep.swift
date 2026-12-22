@@ -39,6 +39,10 @@ public struct MediaSweep: Sendable {
     public func run(now: Date = Date()) throws -> MediaSweepReport {
         let cutoff = now.addingTimeInterval(-Self.minimumAge)
         var report = MediaSweepReport()
+        let discarded = DiscardedVideo(dataDirectory: mediaFolder.dataDirectory)
+            .finish(in: database)
+        report.removed += discarded.removed
+        report.errors += discarded.errors
         recoverPendingRows(now: now, into: &report)
         discardCutShortRows(now: now, into: &report)
         let known = try database.mediaFilePaths()

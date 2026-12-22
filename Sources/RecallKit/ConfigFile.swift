@@ -16,8 +16,14 @@ public enum ConfigFile {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
         do {
-            guard let data = try read(fileURL) else { return defaults }
-            return try UserSettings.decode(from: data).applied(to: defaults)
+            var config =
+                try read(fileURL).map { try UserSettings.decode(from: $0).applied(to: defaults) }
+                ?? defaults
+            config.claudeHidden.windowCopies = WindowCopyRules.shown(
+                config,
+                in: dataDirectory
+            )
+            return config
         } catch let error as UserSettingsError {
             throw ConfigFileError(path: fileURL.path, reason: error.description)
         } catch {
@@ -28,7 +34,12 @@ public enum ConfigFile {
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
         let defaults = RecallConfig(dataDirectory: directory)
-        return try UserSettings.decode(from: data).applied(to: defaults).claudeHidden
+        var config = try UserSettings.decode(from: data).applied(to: defaults)
+        config.claudeHidden.windowCopies = WindowCopyRules.shown(
+            config,
+            in: directory
+        )
+        return config.claudeHidden
     }
 
     public static func setServerEnabled(_ enabled: Bool, dataDirectory: URL) throws {
@@ -51,18 +62,28 @@ public enum ConfigFile {
         public let rule: ActiveAppHide
     }
 
-    public static func setAppHide(
+    package struct HistoryNotChecked: Error, CustomStringConvertible {
+        package init() {}
+
+        package var description: String {
+            "Recall can't check your history right now, so nothing changed. Try again in a moment."
+        }
+    }
+
+    @discardableResult
+    package static func setAppHide(
         _ bundleID: String,
         duration: AppHideDuration?,
         dataDirectory: URL,
+        latest: LatestRecord? = nil,
         now: Date = Date(),
         calendar: Calendar = .current,
         replacing approved: ActiveAppHide? = nil
-    ) throws {
+    ) throws -> Date? {
         guard !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw UserSettingsError.wrongType
         }
-        try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
+        return try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             let file = url(in: dataDirectory)
             let original = try read(file)
             let data = original ?? Data("{}".utf8)
@@ -70,7 +91,7 @@ public enum ConfigFile {
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
             var filter = config.claudeHidden
             filter.setAppHide(bundleID, duration: duration, now: now, calendar: calendar)
-            guard filter != config.claudeHidden else { return }
+            guard filter != config.claudeHidden else { return nil }
             if let rule = config.claudeHidden.activeAppHides(now: now).first(where: {
                 $0.bundleID.lowercased() == bundleID.lowercased()
             }), rule != approved {
@@ -83,7 +104,26 @@ public enum ConfigFile {
                     throw ReducedProtection(rule: rule)
                 }
             }
+            let chosen = filter.timerEnd(of: bundleID, now: now) ?? now
+            var kept: Date?
+            if let end = config.claudeHidden.timerEnd(of: bundleID, now: now), chosen < end {
+                guard let last = latest?.kept(until: end, now: now) else {
+                    throw HistoryNotChecked()
+                }
+                if last > chosen {
+                    filter = config.claudeHidden
+                    filter.setAppHide(
+                        bundleID,
+                        duration: duration,
+                        now: now,
+                        calendar: calendar,
+                        keepingUntil: last
+                    )
+                    kept = filter.timersRun(of: bundleID, through: last)
+                }
+            }
             try save(filter, over: settings, from: original, to: file)
+            return kept
         }
     }
 

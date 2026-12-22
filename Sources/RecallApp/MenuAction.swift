@@ -10,6 +10,7 @@ enum ControlAction: Equatable {
     case toggleVisualRecord
     case toggleSteadySampling
     case toggleKeepUnreadAddressLocally
+    case recordOwnWindows(OwnWindowRecording)
 }
 
 enum MenuAction: Equatable {
@@ -20,6 +21,7 @@ enum MenuAction: Equatable {
     case browserAudioSettings
     case requestPermissions
     case settings(SettingsSection)
+    case chooseUpdates
     case openDataFolder
     case openSearchPage
     case openRecentReplay

@@ -51,6 +51,7 @@ public struct FrameSourceSettings: Equatable, Sendable {
 public struct FilterInEffect: Equatable, Sendable {
     public var includedProcessIDs: Set<Int32>
     public var exceptedWindowIDs: Set<UInt32>
+    var ownWindowIDs: Set<UInt32> = []
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
@@ -62,10 +63,12 @@ public struct FilterInEffect: Equatable, Sendable {
             includedProcessIDs: plan.includedProcessIDs,
             exceptedWindowIDs: plan.exceptedWindowIDs
         )
+        ownWindowIDs = Set(plan.ownWindows.keys)
     }
 
     public func hides(windowID: UInt32, processID: Int32) -> Bool {
-        !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
+        if ownWindowIDs.contains(windowID) { return false }
+        return !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
     }
 }
 
@@ -81,6 +84,9 @@ public struct ScreenFrame: @unchecked Sendable {
     public var shareApps: VisibleApps?
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
+    var ownWindow: UUID?
+    var hasDrawnTime = true
+    var drawnAt: ContinuousClock.Instant?
     public var fillTicket: FillTicket?
 
     public init(
@@ -104,11 +110,13 @@ public struct ScreenFrame: @unchecked Sendable {
 public enum FrameSourceError: Error, Equatable, CustomStringConvertible {
     case permissionMissing
     case noDisplays
+    case notAnswering
 
     public var description: String {
         switch self {
         case .permissionMissing: "needs Screen Recording permission"
         case .noDisplays: "no displays found"
+        case .notAnswering: "macOS stopped answering"
         }
     }
 }

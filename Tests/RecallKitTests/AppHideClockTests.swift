@@ -35,6 +35,7 @@ private struct ClockScenario {
             vault,
             duration: duration,
             dataDirectory: folder,
+            latest: LatestRecord(before: .distantFuture, time: nil),
             now: time,
             calendar: calendar,
             replacing: rule

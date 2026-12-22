@@ -240,6 +240,47 @@ private struct RestartRig: Sendable {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioUpdateRestartTests {
+    @Test func anOldFilterChangeStillBlocksANewOneJustBeforeItsLimit() async throws {
+        let rig = RestartRig(failFirst: false)
+        defer { rig.source.release() }
+        let old = try await rig.stallAndStop()
+        try await rig.start()
+        rig.at(44)
+        rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
+        await rig.input.refreshFilter()
+        #expect(await rig.source.updates.count == 1)
+        #expect(rig.input.lock.withLock { rig.input.updateInFlight })
+        await rig.input.stop()
+        rig.source.release()
+        await old.value
+    }
+
+    @Test func aNewStreamCanChangeItsFilterWhenAnOldChangeIsNeverAnswered() async throws {
+        let rig = RestartRig(failFirst: false)
+        defer { rig.source.release() }
+        let old = try await rig.stallAndStop()
+        try await rig.start()
+        rig.at(46)
+        rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
+        await rig.input.refreshFilter()
+        #expect(await rig.source.updates.count == 2)
+        #expect(await rig.source.filters.last == .leavingOut([secondApp.processID]))
+        #expect(await rig.source.active == 1)
+        #expect(rig.stopCount == 0)
+        #expect(!rig.input.lock.withLock { rig.input.updateInFlight })
+
+        rig.source.release()
+        await old.value
+        try #require(await eventually(within: 3) { await rig.source.active == 0 })
+        #expect(await rig.source.updates.count == 2)
+        rig.at(49)
+        await rig.emit(-1, stale: true)
+        #expect(rig.input.heldSeconds == 0)
+        await rig.emit(0.25)
+        #expect(rig.input.heldSeconds > 0)
+        await rig.input.stop()
+    }
+
     @Test(arguments: [false, true])
     func fourStartsShareOneCallAndOnlyTheLatestFilterResumes(fails: Bool) async throws {
         let rig = RestartRig(failFirst: fails)

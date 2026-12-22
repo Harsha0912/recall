@@ -329,10 +329,13 @@ extension RecallDatabase {
         }
     }
 
-    public func insertVideo(_ segment: VideoSegment, frames: [PendingFrame]) throws
-        -> VideoSegment
-    {
+    public func insertVideo(
+        _ segment: VideoSegment,
+        frames: [PendingFrame],
+        showing copies: [UUID] = []
+    ) throws -> VideoSegment {
         try database.inWriteScope {
+            let shown = try moments.copyRows(copies)
             let saved = try video.insertSegment(segment)
             guard let segmentID = saved.id else { return saved }
             for frame in frames {
@@ -345,7 +348,8 @@ extension RecallDatabase {
                         displayID: saved.displayID,
                         videoSegmentID: segmentID,
                         offsetMilliseconds: frame.offsetMilliseconds,
-                        momentRowID: try moments.rowID(atOrBefore: linkTime)
+                        momentRowID: try shown.last { $0.timestamp <= frame.capturedAt }?.rowID
+                            ?? shown.first?.rowID ?? moments.originalRowID(atOrBefore: linkTime)
                     )
                 )
             }

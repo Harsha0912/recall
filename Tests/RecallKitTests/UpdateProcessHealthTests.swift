@@ -24,6 +24,21 @@ private func probeExecutable() throws -> URL {
     return probe
 }
 
+private func withoutDebugSymbols(_ executable: URL, in root: URL) throws -> URL {
+    let copy = root.appendingPathComponent("RecallUpdateProbe")
+    try FileManager.default.copyItem(at: executable, to: copy)
+    for arguments in [["strip", "-S", "-x"], ["codesign", "--force", "--sign", "-"]] {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        tool.arguments = arguments + [copy.path]
+        tool.standardError = FileHandle.nullDevice
+        try tool.run()
+        tool.waitUntilExit()
+        try #require(tool.terminationStatus == 0)
+    }
+    return copy
+}
+
 private func withProbeDirectory(_ body: (URL) throws -> Void) throws {
     let root = try UpdateProbeFixture.root(id: UUID())
     try #require(mkdir(root.path, 0o700) == 0)
@@ -148,8 +163,9 @@ private final class Probe {
 }
 
 private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
-    let executable = try probeExecutable()
+    let built = try probeExecutable()
     try withProbeDirectory { root in
+        let executable = try withoutDebugSymbols(built, in: root)
         let installed = StagedApp(
             root: root.appendingPathComponent("Fixture.app", isDirectory: true)
         )
@@ -214,7 +230,7 @@ private func runUpdateProbe(callBeforeStop: UpdateCadence.Trigger?) throws {
             let before = UpdateProbeFixture.timestamp(base: base)
             let child = try Probe(
                 app: installed,
-                products: executable.deletingLastPathComponent(),
+                products: built.deletingLastPathComponent(),
                 base: base,
                 attempt: attempt
             )

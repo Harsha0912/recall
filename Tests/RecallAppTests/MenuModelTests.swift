@@ -137,12 +137,19 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(app.hideNotice(.untilTomorrow).contains("local midnight"))
     #expect(app.hideNotice(.always).contains("until removed"))
     #expect(app.hideNotice(nil).contains("Removed"))
+    let kept = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(
+        app.keptNotice(until: kept)
+            .contains("until \(kept.formatted(date: .abbreviated, time: .standard))")
+    )
     let details = FrontApp.sharingScope
     #expect(details.contains("forever, even after removal"))
     #expect(details.contains("Always hides past and future screen data while active"))
     #expect(details.contains("audio transcripts and local search stay available"))
     #expect(details.contains("Changes apply on the next request"))
-    #expect(SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(details)])
+    #expect(
+        SettingsSection.hiddenApps.entries(for: MenuState()) == [.info(FrontApp.hiddenAppsNote)]
+    )
 }
 
 @Test func theMenuOffersScreenFilteringOnlyForAFrontApp() throws {
@@ -218,6 +225,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
         timed,
         duration: nil,
         dataDirectory: folder,
+        latest: LatestRecord(before: .distantFuture, time: nil),
         replacing: model.hiddenApps.first
     )
     model.refresh()
@@ -711,4 +719,13 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
             $0.contains("deleted history")
         }
     )
+}
+
+@Test func aPausedStatusKeepsRefreshingUntilADiscardedVideoIsGone() {
+    var state = MenuState()
+    #expect(!state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused, 1 discarded video is still being removed"]
+    #expect(state.showsVideoRemoval)
+    state.sourceLines = ["Visual record: paused"]
+    #expect(!state.showsVideoRemoval)
 }

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var controller = AppController(control: RecordingControl(dataDirectory: dataDirectory))
     lazy var statusWriter: AppStatusWriter = {
         let writer = AppStatusWriter(dataDirectory: dataDirectory, logger: logger)
+        writer.willReplaceStatus = { [unowned self] in updateAppHides() }
         if localUpdates != nil {
             writer.updateReady = { [unowned self] in
                 updateWorkIdle() && !controller.state.backupRemovalPending
@@ -24,7 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return writer
     }()
     lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
-    lazy var remoteAccess = RemoteAccess(directory: dataDirectory)
+    lazy var remoteAccess: RemoteAccess = {
+        let access = RemoteAccess(directory: dataDirectory)
+        access.openPage = { [weak self] in self?.showSettings(.aiApps, page: .remoteMCP) }
+        return access
+    }()
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()
     let contextSharing = ClaudeSharing()
@@ -42,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let meetingPrompt = MeetingPrompt()
     let meetingNotes = MeetingNotesWindow()
     let searchPanel = SearchPanelController()
+    let ownWindowScene = OwnWindowScene()
     let timelineFrames = TimelineFrameSaves()
     var panelSearch: PanelSearch?
     lazy var lifecycleCoordinator = LifecycleCoordinator(
@@ -75,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
-    var appHideClock = AppHideClock()
+    lazy var appHideClock = AppHideClock.resuming(in: dataDirectory)
     private var lastSourceRefresh: ContinuousClock.Instant?
     private weak var pendingFallbackRefresh: LiveSources?
 
@@ -303,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func stateChanged(_ state: MenuState) {
+        ownWindowScene.follow(state.control)
         updateRemoteAccess(state)
         meetings.refresh()
         if contextRange.enabled { contextRange.refreshAvailability() }

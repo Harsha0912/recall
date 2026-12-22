@@ -40,10 +40,13 @@ extension VideoStore {
         let limit = MomentStore.onScreenLimit
         let at = "frames.captured_at"
         let shown = try "(" + HiddenFunction.shownSQL(hidden, table: "s.", alsoAt: at) + ")"
+        func counts(_ table: String) -> String {
+            "(\(MomentStore.originalSQL(table)) OR \(table)rowid = frames.moment_rowid)"
+        }
         let justRead = """
             coalesce((SELECT \(shown) AND (\(at) <= s.timestamp + \(allowance)
                 OR \(at) BETWEEN s.updated_at AND s.updated_at + \(allowance))
-            FROM moments AS s WHERE s.timestamp <= \(at)
+            FROM moments AS s WHERE s.timestamp <= \(at) AND \(counts("s."))
             ORDER BY s.timestamp DESC LIMIT 1), 0)
             """
         let hiddenNearby = """
@@ -52,16 +55,18 @@ extension VideoStore {
         let nothingHiddenNearby = """
             NOT EXISTS (SELECT 1 FROM moments AS s
             WHERE s.timestamp BETWEEN \(at) - \(limit) AND \(at) + \(allowance)
-                AND \(hiddenNearby))
-            AND NOT EXISTS (SELECT 1 FROM (SELECT * FROM moments
-                WHERE timestamp <= \(at) ORDER BY timestamp DESC LIMIT 2) AS s
+                AND \(counts("s.")) AND \(hiddenNearby))
+            AND NOT EXISTS (SELECT 1 FROM (SELECT rowid AS rowid, * FROM moments
+                WHERE timestamp <= \(at) AND \(counts("moments."))
+                ORDER BY timestamp DESC LIMIT 2) AS s
             WHERE \(hiddenNearby))
             """
         let nextIsShown = """
             NOT EXISTS (SELECT 1 FROM moments AS s
             WHERE s.timestamp = (SELECT min(timestamp) FROM moments
-                    WHERE timestamp > \(at) AND timestamp <= \(at) + \(limit))
-                AND NOT \(shown))
+                    WHERE timestamp > \(at) AND timestamp <= \(at) + \(limit)
+                        AND \(counts("moments.")))
+                AND \(counts("s.")) AND NOT \(shown))
             """
         return [justRead, nothingHiddenNearby, nextIsShown].joined(separator: " AND ")
     }
@@ -75,6 +80,20 @@ extension RecallDatabase {
             pins: PinStore(database: database, hidden: filter),
             video: VideoStore(database: database, hidden: filter, coverage: video.coverage)
         )
+    }
+
+    package func latestScreenTime(before end: Date) throws -> Date? {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT max(last) FROM ("
+                    + "SELECT max(timestamp) AS last FROM moments WHERE timestamp < ?1 UNION ALL "
+                    + "SELECT max(captured_at) FROM frames WHERE captured_at < ?1 UNION ALL "
+                    + "SELECT max(time) FROM pins WHERE time < ?1)"
+            )
+            try statement.bind(end, at: 1)
+            guard try statement.step(), !statement.isNull(at: 0) else { return nil }
+            return statement.date(at: 0)
+        }
     }
 }
 
@@ -99,8 +118,10 @@ enum HiddenFunction {
             from: "\(table)timestamp",
             through: "coalesce(\(table)updated_at, \(table)timestamp)"
         )
-        guard let alsoAt, !filter.intervals.isEmpty else { return linked }
-        return try linked + " AND " + shown(from: alsoAt, through: alsoAt)
+        guard !filter.isEmpty else { return linked }
+        let copies = copiesSQL(filter, table: table)
+        guard let alsoAt, !filter.intervals.isEmpty else { return "(\(linked)\(copies))" }
+        return try "(\(linked) AND " + shown(from: alsoAt, through: alsoAt) + "\(copies))"
     }
 
     static func shownSQL(
@@ -113,9 +134,20 @@ enum HiddenFunction {
         guard !filter.isEmpty else { return "1" }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let rules = String(decoding: try encoder.encode(filter), as: UTF8.self)
+        var plain = filter
+        plain.windowCopies = nil
+        let rules = String(decoding: try encoder.encode(plain), as: UTF8.self)
         let quoted = rules.replacingOccurrences(of: "'", with: "''")
         return "NOT \(name)('\(quoted)', \(bundleID), \(url), \(start), \(end))"
+    }
+
+    private static func copiesSQL(_ filter: ShareFilter, table: String) -> String {
+        guard let copies = filter.windowCopies, !filter.hidesRecallItself else { return "" }
+        return " OR (\(table)bundle_id = '\(OwnApp.bundleID)'"
+            + " AND \(table)rowid > \(copies.after) AND \(table)rowid <= \(copies.through)"
+            + " AND EXISTS (SELECT 1 FROM moments AS newest_copy"
+            + " WHERE newest_copy.rowid = \(copies.through)"
+            + " AND newest_copy.id = '\(copies.newest.uuidString)'))"
     }
 
     static func register(on handle: OpaquePointer) -> Int32 {

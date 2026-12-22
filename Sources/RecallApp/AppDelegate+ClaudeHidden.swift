@@ -6,22 +6,26 @@ extension AppDelegate {
     func setAppHide(
         _ app: FrontApp,
         duration: AppHideDuration?,
-        replacing approved: ActiveAppHide? = nil
+        replacing approved: ActiveAppHide? = nil,
+        lookup: Result<LatestRecord, any Error>? = nil
     ) {
         guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
         let alert = NSAlert()
         do {
-            try ConfigFile.setAppHide(
+            let kept = try ConfigFile.setAppHide(
                 app.bundleID,
                 duration: duration,
                 dataDirectory: dataDirectory,
+                latest: try? lookup?.get(),
                 replacing: approved
             )
+            statusWriter.write(controller.state, evenIfUnchanged: true)
             if let settings = searchPanel.model?.settings, settings.section == .hiddenApps {
                 settings.refresh()
             }
-            alert.messageText = app.hideNotice(duration)
-            alert.informativeText = FrontApp.sharingScope
+            alert.messageText = kept.map(app.keptNotice) ?? app.hideNotice(duration)
+            alert.informativeText =
+                (kept == nil ? "" : FrontApp.keptReason) + FrontApp.sharingScope
         } catch let change as ConfigFile.ReducedProtection {
             alert.alertStyle = .warning
             alert.messageText = "Reduce protection for \(app.name)?"
@@ -36,6 +40,15 @@ extension AppDelegate {
                 setAppHide(app, duration: duration, replacing: change.rule)
             }
             return
+        } catch is ConfigFile.HistoryNotChecked where lookup == nil {
+            checkHistory(hiding: app) { [weak self] lookup in
+                self?.setAppHide(app, duration: duration, replacing: approved, lookup: lookup)
+            }
+            return
+        } catch let unchecked as ConfigFile.HistoryNotChecked {
+            alert.alertStyle = .warning
+            alert.messageText = "The filter for \(app.name) is still on"
+            alert.informativeText = "\(unchecked)"
         } catch {
             logger.error("Could not save the screen sharing filter")
             alert.alertStyle = .critical
@@ -45,6 +58,37 @@ extension AppDelegate {
         alert.addButton(withTitle: "OK")
         NSApp.activate()
         alert.runModal()
+    }
+
+    private func checkHistory(
+        hiding app: FrontApp,
+        then finish: @escaping @MainActor @Sendable (Result<LatestRecord, any Error>) -> Void
+    ) {
+        Task {
+            let lookup: Result<LatestRecord, any Error>
+            do {
+                lookup = .success(try await latestRecord(hiding: app))
+            } catch {
+                logger.error("Could not check the history before changing a screen sharing filter")
+                lookup = .failure(error)
+            }
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { finish(lookup) }
+            }
+        }
+    }
+
+    private func latestRecord(hiding app: FrontApp) async throws -> LatestRecord {
+        try appHideClock.check(dataDirectory: dataDirectory)
+        let filter = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+        let now = Date()
+        let end = filter.timerEnd(of: app.bundleID, now: now) ?? now
+        guard let database = context?.database else { throw ConfigFile.HistoryNotChecked() }
+        let saved = try await Task.detached {
+            try database.latestScreenTime(before: end)
+        }.value
+        try appHideClock.check(dataDirectory: dataDirectory)
+        return appHideClock.latestRecord(before: end, saved: saved)
     }
 }
 
@@ -57,6 +101,11 @@ extension AppHideDuration {
         case .always: "Always"
         }
     }
+
+    static let groups: [(title: String, choices: [AppHideDuration])] = [
+        ("New screens only", [.fifteenMinutes, .oneHour, .untilTomorrow]),
+        ("Old and new screens", [.always]),
+    ]
 }
 
 extension FrontApp {
@@ -64,6 +113,19 @@ extension FrontApp {
         "Claude and other Recall MCP clients, recall context, recall search and the full-token API respect these screen filters. "
         + "Changes apply on the next request or context copy. Recording, audio transcripts and local search stay available.\n\n"
         + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
+
+    static let keptReason =
+        "The Mac's clock moved back, so Recall has already recorded screen data with later times "
+        + "than now. The filter stays on until then, so that nothing it may have covered is shared.\n\n"
+
+    func keptNotice(until end: Date) -> String {
+        "Still hiding screen data for \(name) from AI until "
+            + end.formatted(date: .abbreviated, time: .standard)
+    }
+
+    static let hiddenAppsNote =
+        "Always hides old and new screens from AI apps. A set time hides only screens recorded during that time, and those stay hidden for good. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
+        + "Recall still records these screens. Quick Search still finds them, and AI apps can still read all audio transcripts. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
 
     func hideNotice(_ duration: AppHideDuration?) -> String {
         switch duration {

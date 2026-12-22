@@ -6,6 +6,8 @@ final class OpenSegment: @unchecked Sendable {
     let startedAt: Date
     let localOnly: Bool
     let session: CaptureSessionID?
+    let ownWindow: UUID?
+    private let ownWindows: OwnWindows
     private let coverage: CaptureCoverage?
     private let pendingKey = UUID()
     private let encoder: any VideoSegmentEncoder
@@ -30,10 +32,13 @@ final class OpenSegment: @unchecked Sendable {
         localOnly: Bool = false,
         session: CaptureSessionID? = nil,
         coverage: CaptureCoverage? = nil,
+        ownWindows: OwnWindows = .shared,
         makeEncoder: MakeVideoEncoder = makeHEVCEncoder
     ) throws {
         displayID = frame.displayID
         startedAt = frame.capturedAt
+        ownWindow = frame.ownWindow
+        self.ownWindows = ownWindows
         self.localOnly = localOnly
         self.session = session
         self.coverage = session == nil ? nil : coverage
@@ -47,7 +52,7 @@ final class OpenSegment: @unchecked Sendable {
     func accepts(_ frame: ScreenFrame, maxDuration: TimeInterval) -> Bool {
         let offset = frame.capturedAt.timeIntervalSince(startedAt)
         return frame.width == encoder.width && frame.height == encoder.height
-            && offset >= 0 && offset < maxDuration
+            && offset >= 0 && offset < maxDuration && frame.ownWindow == ownWindow
     }
 
     func holdsFrames(in ranges: [ClosedRange<Date>]) -> Bool {
@@ -107,12 +112,14 @@ final class OpenSegment: @unchecked Sendable {
         defer { endWork() }
         let frames = self.frames
         let lastFrame = frames.last?.capturedAt ?? startedAt
-        let endedAt = max(end, lastFrame.addingTimeInterval(0.001))
+        let endedAt = max(shownUntil(end, lastFrame), lastFrame.addingTimeInterval(0.001))
         let movie = try await encoder.finish(at: endedAt.timeIntervalSince(startedAt))
         try lock.withLock {
             encoderDone = true
             if cancelRequested { throw CancellationError() }
         }
+        let copies = ownWindow.map(ownWindows.copies) ?? []
+        guard ownWindow == nil || !copies.isEmpty && !localOnly else { throw CancellationError() }
         return ClosedSegment(
             displayID: displayID,
             startedAt: startedAt,
@@ -120,8 +127,15 @@ final class OpenSegment: @unchecked Sendable {
             width: encoder.width,
             height: encoder.height,
             movie: movie,
-            frames: frames
+            frames: frames,
+            copies: copies
         )
+    }
+
+    private func shownUntil(_ end: Date, _ lastFrame: Date) -> Date {
+        guard let ownWindow else { return end }
+        let seen = ownWindows.lastSaw(ownWindow, on: displayID) ?? lastFrame
+        return min(end, seen.addingTimeInterval(OwnWindows.longestTail))
     }
 
     func evidence(endingAt end: Date? = nil) -> SegmentEvidence? {
@@ -202,4 +216,5 @@ public struct ClosedSegment: Sendable {
     public var height: Int
     public var movie: Data
     public var frames: [KeptFrame]
+    public var copies: [UUID] = []
 }

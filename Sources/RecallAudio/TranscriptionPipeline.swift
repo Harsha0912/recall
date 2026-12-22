@@ -7,6 +7,7 @@ public final class TranscriptionPipeline: AudioChunkHandler {
 
     private let micWorker: StreamWorker
     private let systemWorker: StreamWorker
+    let heardWords: HeardWords
 
     public init(
         engine: any TranscriptionEngine,
@@ -15,8 +16,13 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         database: RecallDatabase,
         storedAudio: (any StoredAudioReader)?,
         queueCapacity: Int = TranscriptionPipeline.defaultQueueCapacity,
-        redactor: TranscriptRedactor = TranscriptRedactor()
+        redactor: TranscriptRedactor = TranscriptRedactor(),
+        wait: @escaping @Sendable (TimeInterval) async -> Void = {
+            try? await Task.sleep(for: .seconds($0))
+        }
     ) {
+        let heardWords = HeardWords(redactor: redactor)
+        self.heardWords = heardWords
         func makeWorker(for stream: AudioStream) -> StreamWorker {
             StreamWorker(
                 stream: stream,
@@ -28,11 +34,15 @@ public final class TranscriptionPipeline: AudioChunkHandler {
                 saver: TranscriptSaver(database: database),
                 storedAudio: storedAudio,
                 stretchDiarizer: makeStretchDiarizer(stream),
-                capacity: queueCapacity
+                capacity: queueCapacity,
+                heardWords: heardWords,
+                wait: wait
             )
         }
         micWorker = makeWorker(for: .mic)
         systemWorker = makeWorker(for: .system)
+        heardWords.join(micWorker)
+        heardWords.join(systemWorker)
     }
 
     public convenience init(context: CaptureContext) {

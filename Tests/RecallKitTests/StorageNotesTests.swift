@@ -15,6 +15,7 @@ private func temporaryDataFolder() throws -> URL {
     let folder = try temporaryDataFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
     #expect(StorageNotes.lines(in: folder, purgePending: false).isEmpty)
+    #expect(!StorageNotes.isRemovingVideo(in: folder))
 }
 
 @Test func statusSaysAScrubIsStillPending() throws {
@@ -46,4 +47,26 @@ private func temporaryDataFolder() throws -> URL {
     #expect(lines.count == 2)
     #expect(lines.first?.hasPrefix("Media waiting: 1 recording saved to disk") == true)
     #expect(lines.last?.hasPrefix("Media lost:    2 recordings could not be added") == true)
+}
+
+@Test func statusSaysADiscardedVideoIsStillBeingRemoved() throws {
+    let folder = try temporaryDataFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let markers = folder.appendingPathComponent("discarded-video", isDirectory: true)
+    try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
+    try Data().write(to: markers.appendingPathComponent("2027-01-15.\(UUID().uuidString)"))
+    let lines = StorageNotes.lines(in: folder, purgePending: false)
+    #expect(lines.count == 1)
+    #expect(lines.first?.hasPrefix("Video leaving: 1 recording") == true)
+    #expect(StorageNotes.isRemovingVideo(in: folder))
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: markers.path)
+    defer {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: markers.path
+        )
+    }
+    let unread = StorageNotes.lines(in: folder, purgePending: false)
+    #expect(unread.first?.hasPrefix("Video leaving: Recall cannot read") == true)
+    #expect(StorageNotes.isRemovingVideo(in: folder))
 }

@@ -45,6 +45,7 @@ struct PanelDisplay: Equatable {
 @MainActor
 struct PanelPlaces {
     static let size = NSSize(width: 720, height: 490)
+    static let least = NSSize(width: 620, height: 360)
 
     private(set) var centers: [CGDirectDisplayID: NSPoint] = [:]
 
@@ -83,6 +84,7 @@ struct PanelPlaces {
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openSettings: () -> Void = {}
+    var windowChanged: @MainActor () -> Void = {}
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
@@ -107,6 +109,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     private(set) var window: SearchWindow?
     private(set) var model: SearchPanelModel?
     private(set) var places = PanelPlaces()
+    private var canAccess: (@MainActor (CaptureContext) -> Bool)?
+    static let memory: TimeInterval = 300
+    var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var left: (search: SearchPanelModel.Kept, at: TimeInterval)?
     private var previous: NSRunningApplication?
     private var watchers: [(NotificationCenter, any NSObjectProtocol)] = []
 
@@ -115,7 +121,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         state: MenuState,
         settings: SettingsModel? = nil
     ) -> SearchPanelModel? {
-        guard !state.isAway, !state.isAsleep else { return nil }
+        guard settings?.cleaningUp == true || (!state.isAway && !state.isAsleep) else { return nil }
         if let model {
             if let settings {
                 model.showSettings(settings, starting: false)
@@ -128,6 +134,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             return model
         }
         let model = SearchPanelModel()
+        if settings == nil, let left, clock() - left.at < Self.memory {
+            model.resume(left.search)
+        }
+        left = nil
         model.shortcutIssue = state.searchShortcutIssue
         model.update(state, search: search)
         if let settings { model.showSettings(settings, starting: true) }
@@ -142,9 +152,15 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
         guard let model = prepare(search: search, state: state, settings: settings) else { return }
+        settings?.pageChanged = { [weak self] in
+            self?.place()
+            self?.windowChanged()
+        }
+        if window?.isKeyWindow == true { settings?.refresh() }
+        place()
         if let window {
-            if window.isKeyWindow { settings?.refresh() }
             present(window)
+            windowChanged()
             return
         }
         if let front = frontmost(),
@@ -152,24 +168,36 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         {
             previous = front
         }
+        self.canAccess = canAccess
+        let window = makeWindow(model, canAccess: canAccess)
+        self.window = window
+        if let display = PanelDisplay.under(pointer(), in: displays()) {
+            window.setFrame(places.opening(on: display), display: false)
+        }
+        watch()
+        place()
+        present(window)
+        windowChanged()
+    }
+
+    private func makeWindow(
+        _ model: SearchPanelModel,
+        canAccess: @escaping @MainActor (CaptureContext) -> Bool
+    ) -> SearchWindow {
         let window = SearchWindow(
             contentRect: NSRect(origin: .zero, size: PanelPlaces.size),
             styleMask: [.borderless, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
         )
-        self.window = window
         window.model = model
-        window.title = "Recall Search"
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isMovableByWindowBackground = false
         window.hasShadow = true
-        window.level = .floating
         window.isRestorable = false
         window.hidesOnDeactivate = false
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
         window.delegate = self
         window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
         window.suppressRepeat = { [weak self] code in self?.suppressRepeat(code) ?? false }
@@ -178,12 +206,68 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         )
         host.sizingOptions = []
         window.contentView = host
-        window.contentMinSize = NSSize(width: 620, height: 360)
-        if let display = PanelDisplay.under(pointer(), in: displays()) {
-            window.setFrame(places.opening(on: display), display: false)
+        window.showsPage = onPage
+        dress(window)
+        return window
+    }
+
+    private func replaceWindow() {
+        guard let model, let old = window, old.showsPage != onPage, let canAccess else { return }
+        let new = makeWindow(model, canAccess: canAccess)
+        new.appearance = old.appearance
+        new.continuePress(from: old)
+        new.setFrame(old.frame, display: false)
+        window = new
+        if old.isVisible {
+            if old.isKeyWindow {
+                new.makeKeyAndOrderFront(nil)
+            } else {
+                new.order(.above, relativeTo: old.windowNumber)
+            }
         }
-        watch()
-        present(window)
+        retire(old)
+    }
+
+    private func retire(_ window: NSWindow) {
+        window.delegate = nil
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+    }
+
+    private var onPage: Bool { model?.settings?.page != nil }
+    var hasCoveredPage: Bool { onPage && window?.isKeyWindow == false }
+
+    private func dress(_ window: NSWindow) {
+        window.title = onPage ? "Remote MCP" : "Recall Search"
+        window.level = onPage ? .normal : .floating
+        window.collectionBehavior =
+            onPage
+            ? [.moveToActiveSpace, .fullScreenAuxiliary]
+            : [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        window.contentMinSize = onPage ? PanelPlaces.size : PanelPlaces.least
+    }
+
+    private func place() {
+        replaceWindow()
+        guard let window else { return }
+        dress(window)
+        let least = window.contentMinSize
+        let size = window.frame.size
+        guard onPage, size.width < least.width || size.height < least.height,
+            let display = PanelDisplay.under(
+                NSPoint(x: window.frame.midX, y: window.frame.midY),
+                in: displays()
+            )
+        else { return }
+        window.setFrame(
+            PanelPlaces.place(
+                NSSize(width: max(size.width, least.width), height: max(size.height, least.height)),
+                around: NSPoint(x: window.frame.midX, y: window.frame.midY),
+                within: display.visible
+            ),
+            display: true
+        )
     }
 
     private func watch() {
@@ -238,13 +322,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
     func activated(_ app: NSRunningApplication?) {
         guard window != nil, let app, app != NSRunningApplication.current else { return }
-        window?.level = .floating
+        if !onPage { window?.level = .floating }
         previous = app
     }
 
     func toggleKeepOpen() {
         keepOpen.on.toggle()
-        if !keepOpen.on, let window, !window.isKeyWindow { dismiss() }
+        if !keepOpen.on, !onPage, let window, !window.isKeyWindow { dismiss() }
     }
 
     func fit(remember: Bool) {
@@ -260,9 +344,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         state: MenuState,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
-        if let window, let model {
+        if window != nil, let model {
             model.returnToSearch()
-            present(window)
+            window.map(present)
         } else {
             show(search: search, state: state, canAccess: canAccess)
         }
@@ -281,7 +365,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         in window: NSWindow,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) -> SearchPanelView {
-        SearchPanelView(
+        model.access = { [weak self, weak window, weak model] in
+            guard let window, window === self?.window, window.isVisible,
+                let context = model?.search?.context
+            else { return false }
+            return canAccess(context)
+        }
+        return SearchPanelView(
             model: model,
             marks: model.marks,
             canAccess: { [weak self, weak window] context in
@@ -304,10 +394,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         )
     }
 
+    func sessionEnded() {
+        guard model?.settings?.cleaningUp != true else { return }
+        dismiss()
+    }
+
     func update(_ state: MenuState, away: Bool, search: PanelSearch?) {
-        guard let model else { return }
+        if away || state.isAway || state.isAsleep || state.openFailure != nil { left = nil }
+        guard let model, model.settings?.cleaningUp != true else { return }
         let closed = model.search != nil && (!state.isDatabaseOpen || state.openFailure != nil)
         if away || state.isAway || state.isAsleep || closed {
+            left = nil
             dismiss()
             return
         }
@@ -325,15 +422,30 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         return model.detail != nil && (code == 49 || code == 53)
     }
 
+    private var focusTakesArrows: Bool {
+        guard let window, let focus = window.firstResponder, focus !== window,
+            focus !== window.contentView
+        else { return false }
+        return (focus as? NSTextView)?.isFieldEditor != true
+    }
+
     func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
         guard let model else { return false }
+        if let settings = model.settings, settings.page != nil, !settings.cleaningUp,
+            code == 13 && flags == .command || code == 53 && flags.isEmpty
+        {
+            settings.closePage()
+            return true
+        }
         if code == 13, flags == .command {
             dismiss(restore: true)
             return true
         }
         if model.settings != nil {
             guard code == 53, flags.isEmpty else { return false }
-            if let shortcut = model.settings?.quickSearchShortcut, shortcut.listening {
+            if model.settings?.cleaningUp == true {
+                dismiss(restore: true)
+            } else if let shortcut = model.settings?.quickSearchShortcut, shortcut.listening {
                 shortcut.cancel()
             } else {
                 model.returnToSearch()
@@ -376,12 +488,17 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             }
             return model.timelineKey(code)
         }
+        if code == 15, flags == .command {
+            model.openTimeline()
+            return true
+        }
         let marks = model.marks
         guard flags.isEmpty else {
             guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
             switch (code, flags) {
             case (125, .shift), (126, .shift):
                 guard marks.phase == .idle else { return true }
+                window?.leaveQuery()
                 let end = marks.lead ?? model.selection
                 model.move(end + (code == 125 ? 1 : -1) - model.selection)
                 marks.extend(from: end, to: model.selection)
@@ -401,8 +518,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 dismiss(restore: true)
             }
         case 125, 126:
-            guard model.detail == nil else { return false }
+            guard model.detail == nil else {
+                guard model.detailPlayer?.sound != .asking, !focusTakesArrows else { return false }
+                model.step(code == 125 ? 1 : -1)
+                return true
+            }
             guard marks.phase == .idle else { return true }
+            window?.leaveQuery()
             model.move(code == 125 ? 1 : -1)
             marks.cursorMoved()
         case 36, 76:
@@ -420,32 +542,39 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
         model?.timeline?.player.opening?.cancel()
-        current.level = .floating
-        model?.settings?.refresh()
+        if !onPage { current.level = .floating }
+        model?.settings?.focused()
+        windowChanged()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        defer { windowChanged() }
         model?.timeline?.player.opening?.cancel()
         model?.settings?.quickSearchShortcut?.cancel()
-        guard !keepOpen.on else { return }
+        guard !keepOpen.on, !onPage else { return }
         if model?.settings != nil, current.attachedSheet != nil || hasModalWindow() { return }
+        let search = model?.kept
         dismiss()
+        left = search.map { ($0, clock()) }
     }
 
     func dismiss(restore: Bool = false) {
-        model?.settings?.quickSearchShortcut?.cancel()
-        model?.closeTimeline()
+        let closing = model
+        left = nil
         model = nil
+        closing?.settings?.quickSearchShortcut?.cancel()
+        closing?.settings?.closePage()
+        closing?.closeTimeline()
+        closing?.pictures?.clear()
+        canAccess = nil
+        defer { windowChanged() }
         keepOpen.on = false
         for (center, token) in watchers { center.removeObserver(token) }
         watchers = []
         guard let window else { return }
-        window.delegate = nil
-        window.orderOut(nil)
-        window.contentView = nil
-        window.close()
         self.window = nil
+        retire(window)
         if restore, let previous, !previous.isTerminated {
             self.restore(previous)
         }
@@ -455,10 +584,68 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
 
 final class SearchWindow: NSPanel {
     weak var model: SearchPanelModel?
+    var showsPage = false
     var timelineKeyWindow: (NSWindow) -> Bool = { $0.isKeyWindow }
     var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
     var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
+
+    private var pressed: String?
+    private var swallowing = false
+
+    func leaveQuery() {
+        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor,
+            editor.selectedRange().length > 0
+        else { return }
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    }
+
+    private func copySelectedResult() {
+        if let editor = firstResponder as? NSTextView, editor.selectedRange().length > 0 {
+            editor.copy(nil)
+        } else {
+            model?.copyText()
+        }
+    }
+
+    private func copyOpenedText() {
+        guard let model, model.canCopyText() else { return }
+        if let editor = firstResponder as? NSTextView {
+            if editor.selectedRange().length > 0 {
+                editor.copy(nil)
+                return
+            }
+        } else {
+            let before = model.clipboard().changeCount
+            _ = firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+            if model.clipboard().changeCount != before { return }
+        }
+        model.copyText()
+    }
+
+    func continuePress(from old: SearchWindow) {
+        pressed = old.pressed
+        swallowing = old.swallowing
+    }
+
+    func isLatePress(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            let place = model?.place
+            if event.clickCount > 1, let pressed, pressed != place {
+                swallowing = true
+                return true
+            }
+            swallowing = false
+            pressed = place
+            return false
+        case .leftMouseDragged: return swallowing
+        case .leftMouseUp:
+            defer { swallowing = false }
+            return swallowing
+        default: return false
+        }
+    }
 
     private func captureShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isKeyWindow, let model = model?.settings,
@@ -484,8 +671,23 @@ final class SearchWindow: NSPanel {
             model?.timeline?.player.opening?.cancel()
         }
         if captureShortcut(event) { return true }
+        if event.type == .keyDown, flags == .command,
+            event.charactersIgnoringModifiers?.lowercased() == "c",
+            model?.settings?.page == .remoteMCP, let remote = model?.settings?.remote,
+            let server = remote.server
+        {
+            if !event.isARepeat { remote.copyURL(server) }
+            return true
+        }
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
-            if key == "w" { return keys?(13, .command) ?? false }
+            if let model, model.settings == nil, model.timeline == nil,
+                key == "c" || event.characters?.lowercased() == "c"
+            {
+                if model.showsDetail { copyOpenedText() } else { copySelectedResult() }
+                return true
+            }
+            if key == "r", model?.settings == nil { return keys?(15, .command) ?? false }
+            if key == "w" { return event.isARepeat || keys?(13, .command) ?? false }
             if key == "," { return keys?(43, .command) ?? false }
             if key == "c", model?.settings != nil {
                 return firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil) ?? false
@@ -519,11 +721,12 @@ final class SearchWindow: NSPanel {
         let previous = firstResponder
         let changed = super.makeFirstResponder(responder)
         if changed, previous !== firstResponder { model?.timeline?.player.opening?.cancel() }
+        if changed, model?.returned == true { leaveQuery() }
         return changed
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if captureShortcut(event) { return }
+        if captureShortcut(event) || isLatePress(event) { return }
         switch event.type {
         case .keyDown:
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])

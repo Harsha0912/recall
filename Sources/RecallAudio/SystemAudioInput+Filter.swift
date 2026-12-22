@@ -56,13 +56,17 @@ extension SystemAudioInput {
 
     private func surveyOnce(session current: Int) async {
         let surveyedAt = now()
-        let (generation, resuming, epoch) = lock.withLock {
+        let (generation, resuming, epoch, gaveUp) = lock.withLock {
             (
                 session == current ? captureGeneration : nil, needsFilterSurvey && !updateInFlight,
-                streamEpoch
+                streamEpoch, session == current && surveyCalls.giveUp(at: surveyedAt)
             )
         }
         guard let generation else { return }
+        guard !gaveUp else {
+            reportStop(SystemAudioNotResponding().description, session: current)
+            return
+        }
         guard audioEpoch() == epoch,
             allowsMeetingAudio(generation: generation, checkingManualPermission: true)
         else {
@@ -155,6 +159,11 @@ extension SystemAudioInput {
         guard sourceStarted, let filter, appliedFilter != filter else { return nil }
         guard !needsFilterSurvey || resuming else { return nil }
         let current = session
+        if let updateCall, updateCall.session != current,
+            now() - updateCall.began >= FilterUpdateCall.patience
+        {
+            self.updateCall = nil
+        }
         guard !updateInFlight else {
             needsFilterSurvey = true
             appliedFilter = nil
@@ -172,21 +181,25 @@ extension SystemAudioInput {
         return task
     }
 
-    private func beginFilterUpdate(session current: Int) -> SystemAudioFilter? {
+    private func beginFilterUpdate(
+        session current: Int
+    ) -> (target: SystemAudioFilter, call: Int)? {
         lock.withLock {
             guard session == current, let filter, !updateInFlight else { return nil }
             guard meeting.allows(captureGeneration) else {
                 filterTask = nil
                 return nil
             }
-            updateInFlight = true
-            return filter
+            updatesBegun += 1
+            updateCall = FilterUpdateCall(id: updatesBegun, session: current, began: now())
+            return (filter, updatesBegun)
         }
     }
 
-    private func finishFilterUpdate(session current: Int) {
+    private func finishFilterUpdate(_ call: Int, session current: Int) {
         lock.withLock {
-            updateInFlight = false
+            guard updateCall?.id == call else { return }
+            updateCall = nil
             guard session != current, needsFilterSurvey, filter != nil else { return }
             blockedRestart?.cancel()
             blockedRestart = nil
@@ -206,11 +219,13 @@ extension SystemAudioInput {
         }
     }
 
-    private func updateFilter(_ target: SystemAudioFilter, session current: Int) async
-        -> SurveyOutcome<Void>
-    {
+    private func updateFilter(
+        _ target: SystemAudioFilter,
+        call: Int,
+        session current: Int
+    ) async -> SurveyOutcome<Void> {
         let update = Task { [weak self, source] in
-            defer { self?.finishFilterUpdate(session: current) }
+            defer { self?.finishFilterUpdate(call, session: current) }
             guard !Task.isCancelled, self?.canUpdateFilter(session: current) == true else {
                 throw CancellationError()
             }
@@ -226,10 +241,10 @@ extension SystemAudioInput {
     }
 
     private func applyFilters(session current: Int) async {
-        while let target = beginFilterUpdate(session: current) {
+        while let (target, call) = beginFilterUpdate(session: current) {
             let applied: SystemAudioFilter?
             var ownLeftOut = false
-            let outcome = await updateFilter(target, session: current)
+            let outcome = await updateFilter(target, call: call, session: current)
             guard lock.withLock({ session == current && filter != nil }) else { return }
             switch outcome {
             case .timedOut:
@@ -359,7 +374,7 @@ extension SystemAudioInput {
         }
         if case .timedOut = outcome {
             lock.withLock {
-                surveyCalls.passDeadline(survey)
+                surveyCalls.passDeadline(survey, at: now())
                 if surveyCalls.anyOverdue {
                     surveyWaiter?.finish()
                     surveyWaiter = nil
@@ -369,6 +384,7 @@ extension SystemAudioInput {
                 }
             }
         }
+        if case .finished = outcome { lock.withLock { surveyCalls.answered() } }
         countSurvey(session: current) { $0.record(outcome) }
         return switch outcome {
         case .finished(let found): .success(found)
@@ -382,6 +398,7 @@ extension SystemAudioInput {
         while true {
             let wait = try lock.withLock { () throws -> AsyncStream<Void>? in
                 guard session == current, !Task.isCancelled else { throw CancellationError() }
+                if filter == nil { _ = surveyCalls.giveUp(at: now()) }
                 guard !surveyCalls.anyOverdue else { throw SurveyStillRunning() }
                 if surveyCalls.beginIfIdle(survey) { return nil }
                 let pair = AsyncStream<Void>.makeStream()
@@ -448,7 +465,7 @@ extension SystemAudioInput {
             )
         }
         if !meeting.isManual {
-            guard let app = meeting.approvedApp,
+            guard let app = meeting.app(for: generation),
                 apps.filter({ $0.processID == app.processID }) == [app],
                 SystemAudioExclusions.processIDs(
                     running: [(app.processID, app.bundleID)],

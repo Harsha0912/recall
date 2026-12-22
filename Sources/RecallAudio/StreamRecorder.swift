@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 
 actor StreamRecorder {
     enum Phase: Equatable {
@@ -15,6 +16,7 @@ actor StreamRecorder {
     private let timing: RetryTiming
     private let speechCheck: (any SpeechCheck)?
     private let previews: PreviewAudioGate
+    private let saveGate: AudioSaveGate?
     private let isAway: @Sendable () -> Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private var chunker: AudioChunker
@@ -26,6 +28,8 @@ actor StreamRecorder {
     private let reportsStreamCounts: Bool
     private var processedSamples = 0
     private var discards = 0
+    private var answeredDiscards = 0
+    private var incompleteMeeting: Int?
     private var lastSaveError: String?
     private var inputGeneration = 0
     private var wanted = false
@@ -44,6 +48,9 @@ actor StreamRecorder {
     private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
+    private var recentlyHeard: [HeardPiece] = []
+    private var endClips: [MeetingClip] = []
+    private var endedMeetings: [Int: EndedMeeting] = [:]
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private var retryTask: Task<Void, Never>?
 
@@ -54,6 +61,7 @@ actor StreamRecorder {
         timing: RetryTiming,
         speechCheck: (any SpeechCheck)? = nil,
         previews: PreviewAudioGate = .shared,
+        saveGate: AudioSaveGate? = nil,
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
@@ -65,13 +73,15 @@ actor StreamRecorder {
         self.timing = timing
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
         self.previews = previews
+        self.saveGate = saveGate
         self.reportsStreamCounts = reportsStreamCounts
         self.isAway = isAway
         self.now = now
         if reportsStreamCounts { self.chunker.enableGateCounts() }
     }
 
-    func turnOn(sendingTo queue: ChunkQueue) async {
+    func turnOn(sendingTo queue: ChunkQueue, answering request: Int = 0) async {
+        if answer(request) { discardWhatWasHeard() }
         self.queue = queue
         if !wanted, starting {
             if discardOnStop {
@@ -92,7 +102,8 @@ actor StreamRecorder {
         await tryStart()
     }
 
-    func turnOff(keepingOpenChunk keep: Bool) async {
+    func turnOff(keepingOpenChunk wantsChunk: Bool, answering request: Int = 0) async {
+        let keep = !answer(request) && wantsChunk
         if wanted, starting { offSince = now() }
         wanted = false
         if !keep {
@@ -115,9 +126,34 @@ actor StreamRecorder {
 
     var isHoldingAudio: Bool { chunker.isHoldingAudio }
 
-    func discardOpenChunk() {
+    func endedMeeting(_ generation: Int) async -> EndedMeeting? {
+        if busy, !starting {
+            await withCheckedContinuation { stopWaiters.append($0) }
+        }
+        return endedMeetings.removeValue(forKey: generation)
+    }
+
+    private func answer(_ request: Int) -> Bool {
+        guard request > answeredDiscards else { return false }
+        answeredDiscards = request
         discards += 1
+        dropChunk()
+        return true
+    }
+
+    private func dropChunk() {
         chunker.discard()
+        incompleteMeeting = inputGeneration
+    }
+
+    func discardOpenChunk(answering request: Int = 0) {
+        _ = answer(request)
+        discards += 1
+        dropChunk()
+        discardWhatWasHeard()
+    }
+
+    private func discardWhatWasHeard() {
         input.discardHeld()
         discardedUntil = now()
     }
@@ -277,11 +313,19 @@ actor StreamRecorder {
         busy = true
         defer {
             input.endBuffering(generation: inputGeneration)
+            input.closeMeetingEnd(generation: inputGeneration)
+            endClips = []
             busy = false
             for waiter in stopWaiters { waiter.resume() }
             stopWaiters.removeAll()
         }
         running = false
+        guard input.endingThrough(generation: inputGeneration) == nil else {
+            let before = discards
+            let ending = Task { await endMeeting(discardsBefore: before) }
+            endedMeetings[inputGeneration] = await ending.value
+            return
+        }
         await input.stop()
         samplesIn?.finish()
         samplesIn = nil
@@ -299,6 +343,66 @@ actor StreamRecorder {
             drain?.cancel()
             chunker.discard()
         }
+    }
+
+    private func endMeeting(discardsBefore before: Int) async -> EndedMeeting {
+        let check = await input.stopAtMeetingEnd(generation: inputGeneration)
+        samplesIn?.finish()
+        samplesIn = nil
+        let drain = drainTask
+        drainTask = nil
+        await drain?.value
+        var ended = EndedMeeting(
+            complete: check == .complete && !chunker.holdsTooLittleSpeech
+                && incompleteMeeting != inputGeneration
+        )
+        if check != .unsafe, before == discards, let chunk = chunker.finish() {
+            await save(chunk)
+        }
+        guard check != .unsafe, before == discards,
+            let through = input.endingThrough(generation: inputGeneration)
+        else {
+            chunker.discard()
+            return EndedMeeting(complete: false)
+        }
+        let permission = input.endingPermission(generation: inputGeneration)
+        var cuts: [[Float]] = []
+        for clip in endClips {
+            guard clip.discards == discards else {
+                ended.complete = false
+                continue
+            }
+            let (chunk, cut) = clip.ending(
+                by: through,
+                shortest: chunker.rules.shortestFinalChunk
+            )
+            cuts.append(cut)
+            guard let chunk else { continue }
+            switch write(chunk, outcome: clip.outcome, permission: permission) {
+            case .saved(let identity): if let identity { ended.segments.insert(identity) }
+            case .refused, .failed: ended.complete = false
+            }
+        }
+        for cut in cuts where ended.complete {
+            if await hearsSpeech(in: cut) { ended.complete = false }
+        }
+        return ended
+    }
+
+    private func hearsSpeech(in cut: [Float]) async -> Bool {
+        let rate = Double(AudioChunk.transcriptionSampleRate)
+        let frame = Int(chunker.rules.frameLength * rate)
+        let gate = chunker.rules.silenceGate ?? -50
+        let loud = stride(from: 0, to: cut.count, by: frame).filter {
+            cut[$0..<min($0 + frame, cut.count)].decibels >= gate
+        }
+        guard Double(loud.count * frame) >= chunker.rules.leastSpeech * rate else { return false }
+        if case .noSpeech = await judge(cut) { return false }
+        return true
+    }
+
+    private var isEndingMeeting: Bool {
+        input.endingThrough(generation: inputGeneration) != nil
     }
 
     private func inputStopped(_ reason: String, session stopped: Int) async {
@@ -347,7 +451,8 @@ actor StreamRecorder {
             }
             for index in 0..<batch.partCount {
                 guard drained == session else { return }
-                guard input.allowsBufferedAudio(generation: inputGeneration) else {
+                guard input.allowsBufferedAudio(generation: inputGeneration) || isEndingMeeting
+                else {
                     chunker.discard()
                     continue
                 }
@@ -376,6 +481,7 @@ actor StreamRecorder {
                 }
                 if reportsStreamCounts { processedSamples += piece.range.count }
                 runSamples += piece.range.count
+                remember(piece)
                 for chunk in chunker.appendSlice(
                     batch.samples[piece.range],
                     startingAt: piece.startedAt
@@ -434,6 +540,13 @@ actor StreamRecorder {
         }
     }
 
+    private func remember(_ piece: AudioSamples.Part) {
+        guard stream == .system else { return }
+        let oldest = piece.heardUntil - MeetingAudioPermission.lifetime * 2
+        recentlyHeard.removeAll { $0.until < oldest }
+        recentlyHeard.append(HeardPiece(from: piece.heardAt, until: piece.heardUntil))
+    }
+
     private func wasOff(_ piece: AudioSamples.Part) -> Bool {
         offDuringStart.contains {
             piece.heardAt < $0.upperBound && piece.heardUntil > $0.lowerBound
@@ -457,29 +570,62 @@ actor StreamRecorder {
     }
 
     private func store(_ chunk: AudioChunk, outcome: SpeechOutcome?) {
+        let clip = MeetingClip(
+            chunk: chunk,
+            outcome: outcome,
+            heard: recentlyHeard,
+            samplesAfter: chunker.heldSamples,
+            discards: discards
+        )
+        guard !isEndingMeeting else {
+            endClips.append(clip)
+            return
+        }
         let permission = input.savePermission(generation: inputGeneration)
+        guard case .refused = write(chunk, outcome: outcome, permission: permission) else { return }
+        if isEndingMeeting {
+            endClips.append(clip)
+        } else {
+            dropChunk()
+        }
+    }
+
+    private enum Written {
+        case saved(AudioSegment.Identity?)
+        case refused
+        case failed
+    }
+
+    private func write(
+        _ chunk: AudioChunk,
+        outcome: SpeechOutcome?,
+        permission allowed: AudioSavePermission
+    ) -> Written {
+        let permission =
+            saveGate?.permission(
+                startedAt: chunk.startedAt,
+                answered: answeredDiscards,
+                input: allowed
+            ) ?? allowed
         do {
             let segment = try saver.save(chunk, permission: permission)
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
-            if stream == .system && !permission.allows() {
-                if let identity = segment.identity { saver.delete(segments: [identity]) }
-                chunker.discard()
-                return
-            }
             if queue?.send(saved) == true { startsNewStretch = false }
             savedCount += 1
             if let outcome { chunker.gates?.saved(outcome) }
             lastSaveError = nil
+            return .saved(segment.identity)
         } catch is CancellationError {
-            chunker.discard()
+            return .refused
         } catch {
             chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"
             AudioLog.logger.error(
                 "could not save audio: \(String(describing: error), privacy: .public)"
             )
+            return .failed
         }
     }
 }

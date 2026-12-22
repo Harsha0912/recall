@@ -38,6 +38,7 @@ struct MomentTimelineTracks: View {
     @State private var held = false
     @State private var missed = false
     @State private var scrubbed: TimeInterval?
+    @State private var hovered: CGFloat?
 
     private static let lane: CGFloat = 14
     private static let spacing: CGFloat = 3
@@ -109,10 +110,15 @@ struct MomentTimelineTracks: View {
                         .allowsHitTesting(false)
                 }
                 .overlay(
-                    TimelineZoomSurface(zoomed: viewport.zoomed) {
+                    TimelineZoomSurface(zoomed: viewport.zoomed, hover: { hovered = $0 }) {
                         apply($0, width: proxy.size.width)
                     }
                 )
+                .overlay(alignment: .topLeading) {
+                    if let hovered, let text = Self.pointed(in: evidence, viewport, at: hovered) {
+                        pointer(text, at: hovered, width: proxy.size.width)
+                    }
+                }
             }
             .frame(height: Self.height)
             .onGeometryChange(for: CGFloat.self) {
@@ -149,6 +155,47 @@ struct MomentTimelineTracks: View {
             .accessibilityAction(named: "Fit timeline") { apply(.fit) }
             .accessibilityIdentifier("recall.search.timeline.playhead")
         }
+    }
+
+    static func pointed(
+        in evidence: TimelineEvidence,
+        _ viewport: TimelineViewport,
+        at x: CGFloat
+    ) -> String? {
+        guard let place = evidence.selection.place(at: viewport.offset(x: x)) else { return nil }
+        let time = place.time.formatted(date: .omitted, time: .standard)
+        let screen = evidence.selection.stretches[place.stretch].periods.last {
+            $0.source.track == .screen && $0.start <= place.time && place.time <= $0.end
+        }
+        guard let screen, let app = Self.app(screen) else { return time }
+        return "\(time) · \(app)"
+    }
+
+    private static func app(_ period: TimelinePeriod) -> String? {
+        guard case .screen(let moment) = period.item.source, !moment.appName.isEmpty else {
+            return nil
+        }
+        let name = moment.appName
+        return name.count > 40 ? name.prefix(39) + "…" : name
+    }
+
+    private func pointer(_ text: String, at x: CGFloat, width: CGFloat) -> some View {
+        let half = min(CGFloat(text.count) * 3.4 + 8, width / 2)
+        return Color.clear
+            .frame(width: 1, height: Self.ruler)
+            .overlay {
+                Text(text)
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 6)
+                    .frame(height: Self.ruler - 2)
+                    .background(.primary, in: RoundedRectangle(cornerRadius: 5))
+            }
+            .offset(x: min(max(x, half), max(half, width - half)))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var zoomControls: some View {
@@ -255,7 +302,7 @@ struct MomentTimelineTracks: View {
         let layout = viewport.content
         let shift = viewport.shift
         let visible = -8...viewport.width + 8
-        for tick in viewport.ticks() {
+        for tick in viewport.ticks(fitted: true) {
             context.fill(
                 Path(CGRect(x: tick.x, y: Self.ruler - 3, width: 1, height: 3)),
                 with: .color(.primary.opacity(0.35))
@@ -270,8 +317,8 @@ struct MomentTimelineTracks: View {
                 .foregroundStyle(.secondary)
             )
             let size = label.measure(in: CGSize(width: 200, height: Self.ruler))
-            guard tick.x + 3 + size.width <= tick.end else { continue }
-            context.draw(label, at: CGPoint(x: tick.x + 3, y: Self.ruler / 2 - 1), anchor: .leading)
+            guard tick.x + 6 + size.width <= tick.end else { continue }
+            context.draw(label, at: CGPoint(x: tick.x + 6, y: Self.ruler / 2 - 1), anchor: .leading)
         }
         for (index, stretch) in evidence.selection.stretches.enumerated() {
             let origin = layout.origin(of: index) - shift
@@ -304,7 +351,8 @@ struct MomentTimelineTracks: View {
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3])
                     )
                 } else {
-                    let tint = track == .screen ? track.color.opacity(0.22) : .primary.opacity(0.06)
+                    let spoken = track == .screen && evidence.spoken[index] != nil
+                    let tint = spoken ? track.color.opacity(0.22) : .primary.opacity(0.06)
                     context.fill(path, with: .color(tint))
                 }
             }
@@ -316,9 +364,10 @@ struct MomentTimelineTracks: View {
                 )
                 let x = min(span.lowerBound - shift, origin + width - 1)
                 guard visible.contains(x) else { continue }
-                let tick = CGRect(x: x, y: Self.top(.screen) + Self.lane - 4, width: 1, height: 4)
+                let tick = CGRect(x: x, y: Self.top(.screen) + Self.lane - 2, width: 1, height: 2)
                 context.fill(Path(tick), with: .color(TimelineTrack.screen.color.opacity(0.7)))
             }
+            let unpictured = Self.unpictured(in: evidence, index)
             for period in stretch.periods {
                 let track = period.source.track
                 let span = layout.span(from: period.start, to: period.end, in: index)
@@ -333,7 +382,11 @@ struct MomentTimelineTracks: View {
                     height: Self.lane
                 )
                 let path = Path(roundedRect: rect, cornerRadius: 3)
-                if Self.isPatterned(period.source, hasPictures: !frames.isEmpty, silent: silent) {
+                if Self.isPatterned(
+                    period.source,
+                    hasPictures: !unpictured.contains(period.source),
+                    silent: silent
+                ) {
                     let anchor = track == .screen ? origin : lower
                     hatch(rect, from: anchor, color: track.color.opacity(0.6), in: &context)
                     context.stroke(
@@ -341,11 +394,36 @@ struct MomentTimelineTracks: View {
                         with: .color(track.color),
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3])
                     )
+                } else if track == .screen {
+                    context.fill(path, with: .color(track.color.opacity(0.26)))
+                    let edge = CGRect(x: from, y: rect.minY, width: 3, height: rect.height)
+                    if from == lower {
+                        context.fill(
+                            Path(roundedRect: edge, cornerRadius: 1.5),
+                            with: .color(track.color)
+                        )
+                    }
+                    name(period, in: rect, context: &context)
                 } else {
                     context.fill(path, with: .color(track.color.opacity(0.85)))
                 }
             }
         }
+    }
+
+    private func name(
+        _ period: TimelinePeriod,
+        in rect: CGRect,
+        context: inout GraphicsContext
+    ) {
+        guard rect.width >= 28, let app = Self.app(period) else { return }
+        let label = context.resolve(
+            Text(app).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.primary)
+        )
+        let size = label.measure(in: CGSize(width: 400, height: rect.height))
+        let start = max(rect.minX, 0) + 6
+        guard start + size.width + 4 <= rect.maxX else { return }
+        context.draw(label, at: CGPoint(x: start, y: rect.midY - 1), anchor: .leading)
     }
 
     private func gap(
@@ -369,6 +447,19 @@ struct MomentTimelineTracks: View {
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.secondary),
             at: CGPoint(x: rect.midX, y: Self.ruler / 2)
+        )
+    }
+
+    nonisolated static func unpictured(
+        in evidence: TimelineEvidence,
+        _ index: Int
+    ) -> Set<TimelineSource> {
+        let pictured = Set(evidence.frames[index].map(\.momentID))
+        return Set(
+            evidence.selection.stretches[index].periods.map(\.source).filter {
+                guard case .screen(let id) = $0 else { return false }
+                return !pictured.contains(id)
+            }
         )
     }
 

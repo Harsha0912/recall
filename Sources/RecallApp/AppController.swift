@@ -22,22 +22,33 @@ final class AppController {
         case .resume:
             try save { $0.paused = false }
         case .togglePause:
-            let hourPause = ControlAction.pauseFor(minutes: MenuModel.hotKeyPauseMinutes)
-            try perform(state.control.paused ? .resume : hourPause, now: now)
-        case .pauseFor(let minutes):
-            try save {
-                $0.paused = true
-                $0.pausedUntil = now.addingTimeInterval(Double(minutes) * 60)
+            guard !state.control.paused else { return try perform(.resume, now: now) }
+            let end = Self.end(ofMinutes: MenuModel.hotKeyPauseMinutes, from: now)
+            try save { saved in
+                if saved.paused, (saved.pausedUntil ?? .distantFuture) >= end { return }
+                saved.pause(until: end)
             }
+        case .pauseFor(let minutes):
+            try save { $0.pause(until: Self.end(ofMinutes: minutes, from: now)) }
         case .toggleCallMode:
-            try save { $0.callMode.toggle() }
+            let wanted = !state.control.callMode
+            try save { $0.callMode = wanted }
         case .toggleVisualRecord:
-            try save { $0.visualRecordEnabled.toggle() }
+            let wanted = !state.control.visualRecordEnabled
+            try save { $0.visualRecordEnabled = wanted }
         case .toggleSteadySampling:
-            try save { $0.visualTrial.steadySampling.toggle() }
+            let wanted = !state.control.visualTrial.steadySampling
+            try save { $0.visualTrial.steadySampling = wanted }
         case .toggleKeepUnreadAddressLocally:
-            try save { $0.visualTrial.keepUnreadAddressLocally.toggle() }
+            let wanted = !state.control.visualTrial.keepUnreadAddressLocally
+            try save { $0.visualTrial.keepUnreadAddressLocally = wanted }
+        case .recordOwnWindows(let choice):
+            try save { $0.ownWindows = choice }
         }
+    }
+
+    private static func end(ofMinutes minutes: Int, from now: Date) -> Date {
+        now.addingTimeInterval(Double(minutes) * 60)
     }
 
     func pauseIfFirstLaunch(record: OnboardingRecord?) {

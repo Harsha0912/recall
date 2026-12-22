@@ -83,7 +83,7 @@ struct AppUpdateSettingsTests {
             )
 
             let next = reason.nextStep.map { [MenuEntry.info($0)] } ?? []
-            #expect(general(update) == [header, .info(reason.explanation)] + next)
+            #expect(general(update) == [header, .info(reason.settingsExplanation)] + next)
             #expect(!menu(state(update)).contains { updateActions.contains($0.action) })
         }
         #expect(reasons.allSatisfy { !$0.explanation.isEmpty })
@@ -130,7 +130,7 @@ struct AppUpdateSettingsTests {
     }
 
     @Test func menuInvitesAChoiceOnlyWhileUndecided() {
-        let invite = MenuButton(title: "Choose How Recall Updates…", action: .settings(.general))
+        let invite = MenuButton(title: "Choose How Recall Updates…", action: .chooseUpdates)
         #expect(menu(state(ready(.undecided))).contains(invite))
         for consent in [UpdateConsent.off, .notify, .automatic] {
             #expect(!menu(state(ready(consent))).contains { $0.title == invite.title })

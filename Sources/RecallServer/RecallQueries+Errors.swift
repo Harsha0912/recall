@@ -8,23 +8,58 @@ extension RecallQueries {
     static let searchWindow: TimeInterval = 600
     static let searchesPerError = 2
     static let minimumReading: TimeInterval = 60
+    static let errorPageSize = 200
+    static let noErrors = "No error lines were on screen in that time."
 
     public func recentErrors(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: 7_200)
         let limit = try parameters.limit(default: Self.errorLimit, max: 20)
-        let moments = try database.moments.moments(
-            from: range.since,
-            to: range.until,
-            newestFirst: true
-        )
+        let scan = try errorScan(from: range.since, to: range.until)
+        guard scan.foundAny else { return Self.noErrors }
         let found = try searches(
             from: range.since,
             to: range.until.addingTimeInterval(Self.searchWindow),
             limit: 1_000,
             repeats: true
         )
-        return Self.errorNote(moments, searches: found, limit: limit, timeZone: .current)
+        return Self.errorNote(scan, searches: found, limit: limit, timeZone: .current)
+    }
+
+    func errorScan(
+        from start: Date,
+        to end: Date,
+        pageSize: Int = errorPageSize,
+        betweenPages: () throws -> Void = {}
+    ) throws -> ErrorScan {
+        var scan = ErrorScan()
+        var position: RecentPosition?
+        while true {
+            try Task.checkCancellation()
+            let page = try database.moments.recentMoments(
+                from: start,
+                to: end,
+                before: position,
+                limit: pageSize
+            )
+            for row in page where Self.lasts(row.moment, until: start) { scan.add(row.moment) }
+            guard page.count == pageSize, let last = page.last else { break }
+            position = last.position
+            try betweenPages()
+        }
+        let begunEarlier = try database.moments.moments(
+            from: start,
+            to: min(start, end),
+            newestFirst: true
+        )
+        for moment in begunEarlier where moment.bundleID != OwnApp.bundleID {
+            scan.add(moment)
+        }
+        return scan
+    }
+
+    private static func lasts(_ moment: Moment, until start: Date) -> Bool {
+        (moment.updatedAt ?? moment.timestamp).timeIntervalSince1970 >= start.timeIntervalSince1970
     }
 
     static func errorNote(
@@ -34,8 +69,21 @@ extension RecallQueries {
         timeZone: TimeZone,
         detect: (String, String) -> [String] = { ErrorLineDetector.errors(in: $0, title: $1) }
     ) -> String {
+        var scan = ErrorScan()
+        for moment in moments { scan.add(moment, detect: detect) }
+        return errorNote(scan, searches: searches, limit: limit, timeZone: timeZone)
+    }
+
+    static func errorNote(
+        _ scan: ErrorScan,
+        searches: [WebSearchList.Search],
+        limit: Int,
+        timeZone: TimeZone
+    ) -> String {
+        guard scan.foundAny else { return noErrors }
         let clock = DayRecap.clockFormatter(timeZone)
-        let found = errorsPerMoment(moments, detect: detect)
+        let moments = scan.moments
+        let found = scan.errors
         var firstSeen: [String: Date] = [:]
         for (moment, errors) in zip(moments, found) {
             for error in errors {
@@ -63,25 +111,10 @@ extension RecallQueries {
                 }
             }
         }
-        guard !lines.isEmpty else { return "No error lines were on screen in that time." }
+        guard !lines.isEmpty else { return noErrors }
         let header =
             "Error lines seen on screen, newest first, times in \(timeZone.identifier):"
         return ([header] + lines).joined(separator: "\n")
-    }
-
-    static func errorsPerMoment(
-        _ moments: [Moment],
-        detect: (String, String) -> [String]
-    ) -> [[String]] {
-        var last: [String: (text: String, errors: [String])] = [:]
-        return moments.map { moment in
-            if let previous = last[moment.windowTitle], previous.text == moment.text {
-                return previous.errors
-            }
-            let errors = detect(moment.text, moment.windowTitle)
-            last[moment.windowTitle] = (moment.text, errors)
-            return errors
-        }
     }
 
     static func searchLines(after start: Date, in searches: [WebSearchList.Search]) -> [String] {
@@ -122,5 +155,37 @@ extension RecallQueries {
         let title = DayRecap.oneLine(page.title)
         let host = DayRecap.oneLine(page.host)
         return "  then read \"\(title)\" (\(host)) for about \(minutes) min"
+    }
+}
+
+struct ErrorScan {
+    private(set) var moments: [Moment] = []
+    private(set) var errors: [[String]] = []
+    private(set) var foundAny = false
+    private var last: [String: (text: Int, errors: [String])] = [:]
+
+    mutating func add(
+        _ moment: Moment,
+        detect: (String, String) -> [String] = { ErrorLineDetector.errors(in: $0, title: $1) }
+    ) {
+        var kept = moment
+        kept.text = ""
+        moments.append(kept)
+        let text = Self.fingerprint(moment.text)
+        if let previous = last[moment.windowTitle], previous.text == text {
+            errors.append(previous.errors)
+            return
+        }
+        let found = detect(moment.text, moment.windowTitle)
+        errors.append(found)
+        foundAny = foundAny || !found.isEmpty
+        last[moment.windowTitle] = (text, found)
+    }
+
+    private static func fingerprint(_ text: String) -> Int {
+        var text = text
+        var hasher = Hasher()
+        text.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
+        return hasher.finalize()
     }
 }

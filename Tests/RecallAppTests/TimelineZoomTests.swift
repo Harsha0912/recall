@@ -121,9 +121,12 @@ private final class ZoomStage {
         try #require(surface).mouseDragged(with: try pointer(.leftMouseDragged, x))
     }
 
-    func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) async throws
-        -> Bool
-    {
+    func key(
+        _ code: UInt16,
+        _ text: String,
+        _ flags: NSEvent.ModifierFlags = [],
+        settled: Bool = false
+    ) async throws -> Bool {
         let event = try #require(
             NSEvent.keyEvent(
                 with: .keyDown,
@@ -138,7 +141,7 @@ private final class ZoomStage {
                 keyCode: code
             )
         )
-        try await settle()
+        if !settled { try await settle() }
         let handled = try #require(surface).key(event)
         try await settle()
         return handled
@@ -521,7 +524,7 @@ func timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments() async throws {
     let width = ZoomStage.trackWidth
 
     #expect(near(try long.click(width) - long.click(0), 8 * 3_600))
-    for _ in 0..<20 { _ = try await long.key(69, "+") }
+    for press in 0..<20 { _ = try await long.key(69, "+", settled: press > 0) }
     let span = try long.click(width) - long.click(0)
     #expect(abs(span - TimelineViewport.shortestSpan) < 0.01)
     let nudge = try long.click(201) - long.click(200)
@@ -532,7 +535,7 @@ func timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments() async throws {
     let short = try await ZoomStage(fixture, [try fixture.moment(5)])
     defer { short.close() }
     #expect(short.length == TimelineStretch.instantDwell)
-    for _ in 0..<5 { _ = try await short.key(24, "=") }
+    for press in 0..<5 { _ = try await short.key(24, "=", settled: press > 0) }
     #expect(near(try short.click(width) - short.click(0), TimelineStretch.instantDwell / 2))
     #expect(!long.player.playing && long.ticks.count == 0 && long.sounds.events.isEmpty)
 }
@@ -561,6 +564,8 @@ func timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments() async throws {
         #expect(fit.x(offset: offset) == layout.x(offset: offset))
     }
     #expect(fit.ticks().isEmpty)
+    let fitted = fit.ticks(fitted: true)
+    #expect(!fitted.isEmpty && fitted.allSatisfy { $0.x >= 0 && $0.end <= 526 })
     #expect(fit.panning(by: 300) == .fit)
     #expect(fit.revealing(9) == .fit)
 

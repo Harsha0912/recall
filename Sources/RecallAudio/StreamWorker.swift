@@ -15,7 +15,12 @@ actor StreamWorker {
     var labels: SpeakerLabels
     var fileRows: TranscribedRows?
     var earlyTranscripts: [AudioSegment.Identity: TranscribedRows] = [:]
-    private var lastSpoken: TranscriptRedactor.Spoken?
+    let heardWords: HeardWords
+    let wait: @Sendable (TimeInterval) async -> Void
+    var droppable: Set<AudioSegment.Identity> = []
+    var droppedLate: Set<AudioSegment.Identity> = []
+    var modelFailure: TranscriptionError?
+    var stoppedWaitingFor: Set<AudioSegment.Identity> = []
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -45,7 +50,9 @@ actor StreamWorker {
         saver: TranscriptSaver,
         storedAudio: (any StoredAudioReader)?,
         stretchDiarizer: (any Diarizer)?,
-        capacity: Int
+        capacity: Int,
+        heardWords: HeardWords,
+        wait: @escaping @Sendable (TimeInterval) async -> Void
     ) {
         self.stream = stream
         self.transcriber = transcriber
@@ -55,10 +62,13 @@ actor StreamWorker {
             StretchRelabeler(diarizer: $0, stream: stream, database: saver.database)
         }
         self.capacity = max(1, capacity)
+        self.heardWords = heardWords
+        self.wait = wait
         self.labels = SpeakerLabels(stream: stream)
     }
 
     var queuedCount: Int { queue.count }
+    var queuedClips: [AudioSegment.Identity] { queue.compactMap(\.audioSegment?.identity) }
 
     func collectFileRows() {
         fileRows = TranscribedRows()
@@ -83,6 +93,8 @@ actor StreamWorker {
         if let segmentInProgress {
             dropped.remove(segmentInProgress)
         }
+        dropped.formUnion(droppable)
+        droppedLate.formUnion(droppable)
         deferredSegments = []
         skippedSegments.formUnion(dropped)
         dropQueue()
@@ -138,7 +150,15 @@ actor StreamWorker {
         let finished = extendStretch(with: chunk)
         let savesWordsFirst = chunk.audioSegment != nil
         if let finished, !savesWordsFirst { await relabel(finished, generation: generation) }
-        await transcribe(chunk)
+        do {
+            if try await transcribeWaitingClips(before: chunk) { await transcribe(chunk) }
+        } catch {
+            needsCatchUp = true
+            record(failure: error.localizedDescription)
+        }
+        if let own = chunk.audioSegment?.identity, droppedLate.remove(own) != nil {
+            leaveOutOfStretch(own)
+        }
         if let finished, savesWordsFirst { await relabel(finished, generation: generation) }
     }
 
@@ -157,7 +177,8 @@ actor StreamWorker {
                 chunk.samples,
                 startedAt: chunk.startedAt,
                 endedAt: chunk.endedAt,
-                audioSegment: chunk.audioSegment
+                audioSegment: chunk.audioSegment,
+                dropsOnPause: true
             )
             stretch?.transcripts.include(saved)
             fileRows?.include(saved)
@@ -180,11 +201,28 @@ actor StreamWorker {
         _ samples: [Float],
         startedAt: Date,
         endedAt: Date,
-        audioSegment: AudioSegment?
+        audioSegment: AudioSegment?,
+        dropsOnPause: Bool
     ) async throws -> [TranscriptRecord] {
+        let deletes = heardWords.deletes(of: stream)
         let heard = try await transcriber.listen(to: samples)
+        let lines = transcriber.lines(from: heard, stream: stream, startedAt: startedAt)
+        let clip = heardWords.hear(
+            lines,
+            stream: stream,
+            source: audioSegment?.identity,
+            deletesBefore: deletes
+        )
+        if let own = audioSegment?.identity {
+            try await hearOtherSide(of: lines, droppable: dropsOnPause ? own : nil)
+            if droppedLate.contains(own) {
+                keepCue(of: clip, lines: lines, spoken: lines.last?.words)
+                throw TranscriptSaver.SourceChanged()
+            }
+        }
+        let around = try linesAround(lines, besides: clip, saved: audioSegment != nil)
         let priorLabels = labels
-        let priorSpoken = lastSpoken
+        var spoken: TranscriptRedactor.Spoken?
         let records = transcriber.records(
             from: heard,
             stream: stream,
@@ -192,7 +230,22 @@ actor StreamWorker {
             audioEnd: endedAt,
             audioSegmentID: audioSegment?.id,
             labels: &labels,
-            previous: &lastSpoken
+            previous: &spoken,
+            around: around,
+            wordsMayBeMissing: audioSegment != nil
+        )
+        heardWords.replace(
+            clip,
+            with: zip(lines, records).map { line, record in
+                SpokenLine(
+                    stream: stream,
+                    startedAt: line.startedAt,
+                    words: TranscriptRedactor.Spoken(
+                        redactedText: record.text,
+                        endedAt: line.words.endedAt
+                    )
+                )
+            }
         )
         if records.isEmpty {
             let level =
@@ -218,9 +271,19 @@ actor StreamWorker {
             )
         } catch let error as TranscriptSaver.SourceChanged {
             labels = priorLabels
-            lastSpoken = transcriber.redactor.maskingCue(from: lastSpoken) ?? priorSpoken
+            keepCue(of: clip, lines: lines, spoken: spoken)
             throw error
         }
+    }
+
+    private func keepCue(of clip: UUID, lines: [SpokenLine], spoken: TranscriptRedactor.Spoken?) {
+        let cue = transcriber.redactor.maskingCue(from: spoken)
+        heardWords.replace(
+            clip,
+            with: lines.suffix(1).compactMap { line in
+                cue.map { SpokenLine(stream: stream, startedAt: line.startedAt, words: $0) }
+            }
+        )
     }
 
     func record(failure: String, segment: AudioSegment.Identity? = nil) {
