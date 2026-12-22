@@ -121,6 +121,7 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                .allowsHitTesting(false)
                 Spacer(minLength: 0)
                 if model.canShowMatch { matchButton }
                 Image(systemName: "lock.fill")
@@ -128,8 +129,9 @@ struct MomentDetail: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
                     .frame(width: PanelMetrics.control)
+                    .allowsHitTesting(false)
             } else {
-                Text("Moment").font(.headline)
+                Text("Moment").font(.headline).allowsHitTesting(false)
                 Spacer(minLength: 0)
             }
         }
@@ -147,6 +149,7 @@ struct MomentDetail: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("recall.search.match.count")
+                    .allowsHitTesting(false)
             }
             Button {
                 model.showNextMatch()

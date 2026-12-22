@@ -40,7 +40,7 @@ struct ViewerSettings: View {
                     .accessibilityLabel("Close Quick Search")
                 }
             }
-            .overlay { Text("Settings").font(.headline) }
+            .overlay { Text("Settings").font(.headline).allowsHitTesting(false) }
             .padding(.leading, PanelMetrics.edge)
             .padding(.trailing, PanelMetrics.trailing)
             .frame(height: PanelMetrics.header)
