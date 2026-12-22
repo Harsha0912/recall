@@ -18,10 +18,28 @@ enum UnsavedMedia {
         held.withLock { $0[file] != nil }
     }
 
-    static func createLocked(at url: URL) throws -> FileHandle {
-        let output = try EncryptedFileStore.createPrivateFile(at: url)
-        _ = flock(output.fileDescriptor, LOCK_EX | LOCK_NB)
-        return output
+    private static let mostNames = 5
+
+    static func createLocked(
+        in folder: URL,
+        beforeLocking: (URL) throws -> Void = { _ in }
+    ) throws -> (url: URL, output: FileHandle) {
+        var tries = 0
+        while true {
+            tries += 1
+            let url = folder.appendingPathComponent(".\(UUID().uuidString).partial")
+            let output = try EncryptedFileStore.createPrivateFile(at: url)
+            try beforeLocking(url)
+            let taken = isTaken(output.fileDescriptor)
+            if !taken || tries == mostNames { return (url, output) }
+            try? output.close()
+        }
+    }
+
+    private static func isTaken(_ descriptor: Int32) -> Bool {
+        if flock(descriptor, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK { return true }
+        var entry = stat()
+        return fstat(descriptor, &entry) == 0 && entry.st_nlink == 0
     }
 
     static func removeIfLoose(_ url: URL, isLoose: () throws -> Bool) throws -> Bool {

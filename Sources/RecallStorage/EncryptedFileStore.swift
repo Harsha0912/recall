@@ -123,9 +123,9 @@ public struct EncryptedFileStore: Sendable {
     ) throws {
         let finalURL = try folder.url(for: relativePath)
         try folder.createFolders(for: finalURL)
-        let partialURL = finalURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(UUID().uuidString).partial")
-        let output = try UnsavedMedia.createLocked(at: partialURL)
+        let (partialURL, output) = try UnsavedMedia.createLocked(
+            in: finalURL.deletingLastPathComponent()
+        )
         var lock: Int32 = -1
         defer { if lock >= 0 { Darwin.close(lock) } }
         do {

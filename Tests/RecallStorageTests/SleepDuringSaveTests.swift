@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RecallCore
 import Testing
@@ -149,8 +150,7 @@ private struct SleepRig {
         defer { rig.cleanUp() }
         let day = rig.media.root.appendingPathComponent("audio/2026-12-21", isDirectory: true)
         try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
-        let partial = day.appendingPathComponent(".x.partial")
-        let writer = try UnsavedMedia.createLocked(at: partial)
+        let (partial, writer) = try UnsavedMedia.createLocked(in: day)
         #expect(try rig.sweepAfterWaking().removed == 0)
         #expect(FileManager.default.fileExists(atPath: partial.path))
         try writer.close()
@@ -242,6 +242,63 @@ private struct SleepRig {
         let store = try CoverageStore(main: rig.files)
         #expect(try store.sealed.read(movie.file) == Data("a movie".utf8))
         #expect(try rig.sweepAfterWaking().removed == 0)
+    }
+
+    enum Cleanup: CaseIterable, Sendable {
+        case none, removesTheNewFile, isHoldingTheNewFile
+    }
+
+    @Test(arguments: Cleanup.allCases)
+    func aCleanupBeforeTheLockMakesTheSaveUseAnotherFile(_ cleanup: Cleanup) throws {
+        let folder = try makeTemporaryFolder("checked-lock")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var made: [URL] = []
+        var held: Int32 = -1
+        defer { if held >= 0 { Darwin.close(held) } }
+        let (url, output) = try UnsavedMedia.createLocked(in: folder) { url in
+            made.append(url)
+            guard made.count == 1 else { return }
+            switch cleanup {
+            case .none: break
+            case .removesTheNewFile:
+                #expect(try UnsavedMedia.removeIfLoose(url) { true })
+            case .isHoldingTheNewFile:
+                held = Darwin.open(url.path, O_RDONLY | O_CLOEXEC)
+                #expect(flock(held, LOCK_EX | LOCK_NB) == 0)
+            }
+        }
+        defer { try? output.close() }
+        #expect(made.count == (cleanup == .none ? 1 : 2))
+        #expect(url == made.last)
+        if held >= 0 { #expect(Darwin.unlink(made[0].path) == 0) }
+        #expect(try !UnsavedMedia.removeIfLoose(url) { true })
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func theLastFileIsLockedWhenACleanupTookAllTheOthers() throws {
+        let folder = try makeTemporaryFolder("checked-lock")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var tries = 0
+        let (url, output) = try UnsavedMedia.createLocked(in: folder) { url in
+            tries += 1
+            if tries < 5 { #expect(try UnsavedMedia.removeIfLoose(url) { true }) }
+        }
+        defer { try? output.close() }
+        #expect(tries == 5)
+        #expect(try !UnsavedMedia.removeIfLoose(url) { true })
+        #expect(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func aCleanupThatTakesEveryNewFileCannotHoldUpASave() throws {
+        let folder = try makeTemporaryFolder("checked-lock")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var tries = 0
+        let (_, output) = try UnsavedMedia.createLocked(in: folder) { url in
+            tries += 1
+            _ = try UnsavedMedia.removeIfLoose(url) { true }
+        }
+        try output.close()
+        #expect(tries == 5)
     }
 }
 
