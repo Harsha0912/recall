@@ -32,6 +32,7 @@ struct Perf {
         case "chunk": try Clean(folder).chunked(pages: Int(arguments[3])!)
         case "residue": try Clean(folder).residue()
         case "sample": try await Ops(folder).sample(arguments[3], into: arguments[4])
+        case "typing": try await Ops(folder).typing()
         case "ui": await PerfWindow(folder).run()
         default: fatalError("unknown command")
         }
@@ -332,6 +333,40 @@ struct Ops {
         ] {
             guard let body = list.first(where: { $0.0 == name })?.1 else { continue }
             try await underLoad(name, body)
+        }
+    }
+
+    func typing() async throws {
+        let word = Self.medium
+        for mode in [SearchMode.keyword, .hybrid] {
+            for gap in [150, 250] {
+                var waits: [Double] = []
+                for _ in 0..<5 {
+                    var running: [Task<Void, Never>] = []
+                    for length in 2..<word.count {
+                        let input = request(String(word.prefix(length)), mode)
+                        let search = panel
+                        running.append(Task { _ = try? await search.page(input) })
+                        try await Task.sleep(for: .milliseconds(gap))
+                        running.last?.cancel()
+                    }
+                    waits.append(try await Self.ms(search(word, mode)).0)
+                    for task in running { await task.value }
+                }
+                waits.sort()
+                let alone = try await Self.ms(search(word, mode)).0
+                print(
+                    String(
+                        format: "TYPING\t%@\tevery %d ms\tlast key %.0f (%.0f-%.0f)\talone %.0f",
+                        mode.rawValue as NSString,
+                        gap,
+                        waits[2],
+                        waits[0],
+                        waits[4],
+                        alone
+                    )
+                )
+            }
         }
     }
 
