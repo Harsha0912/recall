@@ -54,11 +54,16 @@ final class AppController {
         now.addingTimeInterval(Double(minutes) * 60)
     }
 
-    func pauseIfFirstLaunch(record: OnboardingRecord?) {
-        guard record == nil else { return }
-        try? perform(.pause)
-        guard state.control.videoIsUnknown else { return }
-        try? save { $0.visualRecordEnabled = true }
+    @discardableResult
+    func pauseIfFirstLaunch(record: OnboardingRecord?) -> Bool {
+        guard record == nil else { return true }
+        do {
+            try perform(.pause)
+        } catch {
+            return false
+        }
+        if state.control.videoIsUnknown { try? save { $0.visualRecordEnabled = true } }
+        return true
     }
 
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
