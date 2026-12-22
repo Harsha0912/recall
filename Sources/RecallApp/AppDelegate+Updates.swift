@@ -81,6 +81,7 @@ extension AppDelegate {
         if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
         if state.control.callMode || meetings.status.inCall { return .inCall }
         if state.backupRemovalPending { return .backupRemoval }
+        if isStarting { return .busy }
         if state.openFailure != nil, context == nil { return .startupFailed }
         guard context != nil else { return .busy }
         return updateWorkIdle() ? nil : .busy
