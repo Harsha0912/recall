@@ -167,7 +167,7 @@ public struct RetentionJob: Sendable {
                 since: lastCleanup.at.addingTimeInterval(-Self.longestRecording)
             )
         else { return 0 }
-        return recent.videoBytes + recent.audioBytes
+        return recent.videoBytes + recent.audioBytes + lastCleanup.leftOver
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {

@@ -94,6 +94,12 @@ public struct BudgetReport: Equatable, Sendable {
                 + failures
         }
         let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
+        if keepsHistory, shortfall == nil, !needsText, newestDeleted == nil, backups.isEmpty,
+            videoSegments.isEmpty, audioSegments.isEmpty, localOnly == 0
+        {
+            return over + " \(dryRun ? "Would delete nothing" : "Nothing was deleted"). What was "
+                + "added counts toward the next cleanup." + failures
+        }
         if let shortfall {
             let start =
                 backups.isEmpty
@@ -233,7 +239,10 @@ public struct StorageBudget: Sendable {
         let mediaBytes = visualBytes + Self.bytes(audio)
         if mediaBytes >= excess {
             let whole = plan.keepsHistory
-            let chosen = Self.prefix(of: visual, covering: excess, whole: whole, bytes: \.bytes)
+            let groups = whole ? Self.endingTogether(visual) : visual.map { [$0] }
+            let chosen = Self.prefix(of: groups, covering: excess, whole: whole) { group in
+                group.reduce(0) { $0 + $1.bytes }
+            }.flatMap { $0 }
             plan.choose(chosen, among: local, keepAfter: keepAfter)
             let rest = excess - chosen.reduce(0) { $0 + $1.bytes }
             if rest > 0, chosen.count == visual.count {
@@ -473,6 +482,16 @@ public struct StorageBudget: Sendable {
             self.video = video
             self.audio = audio
             self.localOnly = localOnly
+        }
+    }
+
+    private static func endingTogether(_ visual: [Visual]) -> [[Visual]] {
+        visual.reduce(into: []) { groups, item in
+            if groups.last?.last?.endedAt == item.endedAt {
+                groups[groups.count - 1].append(item)
+            } else {
+                groups.append([item])
+            }
         }
     }
 

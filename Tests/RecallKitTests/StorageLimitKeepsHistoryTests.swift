@@ -46,14 +46,15 @@ private struct History {
         return path
     }
 
-    func addVideo(at hours: Double) throws {
+    func addVideo(at hours: Double, bytes: Int64? = nil) throws {
+        let bytes = bytes ?? pieceBytes
         _ = try database.video.insertSegment(
             VideoSegment(
                 displayID: 1,
-                file: try sparse(.video, date(hours), pieceBytes, "mov"),
+                file: try sparse(.video, date(hours), bytes, "mov"),
                 startedAt: date(hours),
                 endedAt: date(hours).addingTimeInterval(300),
-                bytes: Int(pieceBytes),
+                bytes: Int(bytes),
                 width: 2,
                 height: 2
             )
@@ -397,8 +398,34 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     #expect(try history.used() < whole / 2)
 
     try history.clean(free: gigabyte) { allow(0o700) }
-
     #expect(try history.videoFiles() == before)
+
+    var schedule = RetentionSchedule()
+    allow(0)
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    allow(0o700)
+    #expect(try #require(schedule.mark).used < whole / 2)
+    try history.clean(&schedule, at: 6, free: gigabyte)
+    #expect(try history.videoFiles() == before)
+}
+
+@Test(arguments: [(150_000_000, 12, 5), (90_000_000, 12, 3), (30_000_000, 5, 0)])
+func whatIsLeftOverCountsTowardTheNextCleanup(added: Int64, runs: Int, lost: Int) throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 10)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    let before = try history.videoFiles()
+    let used = try history.used()
+
+    for run in 1...runs {
+        try history.addVideo(at: Double(run * 6) - 3, bytes: added)
+        try history.clean(&schedule, at: Double(run * 6), free: gigabyte)
+    }
+
+    let gone = before.subtracting(try history.videoFiles()).count
+    #expect(gone == lost)
+    #expect(try history.used() <= used + history.pieceBytes + 5_000_000)
 }
 
 @Test func aBigImportOrAClockChangeCostsNoMoreThanWasRecorded() throws {
@@ -454,9 +481,15 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
 
     var schedule = RetentionSchedule()
     #expect(note(try history.clean(&schedule, at: 0, free: gigabyte)) == nil)
+    #expect(schedule.limitNote == nil)
     for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
     let low = try history.clean(&schedule, at: 6, free: gigabyte)
     #expect(try note(low) == expected(low, "free up space, or ", above: 37))
+
+    #expect(schedule.limitNote?.contains("To keep more, free up space, or set") == true)
+    try history.clean(&schedule, at: 12, free: 200 * gigabyte)
+    #expect(schedule.limitNote?.contains("deleted video from") == true)
+    #expect(schedule.limitNote?.contains("To keep more, set storage.budgetGB above 50") == true)
 
     let byHand = try history.clean(policy(20), at: 6, free: gigabyte)
     #expect(try note(byHand) == expected(byHand, "", above: 20))

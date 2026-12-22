@@ -296,7 +296,8 @@ extension AppDelegate {
                 }
                 statusWriter.retention = report.summary
                 retention.finished(report, startedAt: now)
-                if let note = report.limitNote() {
+                let note = retention.limitNote
+                if note != controller.state.storageLimitNote {
                     controller.update { $0.storageLimitNote = note }
                 }
             } catch {

@@ -9,10 +9,10 @@ With generated history on `main`, 36 GB of video and 1 GB free, one cleanup left
 - **Recall keeps its history and stops growing.** When space is low, one cleanup deletes at most as much as was recorded since the last one, oldest first. "Low" means what it always did: Recall uses more than a quarter of the free disk plus its own size.
 - **What was added** is the smaller of two numbers: how much Recall's size grew since the last cleanup, and the size of the video and audio recorded since then. The first leaves room for what expired. The second means that a wrong size can't cost old history. A clock change or an import would have to fool both.
 - **One measurement** decides both the limit and what to delete. With two, anything written in between would cost an old recording.
-- **Recordings are deleted whole, so only those that fit go.** What's left over counts toward the next cleanup.
+- **Recordings are deleted whole, so only those that fit go.** What's left over counts toward the next cleanup. Local-only recordings that ended at the same time go together or stay.
 - **The last cleanup's time and size stay in memory.** After a start, the first cleanup deletes no recordings or text for lack of space. Nothing new is stored. A cleanup that fails doesn't move the mark, unless there is none yet.
 - **Copies of the database from before an upgrade still go first** when space is low. They repeat what the database holds.
-- **Settings > Storage says when the limit deleted something,** what kind, how new and how to keep more. Freeing space is suggested only when low space caused it. The line stays until the limit deletes again or Recall quits.
+- **Settings > Storage says when the limit deleted something,** what kind, how new and how to keep more. Freeing space is suggested only when low space caused it. The advice follows the latest cleanup. The line stays until Recall quits.
 
 ## What stays the same
 
@@ -21,8 +21,9 @@ A budget set by hand, the tier budget of 20 or 50 GB, the keep-until dates, the 
 ## What it costs
 
 - Recall no longer gives space back when other apps need it. The person frees space, deletes history or sets a budget. Video recording still stops below 5 GB free.
-- **Recall can still grow on a low disk** by text, by less than one recording left over, and by what it records between a cleanup and the next start. If it never stays open for 6 hours, only the keep-until dates, the 20 or 50 GB budget and the stop on video below 5 GB free hold it back.
+- **Recall can still grow on a low disk** by text, by up to the size of the oldest recording that doesn't fit yet, and by what it records between a cleanup and the next start. If it never stays open for 6 hours, only the keep-until dates, the 20 or 50 GB budget and the stop on video below 5 GB free hold it back.
 - What expires isn't given back. After a quiet week on a low disk, Recall stays at the smaller size until it restarts or there is room.
+- With `storage.deleteOldTextWhenFull` on, deleting old text can also delete recordings of Recall's own window, as before. Those don't count toward what was added.
 - With Google Drive on, a low disk now moves only as much old media to Drive as was recorded since the last cleanup.
 
 This replaces the part of `2026-12-12-fit-the-storage-budget-to-free-disk.md` that says Recall deletes more when other apps fill the disk.

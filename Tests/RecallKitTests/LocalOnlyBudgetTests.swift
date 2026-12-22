@@ -230,6 +230,53 @@ private struct LocalOnlyFixture {
     #expect(fixture.exists(newer.segment.file) && fixture.exists(newer.page))
 }
 
+@Test func onALowDiskLocalOnlyVideoThatEndedTogetherFitsOrStays() throws {
+    let fixture = try LocalOnlyFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    func grow(_ path: String, to bytes: UInt64) throws {
+        let file = try FileHandle(forWritingTo: fixture.url(path))
+        try file.truncate(atOffset: bytes)
+        try file.close()
+    }
+    let together = [
+        try fixture.addLocalOnly(hoursAgo: 100), try fixture.addLocalOnly(hoursAgo: 100),
+    ]
+    let later = try fixture.addLocalOnly(hoursAgo: 90)
+    for files in together + [later] { try grow(files[0], to: 600_000_000) }
+    let start = fixture.hoursAgo(1)
+    let recent = fixture.media.newRelativePath(kind: .video, date: start, fileExtension: "mp4")
+    try fixture.write(recent, bytes: movieBytes)
+    try grow(recent, to: 1_300_000_000)
+    _ = try fixture.row(recent, from: start, minutes: 5, bytes: 1_300_000_000, size: 2)
+    let total = try fixture.total()
+    #expect(total > 3_100_000_000)
+
+    func clean(added: Int64) throws -> BudgetReport {
+        let report = try RetentionJob(
+            database: fixture.database,
+            mediaFolder: fixture.media,
+            policy: RetentionPolicy(
+                videoDays: 3_650,
+                audioDays: 3_650,
+                budgetBytes: 50_000_000_000,
+                fitsFreeSpace: true
+            ),
+            lastCleanup: CleanupMark(at: fixture.hoursAgo(6), used: total - added),
+            freeSpace: { _ in 0 }
+        ).run(now: fixture.now)
+        return try #require(report.budget)
+    }
+
+    let small = try clean(added: 700_000_000)
+    #expect(small.localOnly == 0)
+    #expect(small.summary.contains("Nothing was deleted. What was added counts"))
+    #expect(together.joined().allSatisfy(fixture.exists))
+
+    #expect(try clean(added: 1_250_000_000).localOnly == 2)
+    #expect(together.joined().allSatisfy { !fixture.exists($0) })
+    #expect(later.allSatisfy(fixture.exists))
+}
+
 @Test func localOnlyFromTheLastDayIsNeverDeletedForBudget() throws {
     let fixture = try LocalOnlyFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }
