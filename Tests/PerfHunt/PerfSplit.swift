@@ -276,6 +276,23 @@ enum Split {
         }
     }
 
+    static func first(_ folder: URL, _ label: String, _ tool: String) throws {
+        let client = try SplitClient(executable, ["splitserver", folder.path])
+        try client.start()
+        let opened = try stats(client)["open"] ?? 0
+        let calls = try questions()[1...4].map { try call(client, tool, $0) }
+        for (index, parts) in calls.enumerated() {
+            print(
+                String(
+                    format: "FIRST\t%@\t%@\t%d\ttotal %.0f\topen %.0f\t%@\t%.0f",
+                    label as NSString, tool as NSString, index, parts["total"] ?? 0, opened,
+                    text(parts) as NSString, parts["digest"] ?? 0
+                )
+            )
+        }
+        client.stop()
+    }
+
     static func profile(_ folder: URL, _ tool: String, _ file: String) throws {
         let client = try SplitClient(executable, ["splitserver", folder.path])
         try client.start()
@@ -370,6 +387,8 @@ enum Split {
         case "splitlaunch": try launch(arguments[2], arguments[3])
         case "splitprofile":
             try profile(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
+        case "splitfirst":
+            try first(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
         case "splitlayers": try layers(URL(fileURLWithPath: arguments[2]))
         case "splitrecorder": try await recorder(URL(fileURLWithPath: arguments[2]))
         case "coldscan":
