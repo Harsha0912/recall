@@ -180,6 +180,7 @@ struct MCPVisualCoverageTests {
     @Test(
         arguments: [
             (nil, [OwnApp.bundleID], true, true),
+            ("com.example.Vault", [OwnApp.bundleID], true, true),
             ("com.example.Vault", [OwnApp.bundleID, "example.sketch"], true, true),
             ("com.example.Vault", [OwnApp.bundleID], false, false),
             ("com.example.Vault", [OwnApp.bundleID, "com.example.Vault"], true, false),
@@ -244,7 +245,7 @@ struct MCPVisualCoverageTests {
                         start: $0.capturedAt,
                         end: $0.capturedAt.addingTimeInterval(0.001),
                         state: .fresh(offsetMilliseconds: $0.offsetMilliseconds, source: .stream),
-                        apps: VisibleApps(bundleIDs: apps, browserWindows: 0)
+                        apps: VisibleApps(bundleIDs: apps.sorted(), browserWindows: 0)
                     )
                 },
                 attribution: .captureFilter
