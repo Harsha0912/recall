@@ -545,7 +545,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
 - `google-drive-forget` lists recordings deleted while Google Drive is on. The app deletes their copies on Drive at its next backup, then removes the names.
-- `recall.db-purge-pending` is an empty file that appears when a delete removed text from search but could not finish scrubbing the database file. The app retries every 5 seconds, and the next delete or retention run tries too. The file goes away when the scrub finishes.
+- `recall.db-purge-pending` holds a random ID and exists from the start of each delete until its scrub of the database file finishes. If the scrub can't finish, the app retries every 5 seconds, and the next delete or retention run tries too.
 
 Outside that folder:
 

@@ -83,6 +83,7 @@ public struct RetentionJob: Sendable {
                 report.textRecords = expired.records
                 report.videoSegments += expired.videoSegments
                 copyFiles += expired.videoSegments.map(\.file)
+                if report.textRecords > 0 { try database.markPurgePending() }
             }
             return report
         }
@@ -101,10 +102,7 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
-        let purged = (try? database.purgeDeletedContent(textDeleted: report.textRecords > 0))
-        if report.textRecords > 0, purged != true {
-            database.markPurgePending()
-        }
+        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
         deleteFiles(of: &report)
         do {
             try DriveForgetList.addIfEnabled(copyFiles, in: directory)

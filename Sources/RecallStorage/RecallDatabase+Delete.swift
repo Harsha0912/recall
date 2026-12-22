@@ -55,6 +55,7 @@ extension RecallDatabase {
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
         var deleted = try inTransaction {
+            try markPurgePending()
             var deleted = DeletedRecords()
             let framesBefore = try video.frameCount()
             let copies =
@@ -85,9 +86,6 @@ extension RecallDatabase {
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false
-        if !deleted.purged {
-            markPurgePending()
-        }
         do {
             let result = try BackupRetirement.finish(in: database, directory: directory)
             deleted.backups = result.removed
