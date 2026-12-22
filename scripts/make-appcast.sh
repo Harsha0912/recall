@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPOSITORY="Harsha0912/recall"
-SPARKLE_ACCOUNT="io.github.harsha0912.recall.sparkle"
+SPARKLE_ACCOUNT="io.github.harsha0912.recall.updates"
 
 usage() {
     echo "usage: scripts/make-appcast.sh --release <folder> --tag <tag> --public-key <base64>" >&2
