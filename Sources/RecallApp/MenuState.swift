@@ -69,6 +69,15 @@ struct MenuState: Equatable {
         return audio.components(separatedBy: ", system ").dropFirst().first ?? ""
     }
 
+    var meetingCaption: String? {
+        if let app = meeting.active?.app, !meeting.microphoneOnly,
+            systemStatus.hasPrefix("waiting to retry")
+        {
+            return app.displayName + " · Waiting to record its sound"
+        }
+        return meeting.caption
+    }
+
     enum AudioIssue: String {
         case unavailable = "System audio needs attention."
         case limited = "System audio may be limited."
