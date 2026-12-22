@@ -34,7 +34,8 @@ struct AudioSegmentSaver: Sendable {
 
     func save(
         _ chunk: AudioChunk,
-        permission: AudioSavePermission = .standard
+        permission: AudioSavePermission = .standard,
+        onKept: () -> Void = {}
     ) throws -> AudioSegment {
         try permission.check()
         let store = try mediaFiles.store()
@@ -76,11 +77,12 @@ struct AudioSegmentSaver: Sendable {
                     try? store.delete(file)
                     throw CancellationError()
                 }
-                PendingMediaRows.keepOrRecordLoss(pending, in: store)
+                let kept = PendingMediaRows.keepOrRecordLoss(pending, in: store)
                 guard permission.allows() else {
                     try PendingMediaRows.discard(file, in: store)
                     throw CancellationError()
                 }
+                if kept { onKept() }
             } else {
                 try? store.delete(file)
             }
@@ -98,12 +100,13 @@ struct AudioSegmentSaver: Sendable {
         (try? database.audioSegments.segment(id: identity.id))?.identity == identity
     }
 
-    func delete(segments: Set<AudioSegment.Identity>) {
+    @discardableResult
+    func delete(segments: Set<AudioSegment.Identity>) -> [ClosedRange<Date>] {
         let targets = unfinishedDeletes.withLock { unfinished in
             defer { unfinished = [] }
             return unfinished.union(segments)
         }
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty else { return [] }
         var failures: [any Error] = []
         for identity in targets {
             do {
@@ -112,22 +115,27 @@ struct AudioSegmentSaver: Sendable {
                 failures.append(error)
             }
         }
+        var rows: [AudioSegment] = []
         do {
-            try database.inTransaction {
-                for identity in targets {
-                    try database.audioSegments.delete(id: identity.id, matchingFile: identity.file)
+            rows = try database.inTransaction {
+                try targets.compactMap {
+                    try database.audioSegments.delete(id: $0.id, matchingFile: $0.file)
                 }
             }
         } catch {
             failures.append(error)
+            rows = segments.compactMap { try? database.audioSegments.segment(id: $0.id) }
         }
-        guard !failures.isEmpty else { return }
+        let ranges = rows.filter { $0.identity.map(segments.contains) == true }
+            .map { $0.startedAt...max($0.startedAt, $0.endedAt) }
+        guard !failures.isEmpty else { return ranges }
         unfinishedDeletes.withLock { $0.formUnion(targets) }
         for error in failures {
             AudioLog.logger.error(
                 "could not delete dropped audio: \(String(describing: error), privacy: .public)"
             )
         }
+        return ranges
     }
 
     func finishDeletes() {
