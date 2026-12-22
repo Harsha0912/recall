@@ -44,7 +44,9 @@ struct RetentionRunCommand: ParsableCommand {
         if !dryRun,
             let jump = try job.dateJump(by: CleanupDates(dataDirectory: directory), now: now)
         {
-            FileHandle.standardError.write(Data("Retention: \(jump.line)\n".utf8))
+            FileHandle.standardError.write(
+                Data("Retention: \(jump.line)\n\(DateJump.onlyWhileOpen)\n".utf8)
+            )
             throw ExitCode.failure
         }
         let report = try job.run(now: now, dryRun: dryRun)

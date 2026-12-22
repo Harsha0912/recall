@@ -256,7 +256,7 @@ recall retention run
 
 `recall status` shows the last run.
 
-If the Mac's date is suddenly more than 2 days later than Recall expected, this cleanup waits a day. After more than a week, or 3 days if any limit is under 14 days, it waits until you confirm the date in Settings > Storage. A Mac that was switched off that long looks the same. After more than 2 days asleep it waits 10 minutes. If the date is put right, the cleanup carries on by itself. Delete Recent and `recall delete` never wait.
+If the Mac's date is suddenly more than 2 days later than Recall expected, this cleanup waits a day. After more than a week, or 3 days if any limit is under 14 days, it waits until you confirm the date in Settings > Storage. A Mac that was switched off that long looks the same. After more than 2 days asleep it waits 10 minutes. If the date is put right, the cleanup carries on by itself. The app has to be open for a wait to end, so `recall retention run` alone keeps waiting. Delete Recent and `recall delete` never wait.
 
 ## Search
 

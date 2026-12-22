@@ -33,6 +33,8 @@ public struct DateJump: Equatable, Sendable {
         }
     }
 
+    public static let onlyWhileOpen = "The Recall app has to be open for the wait to end."
+
     var spared: DateInterval {
         DateInterval(
             start: since.addingTimeInterval(-Double(days + 1) * CleanupDates.day),
@@ -51,7 +53,7 @@ public final class CleanupDates: @unchecked Sendable {
     static let wait: TimeInterval = day
     static let small: TimeInterval = 60 * 60
     static let settling: TimeInterval = 10 * 60
-    static let saveEvery: TimeInterval = 30 * 60
+    static let saveEvery: TimeInterval = 9 * 60
 
     struct Saved: Codable, Equatable {
         var version = 1
@@ -130,6 +132,7 @@ public final class CleanupDates: @unchecked Sendable {
             next.move(to: now, steady)
             let asks = next.ahead > asksAfter
             if abs(next.ahead) <= Self.small || !asks && next.waited >= Self.wait { next.trust() }
+            if asks { next.waited = 0 }
             remember(next, asks: asks)
             func waits(_ time: TimeInterval, for wait: DateJump.Wait) -> DateJump {
                 DateJump(days: Int((time / Self.day).rounded()), since: next.since, wait: wait)

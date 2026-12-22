@@ -21,7 +21,7 @@ Recall keeps the date it expects. While it runs, it measures how much time reall
 
 ## What waits
 
-Everything Recall deletes by date or for space: the age limits, the storage limit, database copies from before an upgrade, and moving old files to Google Drive. `recall retention run` waits too, and says why.
+Everything Recall deletes by date or for space: the age limits, the storage limit, database copies from before an upgrade, and moving old files to Google Drive. `recall retention run` waits too, and says why. The app has to be open for the wait to end.
 
 - **Leftover files are still cleared** during the wait, such as those a delete couldn't remove. Files from around the jump stay, because one of them may still be in use. That includes decrypted copies made for playing, and the clearing at launch.
 - **Delete Recent and `recall delete` don't wait.** They never look at the saved date.
@@ -31,7 +31,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 `cleanup-dates.json` holds the date Recall expects and, when the Mac's date differs, the date the Mac showed at that moment. Nothing else is saved.
 
-Recall checks and saves the date once an hour, and every minute while it waits. After a restart it can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
+Recall checks and saves the date 10 minutes after it opens, then once an hour, and every minute while it waits. After a restart it can't measure how long it was closed. It takes a gap of up to 2 days as normal. During a wait it accepts up to a day more than the limit for asking, so the wait can also end across restarts, but never in the first 10 minutes. That means a second jump during that time isn't always noticed.
 
 - **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened.
 - **From a newer version:** it reads the fields it knows.

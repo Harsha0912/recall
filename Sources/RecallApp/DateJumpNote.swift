@@ -57,8 +57,8 @@ struct DateJumpNote: View {
             timeZone: calendar.timeZone
         )
         return "It says \(today.formatted(style)). That’s \(jump.days) days later than Recall "
-            + "expected, so Recall has stopped deleting old recordings. After a long time off, "
-            + "that’s normal."
+            + "expected, so Recall has stopped deleting old recordings. That’s normal if this "
+            + "Mac was switched off for that long."
     }
 
     static func choice(

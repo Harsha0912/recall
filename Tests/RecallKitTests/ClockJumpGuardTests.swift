@@ -413,6 +413,46 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     #expect(try history.left().sound == 0)
 }
 
+@Test func shortWeeklySessionsAskNothing() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var cleanups = 0
+    for week in 0...6 {
+        var app = try history.restartedApp()
+        let start = history.at(Double(week) * 7) + Double(week) * 300
+        for minute in 0...30 {
+            let clock = start + Double(minute) * 60
+            if try app.timer(clock: clock, after: 60) { cleanups += 1 }
+            #expect(app.jump?.asks != true)
+        }
+    }
+
+    #expect(cleanups == 4)
+}
+
+@Test func anUnansweredQuestionNeverCountsAsWaiting() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    let wrong = history.at(7) + 1_200
+    try app.timer(clock: wrong)
+    for step in 1...8 {
+        try app.timer(clock: wrong + Double(step) * quarter, after: quarter)
+        #expect(app.jump?.asks == true)
+    }
+    let corrected = wrong + 2 * clockDay - 1_800
+    let ran = try app.timer(clock: corrected + 60, after: 60)
+    #expect(!ran)
+    #expect(app.jump?.wait == .aDay)
+    #expect(try history.left() == before)
+
+    let ranAfterHours = try app.timer(clock: corrected + 23 * hour, after: 23 * hour - 60)
+    let ranAfterADay = try app.timer(clock: corrected + 25 * hour, after: 2 * hour)
+    #expect(!ranAfterHours && ranAfterADay)
+}
+
 @Test func aSecondJumpStartsTheWaitAgain() throws {
     let history = try ClockHistory()
     defer { history.remove() }
