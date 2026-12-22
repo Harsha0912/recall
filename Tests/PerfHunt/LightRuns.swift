@@ -549,6 +549,7 @@ enum LightRuns {
         case "ocronce": try await ocrOnce(reads: Int(value(1, 1)), width: Int(value(2, 1_470)), height: Int(value(3, 956)))
         case "ocridle": try await ocrIdle()
         case "backlog": try await backlog(count: Int(value(1, 40)), files: files)
+        case "changed": try ChangedPart.run(words[1], steps: Int(value(2, 21)))
         case "hog": hog(Int(value(1, 6_000)))
         case "call": try await call(minutes: value(1, 6), speed: value(2, 1), files: files)
         default: throw CocoaError(.featureUnsupported)

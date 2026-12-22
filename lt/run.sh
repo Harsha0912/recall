@@ -16,6 +16,7 @@ mkdir -p "$PERF_DIR" "$RECALL_MODELS_DIR"
 fluid="$HOME/Library/Application Support/FluidAudio"
 [ -e "$fluid" ] && had=1 || had=0
 products="PerfHunt recall"
+[ "$shard" = changed ] && products=PerfHunt
 if [ "$shard" = air ]; then echo "SPEECH_MODELS_ALREADY_HERE $had"; had=1; products=PerfHunt; fi
 s=$(date +%s)
 for product in $products; do
@@ -161,6 +162,8 @@ PY
         echo "WINDOWS $w"; PERF_NOWATCH=1 PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff
       done; done
       echo WATCHED; for w in 4 1; do echo "WINDOWS $w"; PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff; done;;
+    changed)
+      for n in 1 2 3; do echo "ROUND $n"; for scene in typing terminal counter corner edits newpage; do r changed $scene 21; done; done;;
     air)
       began=$(date +%s)
       voices
