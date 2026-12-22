@@ -59,6 +59,7 @@ actor FrameFlow {
         sync.started(on: displays, plan: plan)
         witness.streamShows(plan, on: displays, since: nil)
         gate.filters.started(plan, on: displays)
+        for display in displays { gate.streamShows(plan, on: display) }
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -116,7 +117,7 @@ actor FrameFlow {
                 ledger.dropped(.filterChanging)
                 return false
             }
-            let front = gate.frontWindow()
+            let front = gate.frontWindow(in: admitted.filter)
             if let ticket = frame.fillTicket,
                 let refusal = ticket.refusal(
                     issuer: gate.identity,
@@ -173,6 +174,11 @@ actor FrameFlow {
             ledger.dropped(.unjudgedWindow)
             return true
         }
+    }
+
+    nonisolated func windowAppeared(at time: ContinuousClock.Instant, of processID: Int32) {
+        guard !gate.leavesOutNewWindows(of: processID) else { return }
+        windowAppeared(at: time)
     }
 
     nonisolated func windowAppeared(at time: ContinuousClock.Instant) {

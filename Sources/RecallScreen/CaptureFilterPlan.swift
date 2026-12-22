@@ -186,6 +186,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     }
 
     public func streamChange(from shown: CaptureFilterPlan) -> StreamChange {
+        if isWindowByWindow || shown.isWindowByWindow { return namedChange(from: shown) }
         if !exceptedWindowIDs.isSubset(of: shown.exceptedWindowIDs)
             || !leftOutProcessIDs.isDisjoint(with: shown.includedProcessIDs)
             || makesLocalOnly(beyond: shown)

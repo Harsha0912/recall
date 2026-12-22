@@ -64,6 +64,7 @@ extension SCShareableContent {
             exceptingWindows: windows.filter {
                 plan.exceptedWindowIDs.contains($0.windowID)
                     || plan.ownWindows[$0.windowID] != nil
+                    || plan.names($0.windowID, of: $0.owningApplication?.processID)
             }
         )
     }

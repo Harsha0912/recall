@@ -1,6 +1,7 @@
 import Foundation
 import RecallScreen
 import Testing
+import os
 
 private final class FakeToken: BrowserWatchToken, @unchecked Sendable {
     private let lock = NSLock()
@@ -247,5 +248,19 @@ private final class EventCount: @unchecked Sendable {
 
     #expect(events.watchedProcessIDs == [5])
     #expect(host.attemptCount(5) == 1)
+    events.stop()
+}
+
+@Test func anEventSaysWhichAppOpenedTheWindow() {
+    let host = FakeBrowserWatchHost(running: [7, 9])
+    let events = BrowserWindowEvents(host: host)
+    let apps = OSAllocatedUnfairLock(initialState: [Int32]())
+    events.start(onWindowOf: { app in apps.withLock { $0.append(app) } })
+
+    host.createWindow(in: 9)
+    host.createWindow(in: 7)
+    host.launch(11)
+
+    #expect(apps.withLock { $0 } == [9, 7, 11])
     events.stop()
 }

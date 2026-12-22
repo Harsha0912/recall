@@ -25,6 +25,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
+        childWindows: Bool = true,
         fillTicket: @escaping @Sendable (UInt32) -> FillTicket?,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
@@ -36,8 +37,16 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         let scale = Double(filter.pointPixelScale) * settings.resolutionScale
         let width = Int(Double(display.width) * scale)
         let height = Int(Double(display.height) * scale)
-        streamConfiguration = Self.configuration(width: width, height: height, settings: settings)
-        snapshotConfiguration = Self.configuration(width: width, height: height, settings: settings)
+        let configuration = {
+            Self.configuration(
+                width: width,
+                height: height,
+                settings: settings,
+                childWindows: childWindows
+            )
+        }
+        streamConfiguration = configuration()
+        snapshotConfiguration = configuration()
         maxFramesPerSecond = settings.maxFramesPerSecond
         steady = settings.trial.steadySampling
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
@@ -322,7 +331,8 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     static func configuration(
         width: Int,
         height: Int,
-        settings: FrameSourceSettings
+        settings: FrameSourceSettings,
+        childWindows: Bool = true
     ) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = max(2, width / 2 * 2)
@@ -334,6 +344,9 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         )
         configuration.showsCursor = settings.trial.steadySampling
         configuration.queueDepth = 4
+        if !childWindows, #available(macOS 14.2, *) {
+            configuration.includeChildWindows = false
+        }
         return configuration
     }
 }

@@ -60,23 +60,40 @@ public struct FilterInEffect: Equatable, Sendable {
     public var includedProcessIDs: Set<Int32>
     public var exceptedWindowIDs: Set<UInt32>
     var ownWindowIDs: Set<UInt32> = []
+    var windowByWindow: Set<Int32> = []
+    var streams: [FilterContents] = []
 
     public init(includedProcessIDs: Set<Int32>, exceptedWindowIDs: Set<UInt32>) {
         self.includedProcessIDs = includedProcessIDs
         self.exceptedWindowIDs = exceptedWindowIDs
     }
 
-    init(_ plan: CaptureFilterPlan) {
+    init(_ plan: CaptureFilterPlan, streams: [FilterContents]? = nil) {
         self.init(
             includedProcessIDs: plan.includedProcessIDs,
             exceptedWindowIDs: plan.exceptedWindowIDs
         )
         ownWindowIDs = Set(plan.ownWindows.keys)
+        windowByWindow = plan.windowByWindow
+        self.streams = streams ?? []
     }
 
     public func hides(windowID: UInt32, processID: Int32) -> Bool {
         if ownWindowIDs.contains(windowID) { return false }
+        guard streams.isEmpty else {
+            return !streams.contains { $0.shows(windowID: windowID, processID: processID) }
+        }
         return !includedProcessIDs.contains(processID) || exceptedWindowIDs.contains(windowID)
+    }
+
+    func mayLack(windowID: UInt32, processID: Int32) -> Bool {
+        guard !streams.isEmpty else { return hides(windowID: windowID, processID: processID) }
+        return !streams.allSatisfy { $0.shows(windowID: windowID, processID: processID) }
+    }
+
+    func passesOver(_ window: OnScreenWindow) -> Bool {
+        windowByWindow.contains(window.processID)
+            && hides(windowID: window.windowID, processID: window.processID)
     }
 }
 

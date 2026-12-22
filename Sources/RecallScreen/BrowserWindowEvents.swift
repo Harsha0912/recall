@@ -11,7 +11,7 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     private let host: any BrowserWatchHost
     private let lock = NSLock()
     private var session = 0
-    private var onEvent: (@Sendable () -> Void)?
+    private var onEvent: (@Sendable (Int32) -> Void)?
     private var watched: [Int32: any BrowserWatchToken] = [:]
     private var retries: [Int32: any BrowserWatchToken] = [:]
     private var browsers: (any BrowserWatchToken)?
@@ -31,6 +31,10 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     }
 
     public func start(onEvent: @escaping @Sendable () -> Void) {
+        start(onWindowOf: { _ in onEvent() })
+    }
+
+    public func start(onWindowOf onEvent: @escaping @Sendable (Int32) -> Void) {
         stop()
         let current = lock.withLock {
             session += 1
@@ -98,11 +102,11 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
     }
 
     private func launched(_ processID: Int32, session current: Int) {
-        let (handler, watches) = lock.withLock { () -> ((@Sendable () -> Void)?, Bool) in
+        let (handler, watches) = lock.withLock { () -> ((@Sendable (Int32) -> Void)?, Bool) in
             current == session ? (onEvent, watchesWindows) : (nil, false)
         }
         guard let handler else { return }
-        handler()
+        handler(processID)
         guard watches else { return }
         forget(processID, session: current)
         watch(processID, attempt: 0, session: current)
@@ -128,7 +132,8 @@ public final class BrowserWindowEvents: WindowEventWatch, @unchecked Sendable {
 
     private func watch(_ processID: Int32, attempt: Int, session current: Int) {
         guard let onEvent = lock.withLock({ current == session ? onEvent : nil }) else { return }
-        guard let token = host.watchWindowsCreated(processID: processID, onEvent: onEvent) else {
+        let created = host.watchWindowsCreated(processID: processID) { onEvent(processID) }
+        guard let token = created else {
             retry(processID, attempt: attempt, session: current)
             return
         }

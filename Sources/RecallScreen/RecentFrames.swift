@@ -117,7 +117,7 @@ public final class RecentFrames: WindowPixelSource, @unchecked Sendable {
                 return
             }
             guard let filter = frame.filter, let front = frame.front,
-                !filter.hides(windowID: front.windowID, processID: front.place.processID),
+                !filter.mayLack(windowID: front.windowID, processID: front.place.processID),
                 front.place.frame.intersects(front.display)
             else {
                 if let verification {

@@ -37,6 +37,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
     static let displaysChanged = "the displays changed"
+    static let filterWayChanged = "changing how browser windows are left out"
+
+    static func isPlanned(_ reason: String) -> Bool {
+        reason == displaysChanged || reason == filterWayChanged
+    }
 
     private var streams: [any CapturedDisplay] = []
     private var opening: UUID?
@@ -44,6 +49,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
+    private var way = FilterWay()
     private var arrival = ArrivalBlock()
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -110,6 +116,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial.recordsEvidence
+        way.wants(
+            settings.trial.checkedBrowserWindows && !recordingEvidence
+                && CaptureFilterPlan.canNameWindows
+        )
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
@@ -128,9 +138,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        way.started(with: plan, at: startedAt)
+        let childWindows = way.childWindows
         let stopped: @Sendable (String) -> Void = { reason in
             Task {
-                if reason != Self.displaysChanged { await self.interrupted(token) }
+                if !Self.isPlanned(reason) { await self.interrupted(token) }
                 onStop(reason)
             }
         }
@@ -164,6 +176,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     display: display,
                     filter: filter,
                     settings: settings,
+                    childWindows: childWindows,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
                     onFrame: gated(
                         flow: flow,
@@ -292,7 +305,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func surveyScreen() async throws -> SurveyedScreen {
-        let (content, plan) = try await survey()
+        let (content, plan) = try await captureSurvey(starting: true).take()
         return SurveyedScreen(content: content, plan: plan)
     }
 
@@ -377,11 +390,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
         try await captureSurvey().take { watch?.phase($0) }
     }
 
-    func captureSurvey() -> CaptureSurvey {
+    func captureSurvey(starting: Bool = false) -> CaptureSurvey {
         CaptureSurvey(
             exclusions: exclusions,
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence,
+            checkedBrowserWindows: starting ? way.isWanted : way.namesWindows,
             detection: detection,
             addresses: addresses,
             records: records
@@ -440,16 +454,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
         let targets = streams.map(DisplayReference.init)
+        let owners = content.windowOwners()
+        let childWindows = way.childWindows
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
             plan: plan,
             displays: streams.map(\.displayID),
-            listed: content.windowOwners(),
+            listed: owners,
             makeFilter: { id in
-                guard let display = snapshot.displays.first(where: { $0.displayID == id }) else {
-                    return nil
-                }
+                guard plan.fits(childWindows: childWindows),
+                    let display = snapshot.displays.first(where: { $0.displayID == id })
+                else { return nil }
                 return snapshot.filter(for: display, plan: plan)
             },
             update: { id, filter in
@@ -478,6 +494,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
+        }
+        if way.startsOver(after: plan, owners: owners, at: startedAt), let report = reportStop {
+            reportStop = nil
+            report(Self.filterWayChanged)
         }
     }
 
@@ -525,10 +545,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
         let events = BrowserWindowEvents(host: host)
         windowEvents = events
-        events.start { [weak self] in
-            flow.windowAppeared(at: ContinuousClock.now)
+        events.start(onWindowOf: { [weak self] processID in
+            flow.windowAppeared(at: ContinuousClock.now, of: processID)
             Task { await self?.refresh(for: flow) }
-        }
+        })
         OwnWindows.shared.onChange { [weak self] in
             Task { await self?.refresh(for: flow) }
         }

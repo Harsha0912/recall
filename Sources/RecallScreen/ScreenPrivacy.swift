@@ -162,11 +162,16 @@ struct FrontWindowRead: Equatable, Sendable {
 }
 
 enum FrontWindowJudge {
-    static func frontWindow(in windows: [OnScreenWindow], ownProcessID: Int32) -> OnScreenWindow? {
+    static func frontWindow(
+        in windows: [OnScreenWindow],
+        ownProcessID: Int32,
+        filter: FilterInEffect? = nil
+    ) -> OnScreenWindow? {
         windows.first { window in
             window.layer == 0 && window.processID != ownProcessID
                 && window.frame.width >= ScreenWindow.normalMinimumSide
                 && window.frame.height >= ScreenWindow.normalMinimumSide
+                && filter?.passesOver(window) != true
         }
     }
 
@@ -201,7 +206,7 @@ enum FrontWindowJudge {
         read: (FrontApp, OnScreenWindow) -> FrontWindowRead?,
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowVerdict {
-        let front = frontWindow(in: windows, ownProcessID: ownProcessID)
+        let front = frontWindow(in: windows, ownProcessID: ownProcessID, filter: filter)
         if let arrived, arrived != FrontWindowStamp(front) {
             let name = front.flatMap { app($0.processID)?.name }
             return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: name))
