@@ -35,7 +35,7 @@ def ps():
 
 
 def group(path):
-    if path.startswith(str(app)):
+    if path.removeprefix("/private").startswith(str(app).removeprefix("/private")):
         return "Recall:" + path.rsplit("/", 1)[-1]
     return path.rsplit("/", 1)[-1].strip("()")
 
@@ -207,17 +207,22 @@ class Recall:
             time.sleep(3)
         if arm == "sound":
             say(" ", self.command("call-mode", "on"))
-        if arm == "steady":
+        if arm == "paused":
+            say(" ", self.command("pause"))
+        if arm in ("steady", "text"):
             file = self.home / "data/control.json"
             state = json.loads(file.read_text())
-            state["visualTrial"] = {"steadySampling": True, "keepUnreadAddressLocally": False}
+            if arm == "steady":
+                state["visualTrial"] = {"steadySampling": True, "keepUnreadAddressLocally": False}
+            else:
+                state["visualRecordEnabled"] = False
             part = file.with_suffix(".part")
             part.write_text(json.dumps(state))
             part.chmod(0o600)
             part.replace(file)
         time.sleep(4)
         state = json.loads((self.home / "data/app-status.json").read_text()).get("state")
-        if state != "recording":
+        if state != ("paused" if arm == "paused" else "recording"):
             self.status()
             self.stop()
             raise SystemExit(f"NOT RECORDING: {state}")
@@ -312,6 +317,7 @@ PLANS = {
     "smoke": [("default", smoke), ("sound", smoke), ("steady", smoke), ("none", smoke)],
     "short": [(arm, short) for arm in ("none", "default", "sound", "steady", "steady", "sound", "default", "none")],
     "again": [(arm, short) for arm in ("default", "none", "steady", "sound", "sound", "steady", "none", "default")],
+    "why": [(arm, short) for arm in ("none", "default", "text", "paused", "paused", "text", "default", "none")],
     "full": [("none", whole), ("default", whole), ("none", short), ("default", short)],
     "full-r": [("default", whole), ("none", whole), ("default", short), ("none", short)],
 }
