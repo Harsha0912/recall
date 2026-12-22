@@ -60,6 +60,7 @@ public struct FrameTally: Equatable, Sendable {
     public var longestSurvey: Duration?
     public var surveys = SurveyTimes()
     var surveyCounts: ScreenSurveyCounts?
+    public var sharing = ShareTally()
 
     public init() {}
 
@@ -73,8 +74,7 @@ public struct FrameTally: Equatable, Sendable {
     }
 
     public var lines: [String] {
-        guard let surveyCounts else { return frameLines }
-        return frameLines + [surveyCounts.line]
+        frameLines + [sharing.line, surveyCounts?.line].compactMap(\.self)
     }
 
     private var frameLines: [String] {
@@ -106,6 +106,7 @@ public struct FrameTally: Equatable, Sendable {
 
 public final class FrameLedger: @unchecked Sendable, Equatable {
     public static let logInterval: Duration = .seconds(1)
+    public static let sharingLogInterval: Duration = .seconds(60)
 
     private let lock = NSLock()
     private var tally = FrameTally()
@@ -113,6 +114,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private var pendingReleased = 0
     private var pendingDrops: [FrameDrop: Int] = [:]
     private var lastLog: ContinuousClock.Instant?
+    private var lastSharingLog: ContinuousClock.Instant?
     private var watchedSince: ContinuousClock.Instant?
     private var lastFrame: ContinuousClock.Instant?
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -185,6 +187,18 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
             pendingReleased += count
         }
         report()
+    }
+
+    func judged(_ refusals: [ShareRefusal?]) {
+        guard !refusals.isEmpty else { return }
+        let time = now()
+        let line: String? = lock.withLock {
+            for refusal in refusals { tally.sharing.count(refusal) }
+            if let lastSharingLog, time - lastSharingLog < Self.sharingLogInterval { return nil }
+            lastSharingLog = time
+            return tally.sharing.total
+        }
+        if let line { write("visual " + line) }
     }
 
     func dropped(_ reason: FrameDrop, count: Int = 1) {
