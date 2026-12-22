@@ -108,6 +108,9 @@ def main(answers, *runs):
             print(f"no answer     n {len(none):3} without a warning {silent}")
         else:
             scores = handed(key, found)
+            for part in ("time", "text"):
+                bits = "".join("1" if scores[q["id"]][part] else "0" for q in key)
+                print("BITS", way, part, bits)
             groups = collections.defaultdict(list)
             for question in real:
                 if question.get("extra"):
