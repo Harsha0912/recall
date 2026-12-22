@@ -176,3 +176,16 @@ let package = Package(
         ),
     ]
 )
+
+let appAndAudioTests: Set = ["RecallAppTests", "RecallAudioTests"]
+
+switch Context.environment["RECALL_TEST_PART"] {
+case nil, "", "all":
+    break
+case "app-and-audio":
+    package.targets.removeAll { $0.type == .test && !appAndAudioTests.contains($0.name) }
+case "others":
+    package.targets.removeAll { $0.type == .test && appAndAudioTests.contains($0.name) }
+case let part?:
+    fatalError("unknown RECALL_TEST_PART: \(part)")
+}
