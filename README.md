@@ -247,7 +247,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). If the disk is completely full, Recall may delete an expired recording's file before it removes the recording from the database. To run it now:
+Old audio and video are also deleted automatically, at launch and every 6 hours, and up to once an hour while less than 5 GB is free: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`), at launch and every 6 hours. If the disk is completely full, Recall may delete an expired recording's file before it removes the recording from the database. To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete
@@ -504,7 +504,7 @@ What happens to these recordings:
 - `recall feedback preview` always leaves them out.
 - Their video is deleted after half your video limit: 7 days with the 14-day limit.
 - Their text is deleted once it is 7 days old, or half your text limit if that is shorter, but only by a cleanup that also finds other text past its limit. Changing a setting never deletes them by itself.
-- If you shorten the text or video limit, or cleanup removes video early to save space, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
+- If you shorten the text or video limit, or cleanup removes video early to save space or because space is low, a recording of a Recall window can keep showing something that was removed until the recording itself goes.
 - If `storage.deleteOldTextWhenFull` is on and cleanup deletes old text to save space, it also deletes every Recall-window recording made since that text.
 - They stay out of search and latest results unless you filter by the Recall app. A time range, such as a marked one, includes them, but the list of recent errors never does.
 - When a Recall window closes or leaves a display, at most 2 more seconds of that display's video count as part of its recording and are deleted with it. The same goes for a display it crossed on the straight path between two places Recall saw it. No other display is included.
@@ -561,7 +561,7 @@ One catch about backups: the login keychain is an ordinary file, and Time Machin
 
 If the database or the media files exist but their key is gone, Recall stops with an error instead of making a new key, because a new key can never open old files. Recall never replaces a saved key either: saving is add-only, and a program that loses the race to make a key reads the winner's.
 
-Recall removes leftover files on its own: media files no recording points at (for example when deleting a file failed), half-written files from a crash, and decrypted playback copies in the temp folder. It does this at launch and with each retention run, and it never touches a file changed in the last 15 minutes.
+Recall removes leftover files on its own: media files no recording points at (for example when deleting a file failed), half-written files from a crash, and decrypted playback copies in the temp folder. It does this at launch and with each regular retention run, and it never touches a file changed in the last 15 minutes. An early run, when space is low, removes only the playback copies.
 
 ARCHITECTURE.md shows the order in which the privacy steps run.
 
