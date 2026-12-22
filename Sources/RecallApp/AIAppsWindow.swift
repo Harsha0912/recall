@@ -6,17 +6,49 @@ import SwiftUI
 final class AIAppsWindow: NSObject, NSWindowDelegate {
     private let model: AIAppsModel
     private let visual: VisualAccessModel?
+    private let room = AIAppsRoom()
     private var opened = false
-    private lazy var window: NSWindow = {
-        let view = AIAppsView(model: model, visual: visual)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+    private lazy var window: NSWindow = makeWindow(on: NSScreen.main)
+
+    func makeWindow(on screen: NSScreen?) -> NSWindow {
+        fit(to: screen?.visibleFrame)
+        let view = AIAppsView(model: model, visual: visual, room: room)
+        let window = AIAppsPanel(contentViewController: NSHostingController(rootView: view))
         window.title = "AI Apps"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
         return window
-    }()
+    }
+
+    @objc private func screensChanged() {
+        fit(to: (window.screen ?? NSScreen.main)?.visibleFrame)
+    }
+
+    func fit(to visible: NSRect?) {
+        guard let visible else { return }
+        let height = OnboardingWindow.contentHeight(in: visible)
+        if room.height != height { room.height = height }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        fit(to: (notification.object as? NSWindow)?.screen?.visibleFrame)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+            let visible = window.screen?.visibleFrame
+        else { return }
+        let origin = OnboardingWindow.origin(for: window.frame, in: visible)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
+    }
 
     init(dataDirectory: URL, visual: VisualAccessModel? = nil) {
         let setup = AIAppSetup(
@@ -29,6 +61,7 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
 
     func show() {
         opened = true
+        fit(to: (window.screen ?? NSScreen.main)?.visibleFrame)
         AskedWindow.show(window)
         visual?.open()
         Task { await model.detect() }
@@ -125,9 +158,30 @@ extension AIAppsModel {
     }
 }
 
-private struct AIAppsView: View {
+@MainActor
+@Observable
+final class AIAppsRoom {
+    var height = CGFloat.infinity
+}
+
+final class AIAppsPanel: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])
+        guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else {
+            return false
+        }
+        if !event.isARepeat { close() }
+        return true
+    }
+}
+
+struct AIAppsView: View {
     let model: AIAppsModel
     let visual: VisualAccessModel?
+    let room: AIAppsRoom
+
+    static func height(images: Bool, room: CGFloat) -> CGFloat { min(images ? 720 : 452, room) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -144,8 +198,9 @@ private struct AIAppsView: View {
                 }
                 if let visual {
                     ScrollView { VisualAccessSection(model: visual) }
+                } else {
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
                 HStack {
                     if model.busy {
                         ProgressView("Updating…").controlSize(.small)
@@ -154,7 +209,11 @@ private struct AIAppsView: View {
             }
         }
         .padding(22)
-        .frame(width: 540, height: visual == nil ? 452 : 720, alignment: .topLeading)
+        .frame(
+            width: 540,
+            height: Self.height(images: visual != nil, room: room.height),
+            alignment: .topLeading
+        )
     }
 
     private func row(_ app: AIApp) -> some View {
