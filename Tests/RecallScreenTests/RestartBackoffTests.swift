@@ -140,7 +140,8 @@ private struct Harness {
                 wait: steps.wait,
                 healthyRun: 10,
                 clock: { clock.instant() }
-            )
+            ),
+            ledger: ledgerWhereNoTimePasses()
         )
     }
 

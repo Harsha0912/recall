@@ -129,6 +129,11 @@ final class FakeFrontWindow: FrontWindowCheck, @unchecked Sendable {
     }
 }
 
+func ledgerWhereNoTimePasses() -> FrameLedger {
+    let start = ContinuousClock.now
+    return FrameLedger(now: { start }, write: { _ in })
+}
+
 struct WaitRanOut: Error {}
 
 func waitUntil(
