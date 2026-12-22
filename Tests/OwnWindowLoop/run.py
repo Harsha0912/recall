@@ -218,9 +218,8 @@ def enable_marker():
 
 
 def scene(name, how, script):
-    subprocess.run(["/usr/bin/killall", "NotificationCenter"], capture_output=True)
     mode(how)
-    time.sleep(4)
+    time.sleep(6)
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.|Afternoon: call the printer.")
     time.sleep(2)
     this = {"name": name, "label": f"{label} {name}", "mode": how, "marking": marking, "steps": [], "began": time.time()}
@@ -386,7 +385,7 @@ try:
     secret.line("place|20|90|620|640")
     notes.line("page|Juniper shelf plan|DDEEDD|juniper shelf plan|Three boards and six brackets.|Measure the wall first.")
     notes.line("place|660|90|600|640")
-    time.sleep(9)
+    time.sleep(25)
     snap("secret-page")
     notes.line("place|90|90|1100|690")
     secret.process.stdin.close()
@@ -403,6 +402,8 @@ try:
         marking = "always"
         launch("always")
         time.sleep(6)
+    subprocess.run(["/usr/bin/killall", "NotificationCenter"], capture_output=True)
+    time.sleep(6)
     note("library", (work / "filter-log.jsonl").read_text()[:200] if (work / "filter-log.jsonl").exists() else "missing")
     for how in modes:
         how = how.replace("-", " ")
