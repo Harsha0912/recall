@@ -104,7 +104,7 @@ class Rig:
             self.identities[name[-3:]] = re.search(r"SHA-1 hash: ([0-9A-F]{40})", found)[1]
         run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", PASSWORD, self.keychain)
 
-    def make(self, name, version, signer="One", program=None):
+    def make(self, name, version, signer="One", program=None, schema=10):
         app = self.work / name / "Recall.app"
         app.parent.mkdir()
         run("ditto", self.work / "base.app", app)
@@ -114,7 +114,7 @@ class Rig:
                     SUPublicEDKey=self.public, SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True,
                     SUEnableAutomaticChecks=False, SUAutomaticallyUpdate=False, SUAllowsAutomaticUpdates=True,
                     SUEnableSystemProfiling=False, SUScheduledCheckInterval=86400, SUSignedFeedFailureExpirationInterval=0,
-                    NSAppTransportSecurity={"NSAllowsLocalNetworking": True}, RecallRevision=version.replace(".", "") * 10 + "a" * 10)
+                    NSAppTransportSecurity={"NSAllowsLocalNetworking": True}, RecallSchemaVersion=schema, RecallRevision=version.replace(".", "") * 10 + "a" * 10)
         plist.write_bytes(plistlib.dumps(info))
         if program:
             source = self.work / f"{name}.c"
@@ -220,7 +220,7 @@ def installed():
 def processes():
     out = run("ps", "-axo", "pid=,command=").stdout
     return {int(l.split(None, 1)[0]): l.split(None, 1)[1] for l in out.splitlines()
-            if re.search(r"/(RecallApp|Autoupdate|Updater)( |$)", l)}
+            if re.search(r"/(RecallApp|Autoupdate|Updater)( |$)|/recall update-guard", l)}
 
 
 def ready(skip=None):
@@ -288,6 +288,13 @@ def prepare(rig, old, new, paused=True, automatic=False, call=False):
     return keys, keep()
 
 
+def way_back():
+    try:
+        return json.loads((DATA / "update-way-back/result.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def outcome(name, before, began, old_pid, said="", **extra):
     s = status()
     after = keep()
@@ -296,7 +303,8 @@ def outcome(name, before, began, old_pid, said="", **extra):
         restarted=bool(s.get("pid") and s["pid"] != old_pid and alive(s["pid"])), state=s.get("state"), message=(s.get("message") or "")[:160],
         lost=sorted(k for k in before if before[k] != after.get(k)), history=after["history"],
         whole=run("codesign", "--verify", "--deep", "--strict", APP, check=False).returncode == 0,
-        seconds=round(time.time() - began), said=said[-900:], **extra)
+        seconds=round(time.time() - began), said=said[-900:], wayBack=sorted(os.listdir(DATA / "update-way-back")) if (DATA / "update-way-back").exists() else None,
+        result=way_back(), **extra)
     say("case", **facts)
     return facts
 
@@ -344,7 +352,7 @@ def fill(leave):
 
 def case(rig, apps, name):
     old, new = apps["old"], apps["new"]
-    target = {"crash": apps.get("crash"), "hang": apps.get("hang"), "signer": apps.get("signer")}.get(name, new)
+    target = {"crash": apps.get("crash"), "hang": apps.get("hang"), "signer": apps.get("signer"), "schema": apps.get("schema")}.get(name, new)
     rig.publish(target, NEW, damage=name if name in ("badzip", "badfeed", "wrongkey") else None)
     automatic = name == "auto"
     keys, before = prepare(rig, old, target, paused=name != "click", automatic=automatic, call=name == "call")
@@ -359,8 +367,10 @@ def case(rig, apps, name):
         said = click()
         second = ask(process, 2, "tools/list")
         third = ask(process, 3, "tools/call", {"name": "search_memory", "arguments": {"query": "harbor lanterns"}})
+        during = [c for c in processes().values() if "update-guard" in c]
+        until(lambda: not any("update-guard" in c for c in processes().values()), 45)
         process.kill()
-        return outcome(name, before, began, pid, said, helper=[first, second, third])
+        return outcome(name, before, began, pid, said, helper=[first, second, third], guardDuring=during)
     if name == "offline":
         rig.offline()
         said = click(40)
@@ -390,9 +400,10 @@ def case(rig, apps, name):
         said = click(40)
         filler.unlink()
         return outcome(name, before, began, pid, said, freeMB=free >> 20)
-    if name in ("crash", "hang", "signer"):
-        said = click(75)
-        time.sleep(20)
+    if name in ("crash", "hang", "signer", "schema"):
+        said = click(60)
+        guarded = (DATA / "update-way-back").exists()
+        until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 170 if guarded and name != "signer" else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
     if name in ("cutwait", "cutswap"):
         threading.Thread(target=click, daemon=True).start()
@@ -414,7 +425,8 @@ def case(rig, apps, name):
     return outcome(name, before, began, pid, click(60))
 
 
-BROKEN = {"crash": "#include <stdlib.h>\nint main(void) { abort(); }\n", "hang": "#include <unistd.h>\nint main(void) { for (;;) sleep(60); }\n"}
+ABORT = "#include <stdlib.h>\nint main(void) { abort(); }\n"
+BROKEN = {"schema": ABORT, "crash": ABORT, "hang": "#include <unistd.h>\nint main(void) { for (;;) sleep(60); }\n"}
 
 
 def main(names):
@@ -427,7 +439,7 @@ def main(names):
     apps = {"old": rig.make("old", OLD), "new": rig.make("new", NEW)}
     for name in names:
         if name in BROKEN:
-            apps[name] = rig.make(name, NEW, program=BROKEN[name])
+            apps[name] = rig.make(name, NEW, program=BROKEN[name], schema=11 if name == "schema" else 10)
         if name == "signer":
             apps[name] = rig.make(name, NEW, signer="Two")
     rig.online()
