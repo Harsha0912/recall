@@ -52,6 +52,14 @@ case "same":
     try HelperRuns.same()
 case "mixed":
     try await MixedRuns.run(seconds: Int(number(1, 90)), files: Array(words.dropFirst(2)))
+case "gen":
+    let place = URL(fileURLWithPath: words[1])
+    try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+    try PerfHistory.generate(in: place, days: Int(number(2, 90)), perDay: Int(number(3, 1_200)), live: 400)
+case "prefix":
+    try PrefixRuns.run(words[1])
+case "wait":
+    try await WaitRuns.run()
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
