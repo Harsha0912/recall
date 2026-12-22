@@ -79,7 +79,9 @@ struct MenuState: Equatable {
 
     var meetingCaption: String? {
         if let app = meeting.active?.app, !meeting.microphoneOnly,
-            systemStatus.hasPrefix("waiting to retry")
+            ["waiting to retry", "off", "stopping", "still closing", "not answering"].contains(
+                where: systemStatus.hasPrefix
+            )
         {
             return app.displayName + " · Waiting to record its sound"
         }

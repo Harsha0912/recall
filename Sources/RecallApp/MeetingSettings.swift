@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingSettings: View {
     let controller: MeetingController
     let manual: Bool
+    let caption: String?
     var mark: SettingsMark?
     let review: (MeetingReview) -> Void
 
@@ -54,7 +55,7 @@ struct MeetingSettings: View {
                     .foregroundStyle(.secondary)
                 } else if let offer = controller.status.offer {
                     MeetingOfferActions(offer: offer) { controller.respond(to: offer, accept: $0) }
-                } else if let caption = controller.status.caption {
+                } else if let caption {
                     Text(caption)
                 }
                 if let episode = controller.status.episode {
