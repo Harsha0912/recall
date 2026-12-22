@@ -16,7 +16,6 @@ actor StreamRecorder {
     private let timing: RetryTiming
     private let speechCheck: (any SpeechCheck)?
     private let previews: PreviewAudioGate
-    private let micSaves: MicSaveGate?
     private let isAway: @Sendable () -> Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private var chunker: AudioChunker
@@ -28,7 +27,6 @@ actor StreamRecorder {
     private let reportsStreamCounts: Bool
     private var processedSamples = 0
     private var discards = 0
-    private var answeredDiscards = 0
     private var lastSaveError: String?
     private var inputGeneration = 0
     private var wanted = false
@@ -60,7 +58,6 @@ actor StreamRecorder {
         timing: RetryTiming,
         speechCheck: (any SpeechCheck)? = nil,
         previews: PreviewAudioGate = .shared,
-        micSaves: MicSaveGate? = nil,
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
@@ -72,7 +69,6 @@ actor StreamRecorder {
         self.timing = timing
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
         self.previews = previews
-        self.micSaves = micSaves
         self.reportsStreamCounts = reportsStreamCounts
         self.isAway = isAway
         self.now = now
@@ -100,13 +96,12 @@ actor StreamRecorder {
         await tryStart()
     }
 
-    func turnOff(keepingOpenChunk keep: Bool, answering request: Int = 0) async {
+    func turnOff(keepingOpenChunk keep: Bool) async {
         if wanted, starting { offSince = now() }
         wanted = false
         if !keep {
             discardOnStop = true
             discards += 1
-            answeredDiscards = max(answeredDiscards, request)
             if stream == .system { chunker.discard() }
         }
         retryTask?.cancel()
@@ -131,9 +126,8 @@ actor StreamRecorder {
         return endedMeetings.removeValue(forKey: generation)
     }
 
-    func discardOpenChunk(answering request: Int = 0) {
+    func discardOpenChunk() {
         discards += 1
-        answeredDiscards = max(answeredDiscards, request)
         chunker.discard()
         input.discardHeld()
         discardedUntil = now()
@@ -553,10 +547,7 @@ actor StreamRecorder {
             endClips.append(clip)
             return
         }
-        var permission = input.savePermission(generation: inputGeneration)
-        if let micSaves {
-            permission = micSaves.permission(answered: answeredDiscards, input: permission)
-        }
+        let permission = input.savePermission(generation: inputGeneration)
         guard case .refused = write(chunk, outcome: outcome, permission: permission) else { return }
         if isEndingMeeting {
             endClips.append(clip)
@@ -581,6 +572,10 @@ actor StreamRecorder {
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
+            if stream == .system && !permission.allows() {
+                if let identity = segment.identity { saver.delete(segments: [identity]) }
+                return .refused
+            }
             if queue?.send(saved) == true { startsNewStretch = false }
             savedCount += 1
             if let outcome { chunker.gates?.saved(outcome) }

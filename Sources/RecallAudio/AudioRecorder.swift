@@ -100,7 +100,6 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules, replayCut: replayCut),
                 timing: timing,
                 speechCheck: speechCheck,
-                micSaves: stream == .mic ? micSaves : nil,
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
@@ -219,7 +218,7 @@ public actor AudioRecorder: CaptureSource {
         micSaves.discardSaves()
         queue?.discardWaiting()
         for recorder in recorders {
-            await recorder.discardOpenChunk(answering: micSaves.discardRequests)
+            await recorder.discardOpenChunk()
         }
         await chunkHandler.discardBuffered()
         saver.forgetMicEnd()
@@ -330,10 +329,7 @@ public actor AudioRecorder: CaptureSource {
                 let discards =
                     recorder.stream == .system && systemInput?.meeting.isManual == false
                     && systemInput?.meeting.isEnding == false
-                await recorder.turnOff(
-                    keepingOpenChunk: !state.paused && !discards,
-                    answering: micSaves.discardRequests
-                )
+                await recorder.turnOff(keepingOpenChunk: !state.paused && !discards)
             }
         }
         if state.paused, let queue {
@@ -343,8 +339,6 @@ public actor AudioRecorder: CaptureSource {
                 meetingEnd.report(false)
             }
             saver.forgetMicEnd()
-        } else {
-            saver.finishDeletes()
         }
         if ended, started || streamsOn.isEmpty { queue?.finishStretches() }
     }
