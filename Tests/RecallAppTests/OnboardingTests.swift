@@ -258,6 +258,44 @@ func theWelcomeWindowFitsShortScreensAndStaysNaturalOnTallOnes(hiddenIcon: Bool)
 }
 
 @MainActor
+@Test(arguments: [
+    NSRect(x: 0, y: 0, width: 1_024, height: 743),
+    NSRect(x: 80, y: 0, width: 944, height: 743),
+    NSRect(x: 0, y: 0, width: 944, height: 743),
+])
+func theWelcomeWindowIsNeverCutOffAtTheSide(visible: NSRect) {
+    for x: CGFloat in [-200, 200, 511, 900] {
+        let frame = NSRect(x: x, y: 40, width: 560, height: 680)
+        let origin = OnboardingWindow.origin(for: frame, in: visible)
+        #expect(visible.contains(NSRect(origin: origin, size: frame.size)))
+        if visible.contains(frame) { #expect(origin == frame.origin) }
+    }
+}
+
+@MainActor
+@Test func theWelcomeWindowHasItsSizeBeforeItIsCentered() throws {
+    let window = NSWindow(
+        contentRect: .zero,
+        styleMask: [.titled, .closable],
+        backing: .buffered,
+        defer: true
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(
+        rootView: welcome(hiddenIcon: false, maxHeight: 600)
+    )
+    window.setContentSize(.zero)
+    OnboardingWindow.center(window)
+    #expect(window.contentRect(forFrameRect: window.frame).width == 560)
+    #expect(window.frame.height > 400)
+    if let screen = window.screen ?? NSScreen.main {
+        let middles = [screen.frame.midX, screen.visibleFrame.midX]
+        #expect(middles.contains { abs(window.frame.midX - $0) <= 1 })
+    }
+    #expect(!window.isVisible)
+}
+
+@MainActor
 @Test(arguments: ["control", "record"])
 func startingSaysSoWhenItCannotSaveAndWorksOnRetry(blocked: String) throws {
     let files = FileManager.default
