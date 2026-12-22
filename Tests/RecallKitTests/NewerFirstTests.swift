@@ -27,7 +27,7 @@ private struct NameHistory {
     }
 
     func ordinaryWeeks() throws {
-        for number in 0..<130 {
+        for number in (0..<130).reversed() {
             try fixture.addMoment(
                 (["Ottilie: note \(number)"] + (0..<12).map { "line \($0) about the fence" })
                     .joined(separator: "\n"),
@@ -307,12 +307,12 @@ private func title(_ item: SearchItem) -> String? {
 func aNewLineAboutTheNameKeepsItsPlaceAmongManyOldOnes(query: String) async throws {
     let history = try NameHistory()
     let old = (0..<8).map { "Ottilie: message \($0) about the garden" }
-    try history.page(old, title: "Team", app: "Chat", minutesAgo: 40)
+    try history.page(old + old, title: "Team", app: "Chat", minutesAgo: 30)
     try history.page(
         old + ["Ottilie: the budget is rejected"],
         title: "Team",
         app: "Chat",
-        minutesAgo: 30
+        minutesAgo: 40
     )
     for number in 0..<30 {
         try history.page(
@@ -413,12 +413,72 @@ func onlyAnEmptyLineAboutOneWordCountsHalf(
 
 @Test func aNewLineSpelledWithAnAccentKeepsItsPlace() async throws {
     let history = try NameHistory()
-    try history.page(["Zoë joined"], title: "Team", app: "Chat", minutesAgo: 40)
-    try history.page(["Zoë left"], title: "Team", app: "Chat", minutesAgo: 30)
-    try history.page(["a word from Zoe"], title: "Letters", minutesAgo: 60 * 30)
+    let old = (0..<4).map { "Zoë: message \($0)" }
+    try history.page(old + old, title: "Zoë", app: "Chat", minutesAgo: 30)
+    try history.page(
+        old + ["Zoë: the budget is rejected"],
+        title: "Zoë",
+        app: "Chat",
+        minutesAgo: 40
+    )
+    for number in 0..<20 {
+        try history.page(
+            ["Zoe: note \(number)"],
+            title: "Other \(number)",
+            minutesAgo: 60 * 24 * Double(3 + number)
+        )
+    }
 
-    let answer = try await history.search("zoe", limit: 40)
-    let before = try await history.search("zoe", strength: 0, limit: 40)
+    let answer = try await history.search("zoe", limit: 10)
 
-    #expect(answer.items.map(title) == before.items.map(title))
+    #expect(answer.items.contains { $0.text.contains("budget is rejected") })
+}
+
+@Test(arguments: [10, 40]) func aBusyChatCannotHideAnotherRecentPage(limit: Int) async throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.page(["a word from Ottilie"], title: "Letters", minutesAgo: 60)
+    for minute in 0..<45 {
+        try history.fixture.addMoment(
+            (["Ottilie: hello"] + (0..<12).map { "message \(minute * 12 + $0)" })
+                .joined(separator: "\n"),
+            app: "Chat",
+            title: "Team",
+            minutes: -50 + Double(minute)
+        )
+    }
+    let database = history.fixture.database
+    let best = try database.moments.search("ottilie", limit: 120, phrase: false)
+
+    let newest = try database.moments.search(
+        "ottilie",
+        limit: limit,
+        phrase: false,
+        newestFirst: true
+    )
+
+    #expect(!best.contains { $0.moment.windowTitle == "Letters" })
+    #expect(newest.contains { $0.moment.windowTitle == "Letters" })
+    #expect(newest.count(where: { $0.moment.windowTitle == "Team" }) <= 5)
+    #expect(newest.count == limit)
+    #expect(newest.map(\.moment.timestamp) == newest.map(\.moment.timestamp).sorted(by: >))
+    #expect(newest.allSatisfy { $0.snippet.contains("**Ottilie**") })
+}
+
+@Test func theNewestSpokenLinesAreLookedAtToo() async throws {
+    let history = try NameHistory()
+    for number in 0..<130 {
+        try history.fixture.addTranscript(
+            "Ottilie said \(number)",
+            minutes: -(3 + Double(number) / 10) * NameHistory.day
+        )
+    }
+    let recent =
+        "just now we talked for a long while about the garden, the fence, the rain and "
+        + "the drawings that Ottilie promised to bring along with her tomorrow"
+    try history.fixture.addTranscript(recent, minutes: -20)
+
+    let answer = try await history.search("ottilie")
+
+    #expect(answer.items.prefix(20).contains { $0.text == recent })
 }

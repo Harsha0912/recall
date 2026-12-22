@@ -156,6 +156,9 @@ public final class MomentStore: @unchecked Sendable {
         }
     }
 
+    private static let newestScanned = 120
+    private static let fewestPerWindow = 3
+
     private func search(
         ftsQuery: String,
         phrase: Bool,
@@ -180,10 +183,36 @@ public final class MomentStore: @unchecked Sendable {
               AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
               AND \(shown)
             """
-        let order =
-            newestFirst ? "moments_fts.rowid DESC" : "bm25(moments_fts), m.timestamp DESC"
         let sql: String
-        if !newestFirst, ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil,
+        if newestFirst {
+            sql = """
+                WITH newest AS MATERIALIZED (
+                    SELECT m.rowid AS hit, m.app_name AS app, m.window_title AS title
+                    \(matches)
+                    ORDER BY moments_fts.rowid DESC
+                    LIMIT \(max(limit * 3, Self.newestScanned))
+                ),
+                spread AS MATERIALIZED (
+                    SELECT hit,
+                           row_number() OVER (PARTITION BY app, title ORDER BY hit DESC) AS place
+                    FROM newest
+                ),
+                chosen AS MATERIALIZED (
+                    SELECT hit FROM spread
+                    WHERE place <= \(max(limit / 8, Self.fewestPerWindow))
+                    ORDER BY hit DESC
+                    LIMIT ?7
+                )
+                SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
+                       m.url, \(Self.text), m.source, m.updated_at,
+                       \(excerpt)
+                FROM moments_fts
+                JOIN chosen ON chosen.hit = moments_fts.rowid
+                JOIN moments AS m ON m.rowid = chosen.hit
+                WHERE moments_fts MATCH ?3
+                ORDER BY chosen.hit DESC
+                """
+        } else if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil,
             words.isEmpty
         {
             sql = """
@@ -208,7 +237,7 @@ public final class MomentStore: @unchecked Sendable {
                        m.url, \(Self.text), m.source, m.updated_at,
                        \(excerpt)
                 \(matches)
-                ORDER BY \(order)
+                ORDER BY bm25(moments_fts), m.timestamp DESC
                 LIMIT ?7
                 """
         }

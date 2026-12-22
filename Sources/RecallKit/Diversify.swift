@@ -45,6 +45,7 @@ public enum Diversify {
         let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }
             .filter { $0.count > 1 }.map(String.init)
         guard !words.isEmpty else { return Array(items.prefix(limit)) }
+        let folded = nearCopies ? words.map(fold) : []
         var windows: [[String]: Int] = [:]
         for case .screen(let moment) in items.map(\.source) {
             windows[[moment.appName, moment.windowTitle], default: 0] += 1
@@ -68,22 +69,23 @@ public enum Diversify {
                 repeats.append(item)
                 continue
             }
-            guard nearCopies, item.foundBy.contains(.keyword),
-                !lines.isEmpty || names(window, one: words)
-            else {
+            let matching =
+                nearCopies && item.foundBy.contains(.keyword)
+                ? TextBytes.lines(in: fold(moment.text), containing: folded) : []
+            guard !matching.isEmpty else {
                 first.append(item)
                 continue
             }
             let page = TextBytes.lineHashes(in: moment.text)
             let shown = pages[window] ?? Shown()
-            if lines.isSubset(of: shown.matching),
+            if matching.isSubset(of: shown.matching),
                 shown.pages.contains(where: { nearlySame($0, page) })
             {
                 copies.append(item)
                 continue
             }
             pages[window, default: Shown()].pages.append(page)
-            pages[window, default: Shown()].matching.formUnion(lines)
+            pages[window, default: Shown()].matching.formUnion(matching)
             first.append(item)
         }
         let end = first.firstIndex { !$0.foundBy.contains(.keyword) } ?? first.endIndex
@@ -91,12 +93,8 @@ public enum Diversify {
         return Array((first + repeats).prefix(limit))
     }
 
-    private static func names(_ window: [String], one words: [String]) -> Bool {
-        words.contains { word in
-            window.contains {
-                $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
-        }
+    private static func fold(_ text: String) -> String {
+        TextBytes.ready(text) { $0.folding(options: .diacriticInsensitive, locale: nil) }
     }
 
     private struct Shown {
