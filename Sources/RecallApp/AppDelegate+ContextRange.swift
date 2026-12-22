@@ -108,7 +108,7 @@ extension AppDelegate {
                 sharing: { [weak self] in self?.visualSharing.state ?? .off },
                 recordingEvidence: { [weak self] in
                     guard let self else { return false }
-                    return self.controller.state.control.visualTrial != .off
+                    return self.controller.state.control.visualTrial.recordsEvidence
                 },
                 isCurrent: { [weak self] in
                     guard let self, current(), self.sources === sources,

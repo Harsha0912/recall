@@ -12,7 +12,12 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     private(set) var unnamedBackgroundProcesses: Set<Int32> = []
     private(set) var unnamedOnScreen: Set<Int32> = []
     private(set) var recordingEvidence = false
-    var streamProcessIDs: Set<Int32> { includedProcessIDs.subtracting(unnamedBackgroundProcesses) }
+    public var windowByWindow: Set<Int32> = []
+    public var shownWindows: [UInt32: Int32] = [:]
+    public var shownWindowIDs: Set<UInt32> { Set(shownWindows.keys) }
+    var streamProcessIDs: Set<Int32> {
+        includedProcessIDs.subtracting(unnamedBackgroundProcesses).subtracting(windowByWindow)
+    }
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
     public var bundleIDs: [Int32: String] = [:]
@@ -37,7 +42,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         titleReads: WindowTitleReads = WindowTitleReads(),
         unreadAddress: UnreadAddressPolicy = .leaveOut,
         recordingEvidence: Bool = false,
-        ownWindows: [UInt32: UUID] = [:]
+        ownWindows: [UInt32: UUID] = [:],
+        checkedBrowserWindows: Bool = false
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
@@ -80,6 +86,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             plan.bundleIDs[ownProcessID] = ownBundleID
         }
         var doubts = Set<AudioDoubt>()
+        var listedAppHidesAWindow = false
+        var checked: [UInt32: Int32] = [:]
         for window in windows {
             guard let app = included[window.processID] else { continue }
             guard plan.browserProcessIDs.contains(window.processID) else {
@@ -92,9 +100,11 @@ public struct CaptureFilterPlan: Equatable, Sendable {
                 switch read {
                 case .leftOut(let doubt):
                     plan.exceptedWindowIDs.insert(window.windowID)
+                    listedAppHidesAWindow = true
                     if let doubt { doubts.insert(doubt) }
                 case .localOnly:
                     plan.exceptedWindowIDs.insert(window.windowID)
+                    listedAppHidesAWindow = true
                 case .cleared:
                     if titleReads.trusted, window.isNormalOnScreen {
                         plan.clearedWindows[window.windowID] = window.title
@@ -111,6 +121,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             ) {
             case .cleared:
                 plan.clearedBrowserWindows[window.windowID] = window.title
+                if !window.title.isEmpty { checked[window.windowID] = window.processID }
             case .localOnly:
                 plan.localOnlyBrowserWindows[window.windowID] = window.title
             case .leftOut(let doubt):
@@ -128,7 +139,20 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             }
         }
         plan.videoDoubts = doubts.sorted()
+        if checkedBrowserWindows, !recordingEvidence, !listedAppHidesAWindow,
+            plan.localOnlyBrowserWindows.isEmpty
+        {
+            plan.nameWindows(checked)
+        }
         return plan
+    }
+
+    private mutating func nameWindows(_ checked: [UInt32: Int32]) {
+        guard !browserProcessIDs.isEmpty else { return }
+        windowByWindow = browserProcessIDs
+        shownWindows = checked
+        clearedBrowserWindows = clearedBrowserWindows.filter { checked[$0.key] != nil }
+        exceptedWindowIDs = []
     }
 
     static func otherAppRead(

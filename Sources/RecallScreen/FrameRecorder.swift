@@ -214,7 +214,7 @@ public actor FrameRecorder: CaptureSource {
 
     private var stopReason: BlockReason? {
         guard started, context.visualRecord.enabled, state.visualRecordEnabled,
-            state.visualTrial != .off
+            state.visualTrial.recordsEvidence
         else { return nil }
         if state.paused { return .paused }
         return state.isAway || state.screenAway ? .away : nil

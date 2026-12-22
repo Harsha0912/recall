@@ -109,7 +109,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         defer { if opening == token { opening = nil } }
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
-        recordingEvidence = settings.trial != .off
+        recordingEvidence = settings.trial.recordsEvidence
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
