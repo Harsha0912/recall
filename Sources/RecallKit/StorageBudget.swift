@@ -367,19 +367,28 @@ public struct StorageBudget: Sendable {
         let wanted = Int((excess + perRecord - 1) / perRecord)
         let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
         let witnesses = Set(try coverage.localOnly(endedBefore: .distantFuture).flatMap(\.files))
-        let deleted = try database.deleteRecords(from: .distantPast, to: end)
+        _ = try database.deleteRecords(from: .distantPast, to: end) { deleted in
+            removeText(deleted, witnesses: witnesses, into: &report)
+        }
+    }
+
+    private func removeText(
+        _ deleted: DeletedRecords,
+        witnesses: Set<String>,
+        into report: inout BudgetReport
+    ) {
         let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
         report.videoSegments += video
         report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments
-        for file in video.map(\.file) + deleted.audioSegments.map(\.file) {
-            deleteFile(file, into: &report)
-        }
         do {
             try DriveForgetList.addIfEnabled(deleted.copyFiles, in: mediaFolder.dataDirectory)
         } catch {
             report.errors.append("copies on Google Drive: \(error)")
+        }
+        for file in video.map(\.file) + deleted.audioSegments.map(\.file) {
+            deleteFile(file, into: &report)
         }
     }
 
