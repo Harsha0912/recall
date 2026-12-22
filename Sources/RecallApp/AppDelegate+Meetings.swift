@@ -55,23 +55,19 @@ extension AppDelegate {
             },
             access: { [weak self] in
                 guard let context = self?.context else { return { nil } }
-                return {
-                    guard let hidden = try? TimelineLocalScreen.hidden(in: context) else {
-                        return nil
-                    }
-                    return MeetingAccess(exclusions: context.config.exclusions, hidden: hidden)
-                }
+                return { MeetingAccess(context) }
             },
             save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            addsSound: { [weak self] endpoint in
+                guard let context = self?.context, CGPreflightScreenCaptureAccess() else {
+                    return false
+                }
+                return MeetingAccess.soundSource(of: endpoint, in: context) != nil
+            },
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
-                    meetingDetectionAvailable,
-                    !endpoint.app.usesMicrophoneOnly, let bundleID = endpoint.app.bundleID,
-                    CGPreflightScreenCaptureAccess(),
-                    SystemAudioExclusions.processIDs(
-                        running: [(processID: endpoint.pid, bundleID: bundleID)],
-                        silenced: context.config.exclusions.effectiveBundleIDs
-                    ).isEmpty
+                    meetingDetectionAvailable, CGPreflightScreenCaptureAccess(),
+                    let bundleID = MeetingAccess.soundSource(of: endpoint, in: context)
                 else { return false }
                 return audio.updateMeetingAudio(
                     bundleID: bundleID,
@@ -126,6 +122,9 @@ extension AppDelegate {
             end: review.end,
             noticed: review.noticed,
             app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
+            soundCameLate: review.soundCameLate,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },
