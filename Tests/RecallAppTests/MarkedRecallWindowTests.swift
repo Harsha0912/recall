@@ -22,6 +22,7 @@ private final class Screen: @unchecked Sendable {
     var shown: Int { lock.withLock { page } }
     func show(_ page: Int) { lock.withLock { self.page = page } }
     func note(_ page: Int, at time: Date) { lock.withLock { drawn[time] = page } }
+    var everDrawn: Set<Int> { lock.withLock { Set(drawn.values) } }
     func page(at time: Date) -> Int? {
         lock.withLock { drawn.first { abs($0.key.timeIntervalSince(time)) < 0.002 }?.value }
     }
@@ -115,7 +116,7 @@ private actor SlowMac: FrameSource {
             Task {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
-                    guard let pixels = picture(of: behind) else { continue }
+                    guard !arrival.isBlocked(), let pixels = picture(of: behind) else { continue }
                     let frame = ScreenFrame(pixelBuffer: pixels, capturedAt: Date(), displayID: 1)
                     screen.note(behind, at: frame.capturedAt)
                     _ = flow.arrived(frame, onDisplayAt: desk)
@@ -152,7 +153,11 @@ private final class MarkedRig {
     var state = RecordingState()
     private(set) var page = 0
 
-    init(update: Duration = .milliseconds(100), config: [String: Any] = [:]) async throws {
+    init(
+        update: Duration = .milliseconds(100),
+        config: [String: Any] = [:],
+        pause: SavedPause? = nil
+    ) async throws {
         let (folder, away) = (folder, away)
         let key = DatabaseKey.random()
         context = CaptureContext(
@@ -177,7 +182,12 @@ private final class MarkedRig {
             source: .accessibility,
             updatedAt: yesterday.addingTimeInterval(5)
         )
-        recorder = OwnWindowRecorder(context: context, isAway: { away.isOn })
+        recorder = OwnWindowRecorder(
+            context: context,
+            isAway: { away.isOn },
+            isPaused: { pause?.isPaused == true },
+            changes: pause?.changes ?? SwitchChanges.none
+        )
         frames = FrameRecorder(
             context: context,
             source: SlowMac(screen: screen, update: update),
@@ -185,7 +195,7 @@ private final class MarkedRig {
             segmentDuration: 300,
             now: { Date() },
             makeEncoder: nil,
-            isAway: { away.isOn }
+            isAway: { away.isOn || pause?.isPaused == true }
         )
         try context.database.moments.insert(result)
         if !config.isEmpty { try write(config) }
@@ -588,6 +598,54 @@ struct MarkedRecallWindowTests {
         #expect(!pictures.keys.contains { (2...5).contains($0) })
         #expect(pictures[rig.page] != nil)
         #expect(from <= applied)
+    }
+
+    @Test func aPauseThatCannotBeSavedAlsoStopsTheDrawing() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-unsaved-pause-\(UUID().uuidString)")
+        let control = RecordingControl(dataDirectory: folder)
+        func allowSaving(_ allowed: Bool) throws {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: allowed ? 0o700 : 0o500],
+                ofItemAtPath: folder.path
+            )
+        }
+        try control.write(RecordingState())
+        defer {
+            try? allowSaving(true)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let observation = control.observe(every: 600) { _ in }
+        defer { observation.cancel() }
+        let rig = try await MarkedRig(pause: SavedPause(control: control))
+        defer { rig.clean() }
+        rig.show("Quick Search", "Search: before", [rig.result])
+        for _ in 0..<400 where !OwnWindows.shared.isApproved(9) { try await rig.rest(10) }
+        #expect(OwnWindows.shared.isApproved(9))
+
+        try allowSaving(false)
+        #expect(throws: RecordingControlError.self) { try control.update { $0.paused = true } }
+        let held = Date()
+        #expect(control.holdsUnsavedPause)
+        rig.screen.show(50)
+        try await rig.rest(2_500)
+        rig.show("Quick Search", "Search: secret", [rig.result])
+        let secret = rig.page
+        try await rig.rest(1_500)
+        let released = Date()
+        try control.update { $0.paused = false }
+        #expect(!control.holdsUnsavedPause)
+
+        rig.show("Quick Search", "Search: after", [rig.result])
+        try await rig.rest(2_500)
+        await rig.stop()
+        let pages = try rig.everyPagePictured()
+        #expect(!pages.contains(50) && !pages.contains(secret))
+        #expect(rig.screen.everDrawn.isDisjoint(with: [50, secret]))
+        #expect(pages.contains(rig.page))
+        #expect(try !rig.copies().contains { $0.text.contains("secret") })
+        let all = try rig.context.database.video.frames(from: rig.begun, to: Date())
+        #expect(!all.contains { (held...released).contains($0.capturedAt) })
     }
 
     @Test func withTheChoiceOffThereIsNoPictureAndTheVideoGoesOn() async throws {
