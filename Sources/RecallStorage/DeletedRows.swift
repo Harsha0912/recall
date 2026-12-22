@@ -140,6 +140,11 @@ extension RecallDatabase {
     func replay(_ deletion: BackupDeletion) throws {
         let (start, end) = deletion.range
         try inTransaction {
+            let shownFrom = [
+                try moments.earliest(overlapping: start, end),
+                try moments.earliestOriginal(of: deletion.rows.moments),
+            ].compactMap(\.self).min()
+            if let shownFrom { _ = try deleteCopies(from: shownFrom, to: .distantFuture) }
             try remove(deletion.rows)
             _ = try video.deleteFrames(from: start, to: end)
             _ = try video.deleteSegments(from: start, to: end)
@@ -198,6 +203,22 @@ extension MomentStore {
             var ids: [String] = []
             while try found.step() { ids.append(found.string(at: 0) ?? "") }
             return ids
+        }
+    }
+
+    func earliestOriginal(of ids: [String]) throws -> Date? {
+        try database.locked {
+            let find = try database.prepare(
+                "SELECT timestamp FROM moments WHERE id = ? AND \(Self.originalSQL(""))"
+            )
+            var earliest: Date?
+            for id in ids {
+                try find.reset()
+                try find.bind(id, at: 1)
+                guard try find.step() else { continue }
+                earliest = min(earliest ?? .distantFuture, find.date(at: 0))
+            }
+            return earliest
         }
     }
 
