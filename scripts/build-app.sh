@@ -54,6 +54,8 @@ done
 
 scripts/search-page-dir.sh "$CONTENTS/Resources/Recall_RecallServer.bundle" >/dev/null
 
+/usr/bin/python3 -IB scripts/collect-licenses.py --checkouts .build/checkouts --out "$CONTENTS/Resources/Licenses.txt"
+
 echo "==> Drawing the app icon"
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 swift scripts/make-app-icon.swift "$ICONSET"

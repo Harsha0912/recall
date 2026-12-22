@@ -43,6 +43,7 @@ BUNDLE_SUFFIXES = (".app", ".framework", ".xpc", ".appex", ".bundle", ".plugin")
 VERIFICATION_KEYS = ("RecallVerificationOnly", "RecallVerificationRevision")
 CHANNEL_KEYS = ("RecallUpdateChannel", "RecallUpdateReviewKey", "RecallUpdateSequence")
 DRIVE_KEYS = ("RecallGoogleClientID", "RecallGoogleClientSecret")
+LICENSES_HEADING = "Recall and the software it includes\n"
 SPARKLE_REQUIRED = {"SUFeedURL": str, "SUPublicEDKey": str, "SUVerifyUpdateBeforeExtraction": bool, "SURequireSignedFeed": bool}
 SPARKLE_OPT_IN = ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate")
 FEED_FAILURE_EXPIRY = "SUSignedFeedFailureExpirationInterval"
@@ -343,6 +344,16 @@ def code_signatures(tools, items, timestamped):
     return found
 
 
+def check_licenses(app):
+    path = app / "Contents" / "Resources" / "Licenses.txt"
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else ""
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if not text.startswith(LICENSES_HEADING):
+        refuse("licenses", "the app has no license notices for the software it includes; build it with scripts/build-app.sh")
+
+
 def bundle_facts(app, revision, publish_drive_client):
     info = read_plist(app / "Contents" / "Info.plist", "info-plist")
     if info.get("CFBundleIdentifier") != BUNDLE_ID or info.get("CFBundleExecutable") != EXECUTABLE:
@@ -429,6 +440,7 @@ def preflight(tools, app, revision, publish_drive_client):
         if real == installed or installed in real.parents:
             refuse("input", "use the signed build product, not an installed copy")
     facts = bundle_facts(real, revision, publish_drive_client)
+    check_licenses(real)
     machos, items = inventory(real)
     check_machos(tools, machos, version_tuple(facts["minimum"], "minimum-os"))
     check_private_paths(tools, real)

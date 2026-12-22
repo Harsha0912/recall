@@ -1060,4 +1060,4 @@ See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers
 
 ## License
 
-MIT. See LICENSE.
+MIT. See LICENSE. The licenses of the software Recall includes are in `Recall.app/Contents/Resources/Licenses.txt`.

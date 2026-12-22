@@ -120,6 +120,7 @@ def make_app(root, info=None, cli=None, sqlcipher=None, sparkle=True, app_state=
     plist(resources / "Contents" / "Info.plist", {"CFBundleIdentifier": "Recall.RecallServer.resources"})
     (resources / "Contents" / "Resources").mkdir(parents=True)
     (resources / "Contents" / "Resources" / "index.html").write_text("<!doctype html>")
+    (contents / "Resources" / "Licenses.txt").write_text(ship.LICENSES_HEADING + "\nmade-up notices\n")
     (app / ".signature.json").write_text(json.dumps(app_state or state(ship.BUNDLE_ID, MIC), sort_keys=True))
     return app
 
@@ -450,6 +451,15 @@ class Preflight(Base):
             with self.subTest(guard=guard, info=info):
                 shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
                 self.refused(guard, "preflight", "--app", str(self.app(info=info)), "--revision", REVISION)
+
+    def test_refuses_an_app_without_license_notices(self):
+        for number, text in enumerate((None, "", "something else\n")):
+            app = make_app(self.root / f"licenses-{number}")
+            path = app / "Contents" / "Resources" / "Licenses.txt"
+            path.unlink()
+            if text is not None:
+                path.write_text(text)
+            self.refused("licenses", "preflight", "--app", str(app), "--revision", REVISION)
 
     def test_accepts_a_real_zero_expiry(self):
         code, _, err = self.check(self.app(info={"SUSignedFeedFailureExpirationInterval": 0.0}))

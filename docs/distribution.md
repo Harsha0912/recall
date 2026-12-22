@@ -106,6 +106,7 @@ Run it from the revision the release was made from. This needs no credentials. I
 ## What leaves the Mac
 
 - Notarization uploads the app and the disk image to Apple. That includes everything in the bundle, such as a Google Drive client ID and secret if the build has one. The release stops unless you pass `--publish-drive-client` for such a build, because publishing the download publishes them too.
+- The release refuses an app without the license notices of the software it includes (`Contents/Resources/Licenses.txt`). `scripts/build-app.sh` collects them from the packages it builds with.
 - The release refuses verification-only builds, attended update-channel builds and bundles that contain the builder's home folder path.
 - The release refuses a build whose update settings could check or install on their own. Update checks stay off until the person opts in from Recall.
 - Nothing else is sent. The release writes no logs or local paths into the public files.
