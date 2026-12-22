@@ -48,6 +48,7 @@ struct FilterSync: Sendable {
     private var unconfirmed: [UInt32: Unconfirmed] = [:]
     private var owners: [UInt32: [UInt32: Int32]] = [:]
     private var uncertain: Set<UInt32> = []
+    private var named: [UInt32: Set<Int32>] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -61,6 +62,7 @@ struct FilterSync: Sendable {
         unconfirmed = [:]
         owners = [:]
         uncertain = []
+        named = onDisplay.mapValues(\.streamProcessIDs)
         agreed = plan
         failures = 0
         retryAt = nil
@@ -93,7 +95,10 @@ struct FilterSync: Sendable {
             }
             return owner != now
         }
-        guard !changedHands else { return .tightens }
+        let inUse = named[display] ?? []
+        guard !changedHands, inUse.isDisjoint(with: target.leftOutProcessIDs) else {
+            return .tightens
+        }
         let change = keepingClosed(target, on: display, listed: listed).streamChange(from: shown)
         guard let pending = unconfirmed[display] else { return change }
         if pending.requiresHold(for: target) { return .tightens }
@@ -171,8 +176,10 @@ struct FilterSync: Sendable {
                 unconfirmed[display] = nil
                 owners[display] = nil
                 uncertain.remove(display)
+                named[display] = target.streamProcessIDs
             } else {
                 uncertain.insert(display)
+                named[display, default: []].formUnion(target.streamProcessIDs)
                 guard target.recordingEvidence else { continue }
                 unconfirmed[display] = Unconfirmed(
                     target,
