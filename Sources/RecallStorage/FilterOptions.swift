@@ -83,41 +83,53 @@ extension MomentStore {
     }
 
     public func appNames(limit: Int) throws -> [String] {
-        try database.locked {
-            let shown = try shownSQL("")
-            let statement = try database.prepare(
-                """
-                SELECT app_name FROM moments WHERE app_name != '' AND \(shown)
-                GROUP BY app_name ORDER BY max(timestamp) DESC LIMIT ?
-                """
-            )
-            try statement.bind(limit, at: 1)
-            var names: [String] = []
-            while try statement.step() {
-                if let name = statement.string(at: 0) { names.append(name) }
-            }
-            return names
+        try appNames(limit: limit, rowsPerPage: NewestNames.rowsPerPage) { usleep(500) }
+    }
+
+    func appNames(
+        limit: Int,
+        rowsPerPage: Int,
+        betweenPages: () throws -> Void
+    ) throws -> [String] {
+        let (shown, version, deletions, known) = try database.locked {
+            let version = try database.otherConnectionsVersion()
+            let deletions = try database.deletions()
+            let known = hidden.isEmpty ? database.knownApps : nil
+            let current = known?.version == version && known?.deletions == deletions
+            return (try shownSQL(""), version, deletions, current ? known : nil)
         }
+        let found = try NewestNames.read(
+            from: database,
+            rows: """
+                SELECT app_name AS name, timestamp AS time, updated_at - timestamp AS span,
+                       rowid AS row_number, (\(shown)) AS visible
+                FROM moments WHERE rowid > ?1 ORDER BY rowid LIMIT ?2
+                """,
+            continuing: known?.names ?? NewestNames(),
+            rowsPerPage: rowsPerPage,
+            betweenPages: betweenPages
+        )
+        try database.locked {
+            database.momentSpan.count(longest: found.longest, version: version)
+            guard hidden.isEmpty else { return }
+            let unchanged = try database.deletions() == deletions
+            database.knownApps =
+                unchanged ? KnownApps(names: found, version: version, deletions: deletions) : nil
+        }
+        return found.names(limit: limit)
     }
 }
 
 extension TranscriptStore {
     public func speakerNames(limit: Int) throws -> [String] {
-        try database.locked {
-            let statement = try database.prepare(
+        try NewestNames.read(
+            from: database,
+            rows: """
+                SELECT speaker AS name, started_at AS time, NULL AS span, id AS row_number,
+                       1 AS visible
+                FROM transcript_segments WHERE id > ?1 ORDER BY id LIMIT ?2
                 """
-                SELECT speaker FROM transcript_segments
-                WHERE speaker IS NOT NULL AND speaker != ''
-                GROUP BY speaker ORDER BY max(started_at) DESC LIMIT ?
-                """
-            )
-            try statement.bind(limit, at: 1)
-            var names: [String] = []
-            while try statement.step() {
-                if let name = statement.string(at: 0) { names.append(name) }
-            }
-            return names
-        }
+        ).names(limit: limit)
     }
 }
 
