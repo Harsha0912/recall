@@ -18,6 +18,18 @@ if "struct Nearest" in meaning:
         assert text.count(call) == 1
         text = text.replace(call, call + ".matches")
     trace.write_text(text)
+asked = (root / "Sources/RecallKit/SearchRequest.swift").read_text()
+if "var askedAt" in asked:
+    doors = target / "Doors.swift"
+    text = doors.read_text()
+    empty = "_ now: Date) {\n}"
+    assert text.count(empty) == 1
+    doors.write_text(text.replace(empty, "_ now: Date) {\n    request.askedAt = now\n}"))
+panel = root / "Sources/RecallApp/PanelSearch.swift"
+shutil.copy(panel, target / "PanelSearch.swift")
+matches = (root / "Sources/RecallApp/SearchMatches.swift").read_text()
+end = matches.index("struct SearchMatches")
+(target / "LastWord.swift").write_text(matches[:end])
 manifest = root / "Package.swift"
 text = manifest.read_text()
 if 'name: "SearchContest"' not in text:

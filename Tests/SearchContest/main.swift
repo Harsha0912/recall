@@ -229,6 +229,7 @@ func ask(
     _ = try statement.step()
     let now = statement.date(at: 0).addingTimeInterval(60)
     let clock = AskTool.Clock(now: now, zone: .gmt)
+    let doors = Doors(database: database, search: search, queries: queries, folder: folder, now: now)
     let asked = try JSONDecoder().decode([AskedQuestion].self, from: Data(contentsOf: questions))
     let encoder = JSONEncoder()
     var lines = Data()
@@ -240,6 +241,10 @@ func ask(
         let start = ContinuousClock.now
         if way == "trace" {
             hits = try await traced(question, database: database, engine: engine)
+        } else if way == "people" {
+            hits = try await doors.people(question.q)
+        } else if way == "apps" {
+            hits = try await doors.apps(question.q)
         } else if let look = looks[way] {
             var request = SearchRequest(
                 query: question.q,

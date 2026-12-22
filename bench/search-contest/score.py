@@ -73,7 +73,7 @@ def handed(key, found):
     return result
 
 
-RANKED = {"rank", "fair", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
+RANKED = {"people", "apps", "rank", "fair", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
 
 
 def labels(key, found):
