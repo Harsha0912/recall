@@ -360,6 +360,8 @@ enum Split {
             try profile(URL(fileURLWithPath: arguments[2]), arguments[3], arguments[4])
         case "splitlayers": try layers(URL(fileURLWithPath: arguments[2]))
         case "splitrecorder": try await recorder(URL(fileURLWithPath: arguments[2]))
+        case "coldscan":
+            try Cold.run(URL(fileURLWithPath: arguments[2]), arguments[3])
         default: return false
         }
         return true
