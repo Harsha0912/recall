@@ -57,6 +57,11 @@ extension AppHideDuration {
         case .always: "Always"
         }
     }
+
+    static let groups: [(title: String, choices: [AppHideDuration])] = [
+        ("New screens only", [.fifteenMinutes, .oneHour, .untilTomorrow]),
+        ("Old and new screens", [.always]),
+    ]
 }
 
 extension FrontApp {

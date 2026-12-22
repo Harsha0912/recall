@@ -33,7 +33,8 @@ struct MomentTimeline: View {
                     transcript(evidence)
                         .frame(maxWidth: staged ? player.expanded ? 340 : 250 : .infinity)
                 }
-                .padding(14)
+                .padding(.horizontal, PanelMetrics.edge)
+                .padding(.vertical, 14)
                 .frame(maxHeight: .infinity)
                 if let recent = player.recent {
                     Divider()
@@ -95,7 +96,7 @@ struct MomentTimeline: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PanelMetrics.tight) {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
@@ -109,7 +110,7 @@ struct MomentTimeline: View {
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -140,10 +141,8 @@ struct MomentTimeline: View {
                         ? "arrow.down.right.and.arrow.up.left"
                         : "arrow.up.left.and.arrow.down.right"
                 )
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 30, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelIconButton())
             .focused($expandFocused)
             .onChange(of: expandFocused) { player.expandControlFocused = expandFocused }
             .accessibilityLabel(player.expanded ? "Shrink timeline" : "Expand timeline")
@@ -153,8 +152,12 @@ struct MomentTimeline: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .accessibilityLabel("Encrypted recording")
+                .frame(width: PanelMetrics.control)
         }
-        .padding(EdgeInsets(top: 14, leading: 12, bottom: 6, trailing: 18))
+        .padding(.leading, PanelMetrics.tight)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var stage: some View {
@@ -447,7 +450,7 @@ struct MomentTimeline: View {
                 step: player.step(by:)
             )
         }
-        .padding(.horizontal, 18).padding(.vertical, 10)
+        .padding(.horizontal, PanelMetrics.edge).padding(.vertical, 10)
     }
 
     private var soundButton: some View {
@@ -524,7 +527,7 @@ struct MomentTimeline: View {
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 10)
+        .padding(.horizontal, PanelMetrics.edge).padding(.vertical, 10)
     }
 
     private func replayButton(_ recent: RecentReplay) -> some View {

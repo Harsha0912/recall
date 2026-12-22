@@ -26,9 +26,10 @@ struct ViewerSettings: View {
                 .accessibilityLabel("Close Quick Search")
             }
             .overlay { Text("Settings").font(.headline) }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .frame(height: 58)
+            .padding(.leading, PanelMetrics.edge)
+            .padding(.trailing, PanelMetrics.trailing)
+            .frame(height: PanelMetrics.header)
+            .background(PanelDragArea())
             Divider()
             SettingsView(model: model)
         }

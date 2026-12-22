@@ -74,7 +74,7 @@ extension SearchDragTests {
 
         let offsets: [(CGFloat, CGFloat)] = [
             (0, 0), (-2, 7), (-12, 0), (12, 0), (0, -13), (0, 13),
-            (-20, 20), (20, 20), (-20, -20), (20, -20),
+            (-20, 17), (20, 17), (-20, -20), (20, -20),
         ]
         for (index, (dx, dy)) in offsets.enumerated() {
             let pinned = !index.isMultiple(of: 2)
@@ -99,7 +99,7 @@ extension SearchDragTests {
             }
             let grip = try #require(descendant(PanelGrip.Handle.self, in: host))
             let strip = grip.convert(grip.bounds, to: nil)
-            let center = NSPoint(x: strip.minX + 34, y: strip.minY - 24)
+            let center = NSPoint(x: strip.minX + 26, y: strip.minY - 18)
             if expanded {
                 let drag = NSPoint(x: center.x, y: strip.midY)
                 try #require(target(at: drag) === grip)
@@ -208,7 +208,8 @@ extension SearchDragTests {
         }
         try await settledLayout(stage)
         let top = Int((stage.offset / stage.rows.layout.stride).rounded(.up))
-        try await markRows(stage, top + 1, top + 3)
+        let first = atEnd ? model.items.count - 3 : top + 1
+        try await markRows(stage, first, first + 2)
         let offset = stage.offset
         let marked = stage.marks.selection
         let size = stage.window.frame.size
