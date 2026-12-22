@@ -5,6 +5,7 @@ public struct TranscriptRedactor: Sendable {
     static let minimumSpokenDigits = 13
     static let carriedSeconds: TimeInterval = 10
     static let carriedWords = 8
+    static let closeSeconds: TimeInterval = 0.5
 
     public struct Spoken: Equatable, Sendable {
         public let text: String
@@ -35,6 +36,55 @@ public struct TranscriptRedactor: Sendable {
         let together = redact(cue + " " + alone)
         guard !cue.isEmpty, together.hasPrefix(maskedCue + " ") else { return alone }
         return redact(String(together.dropFirst(maskedCue.count + 1)))
+    }
+
+    func maskingCue(from line: SpokenLine) -> SpokenLine? {
+        maskingCue(from: line.words).map {
+            SpokenLine(stream: line.stream, startedAt: line.startedAt, words: $0)
+        }
+    }
+
+    func followsClosely(_ start: Date, after previous: Spoken?) -> Bool {
+        guard let previous else { return false }
+        return start.timeIntervalSince(previous.endedAt) <= Self.closeSeconds
+    }
+
+    func maskOpening(of text: String) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = words.first else { return text }
+        var digits = 0
+        var length = 0
+        for word in words {
+            let count = Self.digitCount(in: word)
+            guard count > 0 else { break }
+            digits += count
+            length += 1
+        }
+        if digits < 3 { length = Self.mixesLettersAndDigits(first) ? 1 : 0 }
+        guard length > 0 else { return text }
+        return ([RedactionRule.passwordSentence.mask] + words.dropFirst(length))
+            .joined(separator: " ")
+    }
+
+    private static let edges = CharacterSet(charactersIn: ",.?!'\u{2019}:;\"\u{2026}")
+    private static let digitUnits: Set<String> = [
+        "st", "nd", "rd", "th", "am", "pm", "k", "s", "d", "gb", "mb",
+    ]
+
+    private static func digitCount(in word: String) -> Int {
+        let core = word.trimmingCharacters(in: edges)
+        if core.allSatisfy({ $0.isNumber || ".,-".contains($0) }) {
+            return core.filter(\.isNumber).count
+        }
+        return core.contains(where: \.isNumber) || digit(for: core) == nil ? 0 : 1
+    }
+
+    private static func mixesLettersAndDigits(_ word: String) -> Bool {
+        let core = word.trimmingCharacters(in: edges).lowercased()
+        guard core.contains(where: \.isNumber), core.contains(where: \.isLetter) else {
+            return false
+        }
+        return !digitUnits.contains(String(core.drop { $0.isNumber || $0 == ":" }))
     }
 
     func maskingCue(from discarded: Spoken?) -> Spoken? {
