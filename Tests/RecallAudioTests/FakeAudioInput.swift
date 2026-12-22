@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @testable import RecallAudio
 
@@ -9,11 +10,13 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private var granted: AudioPermission
     private var failuresLeft: Int
     private var stopsLeft: Int
+    private let failure: any Error
     private let stopDelay: Duration
     private let startDelay = Duration.milliseconds(100)
     private let holdsStoppingStarts: Bool
     private let holdsStops: Bool
     private let heard: @Sendable (Date) -> ContinuousClock.Instant
+    private let connected = OSAllocatedUnfairLock(initialState: true)
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -25,6 +28,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     init(
         permission: AudioPermission = .granted,
         failingStarts: Int = 0,
+        failingWith failure: any Error = CocoaError(.fileLocking),
         stoppingStarts: Int = 0,
         stopDelay: Duration = .zero,
         holdingStoppingStarts: Bool = false,
@@ -34,6 +38,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         self.heard = heard
         granted = permission
         failuresLeft = failingStarts
+        self.failure = failure
         stopsLeft = stoppingStarts
         self.stopDelay = stopDelay
         holdsStoppingStarts = holdingStoppingStarts
@@ -45,6 +50,30 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     var isHoldingStart: Bool { lock.withLock { heldStart != nil } }
 
     var isHoldingStop: Bool { lock.withLock { heldStop != nil } }
+
+    private let lookup = OSAllocatedUnfairLock(initialState: (hangs: false, isRunning: false))
+
+    var isLookingForDevice: Bool { lookup.withLock { $0.isRunning } }
+
+    func hangDeviceLookup() { lookup.withLock { $0.hangs = true } }
+
+    func finishDeviceLookup() { lookup.withLock { $0.hangs = false } }
+
+    func hasDevice() async -> Bool {
+        lookForDevice()
+        return connected.withLock { $0 }
+    }
+
+    private func lookForDevice() {
+        lookup.withLock { $0.isRunning = true }
+        let deadline = Date().addingTimeInterval(180)
+        while lookup.withLock({ $0.hangs }), Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        lookup.withLock { $0.isRunning = false }
+    }
+
+    func connect(_ value: Bool) { connected.withLock { $0 = value } }
 
     func permission() -> AudioPermission {
         lock.withLock {
@@ -61,7 +90,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
             startCount += 1
             if failuresLeft > 0 {
                 failuresLeft -= 1
-                throw CocoaError(.fileLocking)
+                throw failure
             }
             self.onSamples = onSamples
             self.onStop = onStop

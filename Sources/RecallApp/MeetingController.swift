@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import RecallAudio
 
 struct MeetingOffer: Equatable {
     let id: UUID
@@ -89,6 +90,15 @@ final class MeetingController {
     static let longestEnding: Duration = .seconds(5)
     static let longestSoundWait: TimeInterval = 3
 
+    private struct Loss {
+        let range: ClosedRange<Date>
+        let least: TimeInterval
+
+        func affects(_ call: ClosedRange<Date>) -> Bool {
+            range.overlaps(call) && range.clamped(to: call).length >= least
+        }
+    }
+
     struct Check {
         let id = UUID()
         let revision: UUID
@@ -115,6 +125,7 @@ final class MeetingController {
     private let endAudio: () -> Void
     private let finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)?
     private let finishMicrophone: ((Date, Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)?
+    private let microphoneGap: () -> ClosedRange<Date>?
     private let now: () -> Date
     private let clock: () -> ContinuousClock.Instant
     private let schedulesChecks: Bool
@@ -134,8 +145,8 @@ final class MeetingController {
     private var soundWasOffered = true
     private var loop: Task<Void, Never>?
     private var closed = false
-    private var lostRanges: [ClosedRange<Date>] = []
-    private static let mostLostRanges = 256
+    private var losses: [Loss] = []
+    private static let mostLosses = 256
     private var reviewsMissingSound: Set<UUID> = []
     private var savingEnd:
         (id: UUID, app: MeetingApp, since: ContinuousClock.Instant, withdraw: () -> Void)?
@@ -151,6 +162,7 @@ final class MeetingController {
         endAudio: @escaping () -> Void,
         finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
         finishMicrophone: ((Date, Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
+        microphoneGap: @escaping () -> ClosedRange<Date>? = { nil },
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
         schedulesChecks: Bool = true
@@ -165,6 +177,7 @@ final class MeetingController {
         self.endAudio = endAudio
         self.finishAudio = finishAudio
         self.finishMicrophone = finishMicrophone
+        self.microphoneGap = microphoneGap
         self.now = now
         self.clock = clock
         self.schedulesChecks = schedulesChecks
@@ -411,13 +424,19 @@ final class MeetingController {
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
-    func audioLost(_ range: ClosedRange<Date>) {
-        lostRanges = lostRanges.suffix(Self.mostLostRanges - 1) + [range]
+    func audioLost(_ range: ClosedRange<Date>) { lose(Loss(range: range, least: 0)) }
+
+    func microphoneMissed(_ range: ClosedRange<Date>) {
+        lose(Loss(range: range, least: AudioRecorder.shortestMicrophoneGap))
+    }
+
+    private func lose(_ loss: Loss) {
+        losses = losses.suffix(Self.mostLosses - 1) + [loss]
         if let review = status.previous { markLostSound(in: review) }
     }
 
     private func markLostSound(in review: MeetingReview) {
-        guard lostRanges.contains(where: { $0.overlaps(review.start...review.end) }) else { return }
+        guard losses.contains(where: { $0.affects(review.start...review.end) }) else { return }
         reviewsMissingSound.insert(review.id)
         incompleteReviews.insert(review.id)
     }
@@ -490,6 +509,7 @@ final class MeetingController {
                 )
                 next.previous = ended
                 review = ended
+                if let gap = microphoneGap() { microphoneMissed(gap) }
                 markLostSound(in: ended)
             }
             if let review, soundCameLate || ending?.saved != true {
@@ -515,7 +535,7 @@ final class MeetingController {
         }
         if forget {
             incompleteReviews = []
-            lostRanges = []
+            losses = []
             reviewsMissingSound = []
             next.previous = nil
             next.notice = nil
@@ -581,4 +601,8 @@ final class MeetingController {
             onStatus(next)
         }
     }
+}
+
+extension ClosedRange<Date> {
+    fileprivate var length: TimeInterval { upperBound.timeIntervalSince(lowerBound) }
 }
