@@ -4,7 +4,6 @@ import RecallCore
 struct RunningApp: Equatable, Sendable {
     var processID: Int32
     var bundleID: String
-    var showsInterface = true
 }
 
 final class AppPresence: @unchecked Sendable {
@@ -115,7 +114,6 @@ final class AppPresence: @unchecked Sendable {
         guard app.isBrowser else {
             return survey.exceptedWindowIDs.contains(window.windowID)
         }
-        guard window.mayHoldAPage(among: survey.windows) else { return false }
         var shown = window
         shown.isOnScreen = true
         let read = BrowserVideoRead(
@@ -124,7 +122,8 @@ final class AppPresence: @unchecked Sendable {
             reads: survey.browserReads,
             exclusions: protected
         )
-        return read != .cleared
+        guard read != .cleared else { return false }
+        return survey.browserReads.page(of: window.windowID) != nil || !window.isTiny
     }
 
     func bundleIDs(from start: Instant, through end: Instant) -> Set<String>? {
@@ -172,7 +171,7 @@ final class AppPresence: @unchecked Sendable {
         guard let reading, !reading.apps.isEmpty, !reading.ownWindowShown,
             !reading.apps.contains(where: isExcluded)
         else { return record(nil, in: \.running) }
-        record(names(reading.apps.filter(\.showsInterface)), in: \.running)
+        record(names(reading.apps), in: \.running)
     }
 
     private func names(_ apps: [RunningApp]) -> Set<String> {
@@ -213,6 +212,12 @@ final class AppPresence: @unchecked Sendable {
     }
 }
 
+extension ScreenWindow {
+    fileprivate var isTiny: Bool {
+        !frame.isEmpty && (frame.width < Self.tinySide || frame.height < Self.tinySide)
+    }
+}
+
 extension AppPresence {
     static let live: Reader = { done in
         DispatchQueue.main.async {
@@ -246,8 +251,7 @@ extension RunningApp {
     init(_ app: NSRunningApplication) {
         self.init(
             processID: app.processIdentifier,
-            bundleID: app.bundleIdentifier ?? "",
-            showsInterface: app.activationPolicy != .prohibited
+            bundleID: app.bundleIdentifier ?? ""
         )
     }
 }

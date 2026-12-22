@@ -146,11 +146,7 @@ private struct AppPresenceNotice {
 }
 
 @Test func helpersOfAnExcludedAppCountToo() {
-    let helper = RunningApp(
-        processID: 71,
-        bundleID: "org.example.vault.menu",
-        showsInterface: false
-    )
+    let helper = RunningApp(processID: 71, bundleID: "org.example.vault.menu")
     let world = World([notes, helper])
     let presence = presence(world)
     watch(presence, world, through: 10)
@@ -253,25 +249,59 @@ private func named(
     }
 }
 
-@Test func aBrowserHelperTooSmallForAPageCountsOnlyWhenItsTitleIsPrivate() {
-    for (title, isKnown) in [("Window", true), ("Private Browsing", false)] {
-        var helper = webWindow(title, shown: true)
-        helper.windowID = 14
-        helper.frame = CGRect(x: 10, y: 280, width: 66, height: 20)
-        var reads = page("https://allowed.example/", titles: ["Plain page - Web"])
-        reads.unreadable.insert(14)
-        let list = named { presence, second in
-            survey(
-                presence,
-                at: second,
-                apps: [notes, web],
-                windows: [notesWindow, webWindow(shown: true), helper],
-                excepted: [14],
-                browser: web.processID,
-                reads: reads
-            )
+private func namedWithExtraWindow(
+    _ title: String = "Window",
+    size: CGSize,
+    shown: Bool,
+    change: (inout BrowserWindowReads) -> Void = { $0.unreadable.insert(14) }
+) -> Set<String>? {
+    var extra = webWindow(title, shown: shown)
+    extra.windowID = 14
+    extra.frame = CGRect(origin: .zero, size: size)
+    var main = webWindow(shown: true)
+    main.frame = CGRect(x: 0, y: 0, width: 1_200, height: 800)
+    var reads = page("https://allowed.example/", titles: ["Plain page - Web"])
+    change(&reads)
+    return named { presence, second in
+        survey(
+            presence,
+            at: second,
+            apps: [notes, web],
+            windows: [notesWindow, main, extra],
+            excepted: [14],
+            browser: web.processID,
+            reads: reads
+        )
+    }
+}
+
+private let tiny = CGSize(width: 66, height: 20)
+private let strip = CGSize(width: 1_200, height: 190)
+
+@Test func onlyATinyUnreadBrowserHelperIsIgnored() {
+    for shown in [true, false] {
+        #expect(namedWithExtraWindow(size: tiny, shown: shown) != nil)
+        #expect(namedWithExtraWindow(size: strip, shown: shown) == nil)
+        #expect(namedWithExtraWindow("Private Browsing", size: tiny, shown: shown) == nil)
+    }
+}
+
+@Test func aKnownUnsafePageCountsWhateverTheWindowsShape() {
+    let changes: [(inout BrowserWindowReads) -> Void] = [
+        { $0.addresses[14] = "https://blocked.example/" },
+        { $0.internalPages.insert(14) },
+        { $0.sourceViews[14] = "https://allowed.example/" },
+    ]
+    for size in [tiny, strip] {
+        for shown in [true, false] {
+            for change in changes {
+                let list = namedWithExtraWindow(size: size, shown: shown) {
+                    change(&$0)
+                    $0.accessibilityTitles[14] = ["Window - Web"]
+                }
+                #expect(list == nil)
+            }
         }
-        #expect((list != nil) == isKnown)
     }
 }
 
