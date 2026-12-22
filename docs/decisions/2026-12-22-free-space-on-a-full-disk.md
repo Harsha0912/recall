@@ -19,11 +19,11 @@ Every one of these must be true:
 - Google Drive is off, because a copy may still have to be uploaded.
 - The recording isn't one that is kept only on this Mac.
 
-Recall leaves a hidden, empty note with the recording's name. If it stops before the row is deleted, the next cleanup sees the note and removes the row, even if you have since chosen to keep recordings longer, because the recording is already gone. The note is written before the file is deleted if there is room, and straight afterwards if there isn't. If Recall stops between those two, the row stays until it expires, and that moment says its recording is no longer available. If the note is there but so is the file, the note goes and the recording stays.
+Recall leaves a hidden, empty note with the recording's name. If it stops before the row is deleted, the next regular cleanup sees the note and removes the row, even if you have since chosen to keep recordings longer, because the recording is already gone. The note is written before the file is deleted if there is room, and straight afterwards if there isn't. If Recall stops between those two, the row stays until it expires, and that moment says its recording is no longer available. If the note is there but so is the file, the note goes and the recording stays.
 
 ## What the storage limit does after a failure
 
-If expired audio, video or text couldn't all be removed from the database, the storage limit waits until the next cleanup. It works out what to delete from what Recall uses, and leftovers from a failed step would make that too high, so it could delete recordings that a working cleanup would have kept. We first tried subtracting the leftovers. There were too many parts to get exactly right, and a cleanup that failed there never reached the limit before either.
+If expired audio, video or text couldn't all be removed from the database, the storage limit waits until the next regular cleanup. With Google Drive on, only a text failure does this, because audio and video files then leave through Drive. It works out what to delete from what Recall uses, and leftovers from a failed step would make that too high, so it could delete recordings that a working cleanup would have kept. We first tried subtracting the leftovers. There were too many parts to get exactly right, and a cleanup that failed there never reached the limit before either.
 
 ## Copies of Recall's own windows
 
@@ -31,7 +31,7 @@ A recording of a Recall window can show older text, so it must not outlive that 
 
 ## What stays the same
 
-What counts as expired, the storage limit and its size, and the times that cleanup runs. On a Mac that stays full for a long time, the limit still shrinks with the free space, as before. No table, column, index or stored format changes.
+What counts as expired, the storage limit and its size, and the times that the regular cleanup runs. [Cleaning up sooner when space is low](2026-12-22-clean-up-sooner-when-space-is-low.md) adds early ones. On a Mac that stays full for a long time, the limit still shrinks with the free space, as before. No table, column, index or stored format changes.
 
 ## Where to look
 

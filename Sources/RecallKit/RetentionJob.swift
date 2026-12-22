@@ -8,6 +8,7 @@ public struct RetentionJob: Sendable {
     private let policy: RetentionPolicy
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
+    public var kind = CleanupKind.regular
     var beforeStep: @Sendable (Step, Int) throws -> Void = { _, _ in }
 
     public init(
@@ -54,13 +55,14 @@ public struct RetentionJob: Sendable {
         }
         report.fileErrors += local.errors
         if local.expired?.ranOutOfSpace == true { report.ranOutOfSpace = true }
+        guard kind == .regular else { return report }
         let text = deleteExpiredText(limits, into: &report)
         sweepLeftovers(into: &report)
         if mediaIsDone, text.isDone {
             report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
             if report.budget?.ranOutOfSpace == true { report.ranOutOfSpace = true }
         } else if policy.budgetBytes != nil {
-            report.problems.append("the storage limit waits until the next cleanup")
+            report.problems.append("the storage limit waits until the next regular cleanup")
         }
         if !text.isPurged { finishPurge() }
         return report
@@ -94,7 +96,7 @@ public struct RetentionJob: Sendable {
                 videoSegments: media.video.filter { !witnesses.holdsWitness(of: $0) } + media.copies
             )
             report.localOnly = expiring.expiring.count
-            if let cutoff = limits.text {
+            if kind == .regular, let cutoff = limits.text {
                 let rows = try database.recentRows(since: cutoff)
                 report.textRecords = rows.allTextRows - rows.textRows
             }
@@ -119,10 +121,14 @@ public struct RetentionJob: Sendable {
         let audio = try database.audioSegments.segments(from: .distantPast, to: limits.audio)
         let audioEnd = Self.deletionEnd(cutoff: limits.audio, spans: audio.map(Self.span))
         let video = try database.video.segments(from: .distantPast, to: limits.video)
+        let copies =
+            kind == .early
+            ? []
+            : try database.copyVideo(endedBefore: limits.copyVideo)
+                .filter { $0.endedAt >= limits.video }
         return (
             audio.filter { $0.startedAt < audioEnd }, video.filter { $0.endedAt < limits.video },
-            try database.copyVideo(endedBefore: limits.copyVideo)
-                .filter { $0.endedAt >= limits.video }
+            copies
         )
     }
 
@@ -148,7 +154,8 @@ public struct RetentionJob: Sendable {
     }
 
     private func storageBudget(now: Date) -> StorageBudget? {
-        budgetBytes(now: now).map { budget in
+        guard kind == .regular else { return nil }
+        return budgetBytes(now: now).map { budget in
             StorageBudget(
                 database: database,
                 mediaFolder: mediaFolder,
