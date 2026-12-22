@@ -135,6 +135,7 @@ final class OwnWindowScene {
         }
         guard !model.showsOlderResults, model.pictures?.isLoading != true else { return nil }
         let items = model.items
+        guard !(more && growsByItself(model)) else { return nil }
         guard vouches(for: model.request.app, in: items) else { return nil }
         var lines = ["Quick Search", model.listTitle]
         let query = model.request.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,6 +259,14 @@ final class OwnWindowScene {
             }
         }
         return view
+    }
+
+    private static func growsByItself(_ model: SearchPanelModel) -> Bool {
+        SearchPanelModel.isLatest(model.request)
+            && model.items.contains {
+                guard case .screen(let moment) = $0.source else { return false }
+                return OwnApp.isRecall(moment.bundleID)
+            }
     }
 
     static func vouches(for app: String?, in items: [SearchItem]) -> Bool {

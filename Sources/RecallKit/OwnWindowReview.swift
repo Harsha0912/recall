@@ -109,10 +109,16 @@ public struct OwnWindowReview: Sendable {
             return hidden.hosts.isEmpty || URL(string: url)?.host()?.isEmpty == false
         }
 
-        func allows(_ apps: VisibleApps, from start: Date, to end: Date) -> Bool {
+        func allows(
+            _ apps: VisibleApps,
+            from start: Date,
+            to end: Date,
+            showingRecall: Bool
+        ) -> Bool {
             guard apps.browserWindows == 0 || hidden.hosts.isEmpty else { return false }
             return apps.bundleIDs.allSatisfy { app in
-                !app.isEmpty && !OwnApp.isRecall(app)
+                if showingRecall, OwnApp.isRecall(app) { return true }
+                return !app.isEmpty && !OwnApp.isRecall(app)
                     && exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) == nil
                     && !hidden.hides(bundleID: app, url: nil, at: start, through: end)
             }
@@ -152,9 +158,10 @@ public struct OwnWindowReview: Sendable {
             ) == nil
         else { return false }
         for shown in view.moments {
-            guard rules.allows(shown), let rowID = try database.moments.rowID(for: shown.id),
+            guard try allows(shown, rules: rules),
+                let rowID = try database.moments.rowID(for: shown.id),
                 let stored = try database.moments.moments(rowIDs: [rowID])[rowID],
-                rules.allows(stored)
+                try allows(stored, rules: rules)
             else { return false }
         }
         let ids = view.transcripts.compactMap(\.id)
@@ -193,22 +200,30 @@ public struct OwnWindowReview: Sendable {
         return found
     }
 
+    private func allows(_ moment: Moment, rules: Rules) throws -> Bool {
+        guard rules.more, OwnApp.isRecall(moment.bundleID) else { return rules.allows(moment) }
+        guard let row = try database.moments.rowID(for: moment.id) else { return false }
+        return try database.showsWindowCopy(row: row, under: rules.hidden)
+    }
+
     private func allows(_ span: ClosedRange<Date>, rules: Rules) throws -> Bool {
         try database.moments.moments(
             from: span.lowerBound,
             to: span.upperBound.addingTimeInterval(0.001),
             withText: false
-        ).allSatisfy(rules.allows)
+        ).allSatisfy { try allows($0, rules: rules) }
     }
 
     private func allows(_ frame: FrameRecord, rules: Rules, oldestVideo: Date) throws -> Bool {
         guard let id = frame.id, let stored = try database.video.frame(id: id), stored == frame,
             stored.capturedAt >= oldestVideo
         else { return false }
+        var showsRecall = false
         if let rowID = stored.momentRowID {
             guard let moment = try database.moments.moments(rowIDs: [rowID])[rowID],
-                rules.allows(moment)
+                try allows(moment, rules: rules)
             else { return false }
+            showsRecall = OwnApp.isRecall(moment.bundleID)
         }
         let time = stored.capturedAt
         let around = time.addingTimeInterval(-2)...time.addingTimeInterval(2)
@@ -229,6 +244,11 @@ public struct OwnWindowReview: Sendable {
         guard let answer = shown, case .kept(let evidence) = answer.answer,
             !evidence.restriction.isLocalOnly, let apps = evidence.apps
         else { return false }
-        return rules.allows(apps, from: answer.start, to: answer.end)
+        return rules.allows(
+            apps,
+            from: answer.start,
+            to: answer.end,
+            showingRecall: showsRecall
+        )
     }
 }
