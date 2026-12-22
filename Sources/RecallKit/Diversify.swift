@@ -62,6 +62,10 @@ public enum Diversify {
                 repeats.append(item)
                 continue
             }
+            guard item.foundBy.contains(.keyword) else {
+                first.append(item)
+                continue
+            }
             let page = TextBytes.lineHashes(in: moment.text)
             if pages[window, default: []].contains(where: { nearlySame($0, page) }) {
                 repeats.append(item)

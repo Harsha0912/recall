@@ -197,3 +197,22 @@ private func title(_ item: SearchItem) -> String? {
     #expect(own.items.contains { title($0) == "Private" })
     #expect(!shared.items.contains { title($0) == "Private" })
 }
+
+@Test func resultsWithoutEveryWordKeepTheirOrder() async throws {
+    let history = try NameHistory()
+    for minute in 0..<3 {
+        try history.page(
+            ["Ottilie designs gardens", "visit \(minute)"],
+            title: "Garden studio",
+            minutesAgo: 20 + Double(minute) * 90
+        )
+    }
+    try history.page(["a word from Ottilie"], title: "Letters", minutesAgo: 60 * 30)
+
+    let answer = try await history.search("ottilie designs lighthouses")
+    let before = try await history.search("ottilie designs lighthouses", strength: 0)
+
+    #expect(answer.items.allSatisfy { $0.foundBy == [.meaning] })
+    #expect(answer.items.map(title) == before.items.map(title))
+    #expect(answer.items.prefix(3).allSatisfy { title($0) == "Garden studio" })
+}

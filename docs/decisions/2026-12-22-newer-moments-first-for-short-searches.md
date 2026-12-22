@@ -6,7 +6,7 @@ Searching for one name showed tiny spoken lines from days ago before the pages a
 - **The newest matches are always looked at,** besides the best ones, when there are too many to rank them all.
 - **A spoken line that says fewer than three other words counts half.**
 - **Near copies of a page,** with at least 70% of the same lines in the same window, come after the other results. None are hidden.
-- Only moments with every word are reordered. Half-remembered searches stay as they were.
+- All of this only reorders moments with every word. Half-remembered searches stay as they were.
 - AI apps get a quarter of the pull. `ask` has its own ranking and doesn't change.
 
 A stronger or slower pull put recent pages first just as often, but names that only appear in older history lost their first place more.
