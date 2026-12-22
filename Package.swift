@@ -123,6 +123,16 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "SoakRun",
+            dependencies: [
+                "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallKit",
+                "RecallEmbeddings", "RecallServer",
+            ],
+            path: "Tests/SoakRun",
+            exclude: ["soak.sh", "follow.sh"]
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",

@@ -1,0 +1,73 @@
+#!/bin/bash
+set -u
+minutes=$1 scale=$2 profile=$3 work=$4
+port=$((41000 + RANDOM % 2000))
+mkdir -p "$work/voice" "$work/tmp" "$work/models" "$work/heap"
+export TMPDIR="$work/tmp/" RECALL_MODELS_DIR="$work/models"
+echo "SOAK START $(date +%s) HEAD $(git rev-parse HEAD) profile $profile minutes $minutes scale $scale"
+echo "MAC $(sw_vers -productVersion) cpus $(sysctl -n hw.ncpu) gb $(($(sysctl -n hw.memsize) / 1073741824)) free_gb $(df -g "$work" | awk 'NR==2{print $4}')"
+s=$(date +%s)
+flags="--disable-keychain -c release -Xswiftc -enable-testing"
+for product in SoakRun recall; do
+  swift build $flags --product $product > "$work/build-$product.log" 2>&1 || {
+    echo "BUILD FAILED $product"
+    grep -E 'error:' "$work/build-$product.log" | cut -c1-300 | head -20
+    tail -5 "$work/build-$product.log" | cut -c1-300
+    echo "SOAK END"
+    exit 1
+  }
+done
+bin=$(swift build $flags --show-bin-path)
+echo "BUILT in $(($(date +%s) - s)) s"
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  voice=$([ $((n % 2)) = 0 ] && echo Samantha || echo Daniel)
+  say -v "$voice" -o "$work/voice/$(printf %02d $n).wav" --data-format=LEI16@16000 "$line" 2>/dev/null ||
+    say -o "$work/voice/$(printf %02d $n).wav" --data-format=LEI16@16000 "$line"
+done <<'LINES'
+Let us start with the budget review for the next quarter and then look at the travel plan.
+The design chart is almost ready, but the second page still needs new numbers from the report.
+Can you send the invoice again? The first one had the wrong date on it.
+I think the launch should move to the following week, because the test results came in late.
+We talked about the status page, the ticket list, and who will write the meeting notes.
+Please check the draft before lunch, and tell me if the opening paragraph makes sense.
+The search results were slow this morning, so I restarted the server and tried it once more.
+Next, we should agree on three goals and drop everything that does not help with them.
+My notes say the customer wanted a shorter form with only the name and the city.
+Remember to book the small room on Thursday, since the large one is being painted.
+The weekly update is short. Two things shipped, one slipped, and nothing is on fire.
+After the break, we will go through the open questions one at a time and write down the answers.
+LINES
+echo "VOICE files $(ls "$work/voice" | wc -l | tr -d ' ') kb $(du -sk "$work/voice" | cut -f1)"
+start=$(date +%s)
+"$bin/SoakRun" run "$work" $port $start $minutes $scale $profile > "$work/run.log" 2>&1 &
+soak=$!
+sleep 20
+"$bin/SoakRun" client "$work" $port $start $(awk "BEGIN{print $minutes - 0.6}") $scale $profile > "$work/client.log" 2>&1 &
+client=$!
+i=0
+while kill -0 $soak 2>/dev/null; do
+  sleep 5
+  i=$((i + 5))
+  if [ $((i % 3600)) = 600 ]; then
+    heap -s $soak > "$work/heap/$i.txt" 2>&1
+    vmmap -summary $soak > "$work/heap/$i.vm.txt" 2>&1
+  fi
+done
+wait $soak
+code=$?
+sleep 1
+kill $client 2>/dev/null
+echo "RUN EXIT $code"
+first=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | sed -n 2p)
+last=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | tail -1)
+if [ -n "$first" ] && [ "$first" != "$last" ]; then
+  echo "HEAP growth in bytes, $(basename "$first") to $(basename "$last")"
+  awk 'NR==FNR{if($1~/^[0-9]+$/&&$2~/^[0-9]+$/){k="";for(j=4;j<=NF;j++)k=k" "$j;a[k]=$2;c[k]=$1}next}
+    $1~/^[0-9]+$/&&$2~/^[0-9]+$/{k="";for(j=4;j<=NF;j++)k=k" "$j;d=$2-a[k];if(d>20000)print d,$1-c[k],k}' "$first" "$last" |
+    sort -rn | head -25 | cut -c1-160
+fi
+[ -n "$last" ] && grep -E '^(MALLOC|IOSurface|VM_ALLOCATE|Stack |mapped file|TOTAL|IOAccel|Neural|CoreMedia|CG )' "${last%.txt}.vm.txt" | cut -c1-140
+grep -h 'C END' "$work/client.log"
+echo "SOAK FINISHED $(date +%s)"
