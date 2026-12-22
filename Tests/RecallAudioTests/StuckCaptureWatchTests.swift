@@ -152,14 +152,36 @@ private func suspectWatch() -> StuckCaptureWatch {
     #expect(!watch.shouldTry(at: at(12)))
 }
 
-@Test func pausingEndsTheTryAndForgetsTheZeros() {
+@Test func pausingForgetsTheZerosAndKeepsTheWait() {
     var watch = suspectWatch()
     watch.beginTry()
 
     watch.pause()
 
-    #expect(!watch.isTrying)
+    #expect(watch.isTrying)
     #expect(!watch.isSuspect)
+
+    watch.endTry(.interrupted, at: at(6))
+    watch.allowedAppPlays(true, at: at(6))
+    hear(0, from: 6, until: 40, in: &watch)
+    #expect(!watch.shouldTry(at: at(35)))
+    #expect(watch.shouldTry(at: at(36)))
+}
+
+@Test func onlyAFailedTryCallsTheCaptureStuck() {
+    var watch = suspectWatch()
+    #expect(!watch.isStuck)
+
+    watch.beginTry()
+    watch.endTry(.onlyZeros, at: at(5))
+    #expect(!watch.isStuck)
+
+    watch.beginTry()
+    watch.endTry(.failed, at: at(6))
+    #expect(watch.isStuck)
+
+    watch.heard(piece(0.2, at: 6))
+    #expect(!watch.isStuck)
 }
 
 @Test func onlyAllowedAppsCountAsPlaying() {

@@ -51,6 +51,13 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var surveyWaiter: AsyncStream<Void>.Continuation?
     var sourceCalls = OverdueCalls()
     var sourceStarted = false
+    var stuck = StuckCaptureWatch()
+    var spare: SpareCapture?
+    var spareTask: Task<Void, Never>?
+    var sparesOpened = 0
+    var liveCapture = 0
+    var liveFrom: ContinuousClock.Instant?
+    let listenDeadline: SurveyDeadline
     private var requestedAt: ContinuousClock.Instant?
     var held = HeldSystemAudio()
     var session = 0
@@ -86,6 +93,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         deadline: SurveyDeadline = SurveyDeadline(),
         sourceDeadline: SurveyDeadline = SurveyDeadline(timeout: .seconds(10)),
         filterDeadline: SurveyDeadline = SurveyDeadline(timeout: .seconds(10)),
+        listenDeadline: SurveyDeadline = SurveyDeadline(timeout: .seconds(5)),
         waitForBlockedUpdate: @escaping @Sendable () async -> Void = {
             try? await Task.sleep(for: .seconds(2))
         },
@@ -114,6 +122,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.deadline = deadline
         self.sourceDeadline = sourceDeadline
         self.filterDeadline = filterDeadline
+        self.listenDeadline = listenDeadline
         self.waitForBlockedUpdate = waitForBlockedUpdate
         self.outputWatch = outputWatch
         self.ledger = ledger
@@ -130,7 +139,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func statusNote() -> String? {
-        lock.withLock { blockedRestart == nil ? note : "silenced: \(Self.blockedUpdate)" }
+        lock.withLock {
+            guard blockedRestart == nil else { return "silenced: \(Self.blockedUpdate)" }
+            return note ?? (filter != nil && stuck.isSuspect ? Self.onlySilence : nil)
+        }
     }
 
     func statusDetails() -> [String] {
@@ -161,7 +173,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     func savingNothing() -> String? {
         lock.withLock {
             guard filter != nil else { return nil }
-            return needsFilterSurvey ? "waiting for a safe filter" : ledger.savingNothing()
+            guard !needsFilterSurvey else { return "waiting for a safe filter" }
+            return ledger.savingNothing() ?? (stuck.isStuck ? Self.soundMissing : nil)
         }
     }
 
@@ -336,11 +349,10 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 self.reportStop("system audio interrupted", session: current, discardHeld: true)
                 return
             }
-            self.received($0, session: current, away: isAway())
+            self.received($0, session: current, away: isAway(), capture: 0)
         }
         let stopped: @Sendable (String) -> Void = { [weak self] in
-            self?.interrupted(session: current)
-            self?.reportStop($0, session: current)
+            self?.captureStopped($0, capture: 0, session: current)
         }
         let authorized: @Sendable () -> Bool = { [weak self] in
             guard let self, self.inspectionGeneration(session: current) == generation else {
@@ -401,17 +413,24 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     func resetSession(matching expected: Int? = nil) async -> Int? {
-        guard let (current, stalled) = endSession(matching: expected) else { return nil }
-        guard !stalled else { return current }
-        _ = await withinSourceDeadline { [source] in await source.stop(session: current) }
+        guard let (current, stalled, spare) = endSession(matching: expected) else { return nil }
+        async let spareClosed: Void = waitForSpare(spare)
+        if !stalled {
+            _ = await withinSourceDeadline { [source] in await source.stop(session: current) }
+        }
+        await spareClosed
         return current
     }
 
-    private func endSession(matching expected: Int?) -> (session: Int, stalled: Bool)? {
+    private func endSession(
+        matching expected: Int?
+    ) -> (session: Int, stalled: Bool, spare: Task<Void, Never>?)? {
         typealias Retired = (Int, Task<Void, Never>?, NSObjectProtocol?, Task<Void, Never>?, Bool)
+        var closingSpare: Task<Void, Never>?
         let retired = lock.withLock { () -> Retired? in
             guard expected == nil || session == expected else { return nil }
             session += 1
+            closingSpare = endSpareWithSession()
             _ = sourceCalls.giveUp(at: now())
             if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
@@ -450,7 +469,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         if let observer {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
-        return (current, stalled)
+        return (current, stalled, closingSpare)
     }
 
     private func abandonStart(session current: Int) {
@@ -481,7 +500,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         return outcome
     }
 
-    private func interrupted(session current: Int) {
+    func interrupted(session current: Int) {
         lock.withLock {
             guard session == current else { return }
             surveyCalls.interrupted()
@@ -520,7 +539,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     var isStillClosing: Bool {
-        lock.withLock { filter == nil && sourceCalls.anyOverdue }
+        lock.withLock { filter == nil && (sourceCalls.anyOverdue || spare != nil) }
     }
 
     var heldSeconds: TimeInterval {
@@ -538,16 +557,18 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         }
     }
 
-    private func received(_ piece: AudioSamples, session current: Int, away: Bool) {
+    func received(_ piece: AudioSamples, session current: Int, away: Bool, capture: Int) {
         var denied = false
         lock.withLock {
-            guard current == session, let filter else { return }
+            guard current == session, capture == liveCapture, let filter else { return }
             guard allowsMeetingAudio(generation: captureGeneration) else {
                 denied = true
                 return
             }
             ledger.received(piece.seconds)
             if away {
+                stuck.pause()
+                spare?.end()
                 ledger.dropped(.away, held.dropAll() + piece.seconds)
                 return
             }
@@ -556,13 +577,22 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 return
             }
             guard filter != .hearingNothing else {
+                stuck.pause()
                 ledger.dropped(silencedBy, piece.seconds)
                 return
             }
             guard filterTask == nil, appliedFilter == filter else {
+                stuck.pause()
                 ledger.dropped(.settling, piece.seconds)
                 return
             }
+            if let liveFrom, piece.heardAt < liveFrom {
+                ledger.dropped(.settling, piece.seconds)
+                return
+            }
+            liveFrom = nil
+            stuck.heard(piece)
+            if !stuck.isSuspect { spare?.end() }
             var piece = piece
             piece.leavesOutRecall = selfExcludedSince.map { piece.heardAt >= $0 } ?? false
             ledger.dropped(held.hold(piece))

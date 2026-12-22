@@ -152,11 +152,13 @@ extension SystemAudioInput {
         if let deliver {
             released.forEach(deliver)
         }
+        lookForStuckCapture(session: current)
     }
 
     func scheduleFilterUpdate(resuming: Bool = false) -> Task<Void, Never>? {
         if let filterTask { return filterTask }
         guard sourceStarted, let filter, appliedFilter != filter else { return nil }
+        spare?.end()
         guard !needsFilterSurvey || resuming else { return nil }
         let current = session
         if let updateCall, updateCall.session != current,
@@ -436,6 +438,7 @@ extension SystemAudioInput {
         let reason = error is SurveyTimedOut || refused ? "did not finish" : "failed"
         lock.withLock {
             guard session == current else { return }
+            spare?.end()
             note = "silenced: the privacy check \(reason)"
             noteDetails = []
             ledger.dropped(.surveyFailed, held.dropAll())

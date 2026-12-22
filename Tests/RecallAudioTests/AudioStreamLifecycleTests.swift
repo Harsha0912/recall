@@ -345,4 +345,57 @@ struct AudioStreamLifecycleTests {
         await driver.stop(2)
         replacement.check(stops: 1)
     }
+
+    @Test func switchingMovesTheSpareAndStopsTheOldStream() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture())
+        try await driver.start(old)
+        try await spare.start(new)
+
+        let closing = driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver)
+        await closing?.value
+
+        #expect(closing != nil)
+        #expect(spare.cleared)
+        #expect(driver.active(new, session: 0))
+        old.check(stops: 1)
+        new.check(removed: [])
+        spare.fail(new)
+        driver.fail(old)
+        old.check(stops: 1)
+        driver.fail(new)
+        new.check(reports: ["failed"])
+    }
+
+    @Test func aSpareThatIsStillOpeningIsNotTaken() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture(paused: true))
+        try await driver.start(old)
+        let work = Task { try await spare.start(new) }
+        await new.entered.wait()
+
+        #expect(driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver) == nil)
+        #expect(driver.active(old, session: 0))
+
+        await spare.lifecycle.close(driver: spare)
+        #expect(spare.cleared)
+        new.resume.open()
+        await #expect(throws: CancellationError.self) { try await work.value }
+        old.check(removed: [])
+        await driver.stop(1)
+    }
+
+    @Test func aStoppedSessionTakesNoSpare() async throws {
+        let (driver, spare) = (Driver(), Driver())
+        let (old, new) = (Capture(), Capture())
+        try await driver.start(old)
+        try await spare.start(new)
+        await driver.stop(1)
+
+        #expect(driver.lifecycle.switchTo(spare.lifecycle, session: 0, driver: driver) == nil)
+        #expect(driver.cleared)
+
+        await spare.lifecycle.close(driver: spare)
+        new.check(stops: 1)
+    }
 }

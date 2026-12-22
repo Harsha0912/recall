@@ -1,0 +1,16 @@
+# Stuck system sound
+
+macOS can leave a running system audio capture open and deliver only exact zeros, although an app is playing. In 25 generated runs on virtual Macs with macOS 26.6.2 this happened 8 times, for 55 to 136 seconds. None ended without a new capture. A new capture with the same filter heard the sound at once, except while another program kept changing filters. How often it happens on real Macs is unknown.
+
+Recall opens a second capture beside the first and switches only when the second hears sound that the first does not.
+
+- **When it tries.** 5 seconds of exact zeros while an app that may be recorded has its output on. The state comes from the process list each privacy check already reads. Without that list Recall never tries.
+- **How often.** At least 30 seconds between tries, then 60, 120, 300 and 600. Five seconds of steady sound makes the next wait short again. At most one second capture is open. A second capture that never answers blocks more tries until it does.
+- **What it may hear.** The try starts right after a successful privacy check, with the filter already in use. A pause, lock, deletion, changed filter or failed check ends it. The second capture only reports whether its samples are zero until the switch. Nothing it heard before is kept.
+- **The switch.** It needs 0.3 seconds of sound from the second capture, only zeros from the first, and the same permission, pause and filter checks as a start. From then on only the second capture is accepted, and pieces that begin before the first one's last piece ended are dropped. Everything still waits for the next privacy check before it is saved.
+- **When it fails.** The first capture stays. Closing waits at most 10 seconds for the second capture, and the status says when one is still closing.
+- **What the status says.** "only silence arrives while an app plays" while it is unclear. "saving nothing" after a second capture gave no answer or no samples. If the second capture hears only zeros too, the app is probably playing silence.
+
+A restart instead of a second capture was rejected. It would lose sound at every wrong guess, and a muted video looks the same as a stuck capture.
+
+Sound is still lost from the moment the capture gets stuck until the switch, about 6 to 10 seconds, and longer while macOS gives a new capture no samples.
