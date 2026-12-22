@@ -19,9 +19,14 @@ enum UnsavedMedia {
     }
 
     static func createLocked(at url: URL) throws -> FileHandle {
-        let output = try EncryptedFileStore.createPrivateFile(at: url)
-        _ = flock(output.fileDescriptor, LOCK_EX | LOCK_NB)
-        return output
+        for _ in 0..<5 {
+            let output = try EncryptedFileStore.createPrivateFile(at: url)
+            guard flock(output.fileDescriptor, LOCK_EX) == 0 else { return output }
+            var entry = stat()
+            guard fstat(output.fileDescriptor, &entry) == 0, entry.st_nlink == 0 else { return output }
+            try? output.close()
+        }
+        throw POSIXError(.ENOENT)
     }
 
     static func removeIfLoose(_ url: URL, isLoose: () throws -> Bool) throws -> Bool {
