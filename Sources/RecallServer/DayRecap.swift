@@ -150,7 +150,7 @@ enum DayRecap {
         return minutes < 1 ? "<1 min" : "\(minutes) min"
     }
 
-    static func oneLine(_ text: String) -> String {
+    static func oneLine(_ text: String, keepIfWithinBytes: Int = 0) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in text.unicodeScalars where !scalar.properties.isBidiControl {
             kept.append(scalar.properties.generalCategory == .control ? "\n" : scalar)
@@ -158,7 +158,9 @@ enum DayRecap {
         let flat = String(kept).split(whereSeparator: \.isNewline).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         let scalars = flat.unicodeScalars
-        guard scalars.count > titleLimit else { return flat.isEmpty ? "(untitled)" : flat }
+        guard scalars.count > titleLimit, flat.utf8.count > keepIfWithinBytes else {
+            return flat.isEmpty ? "(untitled)" : flat
+        }
         return String(String.UnicodeScalarView(scalars.prefix(titleLimit - 1))) + "…"
     }
 

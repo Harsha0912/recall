@@ -269,7 +269,7 @@ extension MenuState {
         return nil
     }
 
-    private var sourceFailure: Bool {
+    var sourceFailure: Bool {
         guard phase == .recording else { return false }
         return sourceLines.contains { line in
             if line.hasPrefix("Audio: mic ") {
@@ -281,6 +281,7 @@ extension MenuState {
             if control.recordsScreenPixels && line.hasPrefix("Visual record: ") {
                 return line.hasPrefix("Visual record: stopped")
                     || line.hasPrefix("Visual record: failed to start")
+                    || line.hasPrefix("Visual record: stop still running")
                     || line.contains(", last failure:")
             }
             if line.hasPrefix("Transcription: ") {
@@ -290,6 +291,7 @@ extension MenuState {
             }
             return line.hasPrefix("Screen text: error:")
                 || line.hasPrefix("Screen text: failed to start")
+                || (control.recordsScreen && line.hasPrefix("Screen text: stop still running"))
                 || line.hasPrefix("Audio: failed to start")
                 || line.hasPrefix("Audio: stop still running")
         }
