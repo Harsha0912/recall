@@ -173,7 +173,8 @@ private actor SlowStopSource: FrameSource {
     try await waitUntil { await source.stopsStarted == 1 }
 
     let resume = Task { await frames.apply(RecordingState()) }
-    try await waitUntil(within: 0.5) { await source.startCount == 2 }
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(await source.startCount == 1)
     source.stopGate.open()
     await resume.value
 
