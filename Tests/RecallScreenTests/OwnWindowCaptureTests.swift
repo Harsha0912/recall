@@ -898,3 +898,38 @@ func aRefusedPageIsNeverKeptWhenTheFilterStaysTheSame(surveysBetween: Bool) asyn
         run.flow.ledger.snapshot.drops == [.ownWindowUnchecked: 1, .filterChanging: 1]
     )
 }
+
+@Test func aScreenshotAskedForBeforeAHoldIsDroppedThoughTheSamePageIsApprovedAgain() async throws {
+    let run = await Rechecks()
+    let ticket = try #require(run.flow.fillTicket(onDisplay: 1, at: display))
+    #expect(ticket.ownWindow == run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    run.desk.own.hold(run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    run.desk.own.approve(run.desk.token)
+    run.desk.clock.pass(.milliseconds(20))
+    var late = run.drawn(1, ticket: ticket)
+    late.drawnAt = nil
+    run.arrive([late])
+    #expect(run.flow.ledger.snapshot.drops == [.ownWindowUnchecked: 1])
+    let fresh = try #require(run.flow.fillTicket(onDisplay: 1, at: display))
+    var kept = run.drawn(2, ticket: fresh)
+    kept.drawnAt = nil
+    run.arrive([kept])
+    #expect(await run.survey([9: run.desk.token]) == [kept.capturedAt])
+}
+
+@Test func aRefusedFrameMakesTheSamePageAskForItsPictureAgain() async {
+    let run = await Rechecks()
+    let desk = run.desk
+    #expect(run.flow.gate.ownWindowNeedsPicture)
+    run.arrive([run.drawn(1)])
+    #expect(!run.flow.gate.ownWindowNeedsPicture)
+    desk.own.hold(desk.token)
+    desk.own.approve(desk.token)
+    #expect(!run.flow.gate.ownWindowNeedsPicture)
+    desk.own.hold(desk.token)
+    run.arrive([run.drawn(2)])
+    desk.own.approve(desk.token)
+    #expect(run.flow.gate.ownWindowNeedsPicture)
+}
