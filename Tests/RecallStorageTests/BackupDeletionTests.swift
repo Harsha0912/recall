@@ -213,13 +213,199 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
                 line: UUID(),
                 number: 1,
                 start: bound,
-                end: bound,
-                moments: []
+                end: bound
             )
             let back = try BackupDeletion.open(sent.sealed(with: keys), with: keys)
             #expect(back == sent)
             #expect(back.range.from.timeIntervalSince1970 == bound)
         }
+    }
+
+    @Test func whateverADeletionTakesAlongIsGoneFromTheBackupToo() async throws {
+        let old = try OldMac()
+        try old.database.pins.insert(Pin(time: at(9_000), app: "Notes", title: "Far"))
+        try old.database.pins.insert(Pin(time: at(5_000), app: "Notes", title: "Signal"))
+        _ = try old.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: "media/video/day/linked.mp4.enc",
+                startedAt: at(20),
+                endedAt: at(25),
+                bytes: 10,
+                width: 64,
+                height: 36
+            ),
+            frames: [PendingFrame(capturedAt: at(21), offsetMilliseconds: 1_000)]
+        )
+        _ = try await old.backup().run(now: day)
+        let all = (Date.distantPast, forever)
+        #expect(try old.database.video.frames(from: all.0, to: all.1).first?.momentRowID != nil)
+        let start = day.timeIntervalSince1970
+        try old.database.database.execute(
+            """
+            CREATE TEMP TRIGGER rule AFTER DELETE ON main.pins WHEN OLD.title = 'Signal' BEGIN
+                DELETE FROM moments WHERE window_title = 'Window 7';
+                DELETE FROM pins WHERE title = 'Far';
+                DELETE FROM video_segments WHERE started_at = \(start + 60);
+                DELETE FROM audio_segments WHERE started_at = \(start + 120);
+                DELETE FROM transcript_segments WHERE started_at = \(start + 180);
+                UPDATE frames SET moment_rowid = NULL;
+            END;
+            """
+        )
+
+        let deleted = try old.database.deleteRecords(from: at(4_990), to: at(5_010))
+
+        #expect(deleted.backupRemovalPending)
+        let rows = try #require(try old.database.deletionsWaitingForBackup().first?.rows)
+        #expect(rows.moments.count == 1 && rows.video.count == 1 && rows.audio.count == 1)
+        #expect(rows.pins.count == 1 && rows.transcripts.count == 1)
+        #expect(rows.unlinkedFrames.count == 1)
+        #expect(try old.database.moments.count() == 39)
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+        try expectSame(new, as: old.database)
+        #expect(try !titles(in: new).contains("Window 7"))
+        #expect(
+            try new.video.frames(from: all.0, to: all.1)
+                == old.database.video.frames(from: all.0, to: all.1)
+        )
+    }
+
+    @Test func timeAwayInADeletedRangeStaysDeleted() async throws {
+        let old = try OldMac()
+        for (start, end) in [(2_000.0, 2_600.0), (2_900, 3_500), (4_500, 5_500), (6_000, 6_600)] {
+            try old.database.moments.recordAway(from: at(start), to: at(end))
+        }
+        _ = try await old.backup().run(now: day)
+        _ = try old.database.deleteRecords(from: at(1_900), to: at(3_000))
+        _ = try old.database.deleteRecords(from: at(4_800), to: at(5_000))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+        try expectSame(new, as: old.database)
+        #expect(
+            try new.moments.awayStretches(from: .distantPast, to: forever).map(\.start)
+                == [3_000, 4_500, 5_000, 6_000].map(at)
+        )
+    }
+
+    private func pageOpenWhileTheClockMovedBack(_ title: String, from start: Double, to end: Double)
+        -> Moment
+    {
+        Moment(
+            timestamp: at(start),
+            appName: "Notes",
+            bundleID: "com.example.notes",
+            windowTitle: title,
+            text: "harbor \(title)",
+            source: .accessibility,
+            updatedAt: at(end)
+        )
+    }
+
+    @Test func aPageOpenWhileTheClockMovedBackStaysDeleted() async throws {
+        let old = try OldMac(moments: 0)
+        var gone = pageOpenWhileTheClockMovedBack("gone", from: 1_500, to: -300)
+        let kept = pageOpenWhileTheClockMovedBack("kept", from: 1_600, to: -200)
+        try old.database.moments.insert(gone)
+        try old.database.moments.insert(kept)
+        _ = try await old.backup().run(now: day)
+        gone.updatedAt = at(300)
+        try old.database.moments.update(gone)
+
+        _ = try old.database.deleteRecords(from: at(0), to: forever)
+        #expect(try titles(in: old.database) == ["kept"])
+        let rows = try #require(try old.database.deletionsWaitingForBackup().first?.rows)
+        #expect(rows.keptMoments == [kept.id.uuidString])
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+        #expect(try titles(in: new) == ["kept"])
+    }
+
+    @Test func rowsThatEndBeforeTheyStartAreRecordedWhenARuleTakesThem() async throws {
+        let old = try OldMac(moments: 0)
+        let page = pageOpenWhileTheClockMovedBack("clock", from: 1_500, to: -300)
+        try old.database.moments.insert(page)
+        try old.database.pins.insert(Pin(time: at(1_600), app: "Notes", title: "Signal"))
+        let file = "media/video/day/clock.mp4.enc"
+        try old.database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: "media/audio/day/clock.m4a.enc",
+                startedAt: at(1_500),
+                endedAt: at(500),
+                bytes: 10
+            )
+        )
+        try old.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: at(1_500),
+                endedAt: at(500),
+                text: "clock words"
+            )
+        )
+        _ = try old.database.video.insertSegment(
+            VideoSegment(
+                displayID: 1,
+                file: file,
+                startedAt: at(1_500),
+                endedAt: at(500),
+                bytes: 10,
+                width: 64,
+                height: 36
+            )
+        )
+        _ = try await old.backup().run(now: day)
+        try old.database.database.execute(
+            """
+            CREATE TEMP TRIGGER rule AFTER DELETE ON main.pins WHEN OLD.title = 'Signal' BEGIN
+                DELETE FROM moments WHERE window_title = 'clock';
+                DELETE FROM video_segments WHERE file = '\(file)';
+                DELETE FROM audio_segments WHERE file LIKE '%clock%';
+                DELETE FROM transcript_segments WHERE text = 'clock words';
+            END;
+            """
+        )
+        _ = try old.database.deleteRecords(from: at(1_000), to: at(2_000))
+        #expect(try titles(in: old.database).isEmpty)
+        let rows = try #require(try old.database.deletionsWaitingForBackup().first?.rows)
+        #expect(rows.video.count == 1 && rows.audio.count == 1 && rows.transcripts.count == 1)
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+        #expect(try titles(in: new).isEmpty)
+        try expectSame(new, as: old.database)
+    }
+
+    @Test func aReplayTakesNothingThatWasNotRecorded() throws {
+        let old = try OldMac()
+        let line = try old.database.backupLine()
+        let all = (Date.distantPast, forever)
+        let pin = try #require(try old.database.pins.newest().first)
+        let record = try #require(try old.database.transcripts.search("lighthouse").first?.record)
+        let video = try old.database.video.segments(from: all.0, to: all.1).count
+        var rows = DeletedRows(moments: [UUID().uuidString], video: ["media/video/none"])
+        rows.pins = [.init(id: try #require(pin.id), time: 1)]
+        rows.transcripts = [.init(id: try #require(record.id), time: 1)]
+        try old.database.replay(
+            BackupDeletion(
+                line: line.id,
+                number: 1,
+                start: at(5_000).timeIntervalSince1970,
+                end: at(5_010).timeIntervalSince1970,
+                rows: rows
+            )
+        )
+        #expect(try old.database.moments.count() == 40)
+        #expect(try old.database.pins.newest().count == 1)
+        #expect(try old.database.transcripts.search("lighthouse").count == 4)
+        #expect(try old.database.video.segments(from: all.0, to: all.1).count == video)
+        #expect(try !old.database.hasDeletionsWaitingForBackup())
+    }
+
+    private func leftoverWatches(in database: RecallDatabase) throws -> Int {
+        let count = try database.database.prepare("SELECT count(*) FROM sqlite_temp_master")
+        return try count.step() ? count.int(at: 0) : 0
     }
 
     @Test func aRolledBackDeletionLeavesNoRecord() throws {
@@ -256,6 +442,11 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         #expect(try old.database.recordedLine() == line)
         #expect(try !old.database.hasDeletionsWaitingForBackup())
         #expect(old.database.hasPendingPurge)
+        #expect(try leftoverWatches(in: old.database) == 0)
+        #expect(try old.database.deleteRecords(from: at(3), to: at(6)).backupRemovalPending)
+        #expect(try old.database.deleteRecords(from: at(8), to: at(9)).backupRemovalPending)
+        #expect(try leftoverWatches(in: old.database) == 0)
+        #expect(try old.database.deletionsWaitingForBackup().map(\.number) == [1, 2])
     }
 
     @Test func aDeletionWhileARecordIsSentIsSentBeforeTheLongUpload() async throws {
@@ -598,8 +789,7 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
             line: line.id,
             number: 1,
             start: at(30).timeIntervalSince1970,
-            end: at(33).timeIntervalSince1970,
-            moments: []
+            end: at(33).timeIntervalSince1970
         )
         let names = try old.names()
         let file = old.root.appendingPathComponent("theirs")
@@ -699,7 +889,7 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
             parts: [.init(bytes: data.count, sha256: Data(SHA256.hash(data: data)))],
             settings: nil
         )
-        let deletion = BackupDeletion(line: line.id, number: 1, start: 8, end: 20, moments: [])
+        let deletion = BackupDeletion(line: line.id, number: 1, start: 8, end: 20)
         let files = [
             (names.part(0, of: manifest.id), data),
             (names.manifest(manifest.id), try manifest.sealed(with: keys)),

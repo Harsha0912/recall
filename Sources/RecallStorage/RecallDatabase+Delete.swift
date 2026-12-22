@@ -56,12 +56,8 @@ extension RecallDatabase {
         removePending: (URL) throws -> Bool
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
-        var deleted = try inTransaction {
+        var deleted = try recordingForBackup(from: start, to: end, unless: automatic) {
             var deleted = DeletedRecords()
-            if !automatic {
-                deleted.backupRemovalPending = try recordDeletionForBackup(from: start, to: end)
-            }
-            if try BackupLine.read(from: database) != nil { markPurgePending() }
             let framesBefore = try video.frameCount()
             _ = try video.deleteFrames(from: start, to: end)
             deleted.videoSegments = try video.deleteSegments(from: start, to: end)

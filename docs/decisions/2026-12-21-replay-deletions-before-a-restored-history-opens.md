@@ -5,7 +5,10 @@ A backup is a copy from an earlier moment. If someone deletes the last hour and 
 ## How it works
 
 - Once a backup has been made or restored, `deleteRecords` saves a numbered record **in the same transaction** as the deletion. The menu and `recall delete` both go through it. A deletion that rolls back leaves no record, and a crash cannot separate the two.
-- The record holds the time range and the IDs of the moments that began before it. A page that stays open is one row that keeps growing. An older copy of that row can end before the deleted range, so the range alone would miss it.
+- The record holds the time range and every row the deletion removed that didn't start inside it. SQLite reports those rows while the deletion runs, through temporary triggers. So the record is what really went, not what the range suggests. A later rule that also removes moments, pins, transcripts, video or audio is covered without a change here. A rule that removes something else, such as single frames outside the range, has to add it to `DeletionWatch`. One example is a page that stays open. It is one row that keeps growing, and an older copy of it can end before the deleted range.
+- A replay removes the range and those rows and nothing else. The range includes the times this Mac was idle, which are cut at its edges just as in a normal deletion. It does not run the deletion rules again. The restored history is an older one, so a rule could pick different rows there and remove something that was never deleted.
+- A page's end time can lie before its start, when the clock was moved back while it was open. So a replay removes every page that starts inside the range, whatever its end time says. The record lists the pages that start there and were kept, which is almost always none. In the opposite case, where the backup holds a later end time than the page had when the deletion ran, a replay can remove a page that was kept. That errs on the side of deleting.
+- Rows are matched by their own ID or file name. Pins, transcripts and frames only have a number, so their time has to match too.
 - `HistoryBackup.sendDeletions` sends each record as a small sealed file, in order. It is much faster than a new copy, so the gap is short.
 - A running backup stops if anything is deleted. It checks before every part and again before the manifest, because the copy it took still holds what was deleted. It tries to send the new record before it stops, and again before a finished backup returns.
 - Deleting also removes a staging copy that a crashed backup left on this Mac, unless another backup is using that folder.
@@ -60,4 +63,4 @@ Automatic cleanup is not recorded, whether it is by age or by the storage budget
 
 They sit next to the backup line, in a small table that the first backup or restore creates. A Mac that never uses backup keeps exactly the database it has, and an older Recall can still open one that did. An older Recall does not record its deletions, so the backup keeps what it deleted until the next backup finishes.
 
-Code: `Sources/RecallStorage/BackupDeletions.swift`, `BackupLine.swift`, `HistoryBackup.swift`, `HistoryRestore.swift` and `RecallDatabase+Delete.swift`. Tests: `Tests/RecallStorageTests/BackupDeletionTests.swift`.
+Code: `Sources/RecallStorage/BackupDeletions.swift`, `DeletedRows.swift`, `BackupLine.swift`, `HistoryBackup.swift`, `HistoryRestore.swift` and `RecallDatabase+Delete.swift`. Tests: `Tests/RecallStorageTests/BackupDeletionTests.swift`.

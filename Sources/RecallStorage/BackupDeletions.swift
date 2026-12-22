@@ -11,7 +11,7 @@ struct BackupDeletion: Codable, Equatable, Sendable {
     var number: Int
     var start: Double
     var end: Double
-    var moments: [UUID]
+    var rows = DeletedRows()
     var restoredFrom: BackupLine.Source?
 
     var range: (from: Date, to: Date) {
@@ -68,31 +68,17 @@ extension RecallDatabase {
         try database.locked { try BackupLine.read(from: database) }
     }
 
-    func recordDeletionForBackup(from start: Date, to end: Date) throws -> Bool {
-        guard let line = try BackupLine.read(from: database) else { return false }
-        try saveDeletion(
-            BackupDeletion(
-                line: line.id,
-                number: line.deletions + 1,
-                start: start.timeIntervalSince1970,
-                end: end.timeIntervalSince1970,
-                moments: try moments.startedEarlier(than: start, overlapping: end)
-            )
-        )
-        return true
-    }
-
     func saveDeletion(_ deletion: BackupDeletion) throws {
         let insert = try database.prepare(
             """
-            INSERT INTO backup_deletions (number, started_at, ended_at, moments)
+            INSERT INTO backup_deletions (number, started_at, ended_at, deleted)
             VALUES (?, ?, ?, ?)
             """
         )
         try insert.bind(deletion.number, at: 1)
         try insert.bind(deletion.start as Double?, at: 2)
         try insert.bind(deletion.end as Double?, at: 3)
-        try insert.bind(JSONEncoder().encode(deletion.moments), at: 4)
+        try insert.bind(JSONEncoder().encode(deletion.rows), at: 4)
         _ = try insert.step()
         let update = try database.prepare("UPDATE backup_line SET deletions = ?")
         try update.bind(deletion.number, at: 1)
@@ -103,7 +89,7 @@ extension RecallDatabase {
         try database.locked {
             guard let line = try BackupLine.read(from: database) else { return [] }
             let rows = try database.prepare(
-                "SELECT number, started_at, ended_at, moments FROM backup_deletions ORDER BY number"
+                "SELECT number, started_at, ended_at, deleted FROM backup_deletions ORDER BY number"
             )
             var deletions: [BackupDeletion] = []
             while try rows.step() {
@@ -113,7 +99,10 @@ extension RecallDatabase {
                         number: rows.int(at: 0),
                         start: rows.double(at: 1),
                         end: rows.double(at: 2),
-                        moments: try JSONDecoder().decode([UUID].self, from: rows.data(at: 3)),
+                        rows: try JSONDecoder().decode(
+                            DeletedRows.self,
+                            from: rows.data(at: 3)
+                        ),
                         restoredFrom: line.restoredFrom
                     )
                 )
@@ -128,44 +117,6 @@ extension RecallDatabase {
             let delete = try database.prepare("DELETE FROM backup_deletions WHERE number <= ?")
             try delete.bind(line.deletions, at: 1)
             _ = try delete.step()
-        }
-    }
-
-    func replay(_ deletion: BackupDeletion) throws {
-        try inTransaction { try moments.delete(deletion.moments) }
-        let range = deletion.range
-        guard try deleteRecords(from: range.from, to: range.to).purged else {
-            throw HistoryBackupError.deletionUnfinished
-        }
-    }
-}
-
-extension MomentStore {
-    func startedEarlier(than start: Date, overlapping end: Date) throws -> [UUID] {
-        try database.locked {
-            let rows = try database.prepare(
-                "SELECT id FROM moments WHERE \(Self.overlapsSQL) AND timestamp < ?1"
-            )
-            try TimeRange.bind(start, end, to: rows)
-            var ids: [UUID] = []
-            while try rows.step() {
-                guard let id = rows.string(at: 0).flatMap(UUID.init) else {
-                    throw StorageError.corruptRow("moment")
-                }
-                ids.append(id)
-            }
-            return ids
-        }
-    }
-
-    func delete(_ ids: [UUID]) throws {
-        try database.locked {
-            let delete = try database.prepare("DELETE FROM moments WHERE id = ?")
-            for id in ids {
-                try delete.reset()
-                try delete.bind(id.uuidString, at: 1)
-                _ = try delete.step()
-            }
         }
     }
 }
