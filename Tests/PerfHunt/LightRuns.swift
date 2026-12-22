@@ -520,6 +520,12 @@ enum LightRuns {
         let rows = try context.database.transcripts.segments(from: .distantPast, to: .distantFuture)
         let all = rows.sorted { ($0.startedAt, $0.text) < ($1.startedAt, $1.text) }
             .map { "\($0.text)|\($0.speaker ?? "")|\($0.startedAt.timeIntervalSince(start))" }.joined(separator: "\n")
+        let sorted = rows.sorted { ($0.stream.rawValue, $0.startedAt, $0.endedAt, $0.text) < ($1.stream.rawValue, $1.startedAt, $1.endedAt, $1.text) }
+        let lines = sorted.map { "\($0.stream.rawValue)|\(f($0.startedAt.timeIntervalSince(start), 3))|\(f($0.endedAt.timeIntervalSince(start), 3))|\($0.speaker ?? "")|\($0.text)" }
+        if let place = ProcessInfo.processInfo.environment["PERF_ROWS"] {
+            try lines.joined(separator: "\n").write(toFile: place, atomically: true, encoding: .utf8)
+        }
+        say("backlog_parts words \(digest(sorted.map(\.text).joined(separator: "\n"))) times \(digest(sorted.map { "\($0.startedAt.timeIntervalSince(start))|\($0.endedAt.timeIntervalSince(start))" }.joined(separator: "\n"))) speakers \(digest(sorted.map { $0.speaker ?? "" }.joined(separator: "\n")))")
         let steps = stride(from: 0, to: seen.count, by: max(1, seen.count / 10)).map { f(seen[$0], 0) }
         say(
             "backlog clips \(count): before_MB \(f(before.footprint)) highest_MB \(f(seen.max() ?? 0)) held_at_end_MB \(f(held)) rest30_MB \(f(Usage.of().footprint)) "

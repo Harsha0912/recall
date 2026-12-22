@@ -159,6 +159,12 @@ PY
         echo "WINDOWS $w"; PERF_NOWATCH=1 PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff
       done; done
       echo WATCHED; for w in 4 1; do echo "WINDOWS $w"; PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff; done;;
+    rows)
+      voices
+      for n in 1 2 3 4 5; do for at in 4 1; do
+        echo "RUN $n WINDOWS $at"; PERF_ROWS="$p/rows-$at-$n.txt" PERF_WINDOWS=$at r backlog 80 "$p"/v*.aiff
+      done; done
+      for f in "$p"/rows-*.txt; do echo "DIFF $(basename "$f") $(diff "$p/rows-4-1.txt" "$f" | grep -c '^[<>]')"; diff "$p/rows-4-1.txt" "$f" | cut -c1-230 | head -14; done;;
     backlog)
       voices
       labels=a059cb54dce1aa8f8e451d1b3a1d5ad4545cd5c4
