@@ -18,6 +18,7 @@ package struct NewerFirst {
     private let now: Date
     private let best: Double
     private let namesOneThing: Bool
+    private let keepsTiedPagesFirst: Bool
 
     init(query: String, matches: Int, strength: Double, now: Date, lists: Int = 2) {
         best = Double(lists) / (RankFusion.k + 1)
@@ -29,6 +30,36 @@ package struct NewerFirst {
             / log(Self.manyMatches / Self.fewMatches)
         namesOneThing = strength > 0 && words.count == 1
         pull = strength * min(1, max(0, crowd)) / Double(content * content)
+        keepsTiedPagesFirst = pull > 0 && content > 1
+    }
+
+    func ordered(_ matches: [SearchItem]) -> [SearchItem] {
+        let sorted = matches.map { ($0, score($0, matching: $0.score)) }
+            .enumerated()
+            .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }
+            .map { (offset: $0.offset, item: $0.element.0) }
+        guard keepsTiedPagesFirst else { return sorted.map(\.item) }
+        let pages = Dictionary(
+            grouping: sorted.filter { $0.item.score > 0 && Self.isPage($0.item) },
+            by: \.item.score
+        )
+        var placed: Set<Int> = []
+        var result: [SearchItem] = []
+        for match in sorted {
+            if !Self.isPage(match.item) {
+                for page in pages[match.item.score] ?? []
+                where page.offset < match.offset && placed.insert(page.offset).inserted {
+                    result.append(page.item)
+                }
+            }
+            if placed.insert(match.offset).inserted { result.append(match.item) }
+        }
+        return result
+    }
+
+    private static func isPage(_ item: SearchItem) -> Bool {
+        if case .screen = item.source { return true }
+        return false
     }
 
     func score(_ item: SearchItem, matching score: Double) -> Double {
