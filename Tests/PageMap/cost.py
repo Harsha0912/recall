@@ -98,6 +98,12 @@ def one(number, name):
             time.sleep(4)
             tool("front", main.pid)
             time.sleep(0 if page == "load0" else 6)
+            if not any(w["title"].startswith("Page ") for w in json.loads(tool("titles", main.pid) or "{}").get("accessibility", [])):
+                looked = json.loads(tool("map", main.pid) or "{}")
+                words = [[x["r"], x.get("t"), x.get("d"), x.get("v")] for x in looked.get("tree", {}).get("outside", []) if any(x.get(k) for k in "tdv")]
+                result["notes"][f"blank {number} {page}"] = [main.poll(), opened.poll(), looked.get("front"), looked.get("window"), tool("titles", main.pid), words[:60], subprocess.run(["/bin/ps", "-axww", "-o", "stat=,command="], capture_output=True, text=True).stdout.count(str(profile))]
+                tool("key", main.pid, 53)
+                time.sleep(5)
             before, own = used(str(profile)), used(str(app / "Contents/MacOS/RecallApp"))
             begun = time.time()
             time.sleep(wait)

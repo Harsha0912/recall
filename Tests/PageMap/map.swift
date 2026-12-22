@@ -185,6 +185,14 @@ case "press":
         index += 1
     }
     print(false)
+case "titles":
+    let shown = (attribute(app, "AXWindows") as? [AXUIElement] ?? []).map { ["title": words($0, "AXTitle") ?? "none", "frame": frame($0) ?? []] as [String: Any] }
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let listed = rows.filter { $0["kCGWindowOwnerPID"] as? Int32 == pid }.map { row -> [String: Any] in
+        let box = row["kCGWindowBounds"] as? [String: Double] ?? [:]
+        return ["id": row["kCGWindowNumber"] ?? -1, "layer": row["kCGWindowLayer"] ?? -1, "title": row["kCGWindowName"] ?? "none", "frame": ["X", "Y", "Width", "Height"].map { box[$0] ?? -1 }]
+    }
+    print(String(data: try! JSONSerialization.data(withJSONObject: ["accessibility": shown, "list": listed], options: [.sortedKeys]), encoding: .utf8)!)
 case "map", "small":
     var result: [String: Any] = ["front": front()]
     if let focused = attribute(app, "AXFocusedWindow") {

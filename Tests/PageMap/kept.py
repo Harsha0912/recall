@@ -14,7 +14,8 @@ PAGES = {
     "turnsite": {"title": "zelquorim", "address": "ostrivane", "text": "perludock", "color": "7A1FD1", "sound": "timber falcon", "next": "turn"},
 }
 SWITCH = {"edge": "--inprivate", "brave": "--incognito", "vivaldi": "--incognito", "opera": "--private", "chrome": "--incognito"}[browser]
-result = {"browser": browser, "commit": commit, "windows": {}, "saved": {}, "rows": [], "notes": {}}
+result = {"browser": browser, "commit": commit, "windows": {}, "saved": {}, "rows": [], "notes": {}, "titles": []}
+watching = [True]
 started = time.time()
 
 
@@ -112,6 +113,17 @@ def status(name):
         result["notes"][name] = str(error)
 
 
+def watch():
+    last = None
+    while watching:
+        if running:
+            seen = tool("titles", running[0].pid)
+            if seen != last:
+                last = seen
+                result["titles"].append([stamp(time.time()), json.loads(seen or "{}")])
+        time.sleep(2)
+
+
 def visit(name, host, *switches):
     page = PAGES[name]
     began = time.time()
@@ -119,6 +131,8 @@ def visit(name, host, *switches):
     if SAME:
         running.append(process)
         process = running[0]
+    else:
+        running[:] = [process]
     time.sleep(6)
     tool("front", process.pid)
     time.sleep(6)
@@ -172,6 +186,7 @@ env = dict(os.environ, RECALL_DATA_DIR=str(DATA), RECALL_MODELS_DIR=str(work / "
 result["notes"]["speech model"] = recall("transcribe", str(work / "plain16.wav"))
 own = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=env, stdin=subprocess.DEVNULL, stdout=open(work / "app.log", "w"), stderr=subprocess.STDOUT)
 threading.Thread(target=own.wait, daemon=True).start()
+threading.Thread(target=watch, daemon=True).start()
 code = 1
 try:
     time.sleep(8)
@@ -231,6 +246,7 @@ try:
 except Exception as error:
     result["notes"]["stopped"] = repr(error)[-400:]
 finally:
+    watching.clear()
     recall("quit")
     if own.poll() is None:
         own.kill()

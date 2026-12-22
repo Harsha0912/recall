@@ -1,9 +1,10 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 4 ] || { echo "Usage: Tests/PageMap/asked.sh BROWSER-same|BROWSER-cost BEFORE AFTER EMPTY_FOLDER"; exit 2; }
+[ $# = 4 ] || { echo "Usage: Tests/PageMap/asked.sh BROWSER-same|BROWSER-same0|BROWSER-cost BEFORE AFTER EMPTY_FOLDER"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 browser=${1%-*} kind=${1#*-} before=$2 after=$3 work=$4 binary=
 here=$(cd "$(dirname "$0")" && pwd)
+[ "$kind" = same0 ] && exec "$here/kept.sh" "$browser" "$before" "$work" same
 [ "$kind" = same ] && exec "$here/kept.sh" "$browser" "$after" "$work" same
 finish() { echo "TOGETHER FINISHED $1 AT $(date +%s)"; exit "$1"; }
 mkdir -p "$work/apps" || finish 20
