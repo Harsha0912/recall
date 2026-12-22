@@ -306,6 +306,37 @@ struct PauseDuringSaveTests {
         #expect(abs(first.startedAt.timeIntervalSince(rig.start)) < 1)
     }
 
+    @Test(arguments: [false, true])
+    func aCancelledTaskNeitherLosesACallModeClipNorKeepsADeletedOne(deleted: Bool) async throws {
+        let rig = try SaveRig(.system)
+        defer { rig.remove() }
+        let (writer, deleteRequest) = (rig.writer, rig.deleteRequest)
+        let retriedWhileCancelled = OSAllocatedUnfairLock(initialState: false)
+        rig.onRetry.withLock {
+            $0 = { _ in
+                retriedWhileCancelled.withLock { $0 = Task.isCancelled }
+                if deleted { deleteRequest.withLock { $0 = Date() } }
+                try? writer.database.execute("COMMIT")
+            }
+        }
+        try await rig.begin()
+        await rig.speak(seconds: 5)
+        try #require(await eventually { await rig.recorder.isHoldingAudio() })
+        try rig.lock()
+        var away = rig.state()
+        away.isAway = true
+        let stop = Task { [away] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await rig.recorder.apply(away)
+        }
+        await stop.value
+
+        #expect(retriedWhileCancelled.withLock { $0 })
+        #expect(try rig.rows().count == (deleted ? 0 : 1))
+        #expect(rig.files() == (deleted ? 0 : 1))
+        await rig.recorder.stop()
+    }
+
     @Test func aRequestTheRecorderMissedIsAnsweredWhenItTurnsOn() async throws {
         let rig = try SaveRig(.system)
         defer { rig.remove() }
