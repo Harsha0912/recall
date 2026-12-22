@@ -9,7 +9,7 @@ else {
     exit(2)
 }
 let work = URL(fileURLWithPath: words[1])
-let day = Day(start: Date(timeIntervalSince1970: start), scale: scale)
+let day = Day(start: Date(timeIntervalSince1970: start), scale: scale, profile: words[6])
 let end = Date().addingTimeInterval(minutes * 60)
 if words[0] == "client" {
     await Client.run(folder: work.appendingPathComponent("data"), port: port, day: day, until: end)

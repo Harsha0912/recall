@@ -7,20 +7,31 @@ enum Phase: String {
 struct Day {
     let start: Date
     let scale: Double
+    let hour: [(until: Double, phase: Phase)]
 
-    static let hour: [(until: Double, phase: Phase)] = [
-        (18, .busy), (23, .quiet), (25, .paused), (40, .meeting), (44, .locked),
-        (52, .busy), (57, .asleep), (60, .busy),
-    ]
+    init(start: Date, scale: Double, profile: String) {
+        self.start = start
+        self.scale = scale
+        switch profile {
+        case "call": hour = [(60, .meeting)]
+        case "idle": hour = [(3, .busy), (60, .quiet)]
+        default:
+            hour = [
+                (18, .busy), (23, .quiet), (25, .paused), (40, .meeting), (44, .locked),
+                (52, .busy), (57, .asleep), (60, .busy),
+            ]
+        }
+    }
 
     func now(_ date: Date = Date()) -> (phase: Phase, since: TimeInterval, cycle: Int) {
         let minutes = date.timeIntervalSince(start) / 60 * scale
         let cycle = Int(minutes / 60)
         let minute = minutes - Double(cycle) * 60
         var from = 0.0
-        for part in Self.hour {
+        for part in hour {
             if minute < part.until {
-                return (part.phase, (minute - from) * 60 / scale, cycle)
+                let whole = hour.count == 1 ? minutes : minute - from
+                return (part.phase, whole * 60 / scale, cycle)
             }
             from = part.until
         }

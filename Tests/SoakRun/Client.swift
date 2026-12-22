@@ -45,7 +45,7 @@ enum Client {
             post("list", try! JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]))
             post("search", call("search", ["q": word]))
             post("evidence", call("search", ["q": "\(word) budget review", "format": "evidence"]))
-            post("activity", call("get_recent_activity", ["minutes": 10]))
+            post("activity", call("get_recent_activity", ["since": "30m"]))
             get("web-search", "/v1/search?q=\(word)&limit=20")
             get("timeline", "/v1/timeline?since=30m")
             get("frames", "/v1/frames?since=30m&limit=50")

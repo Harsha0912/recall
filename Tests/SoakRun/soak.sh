@@ -46,6 +46,15 @@ soak=$!
 sleep 20
 "$bin/SoakRun" client "$work" $port $start $(awk "BEGIN{print $minutes - 0.6}") $scale $profile > "$work/client.log" 2>&1 &
 client=$!
+growth() {
+  first=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | sed -n 2p)
+  last=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | tail -1)
+  [ -n "$first" ] && [ "$first" != "$last" ] || return 0
+  echo "HEAP growth in bytes and count, $(basename "$first") to $(basename "$last")"
+  awk 'NR==FNR{if($1~/^[0-9]+$/&&$2~/^[0-9]+$/){k="";for(j=4;j<=NF;j++)k=k" "$j;a[k]=$2;c[k]=$1}next}
+    $1~/^[0-9]+$/&&$2~/^[0-9]+$/{k="";for(j=4;j<=NF;j++)k=k" "$j;d=$2-a[k];if(d>20000)print d,$1-c[k],k}' "$first" "$last" |
+    sort -rn | head -"$1" | cut -c1-140
+}
 i=0
 while kill -0 $soak 2>/dev/null; do
   sleep 5
@@ -53,6 +62,7 @@ while kill -0 $soak 2>/dev/null; do
   if [ $((i % 3600)) = 600 ]; then
     heap -s $soak > "$work/heap/$i.txt" 2>&1
     vmmap -summary $soak > "$work/heap/$i.vm.txt" 2>&1
+    growth 12
   fi
 done
 wait $soak
@@ -60,14 +70,8 @@ code=$?
 sleep 1
 kill $client 2>/dev/null
 echo "RUN EXIT $code"
-first=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | sed -n 2p)
+growth 25
 last=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | tail -1)
-if [ -n "$first" ] && [ "$first" != "$last" ]; then
-  echo "HEAP growth in bytes, $(basename "$first") to $(basename "$last")"
-  awk 'NR==FNR{if($1~/^[0-9]+$/&&$2~/^[0-9]+$/){k="";for(j=4;j<=NF;j++)k=k" "$j;a[k]=$2;c[k]=$1}next}
-    $1~/^[0-9]+$/&&$2~/^[0-9]+$/{k="";for(j=4;j<=NF;j++)k=k" "$j;d=$2-a[k];if(d>20000)print d,$1-c[k],k}' "$first" "$last" |
-    sort -rn | head -25 | cut -c1-160
-fi
 [ -n "$last" ] && grep -E '^(MALLOC|IOSurface|VM_ALLOCATE|Stack |mapped file|TOTAL|IOAccel|Neural|CoreMedia|CG )' "${last%.txt}.vm.txt" | cut -c1-140
 grep -h 'C END' "$work/client.log"
 echo "SOAK FINISHED $(date +%s)"
