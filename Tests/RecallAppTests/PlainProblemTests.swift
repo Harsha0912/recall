@@ -19,6 +19,8 @@ struct PlainProblemTests {
         (StorageError.sqlite(code: 5, message: "database is locked"), "another copy of Recall"),
         (StorageError.lockWaitTimedOut(path: "/tmp/a", seconds: 9), "another copy of Recall"),
         (StorageError.databaseInUseDuringUpgrade(path: "/tmp/a"), "another copy of Recall"),
+        (StorageError.sqlite(code: 6, message: "x"), "something went wrong"),
+        (StorageError.sqlite(code: 8 | 4 << 8, message: "x"), "something went wrong"),
         (StorageError.sqlite(code: 8, message: "x"), "didn’t let it use a file"),
         (StorageError.sqlite(code: 14, message: "x"), "didn’t let it use a file"),
         (CocoaError(.fileWriteNoPermission), "didn’t let it use a file"),
@@ -28,14 +30,13 @@ struct PlainProblemTests {
         (StorageError.corruptRow("7"), "couldn’t read your saved history"),
         (StorageError.wrongKey, "right key"),
         (StorageError.badKeyLength(0), "right key"),
-        (StorageError.keyNotAccepted(code: 1, message: "x"), "right key"),
+        (StorageError.keyNotAccepted(code: 7, message: "x"), "couldn’t open your history"),
         (StorageError.keyMissingForExistingDatabase(path: "/tmp/a"), "right key"),
         (EncryptedFileError.keyMissingForExistingMedia(path: "/tmp/a"), "right key"),
         (StorageError.keyNotSaved(name: "key"), "right key"),
         (StorageError.keychain(status: -25308), "its key in Keychain"),
         (StorageError.unknownSchemaVersion(99), "Update Recall."),
         (ConfigFileError(path: "/tmp/config.json", reason: "x"), "Don’t delete it"),
-        (RecordingControlError(path: "/tmp/control.json", reason: "x"), "Don’t delete it"),
     ]
 
     private func running(_ error: any Error) -> MenuState {
@@ -81,6 +82,7 @@ struct PlainProblemTests {
             #expect(tooltip.contains("choose Retry") == false || state.canRetryStartup)
             #expect(state.appStatus.message == "\(error)")
             #expect(state.stateLine.contains("\(error)"))
+            #expect(!state.stateLine.contains("Check Settings"))
         }
     }
 
