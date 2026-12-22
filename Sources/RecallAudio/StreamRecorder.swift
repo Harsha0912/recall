@@ -315,6 +315,7 @@ actor StreamRecorder {
             scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
             return
         }
+        let startedLate = input.startedLate(generation: inputGeneration)
         guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
             closing = true
             await input.stop()
@@ -325,6 +326,7 @@ actor StreamRecorder {
             }
             return
         }
+        if startedLate { incompleteMeeting = inputGeneration }
         input.beginBuffering(generation: inputGeneration)
         running = true
         discardOnStop = false

@@ -49,6 +49,6 @@ Sound already cleared by a privacy check can be lost if the call ends in the ins
 
 A click shorter than 0.15 seconds does not count, but many of them in one call add up. At the very end of a call, even one click can count if it is still in memory.
 
-Sound from before recording has started is not reported. Neither is audio that cannot be converted to the recorder's format.
+For the app's own sound, anything from before recording started is reported only if it started late or its start had to be tried again. See [A review says when a call's sound started late](2026-12-22-a-review-says-when-call-sound-started-late.md). Audio that cannot be converted to the recorder's format is not reported.
 
 Tests use generated audio and scripted signals. `MeetingEndTests.swift`, `LostSoundTests.swift` and `MeetingCoverageTests.swift` cover this.
