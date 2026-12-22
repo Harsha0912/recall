@@ -42,6 +42,15 @@ func isSpeech(_ item: SearchItem) -> Bool {
     return false
 }
 
+func names(_ item: SearchItem) -> [String] {
+    switch item.source {
+    case .screen(let moment):
+        return ([moment.id] + item.groupedScreenIDs).map { "screen " + $0.uuidString }
+    case .audio(let record):
+        return ["speech \(record.id ?? -1)"]
+    }
+}
+
 func speechFirstOnTies(_ items: [SearchItem]) -> [SearchItem] {
     let order: [Int] = items.indices.sorted { (one: Int, two: Int) -> Bool in
         if items[one].score != items[two].score { return items[one].score > items[two].score }
@@ -92,6 +101,7 @@ enum Gauge {
 
 let looks: [String: (mode: SearchMode, kind: SearchKind, limit: Int)] = [
     "rank": (.hybrid, .all, 10),
+    "label": (.hybrid, .all, 10),
     "keyword": (.keyword, .all, 10),
     "fair": (.hybrid, .all, 10),
     "deep": (.hybrid, .all, 100),
@@ -250,6 +260,18 @@ func ask(
                     [moment.timestamp.timeIntervalSince1970, 0]
                 case .audio(let record):
                     [record.startedAt.timeIntervalSince1970, 1]
+                }
+            }
+            if way == "label" {
+                let all = try await search.localSearch(
+                    SearchRequest(query: question.q, mode: .keyword, kind: .all, limit: 5_000)
+                )
+                let worded = Set(all.items.flatMap(names))
+                hits = zip(hits, items).map { hit, item in
+                    hit + [
+                        item.foundBy.contains(.keyword) ? 1 : 0,
+                        names(item).contains(where: worded.contains) ? 1 : 0,
+                    ]
                 }
             }
         } else if way.hasPrefix("times"), let budget = Int(way.dropFirst(5)) {

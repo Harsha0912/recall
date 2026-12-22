@@ -61,6 +61,25 @@ def handed(key, found):
 RANKED = {"rank", "fair", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
 
 
+def labels(key, found):
+    tally = collections.Counter()
+    for question, row in zip(key, found):
+        if question["id"] != row["id"]:
+            raise SystemExit("inconclusive: questions out of order")
+        shown = row["hits"][:5]
+        for hit in shown:
+            sort = "no answer" if not question["answer"] else "right" if inside(question, hit[0]) else "wrong"
+            tally[sort, "shown"] += 1
+            tally[sort, "meaning only"] += not hit[2]
+            tally[sort, "meaning only, but every word is there"] += not hit[2] and bool(hit[3])
+        sort = "questions with an answer" if question["answer"] else "questions without"
+        tally[sort, "all"] += 1
+        tally[sort, "first is meaning only"] += bool(shown) and not shown[0][2]
+        tally[sort, "whole top five is meaning only"] += bool(shown) and not any(hit[2] for hit in shown)
+    for (sort, name), count in tally.items():
+        print("LABEL", sort, "|", name, count)
+
+
 def counts(name, group):
     first = sum(row["rank"] == 1 for row in group)
     five = sum(0 < row["rank"] <= 5 for row in group)
@@ -91,6 +110,9 @@ def main(answers, *runs):
             for question, row in zip(key, found):
                 parts = [f"{int(place)},{mine:.3f},{best:.3f}" for place, mine, best in row["hits"]]
                 print("T", question["id"], " ".join(parts))
+            continue
+        if way == "label":
+            labels(key, found)
             continue
         if way in RANKED:
             scores = ranked(key, found)
