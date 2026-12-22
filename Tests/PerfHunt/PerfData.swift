@@ -70,11 +70,31 @@ enum PerfText {
         (0..<6).map { _ in line(&random) }.joined()
     }
 
-    static func vector(seed: UInt64) -> [Float] {
-        var random = PerfRandom(state: seed)
-        let raw = (0..<PerfEngine.size).map { _ in Float.random(in: -1...1, using: &random) }
+    static let mix: (base: Float, topic: Float, own: Float, spike: Float) =
+        PerfEngine.size < 384 ? (0.43, 0.57, 0.70, 0.45) : (0.74, 0.45, 0.50, 0.50)
+    static let base: [Float] = {
+        var vector = noise(seed: 0xBA5E)
+        vector[7] = mix.spike
+        return unit(vector)
+    }()
+    static let topics: [[Float]] = (0..<16).map { noise(seed: 0x70_0000 + UInt64($0)) }
+
+    static func unit(_ raw: [Float]) -> [Float] {
         let length = raw.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
         return raw.map { $0 / length }
+    }
+
+    static func noise(seed: UInt64) -> [Float] {
+        var random = PerfRandom(state: seed)
+        return unit((0..<PerfEngine.size).map { _ in Float.random(in: -1...1, using: &random) })
+    }
+
+    static func vector(seed: UInt64) -> [Float] {
+        let own = noise(seed: seed)
+        let topic = topics[Int(seed % UInt64(topics.count))]
+        return unit(
+            own.indices.map { mix.base * base[$0] + mix.topic * topic[$0] + mix.own * own[$0] }
+        )
     }
 }
 
@@ -89,7 +109,7 @@ enum PerfHistory {
         let raw = database.database
         var random = PerfRandom(state: 7)
         var pool = (0..<400).map { _ in PerfText.block(&random) }
-        let vectors = (0..<2_048).map { VectorBlob.encode(PerfText.vector(seed: UInt64($0 + 1))) }
+        let vectors = (0..<32_768).map { VectorBlob.encode(PerfText.vector(seed: UInt64($0 + 1))) }
         let now = Date()
         let clock = ContinuousClock.now
         let gap = 36_000.0 / Double(perDay)
