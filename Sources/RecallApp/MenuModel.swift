@@ -304,7 +304,9 @@ extension MenuState {
     var menuStatus: String {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
+        if let quiet = shownQuietStop, quiet.part == .looking { return quiet.menuTitle }
         if let problem = permissionProblem(compact: true) { return problem }
+        if let quiet = shownQuietStop { return quiet.menuTitle }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
@@ -327,13 +329,16 @@ extension MenuState {
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
         }
+        if shownQuietStop?.part == .looking {
+            return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+        }
         if permissionProblem != nil {
             return MenuButton(title: "Review Permissions…", action: .settings(.permissions))
         }
         if audioIssue != nil {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
         }
-        if sourceFailure {
+        if sourceFailure || shownQuietStop != nil {
             return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
         }
         return nil

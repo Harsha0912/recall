@@ -157,6 +157,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info("\(count) moments saved"))
             }
             if let permission = state.permissionProblem { entries.append(.info(permission)) }
+            if let quiet = state.shownQuietStop {
+                entries.append(.info(quiet.message + "."))
+                entries.append(.info("If this stays, quit Recall and open it again."))
+            }
             if let issue = state.audioIssue {
                 entries.append(.info(issue.rawValue))
                 if issue == .limited {
