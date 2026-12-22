@@ -47,9 +47,21 @@ public struct OwnWindowReview: Sendable {
         now.addingTimeInterval(-Double(videoDays) * day / 2)
     }
 
+    struct Speech: Hashable {
+        let id: Int64?
+        let stream: AudioStream
+        let startedAt: Date
+
+        init(_ record: TranscriptRecord) {
+            id = record.id
+            stream = record.stream
+            startedAt = record.startedAt
+        }
+    }
+
     struct Sources: Equatable {
         var moments: Set<UUID> = []
-        var transcripts: Set<Int64> = []
+        var transcripts: Set<Speech> = []
 
         func isMissing(from later: Sources) -> Bool {
             !moments.isSubset(of: later.moments) || !transcripts.isSubset(of: later.transcripts)
@@ -164,12 +176,15 @@ public struct OwnWindowReview: Sendable {
                 try allows(stored, rules: rules)
             else { return false }
         }
-        let ids = view.transcripts.compactMap(\.id)
-        guard ids.count == view.transcripts.count else { return false }
-        for start in stride(from: 0, to: ids.count, by: 500) {
-            let wanted = Array(ids[start..<min(start + 500, ids.count)])
-            let stored = try database.transcripts.segments(ids: wanted)
-            guard wanted.allSatisfy({ stored[$0] != nil }) else { return false }
+        for start in stride(from: 0, to: view.transcripts.count, by: 500) {
+            let end = min(start + 500, view.transcripts.count)
+            let shown = view.transcripts[start..<end]
+            let stored = try database.transcripts.segments(ids: shown.compactMap(\.id))
+            guard
+                shown.allSatisfy({ record in
+                    record.id.flatMap { stored[$0] }?.isSameSpeech(as: record) == true
+                })
+            else { return false }
         }
         let oldestVideo = Self.oldestVideo(videoDays: policy.videoDays, now: now)
         return try view.spans.allSatisfy { try allows($0, rules: rules) }
@@ -195,7 +210,7 @@ public struct OwnWindowReview: Sendable {
             )
             found.moments.formUnion(moments.map(\.id))
             let transcripts = try database.transcripts.segments(from: span.lowerBound, to: end)
-            found.transcripts.formUnion(transcripts.compactMap(\.id))
+            found.transcripts.formUnion(transcripts.map(Speech.init))
         }
         return found
     }
