@@ -75,3 +75,24 @@ import Testing
 
     #expect(ErrorLineDetector.errors(in: text).isEmpty)
 }
+
+@Test func theQuickCheckAgreesWithTheFullSearchForMarkers() {
+    let pieces = [
+        "rror: ", "Exception: ", "npm ERR!", "npm error", "rror:", " ", "E", "e", "\u{301}",
+        "\u{200D}", "\u{FE0F}", "\u{AD}", "\u{212A}", "é", "\n", "\r\n", "👩‍💻", "npm ", "ERR!", "x",
+    ]
+    var state: UInt64 = 11
+    func pick() -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int(state >> 33) % pieces.count
+    }
+    var matches = 0
+    for _ in 0..<20_000 {
+        let text = (0..<6).map { _ in pieces[pick()] }.joined()
+        let expected = ErrorLineDetector.markers.contains { text.contains($0) }
+        matches += expected ? 1 : 0
+        #expect(ErrorLineDetector.mightHaveError(text) == expected)
+    }
+    #expect(matches > 1_000)
+    #expect(!ErrorLineDetector.mightHaveError(""))
+}
