@@ -132,7 +132,7 @@ func backupScreensDrawOffscreen() async throws {
                 model: onboarding,
                 claudeCommand: nil,
                 onRestore: offers ? {} : nil,
-                runConnect: { false },
+                runConnect: { _ in .failed(1) },
                 onSkip: {},
                 onFinish: {}
             )
