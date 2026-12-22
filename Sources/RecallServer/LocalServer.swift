@@ -16,7 +16,7 @@ public actor LocalServer: CaptureSource {
     private let beforeListening: @Sendable () async -> Void
     private let now: @Sendable () -> ContinuousClock.Instant
     private static let offStatus =
-        "off. In the Recall menu, choose Settings… > Advanced > Local Server, or run `recall server on`"
+        "off. In the Recall menu, choose Settings… > Developer > Local Server, or run `recall server on`"
     private var status = LocalServer.offStatus
     private var wanted = false
     private var failures = 0

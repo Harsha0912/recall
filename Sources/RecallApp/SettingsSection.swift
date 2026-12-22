@@ -3,14 +3,24 @@ import RecallCore
 import RecallKit
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general = "General"
     case recording = "Recording"
-    case aiApps = "AI Apps"
-    case hiddenApps = "Hidden Apps"
+    case sound = "Calls & Sound"
+    case aiApps = "AI Apps on This Mac"
+    case hiddenApps = "Hidden from AI"
+    case shortcuts = "Shortcuts"
     case storage = "Storage"
+    case general = "Startup & Updates"
     case permissions = "Permissions"
-    case advanced = "Advanced"
-    case diagnostics = "Diagnostics"
+    case diagnostics = "Status"
+    case developer = "Developer"
+
+    static let first = SettingsSection.recording
+
+    static let sidebar: [[SettingsSection]] = [
+        [.recording, .sound],
+        [.aiApps, .hiddenApps],
+        [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
+    ]
 
     static let screenImagesSetup =
         "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
@@ -30,14 +40,31 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
+        case .general: "arrow.triangle.2.circlepath"
         case .recording: "record.circle"
+        case .sound: "waveform"
         case .aiApps: "sparkles"
         case .hiddenApps: "eye.slash"
         case .storage: "externaldrive"
         case .permissions: "hand.raised"
-        case .advanced: "slider.horizontal.3"
+        case .shortcuts: "keyboard"
         case .diagnostics: "waveform.path.ecg"
+        case .developer: "terminal"
+        }
+    }
+
+    var purpose: String {
+        switch self {
+        case .recording: "What Recall saves from your screen."
+        case .sound: "Sound from other apps, and notes from your calls."
+        case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
+        case .hiddenApps: "Keep an app’s screens away from AI apps. Recall still records them."
+        case .shortcuts: "Keys that work from any app."
+        case .storage: "How much space your history takes, where it is and how to remove it."
+        case .general: "Open Recall when you log in, and choose how it updates."
+        case .permissions: "What macOS lets Recall see and hear."
+        case .diagnostics: "What Recall is doing now, and anything that needs fixing."
+        case .developer: "Let your own scripts on this Mac ask Recall."
         }
     }
 
@@ -63,13 +90,15 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             if let update = state.updateView {
                 entries += Self.appUpdateEntries(update, state: state, now: now)
             }
-        case .recording:
+        case .sound:
             button(
                 "System Audio (Call Mode)",
                 .control(.toggleCallMode),
                 checked: state.control.callMode
             )
             entries.append(.info(Self.callModeNote))
+            button("Review Unverified Browser Audio…", .browserAudioSettings)
+        case .recording:
             button(
                 "Save Screen Video",
                 .control(.toggleVisualRecord),
@@ -97,9 +126,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     .info(records ? "Private windows included" : "Private windows excluded")
                 )
             }
-            button("Review Unverified Browser Audio…", .browserAudioSettings)
         case .aiApps:
-            button("Remote MCP…", .remoteMCP)
             button("Manage Codex and Claude Desktop…", .openAIApps)
             button("Connect to Claude Code…", .connectClaude)
             if let line = state.claudeLine { entries.append(.info(line)) }
@@ -125,6 +152,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
+            button("Remote MCP…", .remoteMCP)
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
@@ -142,9 +170,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
         case .permissions:
             button("Request Missing Permissions…", .requestPermissions)
-        case .advanced:
+        case .developer:
             button("Local Server", .toggleLocalServer, checked: state.isServerEnabled)
             entries.append(.info("Search Recall works without the local server."))
+        case .shortcuts:
             if let shortcut = state.searchHotKey {
                 entries.append(.info("Search Shortcut  \(shortcut.symbols)"))
             }
