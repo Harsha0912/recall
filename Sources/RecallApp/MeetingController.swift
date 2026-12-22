@@ -62,7 +62,10 @@ final class MeetingController {
     private(set) var monitoring = false
     private(set) var incompleteReviews: Set<UUID> = []
     var configured: Bool { !enabled.isEmpty }
-    var savingCallEnd: Bool { savingEnd != nil }
+    static let updateWaitsForSaving: Duration = .seconds(180)
+    var savingCallEnd: Bool {
+        savingEnd.map { clock() - $0.since < Self.updateWaitsForSaving } ?? false
+    }
     var onStatus: (MeetingStatus) -> Void = { _ in }
     private let eligible: () -> Bool
     private let micAvailable: () -> Bool
@@ -83,7 +86,8 @@ final class MeetingController {
     private var lastSeen: Date?
     private var loop: Task<Void, Never>?
     private var closed = false
-    private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
+    private var savingEnd:
+        (id: UUID, app: MeetingApp, since: ContinuousClock.Instant, withdraw: () -> Void)?
 
     init(
         preferences: [MeetingApp: MeetingPreference],
@@ -132,6 +136,25 @@ final class MeetingController {
         }
         save(app, preference)
         refresh()
+    }
+
+    func updateWait(
+        callMode: Bool,
+        onCall: @autoclosure () -> Bool,
+        backupRemoval: Bool,
+        libraryOpen: Bool,
+        libraryFailed: Bool,
+        workIdle: @autoclosure () -> Bool
+    ) -> UpdateWait? {
+        UpdateWait.app(
+            callMode: callMode || status.inCall,
+            onCall: onCall(),
+            savingCall: savingCallEnd,
+            backupRemoval: backupRemoval,
+            libraryOpen: libraryOpen,
+            libraryFailed: libraryFailed,
+            workIdle: workIdle()
+        )
     }
 
     func refresh() {
@@ -294,7 +317,7 @@ final class MeetingController {
                 }
             }
         }
-        savingEnd = (id, app, withdraw)
+        savingEnd = (id, app, clock(), withdraw)
     }
 
     private func reconcile(

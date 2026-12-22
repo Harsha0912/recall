@@ -553,8 +553,9 @@ struct AppUpdaterTests {
         #expect(rig.installs == 2)
     }
 
-    @Test(arguments: [true, false])
-    func aRestartWaitsUntilTheLastWordsOfACallAreSettled(saved: Bool) async throws {
+    @Test(arguments: [true, false, nil])
+    func aRestartWaitsUntilTheLastWordsOfACallAreSettled(saved: Bool?) async throws {
+        var instant = ContinuousClock.now
         let teams = MeetingEndpoint(app: .teams, pid: 12)
         var reports: [@Sendable (Bool) -> Void] = []
         let meetings = MeetingController(
@@ -567,6 +568,7 @@ struct AppUpdaterTests {
                 reports.append(report)
                 return {}
             },
+            clock: { instant },
             schedulesChecks: false
         )
         func see(_ signal: MeetingSignal) throws {
@@ -575,10 +577,9 @@ struct AppUpdaterTests {
         let rig = Rig()
         let updater = rig.make()
         updater.appWait = {
-            UpdateWait.app(
-                callMode: meetings.status.inCall,
+            meetings.updateWait(
+                callMode: false,
                 onCall: false,
-                savingCall: meetings.savingCallEnd,
                 backupRemoval: false,
                 libraryOpen: true,
                 libraryFailed: false,
@@ -601,7 +602,14 @@ struct AppUpdaterTests {
         #expect(updater.currentWait(requested: true) == .held(.recording))
         #expect(rig.installs == 0)
 
-        reports[0](saved)
+        if let saved {
+            reports[0](saved)
+        } else {
+            instant += MeetingController.updateWaitsForSaving - .seconds(1)
+            updater.tick()
+            #expect(rig.installs == 0)
+            instant += .seconds(1)
+        }
         for _ in 0..<200 where meetings.savingCallEnd {
             try await Task.sleep(for: .milliseconds(10))
         }
