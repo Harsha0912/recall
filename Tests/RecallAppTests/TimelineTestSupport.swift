@@ -28,12 +28,13 @@ struct TimelineFixture {
         _ offset: TimeInterval,
         updated: TimeInterval? = nil,
         app: String = "Notes",
+        bundleID: String? = nil,
         text: String = "Synthetic planning notes"
     ) throws -> SearchItem {
         let moment = Moment(
             timestamp: start.addingTimeInterval(offset),
             appName: app,
-            bundleID: "test.\(app)",
+            bundleID: bundleID ?? "test.\(app)",
             windowTitle: "Synthetic",
             text: text,
             source: .accessibility,
