@@ -38,6 +38,7 @@ actor StreamRecorder {
     private var stopDuringStart: String?
     private var discardOnStop = false
     private var startsNewStretch = false
+    private var checking: (since: Date, session: Int, discards: Int)?
     private var busy = false
     private var starting = false
     private var askedInputAt: ContinuousClock.Instant?
@@ -144,6 +145,13 @@ actor StreamRecorder {
     }
 
     var isHoldingAudio: Bool { chunker.isHoldingAudio }
+
+    func holdsClip(startedBy end: Date) -> Bool {
+        if let since = chunker.openSince, since <= end { return true }
+        guard let checking, checking.session == session, checking.discards == discards
+        else { return false }
+        return checking.since <= end
+    }
 
     func endedMeeting(_ generation: Int) async -> EndedMeeting? {
         if busy, !starting {
@@ -586,6 +594,13 @@ actor StreamRecorder {
     }
 
     private func save(_ chunk: AudioChunk) async {
+        let before = (session, discards)
+        checking = (chunk.startedAt, session, discards)
+        defer {
+            if let checking, (checking.session, checking.discards) == before {
+                self.checking = nil
+            }
+        }
         var outcome: SpeechOutcome?
         if !chunk.skipsSpeechCheck {
             switch await judge(chunk.samples) {
