@@ -144,7 +144,7 @@ struct FilterSync: Sendable {
         let isKnown = filters.contains {
             $0.contents == target.contents && $0.shownWindows == target.shownWindows
         }
-        inUse[display] = isKnown ? filters : filters + [target]
+        inUse[display] = isKnown || !filters.isEmpty ? filters : [target]
         gate.streamMayShow(inUse[display] ?? [], on: display, generation: generation)
     }
 
@@ -225,7 +225,7 @@ struct FilterSync: Sendable {
                 gate.streamShows(
                     target,
                     on: display,
-                    keepingLast: !tightening,
+                    keepingLast: false,
                     generation: generation
                 )
                 unconfirmed[display] = nil

@@ -83,7 +83,7 @@ extension CaptureFilterPlan {
         guard !listed.isEmpty else { return self }
         var kept = self
         for (window, owner) in inUse.shownWindows
-        where listed[window] == nil && windowByWindow.contains(owner) {
+        where listed[window] == nil {
             kept.shownWindows[window] = owner
         }
         return kept

@@ -139,7 +139,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             }
         }
         plan.videoDoubts = doubts.sorted()
-        if checkedBrowserWindows, !recordingEvidence, !listedAppHidesAWindow,
+        if checkedBrowserWindows, !recordingEvidence,
             plan.localOnlyBrowserWindows.isEmpty
         {
             plan.nameWindows(checked)

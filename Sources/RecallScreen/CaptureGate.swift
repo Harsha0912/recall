@@ -492,7 +492,7 @@ final class CaptureGate: @unchecked Sendable {
                 let (id, owner) = (window.windowID, window.processID)
                 guard streams.contains(where: { $0.shows(windowID: id, processID: owner) })
                 else { continue }
-                guard plan.allows(windowID: id, processID: owner) else { return .unjudgedWindow }
+                guard plan.allows(windowID: id, processID: owner) else { continue }
             } else {
                 guard plan.includedProcessIDs.contains(window.processID),
                     !plan.exceptedWindowIDs.contains(window.windowID)
