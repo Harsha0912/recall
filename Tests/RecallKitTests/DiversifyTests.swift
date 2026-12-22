@@ -219,3 +219,13 @@ func textsWithOtherLettersHaveAnotherHash(first: String, second: String) {
     #expect(TextBytes.letterHash(of: first) != TextBytes.letterHash(of: second))
     #expect(Diversify.apply([screen(first), screen(second)]).count == 2)
 }
+
+@Test func pagesThatDifferOnlyInSymbolsStayApartAndRepeatsStillFold() {
+    let bars = ["building [#---]", "building [##--]", "building [###-]"]
+    let pages = bars + bars + ["Building  [##--]"]
+
+    let kept = Diversify.apply(pages.map { screen($0) })
+
+    #expect(kept.map(\.text) == bars)
+    #expect(kept.map(\.similar) == [1, 2, 1])
+}

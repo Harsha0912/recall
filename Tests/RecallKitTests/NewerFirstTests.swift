@@ -516,3 +516,31 @@ func theBestMatchesAreTheSameAsBefore(query: String) throws {
         )
     }
 }
+
+@Test func theNewestListLeavesOutAHiddenSite() async throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    for (site, minute) in [("bank.example", 5.0), ("garden.example", 6.0)] {
+        try history.fixture.database.moments.insert(
+            Moment(
+                timestamp: history.now.addingTimeInterval(-minute * 60),
+                appName: "Browser",
+                bundleID: "com.example.browser",
+                windowTitle: site,
+                url: "https://\(site)/ottilie",
+                text: String(repeating: "a long page about sheds and hedges\n", count: 30)
+                    + "a word from Ottilie",
+                source: .accessibility
+            )
+        )
+    }
+    let shared = history.fixture.database.hiding(ShareFilter(hosts: ["bank.example"]))
+
+    let own = try history.fixture.database.moments.bestAndNewest("ottilie", best: 60, newest: 10)
+    let found = try shared.moments.bestAndNewest("ottilie", best: 60, newest: 10)
+    let titles = (found.best + found.newest).map(\.moment.windowTitle)
+
+    #expect(own.newest.contains { $0.moment.windowTitle == "bank.example" })
+    #expect(titles.contains("garden.example"))
+    #expect(!titles.contains("bank.example"))
+}

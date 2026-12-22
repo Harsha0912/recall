@@ -11,6 +11,7 @@ public enum Diversify {
     public static func apply(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
         var screens: [UInt64: [Int]] = [:]
+        var cleaned: [Int: String] = [:]
         for item in items {
             guard case .screen(let moment) = item.source,
                 moment.text.contains(where: { $0.isLetter || $0.isNumber })
@@ -19,18 +20,24 @@ public enum Diversify {
                 continue
             }
             let key = TextBytes.letterHash(of: moment.text)
+            var text: String?
             if let match = screens[key]?.first(where: { index in
                 guard case .screen(let other) = kept[index].source, moment.url == other.url,
                     nearby(moment, other)
                 else { return false }
-                return moment.text == other.text
-                    || comparable(moment.text) == comparable(other.text)
+                if moment.text == other.text { return true }
+                let mine = text ?? comparable(moment.text)
+                let theirs = cleaned[index] ?? comparable(other.text)
+                text = mine
+                cleaned[index] = theirs
+                return mine == theirs
             }) {
                 kept[match].similar += 1
                 kept[match].groupedScreenIDs.append(moment.id)
                 continue
             }
             screens[key, default: []].append(kept.count)
+            cleaned[kept.count] = text
             kept.append(item)
         }
         return kept
