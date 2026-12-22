@@ -435,14 +435,14 @@ struct MeaningSearchTopKTests {
         let fixture = try MeaningFixture()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let database = fixture.database
-        for index in 0..<hidden + 400 {
-            try fixture.addMoment(
-                "moment \(index)",
-                app: index < hidden ? "Vault" : "Notes",
-                minutes: Double(index)
-            )
-        }
         try database.inTransaction {
+            for index in 0..<hidden + 400 {
+                try fixture.addMoment(
+                    "moment \(index)",
+                    app: index < hidden ? "Vault" : "Notes",
+                    minutes: Double(index)
+                )
+            }
             for row in 1...hidden + 400 {
                 try link(Float(-row), to: row, chunk: 0, in: database)
             }
@@ -460,6 +460,20 @@ struct MeaningSearchTopKTests {
             let found = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: limit)
             #expect(found.map(\.ownerID) == (1...limit).map { Int64(hidden + $0) })
             #expect(straight == nil || straight == found)
+        }
+        for limit in [301, 400, 5_000, Int.max] {
+            #expect(
+                try search.nearestDirectly(
+                    .moment,
+                    to: [1],
+                    filter: VectorFilter(),
+                    limit: limit
+                ) == nil
+            )
+            #expect(
+                try search.nearestMoments(to: [1], filter: VectorFilter(), limit: limit).count
+                    == min(limit, 400)
+            )
         }
     }
 
