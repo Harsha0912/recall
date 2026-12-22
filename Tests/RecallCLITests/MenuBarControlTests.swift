@@ -149,5 +149,5 @@ func statusSaysNothingAboutTheMenuBarWhenTheIconShowsOrIsUnknown(shown: Bool?) t
     let injected = try header(["version": "0.1.0\nextra", "revision": revision])
     #expect(!injected.contains("extra") && !injected.contains("0123cafe"))
     let stale = try header(["writtenAt": "2001-01-01T00:00:00Z", "revision": revision])
-    #expect(stale.contains("not running") && !stale.contains("0123cafe"))
+    #expect(stale.contains("not reporting") && !stale.contains("0123cafe"))
 }
