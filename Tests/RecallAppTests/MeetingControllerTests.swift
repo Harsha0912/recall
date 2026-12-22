@@ -160,7 +160,7 @@ struct MeetingControllerTests {
         #expect(controller.status.active == nil)
     }
 
-    @Test func zoomNeverStartsSystemAudioAndAStaleMenuCannotStopANewCall() throws {
+    @Test func anUnconfirmedZoomCallHasNoSoundAndAStaleMenuCannotStopANewCall() throws {
         let fixture = Fixture([.zoom: .ask, .webex: .always])
         let controller = fixture.controller
         try fixture.see(.possible(zoom))
@@ -172,6 +172,7 @@ struct MeetingControllerTests {
         #expect(controller.status.active == zoom)
         controller.stop(episode)
         #expect(controller.status.previous?.app == .zoom)
+        #expect(controller.status.previous?.microphoneOnly == true)
         #expect(fixture.events.isEmpty)
         try fixture.see(.none)
         try fixture.see(.confirmed(webex))
