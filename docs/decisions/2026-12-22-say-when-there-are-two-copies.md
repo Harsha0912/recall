@@ -6,5 +6,7 @@ Recall now looks in those two folders when it starts and every five minutes. If 
 
 - **No alert at launch.** Nothing is broken at that moment, and an alert could cover a call.
 - **Recall never removes a copy itself.** It could pick the wrong one.
+- **"Newer" needs proof.** Both copies must say which history format they use, and a copy with an older format is never called newer, because it couldn't open the history. Otherwise Recall says it can't tell.
+- **A copy opened from elsewhere,** such as a build folder, never leads to removing the installed one.
 - **It doesn't search the disk.** A copy anywhere else isn't found, unless that's the one that's open.
 - **Test copies stay quiet,** because they run next to an installed Recall on purpose.

@@ -15,6 +15,7 @@ private struct Folders {
         _ folder: URL,
         version: String = "1.0.0",
         date: Int? = nil,
+        schema: Int? = 10,
         identifier: String = RecallCopy.identifier
     ) throws -> URL {
         let bundle = folder.appending(path: "Recall.app", directoryHint: .isDirectory)
@@ -22,8 +23,8 @@ private struct Folders {
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
         var info: [String: Any] = [
             "CFBundleIdentifier": identifier, "CFBundleShortVersionString": version,
-            "RecallSchemaVersion": 10,
         ]
+        info["RecallSchemaVersion"] = schema
         info["RecallCommitDate"] = date
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appending(path: "Info.plist"))
@@ -103,6 +104,35 @@ struct OtherCopyTests {
         let found = try #require(folders.find(running: mine))
         #expect(found.other.bundle.path == other.path)
         #expect(found.mine.bundle.path == mine.path)
+    }
+
+    @Test func aCopyOpenedFromElsewhereNeverReplacesTheInstalledOneInTheTrash() throws {
+        let folders = Folders()
+        defer { folders.remove() }
+        let stray = try folders.put(folders.root.appending(path: "Elsewhere"), version: "1.0.1")
+        for version in ["1.0.0", "1.0.1", "1.0.2"] {
+            try folders.put(folders.main, version: version)
+            let text = try #require(folders.find(running: stray)).text(home: folders.home)
+            #expect(!text.contains("Trash"))
+            #expect(text.contains("Quit Recall and open"))
+            #expect(text.contains("choose Replace") == (version != "1.0.2"))
+        }
+    }
+
+    @Test func aHigherVersionAloneDoesNotMakeACopyNewer() throws {
+        let folders = Folders()
+        defer { folders.remove() }
+        let mine = folders.main
+        for (mySchema, otherSchema) in [(nil, 10), (10, nil), (11, 10)] as [(Int?, Int?)] {
+            let running = try folders.put(mine, version: "1.0.0", schema: mySchema)
+            try folders.put(folders.personal, version: "1.0.1", schema: otherSchema)
+            let found = try #require(folders.find(running: running))
+            #expect(found.otherAge == .unknown)
+            #expect(found.text(home: folders.home).contains("can’t tell which one is newer"))
+        }
+        let running = try folders.put(mine, version: "1.0.0", schema: 10)
+        try folders.put(folders.personal, version: "1.0.0", schema: 11)
+        #expect(folders.find(running: running)?.otherAge == .newer)
     }
 
     @Test func theMenuSaysSoOnlyWhileThereAreTwo() throws {
