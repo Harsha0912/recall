@@ -16,4 +16,6 @@ An opened moment now shows the sentences first, with likely headings in bold. Ru
 
 Guessing from line shape can be wrong. A wrong guess moves a short line lower or makes it smaller. It never removes one.
 
+Timeline rows use the same grouping to choose their few lines.
+
 See CapturedTextTests and CopyOpenedTextTests.

@@ -11,6 +11,7 @@ struct ViewerSettings: View {
                 if model.page == nil {
                     Button(action: back) {
                         Label("Search", systemImage: "chevron.left")
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
@@ -19,6 +20,7 @@ struct ViewerSettings: View {
                 } else if !model.cleaningUp {
                     Button(action: model.closePage) {
                         Label(SettingsSection.aiApps.rawValue, systemImage: "chevron.left")
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
@@ -39,9 +41,10 @@ struct ViewerSettings: View {
                 }
             }
             .overlay { Text("Settings").font(.headline) }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .frame(height: 58)
+            .padding(.leading, PanelMetrics.edge)
+            .padding(.trailing, PanelMetrics.trailing)
+            .frame(height: PanelMetrics.header)
+            .background(PanelDragArea())
             Divider()
             SettingsView(model: model)
         }

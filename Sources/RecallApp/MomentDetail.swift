@@ -60,7 +60,7 @@ struct MomentDetail: View {
                             surrounding
                         }
                     }
-                    .padding(24)
+                    .padding(PanelMetrics.edge)
                 }
                 .onChange(of: model.matchJumps) {
                     Task { proxy.scrollTo(MatchedText.mark, anchor: .center) }
@@ -94,16 +94,14 @@ struct MomentDetail: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PanelMetrics.gap) {
             Button {
                 model.stop()
                 onBack()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 30, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelIconButton())
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
             if model.canShowDetails {
@@ -129,13 +127,16 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
+                    .frame(width: PanelMetrics.control)
             } else {
                 Text("Moment").font(.headline)
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.leading, PanelMetrics.gap)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var matchButton: some View {
