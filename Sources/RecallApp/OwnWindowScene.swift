@@ -227,7 +227,7 @@ final class OwnWindowScene {
 extension OwnWindowRecording {
     static let settingsTitle = "Record Recall’s Own Windows"
     static let settingsNote =
-        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows something hidden from AI apps, something you excluded, or a picture it can’t check. Opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
+        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
 
     var title: String {
         switch self {

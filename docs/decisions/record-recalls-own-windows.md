@@ -7,7 +7,7 @@ The risk is that a Recall window shows old history. A recording of it is a secon
 What was chosen:
 
 - Recall's process stays out of the capture filter. Only the one window that has just been checked is added, by window ID. A menu, dialog or approval is never added, and frames wait while one covers the window.
-- A window is checked against the saved history it shows before any picture is kept, and again every 2 seconds. When the answer is unclear, the window is left out. New content revokes the approval before it is drawn. Only showing the window again, followed by a new check, brings it back. A pause, a settings change or a Marking change never does.
+- A window is checked against the saved history it shows before any picture is kept, and again every 2 seconds. The check uses the saved text with its address, and the picture's saved list of apps. When one of these is missing, the window is left out. New content revokes the approval before it is drawn. Only showing the window again, followed by a new check, brings it back. A pause, a settings change or a Marking change never does.
 - The saved text row and the check share one database transaction, so a delete cannot fall between them.
 - Copies are ordinary rows under Recall's own bundle identifier. There is no new table, column, stored format or key. The choice is one optional value in `control.json`, written only when it is not Off.
 - The link from a frame to its text row, which already exists, says which video belongs to a copy. A video of a Recall window links to its copy, and every other video links to other apps' text. Deleting copies removes only video with such a link, never by time, so another display's video and unsaved audio stay.
