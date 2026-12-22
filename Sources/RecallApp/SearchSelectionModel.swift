@@ -93,10 +93,7 @@ final class SearchSelectionModel: ObservableObject {
         }
     }
 
-    func rescope(to request: SearchRequest) {
-        scope = request
-        scope?.limit = 0
-    }
+    func startOver() { scope = nil }
 
     func settle(items: [SearchItem], scope request: SearchRequest) {
         sync(items: items, scope: request)

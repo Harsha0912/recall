@@ -436,28 +436,125 @@ private func row(_ name: String) -> SearchItem {
     #expect(model.detail == first)
 }
 
-@MainActor @Test func marksStayWhenTheFullListReplacesTheEarlyOne() async throws {
+@MainActor @Test func theFullListWaitsWhileSomeoneHasScrolledOrMarkedRows() async throws {
     let typing = try await Typing()
     let model = typing.model
     typing.type("violet")
     try await typing.gate.waitUntilAsked("violet")
     #expect(model.completed?.mode == .keyword)
     try #require(model.items.count > 2)
-    let marked = [model.items[1].rowKey, model.items[2].rowKey]
+    let shown = model.items
+    model.marks.viewport = 900
     model.marks.setMarked(true, at: 1)
     model.marks.setMarked(true, at: 2)
+    let marked = model.marks.selection
 
     await typing.gate.release("violet")
-    try await typing.waitFor { !model.loading }
+    try await typing.waitFor { model.held == .scrolled }
+    #expect(model.listTitle == "Word matches for “violet” · Scroll up for all matches")
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(model.items == shown)
+    #expect(model.marks.selection == marked)
 
+    model.marks.viewport = 0
+    try await typing.waitFor { model.held == .marked }
+    #expect(model.listTitle == "Word matches for “violet” · Clear the selection for all matches")
+    #expect(model.items == shown)
+    #expect(model.marks.selection == marked)
+
+    model.marks.clear()
+    try await typing.waitFor { !model.loading }
     #expect(model.completed?.mode == .hybrid)
-    let kept = model.items.indices.filter { model.marks.isMarked($0) }
-    #expect(Set(kept.map { model.items[$0].rowKey }) == Set(marked))
-    model.request.query = "violet i"
-    model.accept(
-        SearchResponse(items: model.items, mode: .hybrid),
-        for: model.request
-    )
+    #expect(model.held == nil)
+    await typing.end()
+}
+
+@MainActor @Test func typingOnLetsGoOfAListSomeoneScrolled() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    model.marks.viewport = 900
+    model.marks.setMarked(true, at: 1)
+    await typing.gate.release("violet")
+    try await typing.waitFor { model.held != nil }
+
+    typing.type("violet i", pause: .seconds(60))
+    #expect(model.held == nil)
+    try await typing.waitFor { model.completed?.query == "violet i" }
     #expect(model.marks.selection.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test(arguments: [true, false])
+func noMatchesWaitsForAPauseWhenOnlyWordsCount(phrase: Bool) async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    if phrase { model.request.phrase = true } else { model.request.mode = .keyword }
+    typing.type("orange", pause: .seconds(60))
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(model.searching)
+    typing.type("violet", pause: .seconds(60))
+    try await typing.waitFor { !model.items.isEmpty }
+    #expect(model.completed?.query == "violet")
+
+    typing.type("violet zebra", pause: .milliseconds(200))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(!model.searching)
+    #expect(model.completed?.query == "violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.items.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test func goingBackToAFinishedSearchKeepsItsList() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("violet")
+    let shown = model.items
+    typing.type("violets")
+    try await typing.gate.waitUntilAsked("violets")
+    model.request.query = "violet"
+    await typing.gate.release("violets")
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!model.loading)
+    #expect(model.items == shown)
+    await typing.end()
+}
+
+@MainActor @Test func typingTheSameWordsAgainStartsAnEarlyListAfresh() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    typing.type("violet", pause: .seconds(60))
+    try await typing.waitFor { model.completed?.query == "violet" }
+    model.marks.setMarked(true, at: 1)
+    model.request.query = ""
+    #expect(model.searching)
+
+    typing.type("violet", pause: .seconds(60))
+    #expect(model.searching)
+    try await typing.waitFor { !model.searching }
+    #expect(model.completed?.query == "violet")
+    #expect(model.marks.selection.isEmpty)
+    await typing.end()
+}
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aSecondTimelineAlsoHoldsTheList() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("viol")
+    model.showTimeline(model.items)
+    typing.type("violet")
+    try await typing.gate.waitUntilAsked("violet")
+    model.closeTimeline()
+    let (early, shown) = (model.completed, model.items)
+    model.showTimeline(shown)
+    await typing.gate.release("violet")
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(model.completed == early)
+    #expect(model.items == shown)
+    model.closeTimeline()
+    try await typing.waitFor { !model.loading }
     await typing.end()
 }

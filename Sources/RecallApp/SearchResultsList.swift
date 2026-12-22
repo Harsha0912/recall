@@ -249,9 +249,6 @@ final class SearchRowsView: NSView {
         completed?.limit = 0
         let moved = cursor != self.cursor
         let replaced = completed != self.completed
-        var words = self.completed
-        words?.mode = .hybrid
-        let grown = replaced && self.completed?.mode == .keyword && words == completed
         self.query = query
         self.cursor = cursor
         self.completed = completed
@@ -259,10 +256,7 @@ final class SearchRowsView: NSView {
         trailerHost?.isHidden = !interactive
         arrange()
         if replaced { reachedVisible = nil }
-        if grown, primed, let offset = enclosingScrollView?.contentView.bounds.minY, offset > 0 {
-            revealing = moved
-            scroll(to: offset)
-        } else if replaced, primed {
+        if replaced, primed {
             revealing = cursor > 0
             scroll(to: 0)
         } else if moved || !primed {

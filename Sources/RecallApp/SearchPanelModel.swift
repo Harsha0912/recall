@@ -117,6 +117,8 @@ final class SearchPanelModel: ObservableObject {
     var longestEarlySearch: Duration = .milliseconds(250)
     private var shownEarly = false
     private var hasLeft = false
+    private var typedOver: (viewport: CGFloat?, marks: SearchSelection) = (nil, SearchSelection())
+    @Published private(set) var held: Hold?
     private var cursor: PanelCursor?
     private var session = 0
     private var demands = 0
@@ -132,6 +134,11 @@ final class SearchPanelModel: ObservableObject {
     private static let lookahead = 15
     static let latestInterval: Duration = .seconds(1)
     private static let shortestEarlyQuery = 4
+
+    enum Hold {
+        case scrolled
+        case marked
+    }
 
     private enum Choice {
         case top
@@ -266,7 +273,12 @@ final class SearchPanelModel: ObservableObject {
         if loading, showsEarlierWords, let completed {
             let words = completed.query.trimmingCharacters(in: .whitespacesAndNewlines)
             let kind = request.phrase ? "Phrase" : completed.mode == request.mode ? "Top" : "Word"
-            return "\(kind) matches for “\(words)”"
+            let title = "\(kind) matches for “\(words)”"
+            return switch held {
+            case .scrolled: "\(title) · Scroll up for all matches"
+            case .marked: "\(title) · Clear the selection for all matches"
+            case nil: title
+            }
         }
         if request.phrase { return "Phrase matches · Previews may omit words" }
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -302,7 +314,7 @@ final class SearchPanelModel: ObservableObject {
         if running?.input != input {
             if !input.query.isEmpty {
                 if let running, running.input != Self.early(running.input) { stopSearching() }
-                if running == nil, let early = Self.early(input), completed != early {
+                if running == nil, let early = Self.early(input), completed != early || hasLeft {
                     start(early, using: search)
                 }
                 do {
@@ -325,6 +337,7 @@ final class SearchPanelModel: ObservableObject {
     func stopSearching() {
         running?.task.cancel()
         running = nil
+        if held != nil { held = nil }
         uncover()
     }
 
@@ -333,13 +346,24 @@ final class SearchPanelModel: ObservableObject {
         uncovered = nil
     }
 
+    private var holding: Hold? {
+        guard loading, showsEarlierWords else { return nil }
+        if let viewport = marks.viewport, viewport >= 1, viewport != typedOver.viewport {
+            return .scrolled
+        }
+        return marks.selection.isEmpty || marks.selection == typedOver.marks ? nil : .marked
+    }
+
     private func typed() {
         typedAt = .now
         typedUnderTimeline = timeline != nil
         if typedUnderTimeline { uncover() }
+        typedOver = (marks.viewport, marks.selection)
         if let completed {
             if completed == request {
                 (shownEarly, hasLeft) = (false, false)
+                stopSearching()
+                reachedRow(furthest)
             } else if !Self.follows(completed, request) {
                 hasLeft = true
             }
@@ -374,8 +398,17 @@ final class SearchPanelModel: ObservableObject {
         mark: LatestMark?,
         using search: PanelSearch
     ) async {
-        while running?.id == id, marks.phase != .idle {
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+        let isEmpty = if case .success(let page) = found { page.items.isEmpty } else { false }
+        while running?.id == id {
+            let hold = holding
+            if held != hold { held = hold }
+            let isTooSoon =
+                isEmpty && input == request && !Self.isLatest(input)
+                && ContinuousClock.now - typedAt < typingPause
+            guard marks.phase != .idle || hold != nil || isTooSoon else { break }
+            let pause: Duration =
+                isTooSoon ? .milliseconds(5) : .milliseconds(hold == nil ? 50 : 200)
+            do { try await Task.sleep(for: pause, tolerance: pause / 4) } catch { return }
         }
         guard running?.id == id else { return }
         if timeline != nil, !typedUnderTimeline { await withCheckedContinuation { uncovered = $0 } }
@@ -395,7 +428,7 @@ final class SearchPanelModel: ObservableObject {
         case .failure: break
         }
         guard loading, ContinuousClock.now - typedAt < typingPause,
-            let early = Self.early(request), early != input, completed != early
+            let early = Self.early(request), early != input, completed != early || hasLeft
         else { return }
         start(early, using: search)
     }
@@ -428,11 +461,12 @@ final class SearchPanelModel: ObservableObject {
         furthest = 0
         current(mark)
         extended = false
-        if shownEarly, let completed, completed == Self.early(input) { marks.rescope(to: input) }
+        if hasLeft { marks.startOver() }
         completed = input
         shownEarly = input.mode != request.mode
         hasLeft = false
         items = result.items
+        typedOver = (nil, SearchSelection())
         note = result.note
         error = nil
         if let kept {
