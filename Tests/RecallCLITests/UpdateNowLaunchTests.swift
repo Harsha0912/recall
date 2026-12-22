@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import RecallCore
 import RecallKit
+import RecallProcessTestSupport
 import Testing
 
 private final class Marker {}
@@ -19,7 +20,7 @@ private struct LaunchFixture {
 
     var command: URL { bundle.appendingPathComponent("Contents/MacOS/recall") }
 
-    init(info change: (inout [String: Any]) -> Void = { _ in }) throws {
+    init(info change: (inout [String: Any]) -> Void = { _ in }) async throws {
         let built = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
             .appendingPathComponent("recall")
         try #require(FileManager.default.isExecutableFile(atPath: built.path))
@@ -33,7 +34,7 @@ private struct LaunchFixture {
         try Data().write(to: macOS.appendingPathComponent("RecallApp"))
         try FileManager.default.copyItem(at: built, to: macOS.appendingPathComponent("recall"))
         products = built.deletingLastPathComponent()
-        let version = try Self.output(of: built, ["version", "--schema"])
+        let version = try await Self.output(of: built, ["version", "--schema"])
         schema = try #require(Int(version.trimmingCharacters(in: .whitespacesAndNewlines)))
         try linkFrameworks(into: macOS)
         var info = Self.release(revision: revision, schema: schema)
@@ -97,25 +98,33 @@ private struct LaunchFixture {
         try AppStatusFile.write(status, in: data)
     }
 
-    func follow(_ style: String) throws -> (code: Int32, out: String) {
+    func follow(_ style: String) async throws -> (code: Int32, out: String) {
         let arguments = ["update-now", "--follow", "--data-dir", data.path]
         let quoted = arguments.map { "'\($0)'" }.joined(separator: " ")
         switch style {
-        case "direct": return try Self.run(command, arguments, root: root)
+        case "direct": return try await Self.run(command, arguments, root: root)
         case "absoluteLink":
-            return try Self.run(root.appendingPathComponent("bin/recall"), arguments, root: root)
+            return try await Self.run(
+                root.appendingPathComponent("bin/recall"),
+                arguments,
+                root: root
+            )
         case "relativeLink":
-            return try Self.run(root.appendingPathComponent("rel/recall"), arguments, root: root)
+            return try await Self.run(
+                root.appendingPathComponent("rel/recall"),
+                arguments,
+                root: root
+            )
         case "path":
-            return try Self.run(shell, ["-f", "-c", "recall \(quoted)"], root: root)
+            return try await Self.run(shell, ["-f", "-c", "recall \(quoted)"], root: root)
         case "literalLink":
-            return try Self.run(
+            return try await Self.run(
                 shell,
                 ["-f", "-c", "'\(root.path)/bin/recall' \(quoted)"],
                 root: root
             )
         default:
-            return try Self.run(
+            return try await Self.run(
                 shell,
                 ["-f", "-c", "cd '\(root.path)/rel' && ./recall \(quoted)"],
                 root: root
@@ -123,36 +132,35 @@ private struct LaunchFixture {
         }
     }
 
-    func run(_ executable: URL) throws -> (code: Int32, out: String) {
-        try Self.run(executable, ["update-now", "--follow", "--data-dir", data.path], root: root)
+    func run(_ executable: URL) async throws -> (code: Int32, out: String) {
+        try await Self.run(
+            executable,
+            ["update-now", "--follow", "--data-dir", data.path],
+            root: root
+        )
     }
 
     private var shell: URL { URL(fileURLWithPath: "/bin/zsh") }
 
-    static func output(of executable: URL, _ arguments: [String]) throws -> String {
-        try run(executable, arguments, root: FileManager.default.temporaryDirectory).out
+    static func output(of executable: URL, _ arguments: [String]) async throws -> String {
+        try await run(executable, arguments, root: FileManager.default.temporaryDirectory).out
     }
 
     static func run(
         _ executable: URL,
         _ arguments: [String],
         root: URL
-    ) throws -> (code: Int32, out: String) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.environment = [
-            "PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin",
-            "HOME": root.path,
-            "TMPDIR": FileManager.default.temporaryDirectory.path,
-        ]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = out
-        try process.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    ) async throws -> (code: Int32, out: String) {
+        let result = try await runProcess(
+            executable,
+            arguments,
+            environment: [
+                "PATH": root.appendingPathComponent("bin").path + ":/usr/bin:/bin",
+                "HOME": root.path,
+                "TMPDIR": FileManager.default.temporaryDirectory.path,
+            ]
+        )
+        return (result.status, result.output)
     }
 
     func linkFrameworks(into folder: URL) throws {
@@ -171,12 +179,12 @@ private struct LaunchFixture {
 }
 
 @Test(arguments: ["direct", "absoluteLink", "relativeLink", "path", "literalLink", "cwdRelative"])
-func updateNowFindsItsOwnBundleHoweverItIsLaunched(style: String) throws {
-    let fixture = try LaunchFixture()
+func updateNowFindsItsOwnBundleHoweverItIsLaunched(style: String) async throws {
+    let fixture = try await LaunchFixture()
     defer { fixture.remove() }
     try fixture.writeStatus()
 
-    let result = try fixture.follow(style)
+    let result = try await fixture.follow(style)
 
     #expect(result.out == UpdateNowClient.nothingToFollow + "\n")
     #expect(result.code == 1)
@@ -188,7 +196,7 @@ func updateNowFindsItsOwnBundleHoweverItIsLaunched(style: String) throws {
 }
 
 @Test(arguments: ["direct", "absoluteLink", "path"])
-func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: String) throws {
+func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: String) async throws {
     let cases: [(String, (inout [String: Any]) -> Void, (LaunchFixture) throws -> Void, String)] = [
         (
             "otherCopy", { _ in },
@@ -219,19 +227,19 @@ func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: Str
         ),
     ]
     for (name, info, status, expected) in cases {
-        let fixture = try LaunchFixture(info: info)
+        let fixture = try await LaunchFixture(info: info)
         defer { fixture.remove() }
         try status(fixture)
 
-        let result = try fixture.follow(style)
+        let result = try await fixture.follow(style)
 
         #expect(result.out == expected + "\n", "\(name)")
         #expect(result.code == 1, "\(name)")
     }
 }
 
-@Test func aMovedOrHardLinkedCommandIsNeverTiedToTheRunningApp() throws {
-    let fixture = try LaunchFixture()
+@Test func aMovedOrHardLinkedCommandIsNeverTiedToTheRunningApp() async throws {
+    let fixture = try await LaunchFixture()
     defer { fixture.remove() }
     try fixture.writeStatus()
 
@@ -242,7 +250,7 @@ func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: Str
     )
     try FileManager.default.copyItem(at: fixture.command, to: loose)
     try fixture.linkFrameworks(into: loose.deletingLastPathComponent())
-    #expect(try fixture.run(loose).out == UpdateNowClient.otherCopy + "\n")
+    #expect(try await fixture.run(loose).out == UpdateNowClient.otherCopy + "\n")
 
     let other = fixture.root.appendingPathComponent("Other.app/Contents/MacOS")
     try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
@@ -261,8 +269,8 @@ func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: Str
         at: repointed,
         withDestinationURL: other.appendingPathComponent("recall")
     )
-    #expect(try fixture.follow("absoluteLink").out == UpdateNowClient.otherCopy + "\n")
-    #expect(try fixture.follow("path").out == UpdateNowClient.otherCopy + "\n")
+    #expect(try await fixture.follow("absoluteLink").out == UpdateNowClient.otherCopy + "\n")
+    #expect(try await fixture.follow("path").out == UpdateNowClient.otherCopy + "\n")
 
     let hard = fixture.root.appendingPathComponent("hard/recall")
     try FileManager.default.createDirectory(
@@ -271,6 +279,6 @@ func updateNowStillRefusesWrongOrUnsupportedCopiesHoweverItIsLaunched(style: Str
     )
     #expect(link(fixture.command.path, hard.path) == 0)
     try fixture.linkFrameworks(into: hard.deletingLastPathComponent())
-    #expect(try fixture.follow("direct").out == UpdateNowClient.otherCopy + "\n")
-    #expect(try fixture.run(hard).out == UpdateNowClient.otherCopy + "\n")
+    #expect(try await fixture.follow("direct").out == UpdateNowClient.otherCopy + "\n")
+    #expect(try await fixture.run(hard).out == UpdateNowClient.otherCopy + "\n")
 }

@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 private let scripts = ["install.sh", "uninstall.sh", "lib/app-process.sh", "build-app.sh"]
@@ -7,15 +8,13 @@ private let shellcheck = ["/opt/homebrew/bin/shellcheck", "/usr/local/bin/shellc
     .first { FileManager.default.isExecutableFile(atPath: $0) }
 
 private func runTool(_ path: String, _ arguments: [String]) async throws -> Int32 {
-    try await offTheTestThreads {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        process.currentDirectoryURL = ScriptSandbox.repoRoot
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
-    }
+    let result = try await runProcess(
+        URL(fileURLWithPath: path),
+        arguments,
+        folder: ScriptSandbox.repoRoot
+    )
+    if !result.output.isEmpty { print(result.output) }
+    return result.status
 }
 
 @Test(arguments: scripts)

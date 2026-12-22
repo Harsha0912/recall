@@ -154,6 +154,10 @@ The moment detail restores an offloaded recording when it is opened. `PanelSearc
 
 Depends on RecallStorage and RecallCore. Its folder is `Tests/RecallTestHelper`, not `Sources/`. It is a small program for tests only: the storage tests start several copies at once to race them on one data folder, with keys in a file-backed key store. It does not depend on RecallKeychain, so it cannot touch the Keychain, and it is never shipped in Recall.app.
 
+### RecallProcessTestSupport
+
+Depends on nothing. Its folder is `Tests/RecallProcessTestSupport`. It holds `TestProcess` and `runProcess(_:_:)`, for tests that start a program and wait for it to end: they read its output while it runs, never block a test thread, and after a limit stop only that program and fail with its name and output. Only test targets depend on it, so it is never shipped in Recall.app.
+
 ### RecallTestSupport
 
 Depends on RecallServer, RecallStorage and RecallEmbeddings. Its folder is `Tests/RecallTestSupport`. It holds the fakes and helpers the tests share: `HashingEmbeddingEngine`, `KeywordSearch`, `FakeLoginItemService` and `temporaryFolder(_:)`. Only the test targets `RecallEmbeddingsTests`, `RecallKitTests`, `RecallServerTests` and `RecallAppTests` depend on it, so it is never shipped in Recall.app.

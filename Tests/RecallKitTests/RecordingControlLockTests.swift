@@ -1,27 +1,23 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
 
 @testable import RecallKit
 
-private func startHelper(_ command: String, in folder: URL) throws -> (Process, Pipe) {
+private func startHelper(_ command: String, in folder: URL) throws -> TestProcess {
     var info = Dl_info()
     try #require(dladdr(#dsohandle, &info) != 0)
     var bundle = URL(fileURLWithPath: String(cString: try #require(info.dli_fname)))
     while bundle.pathComponents.count > 1, bundle.pathExtension != "xctest" {
         bundle.deleteLastPathComponent()
     }
-    let process = Process()
-    let output = Pipe()
-    process.executableURL = bundle.deletingLastPathComponent()
-        .appendingPathComponent("RecallTestHelper")
-    process.arguments = [command, folder.path, folder.path, folder.path]
-    process.standardOutput = output
-    process.standardError = output
-    try process.run()
-    return (process, output)
+    return try TestProcess(
+        bundle.deletingLastPathComponent().appendingPathComponent("RecallTestHelper"),
+        [command, folder.path, folder.path, folder.path]
+    )
 }
 
 private func savedControl(_ state: RecordingState = RecordingState()) throws -> RecordingControl {
@@ -63,15 +59,9 @@ func twoProcessesChangingDifferentSwitchesLoseNothing() async throws {
     let running = try ["pause-often", "call-mode-often"].map {
         try startHelper($0, in: control.dataDirectory)
     }
-    defer {
-        for (process, _) in running where process.isRunning { process.terminate() }
-    }
-    while running.contains(where: { $0.0.isRunning }) {
-        try await Task.sleep(for: .milliseconds(20))
-    }
-    let answers = running.map { _, output in
-        String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    }
+    defer { running.forEach { $0.stop() } }
+    var answers: [String] = []
+    for process in running { answers.append(try await process.finish().output) }
 
     let nothingLost = "lost 0, refused stops 0, stuck starts 0\nok\n"
     #expect(answers == [nothingLost, nothingLost])
@@ -332,15 +322,14 @@ func aProcessThatDiesHoldingTheLockLetsItGo() async throws {
     let control = try savedControl(RecordingState(paused: true))
     defer { remove(control) }
     let held = control.dataDirectory.appendingPathComponent("held").path
-    let (process, _) = try startHelper("hold-control-lock", in: control.dataDirectory)
-    defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+    let process = try startHelper("hold-control-lock", in: control.dataDirectory)
+    defer { process.stop() }
     try await waitFor(within: 300) { FileManager.default.fileExists(atPath: held) }
     try #require(FileManager.default.fileExists(atPath: held))
 
     #expect(throws: RecordingControlError.self) { try control.update { $0.paused = false } }
-    kill(process.processIdentifier, SIGKILL)
-    try await waitFor(within: 300) { !process.isRunning }
-    try #require(!process.isRunning)
+    process.stop()
+    #expect(try await process.finish().status == SIGKILL)
 
     try control.update { $0.paused = false }
     #expect(try !control.read().paused)

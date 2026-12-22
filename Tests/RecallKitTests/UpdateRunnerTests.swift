@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -150,19 +151,18 @@ private let recorderSource = #"""
     }
     """#
 
-private let recorderBinary: Result<URL, any Error> = Result {
+private let recorderBinary = Task<URL, any Error> {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("update-runner-fixture-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let source = folder.appendingPathComponent("recorder.c")
     let binary = folder.appendingPathComponent("recorder")
     try Data(recorderSource.utf8).write(to: source)
-    let compiler = Process()
-    compiler.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-    compiler.arguments = ["clang", "-arch", "arm64", "-O1", "-o", binary.path, source.path]
-    try compiler.run()
-    compiler.waitUntilExit()
-    guard compiler.terminationStatus == 0 else { throw CocoaError(.executableLoad) }
+    let compiler = try await runProcess(
+        URL(fileURLWithPath: "/usr/bin/xcrun"),
+        ["clang", "-arch", "arm64", "-O1", "-o", binary.path, source.path]
+    )
+    try #require(compiler.status == 0, "\(compiler.output)")
     return binary
 }
 
@@ -474,19 +474,20 @@ private func rig(
     new newMode: String = "normal",
     _ body: (Rig) throws -> Void
 ) async throws {
+    let binary = try await recorderBinary.value
     try await offTheCooperativePool {
-        try riggedInPlace(old: oldMode, new: newMode, body)
+        try riggedInPlace(binary, old: oldMode, new: newMode, body)
     }
 }
 
 private func riggedInPlace(
+    _ binary: URL,
     old oldMode: String,
     new newMode: String,
     _ body: (Rig) throws -> Void
 )
     throws
 {
-    let binary = try recorderBinary.get()
     try staged { oldFixture in
         try staged { newFixture in
             let signer = Curve25519.Signing.PrivateKey()

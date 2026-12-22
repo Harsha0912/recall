@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 
 struct ScriptSandbox {
     static let repoRoot = URL(fileURLWithPath: #filePath)
@@ -70,26 +71,14 @@ struct ScriptSandbox {
         ]
         environment["RECALL_KEYCHAIN_SERVICE"] = keychainService
         let scriptPath = Self.repoRoot.appendingPathComponent("scripts/\(script)").path
-        let finalEnvironment = environment
-        return try await offTheTestThreads {
-            let process = Process()
-            if inTerminal {
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-                process.arguments = ["-q", "/dev/null", "/bin/bash", scriptPath] + arguments
-            } else {
-                process.executableURL = URL(fileURLWithPath: "/bin/bash")
-                process.arguments = [scriptPath] + arguments
-            }
-            process.environment = finalEnvironment
-            process.standardInput = FileHandle.nullDevice
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
-        }
+        let command = ["/bin/bash", scriptPath] + arguments
+        let words = inTerminal ? ["/usr/bin/script", "-q", "/dev/null"] + command : command
+        let result = try await runProcess(
+            URL(fileURLWithPath: words[0]),
+            Array(words.dropFirst()),
+            environment: environment
+        )
+        return (result.status, result.output)
     }
 
     func install(_ extra: [String] = []) async throws -> (status: Int32, output: String) {
@@ -150,15 +139,5 @@ struct ScriptSandbox {
         )
         try text.write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-    }
-}
-
-func offTheTestThreads<Value: Sendable>(
-    _ work: @escaping @Sendable () throws -> Value
-) async throws -> Value {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            continuation.resume(with: Result { try work() })
-        }
     }
 }

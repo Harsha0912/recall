@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 private func runCommentCheck(in files: [String: String]) async throws -> (Int32, String) {
@@ -20,25 +21,12 @@ private func runCommentCheck(in files: [String: String]) async throws -> (Int32,
         )
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
-    return try await offTheTestThreads {
-        let initialize = Process()
-        initialize.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        initialize.arguments = ["init", "--quiet", root.path]
-        initialize.standardOutput = FileHandle.nullDevice
-        initialize.standardError = FileHandle.nullDevice
-        try initialize.run()
-        initialize.waitUntilExit()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [script.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
-    }
+    _ = try await runProcess(
+        URL(fileURLWithPath: "/usr/bin/git"),
+        ["init", "--quiet", root.path]
+    )
+    let result = try await runProcess(URL(fileURLWithPath: "/bin/bash"), [script.path])
+    return (result.status, result.output)
 }
 
 @Test func theCommentCheckReadsGitignoreAndBench() async throws {
