@@ -165,9 +165,10 @@ private final class Cleaner: @unchecked Sendable {
             for file in blocked { chmod(root.appendingPathComponent(file).path, 0) }
             let report = try? sweep.run(now: Date().addingTimeInterval(3_600))
             for file in blocked { chmod(root.appendingPathComponent(file).path, 0o600) }
+            let count = blocked.count
             tally.withLock {
                 $0.sweeps += 1
-                $0.unreadable += blocked.count
+                $0.unreadable += count
                 $0.recovered += report?.recovered ?? 0
                 $0.lost += report?.lost ?? 0
             }
