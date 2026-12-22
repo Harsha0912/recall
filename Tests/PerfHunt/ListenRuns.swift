@@ -187,11 +187,12 @@ final class PlainListener: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stop() async {
-        nonisolated(unsafe) let old = lock.withLock {
+        let found = lock.withLock { () -> SCStream? in
             defer { stream = nil }
             return stream
         }
-        guard let old else { return }
+        guard let found else { return }
+        nonisolated(unsafe) let old = found
         let answer = await AnswerRuns.answered(10) { answer in
             old.stopCapture { answer(AnswerRuns.text($0)) }
         }
