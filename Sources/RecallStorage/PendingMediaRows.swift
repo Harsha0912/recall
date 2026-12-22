@@ -67,6 +67,12 @@ public enum PendingMediaRows {
         }
     }
 
+    package static func discard(_ file: String, in files: EncryptedFileStore) throws {
+        let row = Result { try files.delete(sidecarPath(for: file)) }
+        try files.delete(file)
+        try row.get()
+    }
+
     public static func recover(
         into database: RecallDatabase,
         files: EncryptedFileStore,
