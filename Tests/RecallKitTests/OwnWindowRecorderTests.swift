@@ -1221,6 +1221,52 @@ func changingWhetherMoreIsRecordedChecksTheWindowAgain(follows: Bool) async thro
     )
 }
 
+@Test func newSpeechWithAReusedNumberNeverStandsInForDeletedSpeech() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try await rig.start(.always)
+    func say(_ text: String, at offset: TimeInterval) throws -> TranscriptRecord {
+        let saved = try rig.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: rig.old.addingTimeInterval(offset),
+                endedAt: rig.old.addingTimeInterval(offset + 1),
+                speaker: "Speaker 1",
+                text: text
+            )
+        )
+        let id = try #require(saved.id)
+        return try #require(try rig.database.transcripts.segments(ids: [id])[id])
+    }
+    let shown = try rig.original()
+    let old = try say("cedar", at: 7)
+    var speech = try rig.view()
+    speech.transcripts = [old]
+    let beside = try rig.view([shown], spans: true)
+    #expect(try rig.review.allows(speech))
+    let before = try rig.review.sources(of: beside)
+    rig.recorder.show(beside)
+    #expect(try await rig.becomes(true))
+    rig.recorder.show(nil)
+
+    _ = try rig.database.deleteRecords(
+        from: rig.old.addingTimeInterval(6.5),
+        to: rig.old.addingTimeInterval(8.5)
+    )
+    let new = try say("violet", at: 8.6)
+    try #require(new.id == old.id)
+
+    #expect(try !rig.review.allows(speech))
+    #expect(try before.isMissing(from: rig.review.sources(of: beside)))
+    rig.recorder.show(beside)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!rig.isRecording)
+    speech.transcripts = [new]
+    #expect(try rig.review.allows(speech))
+    speech.transcripts[0].speaker = "Someone"
+    #expect(try rig.review.allows(speech))
+}
+
 @Test func deletingSomethingShownBesideAMemoryKeepsTheStaleWindowOut() async throws {
     let rig = try Rig()
     defer { rig.remove() }
