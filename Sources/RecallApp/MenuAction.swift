@@ -64,6 +64,7 @@ enum MenuAction: Equatable {
     case updateAppNow
     case cancelAppUpdate
     case connectClaude
+    case finishSetup
     case retry
     case quit
     case quitClosingConnections

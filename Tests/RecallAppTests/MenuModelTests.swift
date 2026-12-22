@@ -85,6 +85,60 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
 }
 
+@Test func aPauseBeforeAnythingWasSavedOffersToFinishSetup() {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    let entries = MenuModel.entries(for: state)
+    #expect(entries.first == .info("Paused • Setup Not Finished"))
+    #expect(
+        entries.dropFirst().first
+            == .button(MenuButton(title: "Finish Setup…", action: .finishSetup))
+    )
+    #expect(buttons(entries).contains { $0.action == .control(.resume) })
+    #expect(state.reopenAction == .finishSetup)
+
+    state.hasReopenedSetup = true
+    #expect(state.reopenAction == .openSearchPage)
+    let later = buttons(MenuModel.entries(for: state)).map(\.action)
+    #expect(later.contains(.finishSetup))
+    #expect(later.contains(.openSearchPage))
+    #expect(later.contains(.openSettings))
+}
+
+@Test(arguments: [
+    "saved", "unknown", "timed", "recording", "closed", "upgrading", "locked", "asleep", "pausing",
+    "failed", "lost",
+])
+func otherwiseSetupIsNotMentioned(_ reason: String) {
+    var state = MenuState()
+    state.isDatabaseOpen = true
+    state.control.paused = true
+    state.hasEverSaved = false
+    #expect(state.isSetupUnfinished)
+    switch reason {
+    case "saved": state.hasEverSaved = true
+    case "unknown": state.hasEverSaved = nil
+    case "timed": state.pausedUntil = Date().addingTimeInterval(900)
+    case "recording":
+        state.control.paused = false
+        state.lastTick = .recording
+    case "closed": state.isDatabaseOpen = false
+    case "upgrading":
+        state.isDatabaseOpen = false
+        state.upgrade = UpgradeProgress(toVersion: 6, done: 1, total: 2)
+    case "locked": state.isAway = true
+    case "asleep": state.isAsleep = true
+    case "pausing": state.isPausing = true
+    case "lost": state.markDatabaseLost()
+    default: state.openFailure = "synthetic failure"
+    }
+    #expect(!state.isSetupUnfinished)
+    #expect(state.reopenAction == .openSearchPage)
+    #expect(!buttons(MenuModel.entries(for: state)).contains { $0.action == .finishSetup })
+}
+
 @Test func todaysSummaryReplacesTheMomentCount() {
     var state = MenuState()
     state.momentCount = 42

@@ -15,9 +15,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     private let dataDirectory: URL
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     private var model: OnboardingModel?
-    private var firstPauseSaved = true
+    var firstPauseSaved = true
     var onAction: (MenuAction) -> Void = { _ in }
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
@@ -73,6 +73,18 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         if inFront { window.orderFrontRegardless() }
+    }
+
+    func showSetup() {
+        closeLastPage()
+        show()
+    }
+
+    func closeLastPage() {
+        if model?.keepsRecording == true { finish(startRecording: false) }
+        guard model == nil, let window else { return }
+        self.window = nil
+        window.close()
     }
 
     func show(returning: Bool = false, moved: Bool = false, inFront: Bool = true) {
@@ -197,6 +209,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
                 return announceProblem()
             }
         }
+        firstPauseSaved = true
         model.stopPolling()
         self.model = nil
         onClosed()

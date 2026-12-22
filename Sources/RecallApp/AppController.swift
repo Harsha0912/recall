@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 
 @MainActor
 final class AppController {
@@ -73,6 +74,13 @@ final class AppController {
         return true
     }
 
+    func noticeFirstSave(in database: RecallDatabase) async {
+        guard state.hasEverSaved == false else { return }
+        let saved = await Task.detached { try? database.hasEverSaved() }.value
+        guard saved == true, state.hasEverSaved == false else { return }
+        update { $0.hasEverSaved = true }
+    }
+
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
         guard try control.read().timedPauseIsOver(at: now) else { return }
         try save { saved in
@@ -94,6 +102,7 @@ final class AppController {
             switch outcome {
             case .saved(let moment), .updated(let moment):
                 state.lastScreenText = moment.updatedAt ?? moment.timestamp
+                state.hasEverSaved = true
             default: break
             }
             state.lastTick = .recording
