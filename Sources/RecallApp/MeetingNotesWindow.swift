@@ -4,20 +4,34 @@ import SwiftUI
 
 @MainActor
 final class MeetingNotesWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
+    private(set) var question: NSAlert?
+    private var afterQuestion: (@MainActor () -> Void)?
     private var bounds: MeetingNotesRange?
+    private let board: NSPasteboard
+    private let present: @MainActor (NSWindow) -> Void
+
+    init(
+        board: NSPasteboard = .general,
+        present: @escaping @MainActor (NSWindow) -> Void = { window in
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+    ) {
+        self.board = board
+        self.present = present
+    }
 
     private func revealIfOpen(_ range: MeetingNotesRange, app: MeetingApp) -> Bool {
         guard let window, let model, model.checkAccess() else { return false }
         if bounds != range || model.app != app {
             guard model.keepOpenForEdits() else { return false }
         }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        present(window)
         return true
     }
 
-    private var model: MeetingNotesModel?
+    private(set) var model: MeetingNotesModel?
     private var accessTimer: Timer?
 
     func show(
@@ -40,6 +54,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: range,
             app: app,
+            board: board,
             noticed: noticed,
             microphoneOnly: microphoneOnly,
             soundLost: soundLost,
@@ -47,7 +62,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             isIncomplete: isIncomplete,
             canAccess: canAccess
         )
-        let window = NSWindow(
+        let window = ClosableWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 720),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
@@ -66,12 +81,62 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             Task { @MainActor [weak self] in self?.model?.checkCoverage() }
         }
         window.center()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        present(window)
         model.refresh()
     }
 
+    func askBeforeDiscarding(then proceed: @escaping @MainActor () -> Void) {
+        guard let window, let model, model.checkAccess(), model.hasUncopiedEdits else {
+            proceed()
+            return
+        }
+        afterQuestion = proceed
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        present(window)
+        guard question == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Copy your meeting notes before closing?"
+        alert.informativeText =
+            "Recall doesn’t save meeting notes. If you don’t copy them, your edits will be lost."
+        alert.addButton(withTitle: "Copy Notes")
+        alert.addButton(withTitle: "Cancel")
+        let discard = alert.addButton(withTitle: "Discard Edits")
+        discard.hasDestructiveAction = true
+        discard.keyEquivalent = "\u{7F}"
+        discard.keyEquivalentModifierMask = .command
+        alert.window.preventsApplicationTerminationWhenModal = false
+        question = alert
+        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+            guard let self, let alert, question === alert else { return }
+            alert.window.orderOut(nil)
+            answer(response)
+        }
+    }
+
+    private func answer(_ response: NSApplication.ModalResponse) {
+        let proceed = afterQuestion
+        question = nil
+        afterQuestion = nil
+        guard let model, model.checkAccess() else { return }
+        switch response {
+        case .alertFirstButtonReturn:
+            guard model.copy(notes: true) else { return }
+        case .alertThirdButtonReturn: break
+        default: return
+        }
+        close()
+        guard let proceed else { return }
+        RunLoopCall.soon { MainActor.assumeIsolated { proceed() } }
+    }
+
     func close() {
+        let sheet = question?.window
+        question = nil
+        afterQuestion = nil
+        if let sheet {
+            window?.endSheet(sheet, returnCode: .abort)
+            sheet.orderOut(nil)
+        }
         bounds = nil
         accessTimer?.invalidate()
         accessTimer = nil
@@ -84,11 +149,30 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         previous?.close()
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window, let model, model.checkAccess(), model.hasUncopiedEdits else {
+            return true
+        }
+        if question == nil { askBeforeDiscarding {} }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
         closing.contentView = nil
         window = nil
         close()
+    }
+}
+
+private final class ClosableWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" else {
+            return super.performKeyEquivalent(with: event)
+        }
+        performClose(nil)
+        return true
     }
 }
 
@@ -102,6 +186,18 @@ final class MeetingNotesModel: ObservableObject {
     let soundCameLate: Bool
     @Published var draft = MeetingNotesDraft()
     private var edited = false
+    private var copied: (text: String, change: Int)?
+    private let board: NSPasteboard
+
+    private var hasEdits: Bool {
+        edited || !draft.title.isEmpty || !draft.participants.isEmpty
+    }
+
+    var hasUncopiedEdits: Bool {
+        let text = draft.export
+        guard hasEdits, !text.isEmpty else { return false }
+        return copied?.text != text || copied?.change != board.changeCount
+    }
 
     func editNotes(_ text: String) {
         edited = true
@@ -133,6 +229,7 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        board: NSPasteboard = .general,
         noticed: Date? = nil,
         microphoneOnly: Bool = false,
         soundLost: Bool = false,
@@ -140,6 +237,7 @@ final class MeetingNotesModel: ObservableObject {
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
+        self.board = board
         self.isIncomplete = isIncomplete
         incomplete = isIncomplete()
         self.context = context
@@ -287,25 +385,27 @@ final class MeetingNotesModel: ObservableObject {
         return ([text] + warnings).joined(separator: "\n")
     }
 
-    func copy(notes: Bool) {
-        guard checkAccess() else { return }
+    @discardableResult
+    func copy(notes: Bool) -> Bool {
+        guard checkAccess() else { return false }
         let text = notes ? draft.export : contextText
         guard !text.isEmpty else {
             feedback = "Enter a title, labels or notes before copying."
-            return
+            return false
         }
-        let board = NSPasteboard.general
-        board.clearContents()
+        let change = board.clearContents()
         guard board.setString(text, forType: .string) else {
             feedback = "Could not write to the clipboard. Try copying again."
-            return
+            return false
         }
+        if notes { copied = (text, change) }
         feedback =
             notes ? "Copied notes and edited fields." : "Copied interval, request and any labels."
+        return true
     }
 
     func keepOpenForEdits() -> Bool {
-        guard edited || !draft.title.isEmpty || !draft.participants.isEmpty else { return false }
+        guard hasEdits else { return false }
         feedback =
             "Another meeting is ready. Copy your edits and close this draft before opening the next one."
         return true
@@ -324,6 +424,7 @@ final class MeetingNotesModel: ObservableObject {
         accessLost = nil
         draft = MeetingNotesDraft()
         edited = false
+        copied = nil
         lines = []
         missesSound = false
         status = ""
@@ -344,7 +445,7 @@ private struct MeetingNotesView: View {
                 )
                 .font(.caption).textSelection(.enabled)
                 Text(
-                    "Closing, locking or changing hidden apps discards edits. Copy Notes to keep them."
+                    "Recall asks before closing with edits. Locking, updating or changing hidden apps discards them."
                 )
                 HStack {
                     Button("Use Calendar Suggestions…") { model.useSuggestions() }.disabled(
