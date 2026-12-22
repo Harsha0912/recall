@@ -2,7 +2,7 @@ import RecallCore
 
 struct FirstSearchCheck {
     static let title = "Check your first answer"
-    static let location = "Settings → AI Apps → \(title)"
+    static let location = "Settings → AI Apps on This Mac → \(title)"
     static let agentTitle = "Instructions for your agent"
     static let agentInstructions = """
         Help me check Recall, the Mac app that saves searchable history. Guide me one step at a \
@@ -17,10 +17,10 @@ struct FirstSearchCheck {
         2. For local search only, use Search Recall… in the Recall menu. Skip AI setup. To use \
         an existing Recall tool, keep the connection and go to the test below. For a different \
         device, use only an existing approved remote connection. If missing, point me to Recall \
-        → Settings → AI Apps → Remote MCP… on the Mac and stop. Keep connection details in the \
+        → Settings → Cloud AI Apps on the Mac and stop. Keep connection details in the \
         client’s secure setup screen.
 
-        3. For missing tools on this Mac, open Recall → Settings → AI Apps. For Codex or Claude \
+        3. For missing tools on this Mac, open Recall → Settings → AI Apps on This Mac. For Codex or Claude \
         Desktop, choose Manage Codex and Claude Desktop… then Check. Checking Codex runs its \
         CLI. Leave existing, custom, conflicting or unreadable entries alone. For a new entry \
         only, let me review and confirm Connect. Claude Code setup copies a Terminal command \
@@ -29,7 +29,7 @@ struct FirstSearchCheck {
         unavailable, offer local search. After setup, reopen Claude Desktop or start a fresh \
         Claude Code or Codex CLI session. Check for the tool again.
 
-        4. For a fresh test, have me check Settings → Diagnostics for screen text. If paused, \
+        4. For a fresh test, have me check Settings → Status for screen text. If paused, \
         saved history is still searchable. Resume only when ready, with consent to record. If \
         needed, review Accessibility in Settings → Permissions. Ask me to open a blank document \
         and type only a unique made-up word and a second harmless word in TextEdit. Have me \
@@ -43,7 +43,7 @@ struct FirstSearchCheck {
         chats and unrelated hits. Report only the following word, source app and time from the \
         original match. Ask me to compare all three locally. An added entry, authentication or \
         a session alone cannot verify an answer. If the tool is missing or the match is unclear, \
-        say what failed. Check the selected client, session and Hidden Apps with me before \
+        say what failed. Check the selected client, session and Hidden from AI with me before \
         suggesting a repair. Never guess or broaden the search.
         """
 
@@ -70,13 +70,13 @@ struct FirstSearchCheck {
             local =
                 "Search without AI. In a blank TextEdit document, type a unique made-up word "
                 + "and a different harmless word. Wait 10 seconds, then hide TextEdit. Search for "
-                + "the first word only. Look for both words at that time. No match? Check Diagnostics."
+                + "the first word only. Look for both words at that time. No match? Check Status."
             client =
                 "After a match, close search. A connected app may send results to its provider. "
                 + "In a new chat, give only the first word. Ask for one TextEdit screen hit from "
                 + "the last 5 minutes using keyword search. Stop if filters are missing. "
                 + "Check the second word, TextEdit and the time. Ignore hits from this guide or "
-                + "the chat. Hidden Apps can limit results."
+                + "the chat. Hidden from AI can limit results."
             return
         }
         client = nil
@@ -89,7 +89,7 @@ struct FirstSearchCheck {
         {
             hint = "New screen text needs Accessibility. Review Settings → Permissions."
         } else {
-            hint = "Check Settings → Diagnostics for the screen text status."
+            hint = "Check Settings → Status for the screen text status."
         }
         local = "You can search saved history on this Mac without AI. " + hint
     }

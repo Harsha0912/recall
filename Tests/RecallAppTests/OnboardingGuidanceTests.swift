@@ -319,7 +319,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("Recording requested"))
         #expect(done.contains("without AI"))
         #expect(done.contains("compare its answer with a local result"))
-        #expect(done.contains("Settings → Diagnostics"))
+        #expect(done.contains("Settings → Status"))
         try press(FirstSearchCheck.title, in: window)
         for _ in 0..<40 where actions.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(actions == [.settings(.aiApps)])
@@ -392,7 +392,7 @@ struct OnboardingGuidanceTests {
         #expect(done.contains("Recall can’t record yet"))
         #expect(!done.contains("Recording requested"))
         #expect(done.contains(OnboardingAccess.reopenNote))
-        #expect(!done.contains("Settings → Diagnostics"))
+        #expect(!done.contains("Settings → Status"))
         for permission in Permission.allCases {
             #expect(done.contains(OnboardingAccess.line(for: permission)))
             #expect(OnboardingAccess.line(for: permission).hasPrefix(permission.title))
@@ -421,10 +421,10 @@ struct OnboardingGuidanceTests {
         #expect(partly.contains(OnboardingAccess.line(for: .accessibility)))
         #expect(!partly.contains(OnboardingAccess.line(for: .microphone)))
         #expect(!partly.contains(OnboardingAccess.reopenNote))
-        #expect(!partly.contains("Settings → Diagnostics"))
+        #expect(!partly.contains("Settings → Status"))
         let noScreen = shown(access(.granted, .denied, .granted))
         #expect(noScreen.contains(OnboardingAccess.reopenNote))
-        #expect(noScreen.contains("Settings → Diagnostics"))
+        #expect(noScreen.contains("Settings → Status"))
         #expect(!shown(allAllowed).contains("Access needed"))
         let noMicrophone = access(
             .granted,

@@ -163,9 +163,15 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     for section in SettingsSection.allCases {
         model.showSettings(settings(section), starting: false)
         let view = OwnWindowScene.view(of: model, windowID: 9)
-        let expected = ![.hiddenApps, .diagnostics].contains(section)
+        let expected = ![.cloudApps, .hiddenApps, .diagnostics].contains(section)
         #expect((view != nil) == expected, "\(section.rawValue)")
         #expect(view?.moments.isEmpty != false && view?.spans.isEmpty != false)
+        model.settings?.query = "grok"
+        #expect(OwnWindowScene.view(of: model, windowID: 9) == nil, "\(section.rawValue)")
+        model.settings?.query = ""
+        #expect((OwnWindowScene.view(of: model, windowID: 9) != nil) == expected)
+        model.settings?.isTyping = true
+        #expect(OwnWindowScene.view(of: model, windowID: 9) == nil, "\(section.rawValue)")
     }
 }
 
@@ -175,7 +181,8 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
-        "page", "remote", "pageChanged", "endGuide",
+        "page", "remote", "pageChanged", "endGuide", "query", "matchIndex", "mark",
+        "searchRequests", "isTyping",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
@@ -206,7 +213,18 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     try controller.perform(.recordOwnWindows(.off))
     #expect(try controller.control.read() == RecordingState())
     #expect(OwnWindowRecording.allCases.map(\.title) == ["Off", "While Marking", "Always"])
-    #expect(OwnWindowRecording.settingsNote.contains("with whatever else was on screen"))
+    for part in [
+        "anything else visible on that display", "Deleting anything also deletes",
+        "every video made since then", "with whatever else was on screen",
+    ] {
+        #expect(OwnWindowRecording.settingsNote.contains(part), "\(part)")
+    }
+    for part in [
+        "excluded or hid from AI apps", "no saved list of its apps", "Steady Video Sampling",
+        "Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded",
+    ] {
+        #expect(OwnWindowRecording.settingsDetails.contains(part), "\(part)")
+    }
 }
 
 @MainActor
@@ -305,7 +323,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         return false
     }
     #expect(try await begins())
-    let title = "Settings: AI Apps"
+    let title = "Settings: AI Apps on This Mac"
     for _ in 0..<4 {
         model.openRemote()
         #expect(model.page == .remoteMCP)
@@ -316,7 +334,11 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
             try await Task.sleep(for: .milliseconds(3))
         }
         model.closePage()
-        #expect(!isRecording())
+        for _ in 0..<20 {
+            #expect(!isRecording())
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        model.section = .aiApps
         #expect(try await begins())
     }
     model.openRemote()

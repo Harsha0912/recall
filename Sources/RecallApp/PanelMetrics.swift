@@ -7,7 +7,7 @@ enum PanelMetrics {
     static let gap: CGFloat = 12
     static let tight: CGFloat = 4
     static let back: CGFloat = 44
-    static let sidebar: CGFloat = 196
+    static let sidebar: CGFloat = 210
     static let corner: CGFloat = 21
     static let lift: CGFloat = 10
     static let grip: CGFloat = (header - back) / 2

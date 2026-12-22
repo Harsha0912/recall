@@ -11,7 +11,7 @@ private let failingSpeech =
 private let failedCallSpeech =
     "Transcription: 5 chunks transcribed, 1 failed in system audio, last: synthetic"
 private let reviewDiagnostics = MenuButton(
-    title: "Review Diagnostics…",
+    title: "Review Status…",
     action: .settings(.diagnostics)
 )
 

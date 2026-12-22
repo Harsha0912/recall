@@ -109,14 +109,6 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
         SettingsSection.recording.entries(for: state) == [
             .button(
                 MenuButton(
-                    title: "System Audio (Call Mode)",
-                    action: .control(.toggleCallMode),
-                    isChecked: true
-                )
-            ),
-            .info(SettingsSection.callModeNote),
-            .button(
-                MenuButton(
                     title: "Save Screen Video",
                     action: .control(.toggleVisualRecord),
                     isChecked: true
@@ -143,12 +135,6 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
             .info(browserLine),
             .info(notesLine),
             .info("Private windows included"),
-            .button(
-                MenuButton(
-                    title: "Review Unverified Browser Audio…",
-                    action: .browserAudioSettings
-                )
-            ),
         ]
     )
     #expect(

@@ -286,7 +286,7 @@ struct OnboardingDoneView: View {
             if !allowed.missing.contains(.accessibility) {
                 Label(
                     seen.map { "Recently saved from \($0)" }
-                        ?? "For screen text, check Settings → Diagnostics.",
+                        ?? "For screen text, check Settings → Status.",
                     systemImage: "eye"
                 )
                 .foregroundStyle(.secondary)
