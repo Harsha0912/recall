@@ -128,6 +128,12 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "LaunchFiveMaker",
+            dependencies: ["RecallStorage", "RecallCore"],
+            path: "scripts/launch_five/Maker",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
