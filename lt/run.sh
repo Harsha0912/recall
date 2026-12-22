@@ -1,0 +1,42 @@
+#!/bin/bash
+set -u -o pipefail
+[ "$(uname -sm)" = 'Darwin arm64' ] || { echo NOT_A_MAC; exit 0; }
+mode=${1:-turns}
+here=$(cd "$(dirname "$0")/.." && pwd)
+p=$(mktemp -d /private/tmp/recalljob.XXXXXXXX) || exit 0
+[ -n "$p" ] || exit 0
+rc=0
+echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MODE $mode"
+echo "HEAD $(git -C "$here" rev-parse HEAD)"
+o="--disable-keychain --cache-path $p/cache"
+parent=parent:61ba1161be68105f98ba97d155623aa704389000; old=old:f0ea44195d4fcb6807fa249843f3d3a80a249032; new=new:cbee3b42621608af0aaaf9cd6714d0d04f8ceb70
+[ "$mode" = turns ] && versions="$parent $old $new" || versions="$new"
+for v in $versions; do
+  n=${v%%:*}
+  git clone -q "$here" "$p/$n"
+  git -C "$p/$n" cat-file -e "${v#*:}^{commit}" 2>/dev/null || git -C "$p/$n" fetch -q https://github.com/Harsha0912/recall.git "${v#*:}"
+  git -C "$p/$n" checkout -q --detach "${v#*:}" || { echo "NO_CHECKOUT $v"; exit 0; }
+  if [ "$mode" = turns ]; then
+    cp "$here/lt/ZZContext.swift" "$p/$n/Tests/RecallServerTests/"
+    [ $n = new ] && sed -i '' 's/TestServer.start()/TestServer.start(lanes: .shared)/' "$p/$n/Tests/RecallServerTests/ZZContext.swift"
+  fi
+  echo "VERSION $n $(git -C "$p/$n" rev-parse HEAD)"
+  (cd "$p/$n" && swift build $o --build-tests) > "$p/$n.log" 2>&1 < /dev/null; code=$?
+  echo "BUILD $n EXIT $code"
+  [ $code -eq 0 ] || { grep -E 'error: ' "$p/$n.log" | grep -v SwiftCompile | cut -c1-300 | sort -u | head; rc=1; }
+done
+if [ $rc -eq 0 ] && [ "$mode" = turns ]; then
+  for gap in 20 2000; do for n in parent old new; do
+    echo "=== $n, a save every $gap ms"
+    (cd "$p/$n" && RECALL_STRESS_SECONDS=120 RECALL_WRITE_GAP_MS=$gap swift test $o --skip-build --no-parallel --filter contextAnswersWhileManyAppsAsk) > "$p/run.log" 2>&1 < /dev/null || rc=2
+    grep -E '^CONTEXT|✘|Fatal' "$p/run.log" | cut -c1-600
+  done; done
+elif [ $rc -eq 0 ]; then
+  bad=0; good=0; end=$(($(date +%s) + 1200))
+  while [ $((good + bad)) -lt 60 ] && [ "$(date +%s)" -lt $end ]; do
+    if (cd "$p/new" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then good=$((good + 1)); else bad=$((bad + 1)); grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; fi
+  done
+  echo "SERVER GROUP passed $good failed $bad $(grep -E 'Test run with' "$p/run.log" | tail -1)"
+fi
+echo "END $(date +%s) CHECK_EXIT=$rc"
+exit 0
