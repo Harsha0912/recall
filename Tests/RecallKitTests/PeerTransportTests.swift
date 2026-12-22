@@ -12,6 +12,7 @@ private final class EchoSession: PeerSession {
     let ends = OSAllocatedUnfairLock(initialState: [Bool]())
     let cancelled = OSAllocatedUnfairLock(initialState: [Int]())
     let releases = OSAllocatedUnfairLock(initialState: [Int: [PeerRelease]]())
+    let releasedAt = OSAllocatedUnfairLock(initialState: [Int: ContinuousClock.Instant]())
 
     init(id: UUID, listed: @escaping @Sendable (UUID) -> Bool) {
         self.id = id
@@ -47,6 +48,7 @@ private final class EchoSession: PeerSession {
         guard let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
             let id = object["id"] as? Int
         else { return }
+        releasedAt.withLock { $0[id] = $0[id] ?? .now }
         releases.withLock { $0[id, default: []].append(release) }
     }
 
@@ -55,6 +57,9 @@ private final class EchoSession: PeerSession {
         ends.withLock { $0.append(stillListed) }
     }
 }
+
+private let answerSeconds = 120.0
+private let beforeRelayGivesUp = Duration.seconds(8)
 
 private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     await withCheckedContinuation { continuation in
@@ -76,7 +81,8 @@ private func rest(_ duration: Duration) async {
 }
 
 private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    let deadline = ContinuousClock.now + .seconds(answerSeconds)
+    while ContinuousClock.now < deadline, !Task.isCancelled {
         if condition() { return true }
         await rest(.milliseconds(10))
     }
@@ -104,12 +110,12 @@ private final class LineReader: @unchecked Sendable {
         if owned { Darwin.close(fd) }
     }
 
-    func next(within limit: Duration = .seconds(10)) async -> Data? {
+    func next(within limit: Duration = .seconds(answerSeconds)) async -> Data? {
         guard case .line(let line) = await read(within: limit) else { return nil }
         return line
     }
 
-    func closes(within limit: Duration = .seconds(10)) async -> Bool {
+    func closes(within limit: Duration = .seconds(answerSeconds)) async -> Bool {
         guard case .end = await read(within: limit) else { return false }
         return true
     }
@@ -178,7 +184,7 @@ private final class App: Sendable {
             sessions.withLock { $0[admission.session] = session }
             if hold {
                 arrived.signal()
-                _ = release.wait(timeout: .now() + 10)
+                _ = release.wait(timeout: .now() + answerSeconds)
             }
             return session
         }
@@ -200,7 +206,7 @@ private final class App: Sendable {
     }
 
     func held() async -> Bool {
-        await offPool { [arrived] in arrived.wait(timeout: .now() + 5) == .success }
+        await offPool { [arrived] in arrived.wait(timeout: .now() + answerSeconds) == .success }
     }
 
     func waitForEnd(_ admission: PeerAdmission) async -> Int {
@@ -216,6 +222,13 @@ private final class App: Sendable {
         return session(admission)?.releases.withLock { $0[id] } ?? []
     }
 
+    func released(_ admission: PeerAdmission, id: Int, soonAfter start: ContinuousClock.Instant)
+        -> Bool
+    {
+        guard let at = session(admission)?.releasedAt.withLock({ $0[id] }) else { return false }
+        return at - start < beforeRelayGivesUp
+    }
+
     func waitForSessions(_ expected: Set<UUID>) async -> Bool {
         await eventually { listener.sessions == expected }
     }
@@ -227,6 +240,7 @@ private final class Relay: Sendable {
     private let result = OSAllocatedUnfairLock<PeerRelayEnd?>(initialState: nil)
     private let finished = DispatchSemaphore(value: 0)
     private let open = OSAllocatedUnfairLock(initialState: true)
+    private let took = OSAllocatedUnfairLock(initialState: Duration.zero)
 
     init(
         data: URL,
@@ -245,7 +259,9 @@ private final class Relay: Sendable {
         let (relayInput, relayOutput) = (toRelay[0], fromRelay[1])
         let result = result
         let finished = finished
+        let took = took
         Thread.detachNewThread {
+            let started = ContinuousClock.now
             let end = PeerRelay.run(
                 dataDirectory: data,
                 registration: registration,
@@ -254,6 +270,7 @@ private final class Relay: Sendable {
                 output: relayOutput,
                 cancel: cancel
             )
+            took.withLock { $0 = ContinuousClock.now - started }
             Darwin.close(relayOutput)
             if case .refused = end { Darwin.close(relayInput) }
             result.withLock { $0 = end }
@@ -273,10 +290,20 @@ private final class Relay: Sendable {
         await lines.next().flatMap(Reply.init)
     }
 
+    func closesWithoutAnotherReply() async -> Bool {
+        await lines.closes()
+    }
+
     func end() async -> PeerRelayEnd? {
         await offPool { [finished, result] in
-            finished.wait(timeout: .now() + 10) == .success ? result.withLock { $0 } : nil
+            finished.wait(timeout: .now() + answerSeconds) == .success
+                ? result.withLock { $0 } : nil
         }
+    }
+
+    func isRefusedAtOnce() async -> Bool {
+        let end = await end()
+        return end == .refused(.refused) && took.withLock { $0 } < beforeRelayGivesUp
     }
 
     func closeInput() {
@@ -399,7 +426,7 @@ private struct Lineage {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct PeerTransportTests {
     @Test func aRelayReachesTheAppAndCarriesRequestsBothWays() async throws {
         let app = try App(data: try folder(), policy: try own())
@@ -474,7 +501,7 @@ struct PeerTransportTests {
         let app = try App(data: try folder(), policy: stranger)
         defer { app.listener.stop() }
         let relay = Relay(data: app.data, policy: try own())
-        #expect(await relay.end() == .refused(.refused))
+        #expect(await relay.isRefusedAtOnce())
         #expect(app.admissions.withLock { $0.isEmpty })
     }
 
@@ -488,11 +515,11 @@ struct PeerTransportTests {
         )
         let app = try App(data: try folder(), policy: hardened)
         defer { app.listener.stop() }
-        #expect(await Relay(data: app.data, policy: try own()).end() == .refused(.refused))
+        #expect(await Relay(data: app.data, policy: try own()).isRefusedAtOnce())
         #expect(app.admissions.withLock { $0.isEmpty })
         let reverse = try App(data: try folder(), policy: try own())
         defer { reverse.listener.stop() }
-        #expect(await Relay(data: reverse.data, policy: hardened).end() == .refused(.refused))
+        #expect(await Relay(data: reverse.data, policy: hardened).isRefusedAtOnce())
         #expect(reverse.admissions.withLock { $0.isEmpty })
     }
 
@@ -500,7 +527,7 @@ struct PeerTransportTests {
         let app = try App(data: try folder(), policy: try own())
         defer { app.listener.stop() }
         let relay = Relay(data: app.data, registration: UUID(), policy: stranger)
-        #expect(await relay.end() == .refused(.refused))
+        #expect(await relay.isRefusedAtOnce())
         #expect(app.admissions.withLock { $0.isEmpty })
     }
 
@@ -634,7 +661,7 @@ struct PeerTransportTests {
         await rest(.milliseconds(100))
         relay.closeInput()
         #expect(await relay.end() == .clientClosed)
-        #expect(await relay.reply() == nil)
+        #expect(await relay.closesWithoutAnotherReply())
         let admission = try #require(app.first)
         #expect(await app.waitForRelease(admission, id: 5) == [.none])
         #expect(app.session(admission)?.cancelled.withLock { $0 } == [5])
@@ -650,11 +677,13 @@ struct PeerTransportTests {
         #expect(await lines.next().map { PeerSocket.isWelcome($0) } == true)
         let admission = try #require(app.first)
         _ = PeerSocket.send(fd, Data(#"{"id":3,"method":"big"}"#.utf8 + [0x0A]))
-        #expect(await offPool { readable(fd, within: 10_000) } == 1)
+        #expect(await offPool { readable(fd, within: Int32(answerSeconds * 1_000)) } == 1)
         await rest(.milliseconds(50))
         connected = false
+        let closed = ContinuousClock.now
         Darwin.close(fd)
         #expect(await app.waitForRelease(admission, id: 3) == [.partial])
+        #expect(app.released(admission, id: 3, soonAfter: closed))
         #expect(await app.waitForEnd(admission) == 1)
     }
 
@@ -710,10 +739,12 @@ struct PeerTransportTests {
         #expect(await lines.next().map { PeerSocket.isWelcome($0) } == true)
         let admission = try #require(app.first)
         _ = PeerSocket.send(fd, Data(#"{"id":4,"method":"big"}"#.utf8 + [0x0A]))
-        #expect(await offPool { readable(fd, within: 10_000) } == 1)
+        #expect(await offPool { readable(fd, within: Int32(answerSeconds * 1_000)) } == 1)
         await rest(.milliseconds(50))
+        let revoked = ContinuousClock.now
         app.listener.close(session: admission.session)
         #expect(await app.waitForRelease(admission, id: 4) == [.partial])
+        #expect(app.released(admission, id: 4, soonAfter: revoked))
         #expect(app.session(admission)?.endCount == 1)
     }
 
@@ -751,7 +782,7 @@ struct PeerTransportTests {
             relay.send(#"{"id":1,"method":"ping"}"#)
             #expect(await relay.reply() != nil)
         }
-        #expect(await Relay(data: app.data, policy: try own()).end() == .refused(.refused))
+        #expect(await Relay(data: app.data, policy: try own()).isRefusedAtOnce())
         #expect(app.admissions.withLock { $0.count } == PeerListener.sessionLimit)
         open.forEach { $0.closeInput() }
         for relay in open {
