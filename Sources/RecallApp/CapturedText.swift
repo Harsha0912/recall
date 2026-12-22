@@ -16,6 +16,7 @@ struct CapturedText: Equatable, Sendable {
     static let labelsAtTheEdge = 4
     static let labelsInTheMiddle = 6
     static let repliesAfterATime = 4
+    static let longestSummarized = 4_000
 
     private(set) var pieces: [Piece] = []
 
@@ -71,6 +72,20 @@ struct CapturedText: Equatable, Sendable {
             }
         }
         return first + last
+    }
+
+    static func gist(of text: String, limit: Int = 280) -> String {
+        let text = String(text.prefix(longestSummarized))
+        var gist = ""
+        for piece in CapturedText(text).pieces where [.body, .heading].contains(piece.style) {
+            guard let source = piece.source else { continue }
+            let line = text[source].prefix(limit).split(whereSeparator: \.isNewline)
+                .joined(separator: " ")
+            guard !line.isEmpty else { continue }
+            gist += (gist.isEmpty ? "" : "\n") + line
+            if gist.count >= limit { break }
+        }
+        return String((gist.isEmpty ? text : gist).prefix(limit))
     }
 
     private mutating func write(_ run: ArraySlice<Line>, before: Bool, aside: inout [[Line]]) {
