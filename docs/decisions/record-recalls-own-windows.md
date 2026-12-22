@@ -26,4 +26,12 @@ What was chosen:
 
 Left out for now: Replay, meeting windows, setup, Hidden Apps, Diagnostics and Remote MCP. Their content is live, private or not provable from saved history.
 
+**Record More of Recall’s Windows** (December 22) is a second choice, off by default, for people who would rather have more of Recall in the recording than certainty about old pictures. It is one optional value in `control.json`, written only when it is on. With it off, every rule above is the same.
+
+- A picture is accepted without a list of its apps only when it has no list, either never saved or missing now. Both the record of that moment and the picture's own record must say so. A local-only, deleted, hidden, mismatched or unreadable record still leaves the window out. The text within 2 seconds, the linked text and any list that exists are checked as before. The cost is that something in the background can go unnoticed: an app or site hidden from AI apps at any time, since those are still recorded, or one excluded after the picture was taken. AI apps may then get it through the new recording. The stricter choice was to accept such pictures only while nothing is hidden, which would leave out most pictures for anyone who hides one app.
+- An earlier recording of Recall is accepted only when it was saved under the hide and exclude rules in effect now, by the same check that decides whether AI apps may see it. Without that, a recording could bring back an app excluded since. Each recording has its own time limit, so showing one again can keep its contents longer than the original. Nothing stops that except deleting the original, which deletes every later recording. A list of the latest moments that shows such recordings is left out: it adds each new row by itself, which would start another recording every few seconds.
+- The Status page changes every few seconds. Its live lines are left out of the saved text, since each change would otherwise start a new row and a new check.
+- The page of apps hidden from AI apps names them in the saved text, so AI apps can read that list.
+- Turning it on or off starts a new check of the open window before anything more is recorded.
+
 The tests use generated data.
