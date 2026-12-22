@@ -117,6 +117,10 @@ let package = Package(
         ),
 
         .target(
+            name: "RecallWindowBlock",
+            path: "Tests/RecallWindowBlock"
+        ),
+        .target(
             name: "RecallTestSupport",
             dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
             path: "Tests/RecallTestSupport"
@@ -185,7 +189,7 @@ let package = Package(
             name: "RecallAppTests",
             dependencies: [
                 "RecallApp", "RecallKit", "RecallCore", "RecallProcessTestSupport",
-                "RecallTestSupport",
+                "RecallTestSupport", "RecallWindowBlock",
             ]
         ),
     ]

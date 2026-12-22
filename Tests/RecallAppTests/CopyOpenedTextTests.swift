@@ -250,7 +250,7 @@ struct CopyOpenedTextTests {
         #expect(text.copies == 0 && board.string(forType: .string) == "mine")
     }
 
-    @Test func copyingAsksThePanelForAccess() throws {
+    @Test(.opensAWindow) func copyingAsksThePanelForAccess() throws {
         #expect(!SearchPanelModel().access())
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
