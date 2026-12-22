@@ -15,7 +15,10 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text("Welcome to Recall").font(.title2).bold()
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(
