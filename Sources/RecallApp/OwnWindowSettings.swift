@@ -3,6 +3,7 @@ import SwiftUI
 
 struct OwnWindowSettings: View {
     let choice: OwnWindowRecording
+    var mark: SettingsMark?
     let choose: (OwnWindowRecording) -> Void
 
     var body: some View {
@@ -14,8 +15,16 @@ struct OwnWindowSettings: View {
                 ForEach(OwnWindowRecording.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .accessibilityIdentifier("recall.settings.ownWindows")
+            .marked(.ownWindows, mark)
         } footer: {
-            SettingsNote(OwnWindowRecording.settingsNote)
+            VStack(alignment: .leading, spacing: PanelMetrics.tight) {
+                SettingsNote(OwnWindowRecording.settingsNote)
+                DisclosureGroup("Learn more") {
+                    SettingsNote(OwnWindowRecording.settingsDetails)
+                }
+                .font(.subheadline)
+                .accessibilityIdentifier("recall.settings.ownWindows.more")
+            }
         }
     }
 }

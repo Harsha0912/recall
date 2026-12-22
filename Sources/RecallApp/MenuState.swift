@@ -80,7 +80,7 @@ struct MenuState: Equatable {
     }
 
     var systemAudioWarning: String? {
-        audioIssue.map { $0.rawValue + " Check Settings → Diagnostics." }
+        audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
 
     var audioIssue: AudioIssue? {

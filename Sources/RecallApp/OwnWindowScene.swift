@@ -8,7 +8,7 @@ import RecallStorage
 @MainActor
 final class OwnWindowScene {
     static let recordedSections: Set<SettingsSection> = [
-        .general, .recording, .aiApps, .storage, .permissions, .advanced,
+        .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer,
     ]
     static let margin: TimeInterval = 8
 
@@ -145,10 +145,11 @@ final class OwnWindowScene {
 
     private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
         let section = settings.section
-        guard settings.page == nil, recordedSections.contains(section),
-            section != .recording || settings.meetings?.status.offer == nil
+        guard settings.page == nil, settings.query.isEmpty, !settings.isTyping,
+            recordedSections.contains(section),
+            ![.recording, .sound].contains(section) || settings.meetings?.status.offer == nil
         else { return nil }
-        var lines = ["Settings", section.rawValue]
+        var lines = ["Settings", section.rawValue, section.purpose]
         if section == .recording {
             lines.append(
                 "\(OwnWindowRecording.settingsTitle): \(settings.state.control.ownWindows.title)"
@@ -257,7 +258,9 @@ final class OwnWindowScene {
 extension OwnWindowRecording {
     static let settingsTitle = "Record Recall’s Own Windows"
     static let settingsNote =
-        "Saves Quick Search, an opened memory, the timeline and most Settings pages as pictures and text while one is in front. Anything else visible on that display is in the picture too. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen. Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
+        "Saves Quick Search, opened memories, the Timeline and most Settings pages as pictures and text while one is in front, with anything else visible on that display. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen."
+    static let settingsDetails =
+        "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Remote MCP and Replay are never recorded."
 
     var title: String {
         switch self {

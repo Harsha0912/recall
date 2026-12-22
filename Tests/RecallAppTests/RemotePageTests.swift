@@ -129,7 +129,9 @@ struct RemotePageTests {
         await access.checkRoute()?.value
         let page = try SetupPanel(access, frame: "page-proposed")
         defer { page.controller.dismiss() }
-        #expect(page.hasButton("Back to AI Apps") && !page.hasButton("Close Quick Search"))
+        #expect(
+            page.hasButton("Back to AI Apps on This Mac") && !page.hasButton("Close Quick Search")
+        )
         #expect(try page.commandC())
         #expect(board.string(forType: .string) == "https://desk.example.ts.net:8443/mcp")
         let version = board.changeCount
@@ -138,6 +140,40 @@ struct RemotePageTests {
         try #require(access.server != nil)
         _ = try page.commandC()
         #expect(board.changeCount == version)
+    }
+
+    private final class TypedText: NSTextView {
+        var copies = 0
+        override func copy(_ sender: Any?) { copies += 1 }
+    }
+
+    @Test func commandCCopiesSelectedSearchTextBeforeTheAddress() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let access = RemoteAccess(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            proposedHost: { "desk.example.ts.net" },
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        access.update(suspended: false, images: false)
+        await access.checkRoute()?.value
+        let page = try SetupPanel(access, frame: "page-search-copy")
+        defer { page.controller.dismiss() }
+        let typed = TypedText()
+        typed.isFieldEditor = true
+        typed.string = "remote"
+        typed.setSelectedRange(NSRange(location: 0, length: 6))
+        try #require(page.window.contentView).addSubview(typed)
+        try #require(page.window.makeFirstResponder(typed))
+        let version = board.changeCount
+        #expect(try page.commandC())
+        #expect(typed.copies == 1 && board.changeCount == version)
+        typed.setSelectedRange(NSRange(location: 6, length: 0))
+        #expect(try page.commandC())
+        #expect(typed.copies == 1)
+        #expect(board.string(forType: .string) == "https://desk.example.ts.net:8443/mcp")
     }
 
     @Test func aShrunkenPanelGrowsSoTheWarningsAreInViewOnThisPage() throws {
@@ -263,7 +299,7 @@ struct RemotePageTests {
         #expect(page.settings.cleaningUp)
         #expect(page.hasButton("Retry Quit"))
         #expect(page.contains("Keep Recall open until cleanup succeeds."))
-        #expect(!page.hasButton("Back to AI Apps") && !page.contains("General"))
+        #expect(!page.hasButton("Back to AI Apps on This Mac") && !page.contains("Storage"))
         #expect(!page.hasButton("Check Tailscale"))
         #expect(page.controller.handle(53))
         #expect(page.controller.window == nil && access.quitBlocked)
@@ -305,5 +341,22 @@ struct RemotePageTests {
         settings.closePage()
         #expect(try press(.leftMouseDown, 2))
         #expect(try press(.leftMouseUp, 2))
+    }
+
+    @Test func searchingBesideThePageDoesNotLeaveItByAccident() async throws {
+        let access = access()
+        let (panel, settings) = try SetupPanel.open(access)
+        defer { panel.dismiss() }
+        await access.checkRoute()?.value
+        try #require(access.server != nil)
+        panel.isTyping = { _ in true }
+        settings.query = "remote mcp"
+        try #require(settings.matches.first == .remoteMCP)
+        #expect(panel.handle(36))
+        #expect(settings.page == .remoteMCP && access.server != nil)
+        #expect(panel.handle(53))
+        #expect(settings.query.isEmpty && settings.page == .remoteMCP && access.server != nil)
+        #expect(panel.handle(53))
+        #expect(settings.page == nil && access.server == nil && panel.window != nil)
     }
 }

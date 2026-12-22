@@ -421,7 +421,7 @@ final class VisualAccessModel {
         case .noMatch:
             "No eligible image. If you just finished marking, wait a few seconds and try the same interval."
         case .unverified:
-            "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden Apps. For new recordings, turn on Save Screen Video and Steady Video Sampling."
+            "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden from AI. For new recordings, turn on Save Screen Video and Steady Video Sampling."
         case .foreground:
             "Unverified recording. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
         case .otherDisplay:
