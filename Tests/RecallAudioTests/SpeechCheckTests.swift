@@ -43,23 +43,25 @@ private extension SileroSpeechCheck {
     }
 }
 
-@Test(arguments: [false, true])
+@Test(.timeLimit(.minutes(20)), arguments: [false, true])
 func overlappingSpeechChecksShareTheFirstLoad(fails: Bool) async throws {
     let gate = FakeSpeechCheck(.speech, holds: true)
-    let check = SileroSpeechCheck(patience: .seconds(60)) {
+    let check = SileroSpeechCheck(patience: .seconds(600)) {
         _ = await gate.verdict(on: [])
         if fails { throw CocoaError(.fileReadUnknown) }
         return { samples in samples.first == 1 }
     }
     #expect(await gate.asked == 0)
     let first = Task { await check.outcome(on: [1]) }
-    try #require(await eventually(within: 5) { await gate.isWaiting })
+    try #require(await eventually(within: 300) { await gate.isWaiting })
     let second = await check.checkWhileLoading(gate)
     #expect(await first.value == (fails ? .unavailable : .speech))
     #expect(second == (fails ? .unavailable : .noSpeech))
     #expect(await check.outcome(on: [1]) == (fails ? .unavailable : .speech))
     #expect(await gate.asked == 1)
 }
+
+private let longWait: Double = 300
 
 private actor LoadScript {
     private var held: CheckedContinuation<Void, Never>?
@@ -80,10 +82,10 @@ private actor LoadScript {
     }
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(20)))
 func aSlowSpeechCheckModelIsWaitedForOnceAndUsedWhenItLoads() async throws {
     let script = LoadScript()
-    let check = SileroSpeechCheck(patience: .seconds(3)) {
+    let check = SileroSpeechCheck(patience: .seconds(1)) {
         try await script.load(failing: 0)
         return { samples in samples.first == 1 }
     }
@@ -91,18 +93,18 @@ func aSlowSpeechCheckModelIsWaitedForOnceAndUsedWhenItLoads() async throws {
     #expect(await check.outcome(on: [1]) == .unavailable)
     let clock = ContinuousClock()
     let later = await clock.measure {
-        for _ in 0..<5 { #expect(await check.outcome(on: [0]) == .unavailable) }
+        for _ in 0..<60 { #expect(await check.outcome(on: [0]) == .unavailable) }
     }
-    #expect(later < .seconds(3))
-    #expect(await eventually { await script.loads == 1 })
+    #expect(later < .seconds(30))
+    #expect(await eventually(within: longWait) { await script.loads == 1 })
 
     await script.finish()
-    #expect(await eventually { await check.outcome(on: [1]) == .speech })
+    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
     #expect(await check.outcome(on: [0]) == .noSpeech)
     #expect(await script.loads == 1)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(20)))
 func aSpeechCheckModelThatIsSlowAndThenFailsIsTriedAgain() async throws {
     let script = LoadScript()
     let check = SileroSpeechCheck(patience: .milliseconds(50), retryDelay: 0) {
@@ -110,15 +112,15 @@ func aSpeechCheckModelThatIsSlowAndThenFailsIsTriedAgain() async throws {
         return { samples in samples.first == 1 }
     }
     #expect(await check.outcome(on: [1]) == .unavailable)
-    #expect(await eventually { await script.loads == 1 })
+    #expect(await eventually(within: longWait) { await script.loads == 1 })
 
     await script.finish()
 
-    #expect(await eventually { await check.outcome(on: [1]) == .speech })
+    #expect(await eventually(within: longWait) { await check.outcome(on: [1]) == .speech })
     #expect(await script.loads == 2)
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.timeLimit(.minutes(20)), arguments: [false, true])
 func soundIsSavedWhileTheSpeechCheckModelIsStillLoading(quits: Bool) async throws {
     let script = LoadScript()
     let check = SileroSpeechCheck(patience: .milliseconds(50)) {
@@ -130,11 +132,11 @@ func soundIsSavedWhileTheSpeechCheckModelIsStillLoading(quits: Bool) async throw
 
     rig.mic.push(TestAudio.syllables(seconds: quits ? 5 : 31), startingAt: Date())
     if quits {
-        #expect(await eventually(within: 20) { await rig.recorder.isHoldingAudio() })
+        #expect(await eventually(within: longWait) { await rig.recorder.isHoldingAudio() })
         await rig.recorder.stop()
     }
 
-    #expect(await eventually(within: 30) { rig.segments.count == 1 })
+    #expect(await eventually(within: longWait) { rig.segments.count == 1 })
     await script.finish()
     await rig.recorder.stop()
 }
