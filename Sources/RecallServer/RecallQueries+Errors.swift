@@ -52,7 +52,9 @@ extension RecallQueries {
             to: min(start, end),
             newestFirst: true
         )
-        for moment in begunEarlier { scan.add(moment) }
+        for moment in begunEarlier where moment.bundleID != OwnApp.bundleID {
+            scan.add(moment)
+        }
         return scan
     }
 
