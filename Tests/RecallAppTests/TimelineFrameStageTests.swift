@@ -394,6 +394,8 @@ func timelineRefreshDropsAChangedOlderMomentAndKeepsTheNewOnesLateFrames() async
     try await waitFor { owners().contains(slides.id) }
     #expect(owners().allSatisfy { $0 == slides.id })
     #expect(model.evidence?.saving == [0])
+    #expect(model.frame == nil && model.image == nil)
+    model.seek(toLine: try timelineSource(recent))
     #expect(model.frame?.momentID == slides.id)
     await model.settled()
     #expect(try TimelineFixture.color(of: model.image).redComponent > 0.8)
