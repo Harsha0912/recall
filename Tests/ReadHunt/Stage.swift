@@ -87,6 +87,8 @@ enum Stage {
         let view = scroll.documentView as? NSTextView
         var all: [String] = []
         for _ in 0..<lines { all.append(words.sentence(perLine)) }
+        all[0] = "FIRSTMARK"
+        all[all.count - 1] = "LASTMARK"
         view?.string = all.joined(separator: "\n")
         editor = view
         window.orderFront(nil)
@@ -94,6 +96,8 @@ enum Stage {
 
     static func chat() {
         for _ in 0..<3_000 { rows.lines.append(words.sentence(9)) }
+        rows.lines[0] = "FIRSTMARK"
+        rows.lines[2_999] = "LASTMARK"
         let window = window(0, title: "Chat")
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 40, width: 860, height: 560))
         let view = NSTableView(frame: scroll.bounds)
@@ -188,6 +192,7 @@ enum Stage {
             }
         }
         for timer in [work, pulse, report] { RunLoop.main.add(timer, forMode: .common) }
+        if action == "end" { editor?.scrollToEndOfDocument(nil) }
         app.finishLaunching()
         app.activate(ignoringOtherApps: true)
         windows.last?.makeKeyAndOrderFront(nil)

@@ -16,6 +16,10 @@ case "anatomy":
     _ = NSApplication.shared
     try await Task.sleep(for: .seconds(1))
     try Reads.anatomy(words[1])
+case "proof":
+    _ = NSApplication.shared
+    try await Task.sleep(for: .seconds(1))
+    try Proof.run(words[1])
 case "read":
     _ = NSApplication.shared
     try await Reads.run(
