@@ -65,7 +65,7 @@ var truths: [String: (cursor: [UInt8], plain: [UInt8]?, panel: [Double]?, pointe
 var readings: [String: Any] = [:]
 for truth in plan.truths {
     guard let picture = image(truth.cursorPicture) else { continue }
-    truths[truth.name] = (gray(picture), truth.plainPicture.flatMap(image).map(gray), truth.panel, truth.pointer)
+    truths[truth.name] = (gray(picture), truth.plainPicture.flatMap(image).map { gray($0) }, truth.panel, truth.pointer)
     readings[truth.name] = read(picture, truth.panel ?? plan.area)
 }
 var rows: [String: Any] = [:]

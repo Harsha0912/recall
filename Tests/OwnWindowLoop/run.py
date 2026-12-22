@@ -1,4 +1,4 @@
-import datetime, gzip, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, datetime, gzip, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -325,13 +325,13 @@ def collect(this, number):
     }
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
-    for line in table.lines(this, rows):
-        say(line)
+    printed = table.lines(this, rows)
     if this["name"] == "refused":
         seen = [s["id"] for s in this["shots"] if "kestrel" in table.words(s)]
         saved = [m["title"] for m in this["moments"] if "kestrel" in m["text"].lower()]
         shown = any("kestrel" in table.plain(" ".join(v)) for v in (read.get("truths") or {}).values())
-        say("REFUSED", this["mode"], "scene shows it", shown, "pictures with it", len(seen), "texts with it", len(saved))
+        printed.append(f"REFUSED {this['mode']} scene shows it {shown} pictures with it {len(seen)} texts with it {len(saved)}")
+    return printed
 
 
 notes = secret = None
@@ -379,11 +379,14 @@ try:
                 close()
     mode("0 late")
     time.sleep(16)
-    for number, this in enumerate(result["scenes"]):
-        try:
-            collect(this, number)
-        except Exception as error:
-            note("collect", this["label"], this["mode"], repr(error)[:300])
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        waiting = [(this, pool.submit(collect, this, number)) for number, this in enumerate(result["scenes"])]
+        for this, done in waiting:
+            try:
+                for line in done.result():
+                    say(line)
+            except Exception as error:
+                note("collect", this["label"], this["mode"], repr(error)[:300])
 except Exception as error:
     note("stopped", repr(error)[:500])
     snap("stopped")

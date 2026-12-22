@@ -13,7 +13,11 @@ mkdir -p "$work/apps" "$work/pack" || finish 20
 echo "START $(date +%s) MACOS $(sw_vers -productVersion) TOOLS $(git -C "$here" rev-parse HEAD)"
 wrong=0
 for name in stage drive check; do
-    xcrun swiftc -O -swift-version 5 "$here/$name.swift" -o "$work/$name" > "$work/$name.log" 2>&1 || { grep error: "$work/$name.log" | head -20; wrong=1; }
+    xcrun swiftc -O -swift-version 5 "$here/$name.swift" -o "$work/$name" > "$work/$name.log" 2>&1 &
+done
+wait
+for name in stage drive check; do
+    [ -x "$work/$name" ] || { grep error: "$work/$name.log" | head -20; wrong=1; }
 done
 [ "$wrong" = 0 ] || finish 25
 xcrun clang -fobjc-arc -dynamiclib -framework Foundation -framework ScreenCaptureKit "$here/slow.m" -o "$work/slow.dylib" || finish 25
