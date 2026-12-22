@@ -96,6 +96,8 @@ protocol AudioInput: AnyObject, Sendable {
 
     func discardHeld()
 
+    func startedLate(generation: Int) -> Bool
+
     func missed(_ samples: ArraySlice<Float>)
 }
 
@@ -143,6 +145,8 @@ extension AudioInput {
     func savingNothing() -> String? { nil }
 
     func discardHeld() {}
+
+    func startedLate(generation: Int) -> Bool { false }
 
     func missed(_ samples: ArraySlice<Float>) {}
 }
