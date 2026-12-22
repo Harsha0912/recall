@@ -8,6 +8,7 @@ public struct ServiceSearch: SearchProviding {
     private let engine: (any EmbeddingEngine)?
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
+    private let repeatedLines = RepeatedLines()
 
     public init(
         database: RecallDatabase,
@@ -71,7 +72,8 @@ public struct ServiceSearch: SearchProviding {
         let service = SearchService(
             database: database,
             engine: readyEngine,
-            unavailableReason: unavailableReason()
+            unavailableReason: unavailableReason(),
+            repeatedLines: repeatedLines
         )
         let answer = try await service.search(request)
         try Task.checkCancellation()
