@@ -59,7 +59,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var exclusions = ExclusionList.defaults
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
-    private var way = FilterWay()
+    var way = FilterWay()
     private var arrival = ArrivalBlock()
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -566,12 +566,18 @@ public actor ScreenCaptureFrameSource: FrameSource {
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
         }
-        if way.startsOver(after: plan, owners: found.listed, at: found.startedAt),
-            let report = reportStop
-        {
-            reportStop = nil
-            report(Self.filterWayChanged)
-        }
+        startOver(after: plan, owners: found.listed, at: found.startedAt)
+    }
+
+    func startOver(
+        after plan: CaptureFilterPlan,
+        owners: [UInt32: Int32],
+        at time: ContinuousClock.Instant
+    ) {
+        guard way.startsOver(after: plan, owners: owners, at: time), let report = reportStop
+        else { return }
+        reportStop = nil
+        report(Self.filterWayChanged)
     }
 
     private func newWindowPictures(

@@ -1,5 +1,6 @@
 import RecallCore
 import Testing
+import os
 
 @testable import RecallScreen
 
@@ -18,16 +19,16 @@ private func listing(leavingOut windows: Set<UInt32> = []) -> CaptureFilterPlan 
 }
 
 private let owners: [UInt32: Int32] = [1: 10, 2: 20, 3: 20]
-private let start = ContinuousClock.now
+private let begun = ContinuousClock.now
 
 @Test func withTheSwitchOffStreamsNeverStartOver() {
     var way = FilterWay()
     way.wants(false)
-    way.started(with: listing(), at: start)
+    way.started(with: listing(), at: begun)
     #expect(way.childWindows)
     #expect(!way.namesWindows)
     for minute in 0..<120 {
-        let time = start + .seconds(60 * minute)
+        let time = begun + .seconds(60 * minute)
         let asks = way.startsOver(after: listing(leavingOut: [3]), owners: owners, at: time)
         #expect(!asks)
     }
@@ -36,10 +37,10 @@ private let start = ContinuousClock.now
 @Test func streamsStartOverOnceTheNewWayHasBeenPossibleForAWhile() {
     var way = FilterWay()
     way.wants(true)
-    way.started(with: listing(leavingOut: [1]), at: start)
+    way.started(with: listing(leavingOut: [1]), at: begun)
     #expect(way.childWindows)
     func asks(_ plan: CaptureFilterPlan, _ seconds: Int) -> Bool {
-        way.startsOver(after: plan, owners: owners, at: start + .seconds(seconds))
+        way.startsOver(after: plan, owners: owners, at: begun + .seconds(seconds))
     }
     #expect(!asks(listing(leavingOut: [3]), 10))
     #expect(!asks(listing(leavingOut: [1]), 60))
@@ -51,10 +52,10 @@ private let start = ContinuousClock.now
 @Test func aStreamThatCannotShowTheFilterStartsOverAfterThreeChecks() {
     var way = FilterWay()
     way.wants(true)
-    way.started(with: named, at: start)
+    way.started(with: named, at: begun)
     #expect(way.namesWindows)
     func asks(_ plan: CaptureFilterPlan) -> Bool {
-        way.startsOver(after: plan, owners: owners, at: start)
+        way.startsOver(after: plan, owners: owners, at: begun)
     }
     #expect(!asks(listing(leavingOut: [1])))
     #expect(!asks(listing(leavingOut: [1])))
@@ -67,7 +68,7 @@ private let start = ContinuousClock.now
 @Test func startingOverForNothingWaitsLongerEachTime() {
     var way = FilterWay()
     way.wants(true)
-    var time = start
+    var time = begun
     var waits: [Int] = []
     for _ in 0..<8 {
         way.started(with: listing(leavingOut: [1]), at: time)
@@ -86,4 +87,28 @@ private let start = ContinuousClock.now
     #expect(ScreenCaptureFrameSource.isPlanned(ScreenCaptureFrameSource.displaysChanged))
     #expect(ScreenCaptureFrameSource.isPlanned(ScreenCaptureFrameSource.filterWayChanged))
     #expect(!ScreenCaptureFrameSource.isPlanned(FrameSourceError.notAnswering.description))
+}
+
+extension ScreenCaptureFrameSource {
+    fileprivate func begins(with plan: CaptureFilterPlan) {
+        way.wants(true)
+        way.started(with: plan, at: begun)
+    }
+}
+
+@Test func aStreamKeepsItsWayUntilItAsksToStartOverOnce() async {
+    let source = ScreenCaptureFrameSource()
+    let reasons = OSAllocatedUnfairLock(initialState: [String]())
+    #expect(await !source.captureSurvey(starting: true).checkedBrowserWindows)
+    await source.begins(with: listing(leavingOut: [1]))
+    await source.reportStops { reason in reasons.withLock { $0.append(reason) } }
+    #expect(await source.captureSurvey(starting: true).checkedBrowserWindows)
+    #expect(await !source.captureSurvey().checkedBrowserWindows)
+    await source.begins(with: named)
+    #expect(await source.captureSurvey().checkedBrowserWindows)
+    for count in 1...8 {
+        await source.startOver(after: listing(leavingOut: [1]), owners: owners, at: begun)
+        #expect(reasons.withLock { $0.count } == (count < 3 ? 0 : 1))
+    }
+    #expect(reasons.withLock { $0 } == [ScreenCaptureFrameSource.filterWayChanged])
 }

@@ -255,7 +255,9 @@ private struct Rig {
         let ticket = try #require(rig.display.asked.first)
         #expect(ticket.windows.contains { $0.windowID == 201 })
         #expect(ticket.wanted?.plan == rig.desk.found.plan)
-        #expect(ticket.filter == FilterInEffect(rig.desk.found.plan))
+        let plan = rig.desk.found.plan
+        #expect(ticket.filter == FilterInEffect(plan, streams: [plan.contents]))
+        #expect(!ticket.filter.mayLack(windowID: 201, processID: 12))
         let before = rig.held
         rig.answer(ticket)
         #expect(rig.held == before + 1)
@@ -569,6 +571,34 @@ private struct Rig {
         let ticket = try #require(rig.display.asked.last)
         #expect(ticket.windows.contains { $0.title == "Maps" })
         await rig.finish(checking)
+    }
+
+    @Test func aCheckStillRunningWhenTheChangeEndsGetsItsOwnTimeLimit() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let found = rig.desk.found
+        let late = Task { _ = try? await Task.sleep(for: .seconds(600)) }
+        let answer = AsyncStream<Void>.makeStream()
+        defer { answer.continuation.finish() }
+        let checking = Task {
+            await rig.source.use(found, for: rig.flow, late: late) { _ in
+                rig.looks.withLock { $0 += 1 }
+                for await _ in answer.stream {}
+                return nil
+            }
+        }
+        try await waitUntil(within: 20) { rig.display.isChanging }
+        let looking = Task { await rig.windowsChanged() }
+        try await waitUntil(within: 20) { rig.looks.withLock { $0 } == 1 }
+        #expect(!late.isCancelled)
+        rig.display.finish()
+        try await waitUntil(within: 20) { late.isCancelled }
+        #expect(late.isCancelled)
+        answer.continuation.finish()
+        await checking.value
+        await looking.value
+        #expect(rig.flow.wanted.current == nil)
+        #expect(await rig.source.newWindows == nil)
     }
 
     @Test func aWindowThatClosesMeanwhileHidesNothing() async throws {

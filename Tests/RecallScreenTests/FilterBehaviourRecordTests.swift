@@ -142,7 +142,11 @@ extension CaptureGate.Verdict {
 @Test func withTheSwitchOffFiltersAndRefusalsAreAsTheyWere() async {
     var found: [String] = []
     for seed in 1...16 { found.append(await behaviour(seed: seed)) }
-    let before = ""
-    print("error: record \(found.joined(separator: " "))")
-    #expect(found.joined(separator: " ") == before)
+    let before = [
+        "jzkjwy7vl6t7", "2x2sim0kyiza7", "isdf2tmrzgxn", "29f6uglfh6vj",
+        "3a1pehp17t6j", "1eg3ny8xqimc3", "1x0trhib6wohh", "3oec4zs65morp",
+        "2xkgatpx75mzj", "cr15snn3uol8", "2aaadg83npong", "17ttd74tid2oi",
+        "28sfhaeb4akc7", "38os1wcjwkecz", "1xrczitmuik49", "3vcp87oubxs6k",
+    ]
+    #expect(found == before)
 }
