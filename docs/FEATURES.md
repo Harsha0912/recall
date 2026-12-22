@@ -144,7 +144,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 | --- | --- |
 | Claude Code | **Connect** in the welcome window, or `recall connect` |
 | Claude Desktop and Codex | **Settings… > AI Apps on This Mac > Manage Codex and Claude Desktop…** |
-| Codex from Terminal | `~/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
+| Codex from Terminal | `/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - **Settings… > AI Apps on This Mac > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.

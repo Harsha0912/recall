@@ -298,7 +298,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
         "hooks": [
           {
             "type": "command",
-            "command": "~/Applications/Recall.app/Contents/MacOS/recall hook session-start"
+            "command": "/Applications/Recall.app/Contents/MacOS/recall hook session-start"
           }
         ]
       }
@@ -315,7 +315,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
     "hooks": [
       {
         "type": "command",
-        "command": "~/Applications/Recall.app/Contents/MacOS/recall hook prompt-submit",
+        "command": "/Applications/Recall.app/Contents/MacOS/recall hook prompt-submit",
         "timeout": 2
       }
     ]
@@ -674,6 +674,8 @@ Requests from web pages are refused, except from the search page this server ser
 
 ### Use Recall from Claude Code, Claude Desktop or Codex
 
+The commands below use `/Applications/Recall.app`, where the download goes. If Recall is in the Applications folder in your home folder, where `scripts/install.sh` puts it, use `/Users/you/Applications/Recall.app` with your user name.
+
 The MCP server has ten tools: `get_current_context`, `search`, `ask`, an optional alternative to writing a `search` query that takes your question as you would say it and returns ranked screen and speech evidence with times, sources, why each item matched and a weak flag when nothing close was found, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once at the time it was first made, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. Claude Code can pass its working directory as `cwd` to `get_recent_activity` to list only the windows whose title or web address names that project, and to `search` to find only screen text from those windows, without speech. Passed to `get_current_context`, it adds a short "Last time in this project" section: the day and times of the last work session that touched the project in the last 7 days, and the 3 windows naming it that were on screen longest in those 7 days. Inside a git repository the project's names are the repository's folder and the name in its `origin` remote, so a clone in another folder or a worktree still matches the repo's GitHub pages; outside one, it is the folder's own name. `get_recent_errors` lists error lines you saw on screen, such as compiler errors, exceptions, `npm ERR!` lines and 404 or 500 page titles, one line each, newest first, with home-folder paths shortened to `~`. Under each error it shows up to 2 web searches you made within 10 minutes after first seeing it, such as `then searched "swift cannot find in scope" on www.google.com`, and the web page you read longest in those 10 minutes, if for at least a minute, such as `then read "Actor reentrancy - Stack Overflow" (stackoverflow.com) for about 4 min`. Agents can use `get_open_threads` to find possible follow-ups from speech and errors. It returns up to 5 candidates in 1,000 bytes from the last hour, or up to 4 hours with `since`. It checks available records for searches and at least a minute on one page within 10 minutes of first seeing an error. Agents check the context and decide what still needs attention. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. When Recall.app is not running, recording is paused, or Recall is missing a permission or reports a capture error, `get_current_context` and the session-start hook start with one line saying so, so Claude does not mistake a gap for a quiet hour. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt. The paths below assume Recall.app is in `~/Applications`, where install.sh puts it. If you installed somewhere else, use that path.
 
 `search` answers in JSON by default. Pass `format: "lines"` to get one plain-text line per match instead, with the same matches in the same order: rank, day and time in your time zone, app or speaker, window title, web host and the masked snippet. Pass `group: "day"` to get the same lines under a heading for each day in your time zone, the day of the best match first, with each match keeping its rank number. Grouped answers are cut like `format: "lines"`: at the 480-byte preview when `limit` is not set, and only by `limit` when it is.
@@ -713,7 +715,7 @@ It also offers one resource, `recall://context/current`, the same note `get_curr
 **Codex** is opt-in. With the Codex CLI on your PATH, run the signed copy of Recall from the app.
 
 ```sh
-~/Applications/Recall.app/Contents/MacOS/recall connect --client codex
+/Applications/Recall.app/Contents/MacOS/recall connect --client codex
 ```
 
 Start a new Codex session. This registers a local MCP server for your Codex user across projects. Codex can search the selected history, including screen text and transcripts, and send results to its model provider. Use `--data-dir "/path/to/history"` to select a specific folder. Running setup again leaves a matching entry alone and refuses to replace a different or disabled one. To disconnect, run `codex mcp remove recall` and restart Codex.
@@ -733,7 +735,7 @@ The row's status is checked on this Mac and sends no screen image. To confirm th
 **Ask Before Sharing** goes back to individual reviews and keeps the setup, even if the app has disconnected. **Turn Off Images** removes this setup and its choice, so using images again needs a new setup. A different signed launcher is blocked while a grant is active. Choose **Ask Before Sharing** before allowing another launcher. Session details and **End Session** are under **Setup and sessions**. Ending a session leaves the saved choice intact. The same controls apply to T3 Code and Claude Code with their own setups.
 
 ```sh
-~/Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
+/Applications/Recall.app/Contents/MacOS/recall connect --client codex --visual
 ```
 
 Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. A request returns at most three recorded stills. Full access does not turn on recording or stream live video.
@@ -753,18 +755,18 @@ To disconnect, run the same command with `--revoke`. Recall revokes the registra
 Claude Code:
 
 ```sh
-claude mcp add --scope user recall -- ~/Applications/Recall.app/Contents/MacOS/recall mcp
+claude mcp add --scope user recall -- /Applications/Recall.app/Contents/MacOS/recall mcp
 ```
 
 `recall connect` runs that command for you, with the path of the `recall` you ran and your data folder. If Claude Code already has the same entry, it stays as it is. If it has a different one, Recall says what it runs and leaves it alone unless you add `--replace`. If a replacement fails, Recall tries to put the old entry back. If it can’t, it tells you where a copy is saved. With `--visual`, the `recall-visual` entry follows the same rules, but Recall updates its own entry without asking when only its registration ID is out of date. `--visual --revoke` always turns the image setup off, and removes the entry only if this Recall set it up. `recall connect` also adds the SessionStart hook described under `recall hook session-start` to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), keeping your other settings and replacing an older Recall hook. With `--prompt-hook` it also adds the `recall hook prompt-submit` UserPromptSubmit hook; without it, it removes that hook if an earlier `recall connect --prompt-hook` added it. If Claude Code's `claude` is not on your PATH, it prints the command to paste instead, and adds no hook. Run it through the `recall` link install.sh made, or Recall.app's own copy, so Claude gets the signed one.
 
-Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`, with your user name in the path. Restart Claude Desktop afterwards.
+Claude Desktop: open Settings, then Developer, then Edit Config, and add this to `claude_desktop_config.json`. Restart Claude Desktop afterwards.
 
 ```json
 {
   "mcpServers": {
     "recall": {
-      "command": "/Users/you/Applications/Recall.app/Contents/MacOS/recall",
+      "command": "/Applications/Recall.app/Contents/MacOS/recall",
       "args": ["mcp"]
     }
   }
