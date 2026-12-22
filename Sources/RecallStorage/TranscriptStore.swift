@@ -152,7 +152,7 @@ public final class TranscriptStore: @unchecked Sendable {
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         let excerpt = snippets ? "snippet(transcripts_fts, 0, ?1, ?2, '…', 12)" : "''"
-        return try database.locked {
+        return try database.whileWanted {
             let statement = try database.prepare(
                 """
                 SELECT t.id, t.audio_segment_id, t.stream, t.started_at, t.ended_at,
