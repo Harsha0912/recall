@@ -5,6 +5,7 @@ import RecallKit
 enum SettingsSection: String, CaseIterable, Identifiable {
     case recording = "Recording"
     case sound = "Calls & Sound"
+    case neverRecorded = "Never Recorded"
     case aiApps = "AI Apps on This Mac"
     case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
@@ -18,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let first = SettingsSection.recording
 
     static let sidebar: [[SettingsSection]] = [
-        [.recording, .sound],
+        [.recording, .sound, .neverRecorded],
         [.aiApps, .cloudApps, .hiddenApps],
         [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
@@ -47,6 +48,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "arrow.triangle.2.circlepath"
         case .recording: "record.circle"
         case .sound: "waveform"
+        case .neverRecorded: "nosign"
         case .aiApps: "sparkles"
         case .cloudApps: "cloud"
         case .hiddenApps: "eye.slash"
@@ -62,6 +64,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: "What Recall saves from your screen."
         case .sound: "Your microphone, sound from other apps, and notes from your calls."
+        case .neverRecorded: "Apps and websites Recall leaves out from now on."
         case .aiApps: "Let Claude, Codex and other AI apps on this Mac search your history."
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
@@ -171,7 +174,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-        case .cloudApps: break
+        case .cloudApps, .neverRecorded: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:

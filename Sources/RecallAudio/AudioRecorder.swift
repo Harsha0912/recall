@@ -44,8 +44,8 @@ public actor AudioRecorder: CaptureSource {
         isPaused: @escaping @Sendable () -> Bool = { false },
         isMicrophoneOff: @escaping @Sendable () -> Bool = { false }
     ) {
-        let excludedApps = context.config.exclusions.bundleIDs
-        let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
+        let exclusions = context.exclusions
+        let silenced = silencedApps ?? { AudioSilence(bundleIDs: exclusions.current.bundleIDs) }
         self.init(
             context: context,
             chunkHandler: chunkHandler,

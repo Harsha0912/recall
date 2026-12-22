@@ -86,6 +86,7 @@ extension SettingsSection {
         case .general, .shortcuts, .storage, .developer: .gray
         case .recording: .red
         case .sound: .orange
+        case .neverRecorded: .pink
         case .aiApps: .purple
         case .cloudApps: .cyan
         case .hiddenApps: .indigo
@@ -106,7 +107,7 @@ extension SettingsSection {
                 Self.split(entries) { $0 == .toggleScreenImages }
             case .shortcuts: Self.shortcuts(entries)
             case .diagnostics: Self.diagnostics(entries)
-            case .hiddenApps, .cloudApps: []
+            case .hiddenApps, .cloudApps, .neverRecorded: []
             case .storage:
                 [
                     SettingsGroup(

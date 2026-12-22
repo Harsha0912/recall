@@ -1,0 +1,193 @@
+import RecallCore
+import SwiftUI
+
+struct NeverRecordedSection: View {
+    let model: SettingsModel
+    var running: @MainActor () -> [FrontApp] = FrontApp.running
+    @State private var choosing = false
+    @State private var site = ""
+    @State private var appProblem: String?
+    @State private var problem: String?
+    @State private var removing: ExclusionEntry?
+
+    static let scope =
+        "Changes count from now on. What’s already saved stays, and connected AI apps can still read it unless you hide the app in Hidden from AI. Your microphone can still hear sound from these apps through the speakers. Recall can miss a website if it can’t read the browser’s address."
+
+    var body: some View {
+        if let entries = model.neverRecorded {
+            Section("Apps") {
+                rows(entries.filter(\.isApp), empty: "No apps added")
+                add(entries).marked(.excludedApps, model.mark)
+                if let appProblem { Text(appProblem).foregroundStyle(.secondary) }
+            }
+            Section {
+                rows(entries.filter { !$0.isApp }, empty: "No websites added")
+                HStack {
+                    TextField("Website", text: $site, prompt: Text("example.com"))
+                        .onSubmit(addSite)
+                        .accessibilityIdentifier("recall.settings.never.site")
+                    Button("Add", action: addSite)
+                        .disabled(site.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .accessibilityLabel("Add website")
+                }
+                .marked(.excludedSites, model.mark)
+                if let problem { Text(problem).foregroundStyle(.secondary) }
+            } header: {
+                Text("Websites")
+            } footer: {
+                SettingsNote(Self.scope)
+            }
+            Section {
+                DisclosureGroup("Left out by Recall") {
+                    Text("Password apps, banks and similar websites. They can’t be removed.")
+                        .foregroundStyle(.secondary)
+                    ForEach(ExclusionList.builtInApps, id: \.self) { Text(verbatim: $0) }
+                    ForEach(ExclusionList.defaults.hosts, id: \.self) { Text(verbatim: $0) }
+                }
+            }
+        } else {
+            Section {
+                LabeledContent {
+                    Button("Try Again") { model.refresh() }
+                } label: {
+                    Text("Couldn’t read the list")
+                    Text("Check config.json in the data folder.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func rows(_ entries: [ExclusionEntry], empty: String) -> some View {
+        if entries.isEmpty { Text(empty).foregroundStyle(.secondary) }
+        ForEach(Self.unique(entries), id: \.self) { row($0, among: entries) }
+    }
+
+    static func unique(_ entries: [ExclusionEntry]) -> [ExclusionEntry] {
+        var seen: Set<ExclusionEntry> = []
+        return entries.filter { seen.insert($0).inserted }
+    }
+
+    private func row(_ entry: ExclusionEntry, among entries: [ExclusionEntry]) -> some View {
+        HStack(spacing: PanelMetrics.gap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: entry.name)
+                if let note = entry.note(inUse: model.exclusionsInUse()) {
+                    Text(note)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .help(entry.text)
+            Spacer(minLength: 0)
+            Button("Remove") { removing = entry }
+                .accessibilityLabel("Remove \(entry.name)")
+        }
+        .confirmationDialog(
+            "Record \(entry.name) again?",
+            isPresented: Binding(
+                get: { removing == entry },
+                set: { if !$0, removing == entry { removing = nil } }
+            )
+        ) {
+            Button("Record Again") { model.handle(.setNeverRecorded(entry, false)) }
+        } message: {
+            Text(entry.removalNote(among: entries))
+        }
+    }
+
+    private func add(_ entries: [ExclusionEntry]) -> some View {
+        Menu("Add App…") {
+            let apps = running().filter { app in
+                let entry = ExclusionEntry.app(app.bundleID)
+                return !entry.isCovered(by: .defaults) && !entries.contains { $0.matches(entry) }
+            }
+            ForEach(apps, id: \.bundleID) { app in
+                Button(app.name) { model.handle(.setNeverRecorded(.app(app.bundleID), true)) }
+            }
+            Divider()
+            Button("Choose Another App…") {
+                appProblem = nil
+                choosing = true
+            }
+        }
+        .fixedSize()
+        .accessibilityIdentifier("recall.settings.never.add")
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.application]) { result in
+            let choice = FrontApp.choice(result)
+            appProblem = choice.problem
+            if let app = choice.app { model.handle(.setNeverRecorded(.app(app.bundleID), true)) }
+        }
+    }
+
+    private func addSite() {
+        let answer = Self.answer(to: site, among: model.neverRecorded ?? [])
+        problem = answer.problem
+        guard let entry = answer.entry else { return }
+        site = ""
+        model.handle(.setNeverRecorded(entry, true))
+    }
+
+    static func answer(to text: String, among entries: [ExclusionEntry])
+        -> (entry: ExclusionEntry?, problem: String?)
+    {
+        guard let entry = ExclusionEntry.site(typed: text) else {
+            return (nil, "That doesn’t look like a website. Type it like example.com.")
+        }
+        if entry.isCovered(by: .defaults) {
+            return (nil, "Recall already leaves out \(entry.text).")
+        }
+        if entries.contains(where: { $0.matches(entry) }) {
+            return (nil, "\(entry.text) is already in the list.")
+        }
+        let parent = entry.text.dropFirst("www.".count)
+        guard entry.text.hasPrefix("www."), parent.contains(".") else { return (entry, nil) }
+        return (entry, "This leaves out only \(entry.text). For all of \(parent), add \(parent).")
+    }
+}
+
+extension ExclusionEntry {
+    var isApp: Bool {
+        if case .app = self { true } else { false }
+    }
+
+    var text: String {
+        switch self {
+        case .app(let text), .site(let text): text
+        }
+    }
+
+    @MainActor var name: String {
+        if case .app(let id) = self, isUnderstood { return FrontApp.name(of: id) }
+        return text.trimmingCharacters(in: .whitespaces).isEmpty ? "Empty entry" : text
+    }
+
+    func removalNote(among entries: [ExclusionEntry] = []) -> String {
+        if isCovered(by: .defaults) { return "Recall’s own list still leaves it out." }
+        var rest = ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: [])
+        for entry in entries where !entry.matches(self) {
+            switch entry {
+            case .app(let id): rest.bundleIDs.insert(id)
+            case .site(let host): rest.hosts.append(host)
+            }
+        }
+        return isCovered(by: rest)
+            ? "Another entry in your list still leaves it out."
+            : "From now on, Recall records it like anything else."
+    }
+
+    func note(inUse list: ExclusionList?) -> String? {
+        guard isUnderstood else {
+            return "Recall doesn’t recognize this entry, so it may not leave anything out."
+        }
+        guard let list, !isCovered(by: list) else { return nil }
+        return
+            "Added to config.json while Recall was open. It counts after your next change here, or when you open Recall again."
+    }
+}
+
+extension ExclusionList {
+    static let builtInApps = [
+        "1Password", "Authy", "Bitwarden", "Dashlane", "Enpass", "KeePassium", "KeePassXC",
+        "Keeper", "Keychain Access", "LastPass", "MacPass", "NordPass", "Passwords",
+        "Proton Pass", "RoboForm", "Strongbox",
+    ]
+}

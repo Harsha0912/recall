@@ -39,6 +39,7 @@ enum MenuAction: Equatable {
     case cancelContextRange
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
+    case setNeverRecorded(ExclusionEntry, Bool)
     case toggleLocalServer
     case toggleScreenImages
     case toggleGoogleDrive

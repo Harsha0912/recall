@@ -92,6 +92,8 @@ extension AppDelegate {
             pinFrontWindow()
         case .setAppHide(let app, let duration):
             setAppHide(app, duration: duration)
+        case .setNeverRecorded(let entry, let on):
+            setNeverRecorded(entry, on: on)
         case .toggleLocalServer:
             toggleLocalServer()
         case .toggleScreenImages:
@@ -144,6 +146,7 @@ extension AppDelegate {
         settings.contextRange = contextRange
         settings.meetings = meetingPreferencesEnabled ? meetings : nil
         settings.remote = remoteAccess
+        settings.exclusionsInUse = { [weak self] in self?.context?.exclusions.current }
         if section == .first || section == .general { checkLocalUpdate() }
         if page == nil || settings.page != page {
             settings.present(section, state: controller.state)

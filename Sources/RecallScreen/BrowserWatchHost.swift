@@ -25,11 +25,15 @@ public protocol BrowserWatchHost: Sendable {
 
 public struct LiveBrowserWatchHost: BrowserWatchHost {
     let detection: BrowserDetection
-    private let exclusions: ExclusionList
+    private let list: LiveExclusions
 
-    public init(detection: BrowserDetection = .shared, exclusions: ExclusionList = .defaults) {
+    public init(
+        detection: BrowserDetection = .shared,
+        exclusions: ExclusionList = .defaults,
+        live: LiveExclusions? = nil
+    ) {
         self.detection = detection
-        self.exclusions = exclusions
+        list = live ?? LiveExclusions(exclusions)
     }
 
     public var isTrusted: Bool { AccessibilityReader.isTrusted }
@@ -108,7 +112,7 @@ public struct LiveBrowserWatchHost: BrowserWatchHost {
 
     func watches(bundleID: String, bundleURL: URL?) -> Bool {
         detection.isBrowser(bundleID: bundleID, bundleURL: bundleURL)
-            || detection.needsPrivateTitleCheck(bundleID: bundleID, exclusions: exclusions)
+            || detection.needsPrivateTitleCheck(bundleID: bundleID, exclusions: list.current)
     }
 }
 

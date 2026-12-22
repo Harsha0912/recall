@@ -59,6 +59,7 @@ public actor LiveSources {
     private var changeHandler: (@Sendable () -> Void)?
     private var startRetries: [Int: StartRetry] = [:]
     private nonisolated let startRuns = OSAllocatedUnfairLock(initialState: 0)
+    private var screenHolds: [@Sendable () -> Void] = []
     private var retry: Retry?
     private var retryDrops = 0
     private let now: @Sendable () -> Date
@@ -193,18 +194,21 @@ public actor LiveSources {
                 chunkHandler: transcription,
                 options: launch.audio,
                 silencedApps: {
-                    [exclusions = context.config.exclusions, memory = WindowRecords()] in
+                    [exclusions = context.exclusions, memory = WindowRecords()] in
                     await SystemAudioPrivacy.silence(
-                        exclusions: exclusions,
+                        exclusions: exclusions.current,
                         memory: memory,
                         detection: detection
                     )
                 },
-                windowEvents: BrowserWindowEvents(
-                    host: LiveBrowserWatchHost(
-                        detection: detection,
-                        exclusions: context.config.exclusions
-                    )
+                windowEvents: ListChangeEvents(
+                    BrowserWindowEvents(
+                        host: LiveBrowserWatchHost(
+                            detection: detection,
+                            live: context.exclusions
+                        )
+                    ),
+                    list: context.exclusions
                 ),
                 watchesSleep: false,
                 speechCheck: SileroSpeechCheck(),
@@ -308,13 +312,19 @@ public actor LiveSources {
             if let error {
                 startFailed(index, because: error)
                 confirmedPaused.insert(index)
+                if !screenHolds.isEmpty, screen.contains(index) {
+                    _ = await finishScreenRestart(control)
+                }
                 return
             }
             startWorked(index)
         }
-        let state = currentState(control)
-        await applyOne(index, state)
-        await followStartRetries(state)
+        if !screenHolds.isEmpty, screen.contains(index) {
+            _ = await finishScreenRestart(control)
+        } else {
+            await applyOne(index, currentState(control))
+        }
+        await followStartRetries(currentState(control))
     }
 
     private func applyOne(_ index: Int, _ state: RecordingState) async {
@@ -329,6 +339,46 @@ public actor LiveSources {
             await source.apply(state, order: order)
         }
         if state.paused, answer != nil { confirmedPaused.insert(index) }
+    }
+
+    static let screenSources: Set<String> = ["Screen text", "Visual record"]
+
+    public func restartScreen(_ whileStopped: @escaping @Sendable () -> Void) async -> Bool {
+        await inOrder { await self.restartScreenNow(whileStopped) }
+    }
+
+    private var screen: [Int] {
+        sources.indices.filter { Self.screenSources.contains(sources[$0].name) }
+    }
+
+    private func restartScreenNow(_ whileStopped: @escaping @Sendable () -> Void) async -> Bool {
+        screenHolds.append(whileStopped)
+        guard started, let control = startedControl else {
+            releaseStoppedScreen()
+            return screenHolds.isEmpty
+        }
+        return await finishScreenRestart(control)
+    }
+
+    private func releaseStoppedScreen() {
+        guard !screen.contains(where: isSetAside) else { return }
+        let holds = screenHolds
+        screenHolds = []
+        holds.forEach { $0() }
+    }
+
+    private func finishScreenRestart(_ control: RecordingControl) async -> Bool {
+        let screen = screen
+        guard !screen.contains(where: isSetAside) else { return false }
+        for index in screen {
+            var held = currentState(control)
+            held.screenAway = true
+            await applyOne(index, held)
+        }
+        guard !screen.contains(where: isSetAside) else { return false }
+        releaseStoppedScreen()
+        for index in screen { await applyOne(index, currentState(control)) }
+        return !screen.contains(where: isSetAside)
     }
 
     public static func startRetryDelay(afterFailures failures: Int) -> TimeInterval {
@@ -683,6 +733,7 @@ public actor LiveSources {
                 await self.stopFinishedLate(index)
             }
         }
+        releaseStoppedScreen()
     }
 
     private func stopFinishedLate(_ index: Int) async {
@@ -692,6 +743,7 @@ public actor LiveSources {
     private func rejoin(_ index: Int) async {
         stillStopping.remove(index)
         lateStops[index] = nil
+        if screen.contains(index) { releaseStoppedScreen() }
         if started, let control = startedControl {
             await startOne(index, control: control)
         }

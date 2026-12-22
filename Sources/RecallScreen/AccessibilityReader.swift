@@ -9,7 +9,8 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
 
     public static let messagingTimeout: Float = 0.25
 
-    public var exclusions: ExclusionList
+    private let list: LiveExclusions
+    public var exclusions: ExclusionList { list.current }
     public var walker: TextWalker
     public var detection: BrowserDetection
     public var urlReader: BrowserURLReader
@@ -20,12 +21,13 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
 
     public init(
         exclusions: ExclusionList = .defaults,
+        live: LiveExclusions? = nil,
         walker: TextWalker = TextWalker(),
         urlReader: BrowserURLReader = BrowserURLReader(),
         detection: BrowserDetection = .shared,
         textReuse: IdleTextReuse = IdleTextReuse()
     ) {
-        self.exclusions = exclusions
+        list = live ?? LiveExclusions(exclusions)
         self.walker = walker
         self.urlReader = urlReader
         self.detection = detection

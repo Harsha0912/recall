@@ -42,6 +42,8 @@ final class SettingsModel {
     var receipt: String?
     var hiddenApps: [ActiveAppHide] = []
     var hiddenAppsUnavailable = false
+    var neverRecorded: [ExclusionEntry]? = []
+    @ObservationIgnored var exclusionsInUse: @MainActor () -> ExclusionList? = { nil }
     private let dataDirectory: URL
     var hotKeys: [String] = []
     var quickSearchShortcut: QuickSearchShortcut?
@@ -88,7 +90,8 @@ final class SettingsModel {
     private func shows(_ item: SettingsItem) -> Bool {
         switch item {
         case .remoteMCP: remote != nil
-        case .ownWindows, .firstAnswer, .agentInstructions, .hiddenApps, .storageSizes, .login,
+        case .ownWindows, .excludedApps, .excludedSites, .firstAnswer, .agentInstructions,
+            .hiddenApps, .storageSizes, .login,
             .accessibility, .screenRecording, .microphone, .recheckPermissions, .status:
             true
         case .meetingNotes: meetings != nil
@@ -154,6 +157,8 @@ final class SettingsModel {
             if state.localUpdate != nil { handle(.checkLocalUpdate) }
         case .permissions: permissions = check()
         case .aiApps: receipt = usage()
+        case .neverRecorded:
+            neverRecorded = try? ConfigFile.exclusions(in: dataDirectory)
         case .hiddenApps:
             do {
                 hiddenApps = try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
@@ -324,12 +329,14 @@ struct SettingsView: View {
                             } icon: {
                                 SettingsIcon(section: section)
                             }
+                            .font(.body)
                             .tag(section)
                         }
                     }
                 }
             }
             .listStyle(.sidebar)
+            .environment(\.sidebarRowSize, .small)
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 0, for: .scrollContent)
             .padding(.top, -PanelMetrics.tight * 2)
@@ -398,6 +405,7 @@ struct SettingsView: View {
                 CloudAppsSection(remote: remote, mark: model.mark, open: model.openRemote)
             }
             if model.section == .hiddenApps { HiddenAppsSection(model: model) }
+            if model.section == .neverRecorded { NeverRecordedSection(model: model) }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
