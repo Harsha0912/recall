@@ -45,7 +45,7 @@ The guard only puts back the exact app it runs from itself, so another program c
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
 - If only the connection to Sparkle's installer breaks, Recall takes the update as fallen through and ends the watch. The installer may still install it when Recall quits. That one isn't watched.
 - If the guard can't start, or refuses to watch, the update goes ahead without it. The log says so.
-- A copy left behind, for example after an update that installed when Recall quit, is deleted the next time Recall starts.
+- A copy left behind, for example after an update that installed when Recall quit, is deleted the next time Recall starts. It stays while a guard runs from it. A guard needs a moment to start, and the new version can start faster than that.
 - If the data folder and the app are on different disks, a power cut right after going back could leave a damaged app. History isn't affected.
 - Other settings files aren't checked, only `config.json` and `control.json`.
 - If Sparkle's installer never ends, the guard tries twice, about 10 minutes apart, and then shows the message that nothing is being recorded.

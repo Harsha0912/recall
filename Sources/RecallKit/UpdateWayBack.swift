@@ -174,6 +174,7 @@ package struct UpdateWayBack: Sendable {
             {
                 return
             }
+            guard !UpdateWayBackGuard.Platform.runsAnything(in: copy) else { return }
             try forgetCopy()
         }
     }
