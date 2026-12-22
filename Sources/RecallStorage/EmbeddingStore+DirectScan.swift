@@ -1,10 +1,9 @@
 import Foundation
 
-package struct EmbeddedChunk {
+package struct ScoredChunk {
     package var ownerID: Int64
     package var chunk: Int
-    package var sharedID: Int64?
-    package var vector: [Float]?
+    package var score: Float
 }
 
 extension EmbeddingStore {
@@ -21,71 +20,81 @@ extension EmbeddingStore {
         }
     }
 
-    package func forEachSharedVector(_ body: (Int64, [Float]) throws -> Void) throws {
-        try forEachPage(
-            limit: Self.vectorPageSize,
-            sql: """
-                SELECT id, vector FROM embedding_vectors
-                WHERE id > ?1 ORDER BY id LIMIT ?2
-                """,
-            read: { VectorBlob.decode($0.data(at: 1)) },
-            into: body
-        )
-    }
-
-    package func forEachChunk(
+    package func scoreChunks(
         _ kind: EmbeddedKind,
         model: String,
-        _ body: (EmbeddedChunk) throws -> Void
+        score: ([Float]) -> Float,
+        into body: (ScoredChunk) -> Void
     ) throws {
-        let shared = kind == .moment ? "vector_id" : "NULL"
+        let shared = kind == .moment ? try scoreSharedVectors(score) : []
+        let sharedID = kind == .moment ? "vector_id" : "NULL"
+        let vector = VectorScratch()
         try forEachPage(
             limit: kind == .moment ? Self.chunkPageSize : Self.vectorPageSize,
             sql: """
-                SELECT rowid, \(kind.ownerColumn), chunk, \(shared),
-                       CASE WHEN \(shared) IS NULL THEN vector END
+                SELECT rowid, \(kind.ownerColumn), chunk, \(sharedID),
+                       CASE WHEN \(sharedID) IS NULL THEN vector END
                 FROM \(kind.table)
                 WHERE rowid > ?1 AND model = ?3 ORDER BY rowid LIMIT ?2
                 """,
             bind: { try $0.bind(model, at: 3) },
-            read: { statement in
-                EmbeddedChunk(
-                    ownerID: statement.int64(at: 1),
-                    chunk: statement.int(at: 2),
-                    sharedID: statement.isNull(at: 3) ? nil : statement.int64(at: 3),
-                    vector: statement.isNull(at: 4)
-                        ? nil : VectorBlob.decode(statement.data(at: 4))
+            row: { statement in
+                let found: Float
+                if let id = statement.optionalInt64(at: 3) {
+                    found = shared.indices.contains(Int(id)) ? shared[Int(id)] : .nan
+                } else {
+                    vector.load(statement, at: 4)
+                    found = score(vector.values)
+                }
+                body(
+                    ScoredChunk(
+                        ownerID: statement.int64(at: 1),
+                        chunk: statement.int(at: 2),
+                        score: found
+                    )
                 )
-            },
-            into: { try body($1) }
+            }
         )
     }
 
-    private func forEachPage<Row>(
+    private func scoreSharedVectors(_ score: ([Float]) -> Float) throws -> [Float] {
+        var scores: [Float] = []
+        let vector = VectorScratch()
+        try forEachPage(
+            limit: Self.vectorPageSize,
+            sql: "SELECT id, vector FROM embedding_vectors WHERE id > ?1 ORDER BY id LIMIT ?2",
+            row: { statement in
+                let gap = statement.int(at: 0) - scores.count
+                if gap > 0 { scores.append(contentsOf: repeatElement(.nan, count: gap)) }
+                vector.load(statement, at: 1)
+                scores.append(score(vector.values))
+            }
+        )
+        return scores
+    }
+
+    private func forEachPage(
         limit: Int,
         sql: String,
         bind: (Statement) throws -> Void = { _ in },
-        read: (Statement) -> Row,
-        into body: (Int64, Row) throws -> Void
+        row: (Statement) -> Void
     ) throws {
         var after: Int64 = 0
-        while true {
+        var count = limit
+        while count == limit {
             try Task.checkCancellation()
-            let page: [(id: Int64, row: Row)] = try database.locked {
+            count = 0
+            try database.locked {
                 let statement = try database.prepare(sql)
                 try statement.bind(after, at: 1)
                 try statement.bind(limit, at: 2)
                 try bind(statement)
-                var page: [(id: Int64, row: Row)] = []
-                page.reserveCapacity(limit)
                 while try statement.step() {
-                    page.append((statement.int64(at: 0), read(statement)))
+                    after = statement.int64(at: 0)
+                    count += 1
+                    row(statement)
                 }
-                return page
             }
-            for (id, row) in page { try body(id, row) }
-            guard page.count == limit, let last = page.last else { return }
-            after = last.id
         }
     }
 }
