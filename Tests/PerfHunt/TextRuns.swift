@@ -32,7 +32,7 @@ func pragma(_ database: RecallDatabase, _ name: String) throws -> Int {
 }
 
 enum TextRuns {
-    static func text(_ scene: Scene, ticks: Int, gap: Double) throws {
+    static func text(_ scene: Scene, ticks: Int, gap: Double, every: Int = 1) throws {
         let folder = try scratch("text")
         defer { try? FileManager.default.removeItem(at: folder) }
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
@@ -51,6 +51,7 @@ enum TextRuns {
         for tick in 0..<ticks {
             feed.current = maker.next(at: day0.addingTimeInterval(Double(tick) * 2))
             characters += feed.current?.text.utf8.count ?? 0
+            guard tick.isMultiple(of: every) else { continue }
             let start = threadCPU()
             let outcome = try pipeline.captureOnce()
             each.append(threadCPU() - start)
@@ -64,7 +65,7 @@ enum TextRuns {
                 + "outcomes \(outcomes.sorted { $0.key < $1.key })"
         )
         say(
-            "text \(scene.rawValue) gap \(Int(gap)): logical_MB \(f(after.logicalWrites - before.logicalWrites)) "
+            "text \(scene.rawValue) gap \(Int(gap)) every \(every * 2) s: logical_MB \(f(after.logicalWrites - before.logicalWrites)) "
                 + "disk_MB \(f(after.diskWrites - before.diskWrites)) "
                 + "db_MB \(f(Double(try database.databaseBytes().text) / 1e6, 2)) "
                 + "hours \(f(Double(ticks) / 1_800, 2)) sync \(try pragma(database, "synchronous")) "

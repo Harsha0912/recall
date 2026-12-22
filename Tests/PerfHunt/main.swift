@@ -16,7 +16,9 @@ func scenes(_ index: Int) -> [Scene] {
 switch verb {
 case "text":
     for scene in scenes(1) {
-        try TextRuns.text(scene, ticks: Int(number(2, 900)), gap: number(3, 30))
+        try TextRuns.text(
+            scene, ticks: Int(number(2, 900)), gap: number(3, 30), every: Int(number(4, 1))
+        )
     }
 case "parts":
     for scene in scenes(1) { TextRuns.parts(scene, rounds: 60) }
@@ -39,8 +41,6 @@ case "reload":
     try await WriteRuns.reload()
 case "release":
     try await ReleaseRuns.run(Array(words.dropFirst()))
-case "graph":
-    if #available(macOS 26, *) { try await GraphRuns.run(words[1]) }
 case "helper":
     try await HelperRuns.run()
 case "hold":
