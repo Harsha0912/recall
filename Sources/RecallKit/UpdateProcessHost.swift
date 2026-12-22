@@ -41,6 +41,10 @@ enum UpdateProcessProbe: Equatable {
     case running(path: String, start: Date)
     case unknown
 
+    var start: Date? {
+        if case .running(_, let start) = self { start } else { nil }
+    }
+
     static func inspect(_ pid: Int32) -> UpdateProcessProbe {
         guard pid > 0 else { return .unknown }
         var info = proc_bsdinfo()
