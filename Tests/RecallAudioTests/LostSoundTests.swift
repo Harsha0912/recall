@@ -35,10 +35,7 @@ struct LostSoundTests {
     func theMicrophoneReportsOnlyClipsThatAreGone(_ save: Save) async throws {
         let base = try makeTestContext()
         let folder = MediaFolder(dataDirectory: base.dataDirectory).root
-        defer {
-            Self.setWritable(true, under: folder)
-            try? FileManager.default.removeItem(at: base.dataDirectory)
-        }
+        defer { try? FileManager.default.removeItem(at: base.dataDirectory) }
         let url = base.dataDirectory.appendingPathComponent("busy.db")
         let keys = InMemoryKeyStore()
         let database = try RecallDatabase(databaseURL: url, keyStore: keys)
@@ -61,7 +58,7 @@ struct LostSoundTests {
             workFolder: base.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
             busyRetry: BusyRetry(attempts: 2) {
-                if save == .noteFails { Self.setWritable(false, under: folder) }
+                if save == .noteFails { Self.blockNotes(under: folder) }
             }
         )
         let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
@@ -82,13 +79,12 @@ struct LostSoundTests {
         #expect(folderNotes == (save == .keptForLater ? 1 : 0))
     }
 
-    private static func setWritable(_ writable: Bool, under folder: URL) {
-        let inside = FileManager.default.enumerator(atPath: folder.path)?.allObjects ?? []
-        let paths = inside.compactMap { $0 as? String }.map { folder.appendingPathComponent($0) }
-        for url in [folder] + paths where url.hasDirectoryPath || url.pathExtension.isEmpty {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: writable ? 0o700 : 0o500],
-                ofItemAtPath: url.path
+    private static func blockNotes(under folder: URL) {
+        for path in MediaSweep.files(under: folder) {
+            let note = PendingMediaRows.sidecarPath(for: path)
+            try? FileManager.default.createDirectory(
+                at: folder.appendingPathComponent(note),
+                withIntermediateDirectories: false
             )
         }
     }
