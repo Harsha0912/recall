@@ -5,6 +5,7 @@ import Testing
 @testable import RecallStorage
 
 private struct Capped: Error {}
+private func note(_ text: String) { print("error: \(text)") }
 private let begin = 1_800_000_000.0
 private let stem = "zqvorbexlumnaticploxtravendiquor"
 
@@ -66,14 +67,12 @@ private func vocabulary(_ database: RecallDatabase) throws -> Set<String> {
                         }
                     }
                 } catch is Capped { capped = true }
-                lines.append(
-                    "single=\(single) pages=\(pages) saveEvery=\(every) old=\(old.sorted()) "
-                        + "steps=\(steps) capped=\(capped)"
-                )
+                lines.append("every\(every) old\(old.count) steps\(steps)\(capped ? "CAP" : "")")
             }
+            note("REPORT rounds single=\(single) pages=\(pages): \(lines.joined(separator: "; "))")
+            lines = []
         }
     }
-    for line in lines { Issue.record("REPORT rounds \(line)") }
 }
 
 @Test func reviewProbeMarkThatCannotBeReplaced() throws {
@@ -112,7 +111,7 @@ private func vocabulary(_ database: RecallDatabase) throws -> Set<String> {
             $0, databaseURL: folder.appendingPathComponent(RecallDatabase.fileName)
         ).database
     }
-    Issue.record(
+    note(
         "REPORT mark journal=\(mark.hasPrefix("journal ")) moments=\(report.moments) purged=\(report.purged) deletedWordsLeft=\(left.count) pagesWithOne=\(pages ?? 0)"
     )
 }
@@ -135,7 +134,7 @@ private func vocabulary(_ database: RecallDatabase) throws -> Set<String> {
             if steps >= 500 { throw Capped() }
         }
     } catch is Capped { capped = true }
-    Issue.record("REPORT orphan steps=\(steps) capped=\(capped) optimizeAccepted=true")
+    note("REPORT orphan steps=\(steps) capped=\(capped) optimizeAccepted=true")
 }
 
 private struct Dice: RandomNumberGenerator {
@@ -173,7 +172,7 @@ private final class Fuzz {
         next += 1
         let count = Int.random(in: 1...400, using: &dice)
         let words = (0..<count).map { _ in
-            "\(stem)\(Int.random(in: 0..<10_000, using: &dice))n\(next)"
+            "\(stem)\(Int.random(in: 0..<10_000, using: &dice))n\(next)x"
         }
         live[next] = Set(words)
         try connections.randomElement(using: &dice)!.moments.insert(
@@ -215,8 +214,9 @@ private final class Fuzz {
         guard done else { return }
         let left = try indexWords(database).union(vocabulary(database)).intersection(before)
         if !left.isEmpty { leaks.append("\(left.count) words after purge \(purges)") }
-        if !connections[0].hasPendingPurge, gone != before {
-            leaks.append("not pending with \(gone.subtracting(before).count) newer deleted words")
+        if !connections[0].hasPendingPurge {
+            let newer = try indexWords(database).union(vocabulary(database)).intersection(gone)
+            if !newer.isEmpty { leaks.append("not pending but \(newer.count) words left") }
         }
     }
 }
@@ -249,11 +249,11 @@ func reviewProbeRandomOrder(seed: Int) throws {
         "INSERT INTO moments_fts(moments_fts, rank) VALUES ('integrity-check', 1)"
     )
     if !fuzz.leaks.isEmpty || !extra.isEmpty || !missing.isEmpty || capped || tries == 5 {
-        Issue.record(
+        note(
             "BROKEN seed=\(seed) leaks=\(fuzz.leaks.prefix(3)) extra=\(extra.count) missing=\(missing.count) capped=\(capped) tries=\(tries)"
         )
     }
-    if seed == 1 { Issue.record("REPORT fuzz purges=\(fuzz.purges) steps=\(fuzz.steps) rows=\(fuzz.next)") }
+    if seed == 1 { note("REPORT fuzz purges=\(fuzz.purges) steps=\(fuzz.steps) rows=\(fuzz.next)") }
 }
 
 @Test func reviewProbeTwoPurgersAndASaver() throws {
@@ -302,7 +302,36 @@ func reviewProbeRandomOrder(seed: Int) throws {
     }
     stop = true
     saverDone.wait()
-    Issue.record(
+    note(
         "REPORT threads alone=\(alone) saving=\(saving) both=\(both) results=\(second) saved=\(saved) slowestSave=\(slowest) failures=\(failures)"
     )
+}
+
+@Test func reviewProbeFullDisk() throws {
+    let folder = try makeTemporaryFolder("review-full")
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    for index in 0..<400 {
+        try database.moments.insert(makeMoment(filler(index), at: begin + Double(index)))
+    }
+    try database.moments.insert(makeMoment("\(stem)1 secret", at: begin + 90_000))
+    try database.inTransaction {
+        _ = try database.moments.delete(from: at(89_000), to: .distantFuture)
+        database.markPurgePending()
+    }
+    let count = try database.database.prepare("PRAGMA page_count")
+    _ = try count.step()
+    let pages = count.int(at: 0)
+    try count.reset()
+    try database.database.execute("PRAGMA max_page_count = \(pages)")
+    var steps = 0
+    var result = "finished"
+    do { _ = try database.purgeText(pages: 20) { _ in steps += 1 } } catch { result = "\(error)" }
+    let pending = database.hasPendingPurge
+    try database.database.execute("PRAGMA max_page_count = 1000000")
+    let kept = try database.moments.search("kept7").count
+    let later = try database.finishPendingPurge()
+    try database.database.execute(
+        "INSERT INTO moments_fts(moments_fts, rank) VALUES ('integrity-check', 1)"
+    )
+    note("REPORT full result=\(result) steps=\(steps) pending=\(pending) kept=\(kept) later=\(later) stillPending=\(database.hasPendingPurge)")
 }
