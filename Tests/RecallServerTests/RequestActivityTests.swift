@@ -157,7 +157,7 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
 
     let response = try await RawHTTP.send("NONSENSE\r\n\r\n", port: port)
 
-    #expect(response.hasPrefix("HTTP/1.1 4"))
+    #expect(response.hasPrefix("HTTP/1.1 400"))
     #expect(await eventually { !activity.isBusy })
 }
 
