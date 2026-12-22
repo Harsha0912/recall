@@ -81,6 +81,7 @@ private func time(_ second: Int) -> Date {
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
         let key = DatabaseKey.random()
         let screen = GeneratedScreen()
+        let launched = ContinuousClock.now
         let video = FrameRecorder(
             context: CaptureContext(
                 config: RecallConfig(dataDirectory: folder),
@@ -99,6 +100,7 @@ private func time(_ second: Int) -> Date {
             segmentDuration: 10,
             now: { time(300) },
             makeEncoder: { StubEncoder(width: $0, height: $1) },
+            ledger: FrameLedger(now: { launched }, write: { _ in }),
             isAway: { pause.isPaused },
             savedControl: { control.currentOrPaused() }
         )
