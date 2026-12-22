@@ -152,9 +152,13 @@ public struct DriveClient: Sendable {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hash = Insecure.MD5()
-        while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+        while try autoreleasepool(invoking: {
+            guard let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty else {
+                return false
+            }
             hash.update(data: chunk)
-        }
+            return true
+        }) {}
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

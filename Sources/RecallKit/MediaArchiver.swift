@@ -5,6 +5,8 @@ import RecallStorage
 public struct ArchiveReport: Equatable, Sendable {
     public var uploaded: [String] = []
     public var alreadyThere: [String] = []
+    public var badCopies: [String] = []
+    public var unchecked: [String] = []
     public var errors: [String] = []
     public var offloaded: [String] = []
     public var forgotten: [String] = []
@@ -15,6 +17,7 @@ public struct ArchiveReport: Equatable, Sendable {
             + "\(alreadyThere.count) were there already; "
             + "\(offloaded.count) removed from this Mac; "
             + "\(forgotten.count) deleted copies removed from Drive."
+        if !unchecked.isEmpty { line += " \(unchecked.count) copies wait to be checked." }
         if !errors.isEmpty { line += " Not archived: \(errors.joined(separator: "; "))." }
         return line
     }
@@ -80,13 +83,54 @@ public struct MediaArchiver: Sendable {
         guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
         var report = try await removeCopies(of: forget, in: stored)
-        let names = Set(stored.map(\.name))
-        report.alreadyThere = finished.filter(names.contains)
-        let files = Array(finished.filter { !names.contains($0) }.suffix(limit))
+        let copies = Dictionary(grouping: stored, by: \.name)
+        checkCopies(of: finished, in: copies, limit: limit, report: &report)
+        let files = Array(finished.filter { copies[$0] == nil }.suffix(limit))
         let uploads = await store(files, against: [:], checksCopies: false)
         report.uploaded = uploads.uploaded
         report.errors += uploads.errors
         return report
+    }
+
+    func checkCopies(
+        of files: [String],
+        in stored: [String: [DriveFile]],
+        limit: Int,
+        report: inout ArchiveReport
+    ) {
+        var reads = 0
+        for file in files.reversed() {
+            guard let copies = stored[file] else { continue }
+            do {
+                let copy = try DriveFile.onlyCopy(of: file, in: copies)
+                var isSame = try matches(copy, file, checksContent: false)
+                if isSame {
+                    let url = try mediaFolder.url(for: file)
+                    var md5 = try SavedChecksum.read(for: url)
+                    if md5 == nil {
+                        guard reads < limit else {
+                            report.unchecked.append(file)
+                            continue
+                        }
+                        reads += 1
+                        md5 = try SavedChecksum.compute(for: url)
+                    }
+                    isSame = md5 == copy.md5Checksum
+                }
+                if isSame {
+                    report.alreadyThere.append(file)
+                } else {
+                    report.badCopies.append(file)
+                    report.errors.append("\(file): the copy on Google Drive does not match")
+                }
+            } catch let error as RestoreError {
+                report.badCopies.append(file)
+                report.errors.append("\(file): \(error)")
+            } catch {
+                report.unchecked.append(file)
+                report.errors.append("\(file): \(error)")
+            }
+        }
     }
 
     public func forgetPending() async throws -> ArchiveReport {

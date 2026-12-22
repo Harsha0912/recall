@@ -360,6 +360,7 @@ func brokenConfigFileIsAClearError(json: String, expectedText: String) throws {
             id,
             duration: duration,
             dataDirectory: directory,
+            latest: LatestRecord(before: .distantFuture, time: nil),
             now: start.addingTimeInterval(seconds),
             replacing: rule
         )

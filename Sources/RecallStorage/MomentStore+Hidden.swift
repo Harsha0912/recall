@@ -81,6 +81,20 @@ extension RecallDatabase {
             video: VideoStore(database: database, hidden: filter, coverage: video.coverage)
         )
     }
+
+    package func latestScreenTime(before end: Date) throws -> Date? {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT max(last) FROM ("
+                    + "SELECT max(timestamp) AS last FROM moments WHERE timestamp < ?1 UNION ALL "
+                    + "SELECT max(captured_at) FROM frames WHERE captured_at < ?1 UNION ALL "
+                    + "SELECT max(time) FROM pins WHERE time < ?1)"
+            )
+            try statement.bind(end, at: 1)
+            guard try statement.step(), !statement.isNull(at: 0) else { return nil }
+            return statement.date(at: 0)
+        }
+    }
 }
 
 enum HiddenFunction {
