@@ -1,6 +1,7 @@
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,15 @@ import tempfile
 from urllib.parse import urlsplit
 
 
+def sibling(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+disk_image = sibling("disk_image")
+
 BUNDLE_ID = "io.github.harsha0912.recall"
 EXECUTABLE = "RecallApp"
 CLI = "recall"
@@ -23,6 +33,7 @@ CODESIGN = "/usr/bin/codesign"
 XCRUN = "/usr/bin/xcrun"
 DITTO = "/usr/bin/ditto"
 HDIUTIL = "/usr/bin/hdiutil"
+WINDOW_PICTURE = Path(__file__).resolve().with_name("make-install-picture.swift")
 SPCTL = "/usr/sbin/spctl"
 COPY = ("--norsrc", "--noextattr", "--noqtn", "--noacl")
 PRESERVE = "--preserve-metadata=identifier,entitlements,requirements,flags,runtime"
@@ -638,6 +649,39 @@ def check_shipped_app(tools, app, manifest, drive_allowed):
     assess(tools, app, "app")
 
 
+def volume_name(version):
+    return f"Recall {version}"
+
+
+def draw_window(tools, folder, version):
+    folder.mkdir()
+    try:
+        settings = disk_image.finder_settings(volume_name(version))
+    except ValueError as error:
+        refuse("install-window", str(error))
+    call(tools, [XCRUN, "swift", WINDOW_PICTURE, folder / disk_image.PICTURE], "install-window")
+    (folder / disk_image.SETTINGS).write_bytes(settings)
+    check_window_files(tools, folder, version)
+
+
+def check_window_files(tools, root, version):
+    hidden = sorted(p.name for p in root.iterdir() if p.name.startswith("."))
+    if hidden != sorted((disk_image.SETTINGS, disk_image.PICTURE)):
+        refuse("disk-image", "the disk image must hide only its window picture and its Finder settings")
+    for name in hidden:
+        if not stat.S_ISREG((root / name).lstat().st_mode):
+            refuse("disk-image", f"{name} in the disk image must be an ordinary file")
+    if (root / disk_image.SETTINGS).read_bytes() != disk_image.finder_settings(volume_name(version)):
+        refuse("disk-image", "the Finder settings in the disk image are not the ones this script writes")
+    picture = (root / disk_image.PICTURE).read_bytes()
+    if picture[:4] not in (b"MM\0*", b"II*\0"):
+        refuse("disk-image", "the window picture in the disk image is not a TIFF")
+    account = Path(str(tools.home)).name
+    for private in ("/Users/", "/private/", "/var/folders/", f"/{account}/"):
+        if any(private.encode(code) in picture for code in ("utf-8", "utf-16-be", "utf-16-le")):
+            refuse("builder-path", "the window picture in the disk image contains a path from the Mac that built it")
+
+
 def mounted(tools, dmg, mount):
     mount.mkdir()
     call(tools, [HDIUTIL, "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg], "disk-image")
@@ -676,6 +720,7 @@ def verify_release(tools, folder, work, drive_allowed=None):
         link = mount / "Applications"
         if visible != ["Applications", "Recall.app"] or not link.is_symlink() or os.readlink(link) != "/Applications":
             refuse("disk-image", "the disk image must hold Recall.app and an Applications link only")
+        check_window_files(tools, mount, manifest["version"])
         if tree_digest(mount / "Recall.app") != tree_digest(unzipped / "Recall.app"):
             refuse("disk-image", "the disk image and the update archive hold different apps")
     finally:
@@ -742,6 +787,8 @@ def release(tools, args):
             reseal(tools, facts, app, identity)
         elif signature(tools, app)["cdhash"] != input_sig["cdhash"]:
             refuse("copy", "the copied app differs from the signed build")
+        print("==> Drawing the download window")
+        draw_window(tools, work / "window", facts["version"])
         print("==> Notarizing the app")
         (work / "notary").mkdir()
         submission = work / "notary" / "Recall.zip"
@@ -754,8 +801,10 @@ def release(tools, args):
         content.mkdir()
         copy_tree(tools, app, content / "Recall.app")
         os.symlink("/Applications", content / "Applications")
+        for name in (disk_image.PICTURE, disk_image.SETTINGS):
+            shutil.copyfile(work / "window" / name, content / name)
         dmg = stage / dmg_name
-        call(tools, [HDIUTIL, "create", "-volname", f"Recall {facts['version']}", "-srcfolder", content,
+        call(tools, [HDIUTIL, "create", "-volname", volume_name(facts["version"]), "-srcfolder", content,
                      "-fs", "HFS+", "-format", "UDZO", "-imagekey", "zlib-level=9", dmg], "disk-image")
         call(tools, [CODESIGN, "--force", "--timestamp", "--sign", identity, dmg], "sign")
         print("==> Notarizing the disk image")
@@ -776,7 +825,7 @@ def release(tools, args):
     finally:
         if not done:
             shutil.rmtree(stage, ignore_errors=True)
-        for name in ("sign", "notary", "dmg", "verify", "certificate0", "certificate1", "certificate2"):
+        for name in ("sign", "window", "notary", "dmg", "verify", "certificate0", "certificate1", "certificate2"):
             target = work / name
             if target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)

@@ -77,7 +77,7 @@ Every release on this channel ships schema 10. Sparkle installs a release on its
 
    A Developer ID build without secure timestamps is refused. `--resign` re-signs a copy with the same certificate and a timestamp instead, and checks that every designated requirement stays the same. The shipped cdhash then differs from the build's.
 
-The release never changes `build/Recall.app`. It copies it, notarizes and staples the copy, builds and signs the disk image, notarizes and staples that, zips the app for updates, and writes the checksums and `release.json`. Then it checks everything again and only then moves the folder into place. Apple's notary results stay in a private temporary folder whose path it prints. They are not part of the release.
+The release never changes `build/Recall.app`. It copies it, notarizes and staples the copy, draws the download window and builds the disk image, signs, notarizes and staples that, zips the app for updates, and writes the checksums and `release.json`. Then it checks everything again and only then moves the folder into place. Apple's notary results stay in a private temporary folder whose path it prints. They are not part of the release.
 
 5. Make the signed update feed in a folder outside the release folder:
 
@@ -101,7 +101,7 @@ To check a release folder again, for example after copying it to the download ho
 /usr/bin/python3 -IB scripts/distribute.py verify <folder>
 ```
 
-This needs no credentials. It mounts the disk image read-only and hidden, and asks Apple whether the app's notarization ticket is valid, so it needs the network.
+Run it from the revision the release was made from. This needs no credentials. It mounts the disk image read-only and hidden, and asks Apple whether the app's notarization ticket is valid, so it needs the network.
 
 ## What leaves the Mac
 
@@ -125,6 +125,5 @@ Use `~/Applications/Recall.app` in that line if you put Recall in your home fold
 
 ## Limits
 
-- The disk image has no custom background or icon layout.
 - `verify` needs the network for Apple's notarization check.
 - Intel Macs are not supported, even when a bundled framework carries an Intel slice.
