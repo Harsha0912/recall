@@ -111,6 +111,8 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .target(name: "RecallTestFolders", path: "Tests/RecallTestFolders"),
+
         .target(
             name: "RecallProcessTestSupport",
             path: "Tests/RecallProcessTestSupport"
@@ -118,7 +120,10 @@ let package = Package(
 
         .target(
             name: "RecallTestSupport",
-            dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
+            dependencies: [
+                "RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings",
+                "RecallTestFolders",
+            ],
             path: "Tests/RecallTestSupport"
         ),
 
@@ -136,56 +141,81 @@ let package = Package(
         .testTarget(
             name: "RecallStorageTests",
             dependencies: [
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
                 "RecallStorage", "RecallCore", "RecallProcessTestSupport", "RecallTestHelper",
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
+=======
+                "RecallStorage", "RecallCore", "RecallTestHelper", "RecallTestFolders",
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
             ]
         ),
         .testTarget(
             name: "RecallScreenTests",
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
             dependencies: [
                 "RecallScreen", "RecallCore", "RecallStorage", "RecallProcessTestSupport",
             ]
+=======
+            dependencies: ["RecallScreen", "RecallCore", "RecallStorage", "RecallTestFolders"]
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
         ),
         .testTarget(
             name: "RecallAudioTests",
             dependencies: [
-                "RecallAudio", "RecallCore", "RecallStorage",
+                "RecallAudio", "RecallCore", "RecallStorage", "RecallTestFolders",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
         .testTarget(
             name: "RecallEmbeddingsTests",
             dependencies: [
-                "RecallEmbeddings", "RecallTestSupport",
+                "RecallEmbeddings", "RecallTestSupport", "RecallTestFolders",
                 .product(name: "Embeddings", package: "swift-embeddings"),
                 .product(name: "Safetensors", package: "swift-safetensors"),
             ]
         ),
-        .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive"]),
+        .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive", "RecallTestFolders"]),
         .testTarget(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
                 "RecallEmbeddings", "RecallDrive", "RecallProcessTestSupport", "RecallTestSupport",
                 "RecallUpdateProbe", "RecallTestHelper",
+=======
+                "RecallEmbeddings", "RecallDrive", "RecallTestSupport", "RecallUpdateProbe",
+                "RecallTestHelper", "RecallTestFolders",
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
             ]
         ),
         .testTarget(
             name: "RecallServerTests",
             dependencies: [
                 "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
                 "RecallEmbeddings", "RecallProcessTestSupport", "RecallTestSupport",
+=======
+                "RecallEmbeddings", "RecallTestSupport", "RecallTestFolders",
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
             ]
         ),
         .testTarget(
             name: "RecallCLITests",
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
             dependencies: ["RecallCLI", "RecallKit", "RecallCore", "RecallProcessTestSupport"]
+=======
+            dependencies: ["RecallCLI", "RecallKit", "RecallCore", "RecallTestFolders"]
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
         ),
         .testTarget(
             name: "RecallAppTests",
             dependencies: [
+<<<<<<< 68b61d50ad8207e901cc6b8decfad992bde4f3c5
                 "RecallApp", "RecallKit", "RecallCore", "RecallProcessTestSupport",
                 "RecallTestSupport",
+=======
+                "RecallApp", "RecallKit", "RecallCore", "RecallTestSupport", "RecallTestFolders",
+>>>>>>> 676228f69ff1fe26e4f5453d884c8010e470d071
             ]
         ),
     ]
