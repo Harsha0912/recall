@@ -73,6 +73,9 @@ final class VisualUser: @unchecked Sendable {
     let held = VisualLocks<VisualLocks<Bool>?>(nil)
     let withheld = VisualLocks<[Int64: VisualWithheld]>([:])
     private let resting = VisualLocks<Set<UUID>>([])
+    private let previewing = VisualLocks(0)
+    private let stillPolls = VisualLocks(0)
+    private static let longestStall = 12_000
 
     init(queries: RecallQueries, origin: any VisualOrigin) {
         self.queries = queries
@@ -96,6 +99,13 @@ final class VisualUser: @unchecked Sendable {
                 now.update { $0 += limits.wait }
             } else if isHoldingBack {
                 now.update { $0 += duration }
+            } else {
+                let polls = stillPolls.update { count in
+                    count += 1
+                    return count
+                }
+                if polls == Self.longestStall { Issue.record("The reviewer never finished.") }
+                if polls >= Self.longestStall { now.update { $0 += limits.wait } }
             }
         }
         try await Task.sleep(for: duration)
@@ -107,7 +117,9 @@ final class VisualUser: @unchecked Sendable {
     }
 
     func eventually(_ condition: (VisualUser) -> Bool) async -> Bool {
-        for _ in 0..<400 where !condition(self) {
+        var idle = 0
+        for _ in 0..<Self.longestStall where idle < 400 && !condition(self) {
+            if previewing.value == 0 { idle += 1 }
             try? await Task.sleep(for: .milliseconds(5))
         }
         return condition(self)
@@ -121,7 +133,12 @@ final class VisualUser: @unchecked Sendable {
         resting.update { _ = $0.insert(pending.attempt) }
         await before.value?(pending)
         resting.update { _ = $0.remove(pending.attempt) }
-        defer { resting.update { _ = $0.insert(pending.attempt) } }
+        previewing.update { $0 += 1 }
+        defer {
+            resting.update { _ = $0.insert(pending.attempt) }
+            previewing.update { $0 -= 1 }
+            stillPolls.update { $0 = 0 }
+        }
         guard let gate = gate.value else { return }
         let wanted = plans.update { plans in
             pending.candidates.compactMap { id in plans.removeValue(forKey: id).map { (id, $0) } }
@@ -148,7 +165,7 @@ final class VisualUser: @unchecked Sendable {
                 case .failure(let reason):
                     withheld.update { $0[id] = reason }
                     print("Screen preview of frame \(id) withheld: \(reason)")
-                    gate.decline(attempt: pending.attempt)
+                    gate.previewUnavailable(pending.attempt)
                     return
                 }
             }

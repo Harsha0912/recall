@@ -512,7 +512,7 @@ struct MCPVisualTests {
         #expect(pending.candidates == [ids[0], ids[1], ids[3]])
         #expect(fixture.user.withheld.value == [ids[3]: .unprovenOrigin])
         #expect(fixture.user.submissions.value.isEmpty)
-        #expect(fixture.gate.status(attempt: pending.attempt) == .declined)
+        #expect(fixture.gate.status(attempt: pending.attempt) == .failed)
         #expect(fixture.opens.value == 0)
     }
 
