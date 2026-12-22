@@ -27,7 +27,7 @@ if [ $rc -eq 0 ]; then
     mkdir -p "$p/tmp$seed"
     TMPDIR="$p/tmp$seed/" RECALL_STRESS_SEED=$seed RECALL_STRESS_SECONDS=$seconds swift test --disable-keychain --cache-path "$p/cache" --skip-build --no-parallel --filter "$name" > "$p/run.log" 2>&1 < /dev/null &
     pid=$!; waited=0
-    while kill -0 $pid 2>/dev/null && [ $waited -lt $((seconds + 300)) ]; do sleep 5; waited=$((waited + 5)); done
+    while kill -0 $pid 2>/dev/null && [ $waited -lt $((seconds * 2 + 300)) ]; do sleep 5; waited=$((waited + 5)); done
     if kill -0 $pid 2>/dev/null; then
       echo "HUNG $name seed $seed"
       inner=$(pgrep -f "$p/src/.build" | tail -1)

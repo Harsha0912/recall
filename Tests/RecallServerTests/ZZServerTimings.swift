@@ -128,19 +128,24 @@ if !agreed {
 }
 
 private func freePort() -> Int {
+    while true {
+        let port = Int.random(in: 20_000..<40_000)
+        if canBind(UInt16(port)) { return port }
+    }
+}
+
+private func canBind(_ port: UInt16) -> Bool {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     defer { close(fd) }
     var address = sockaddr_in()
+    address.sin_port = port.bigEndian
     address.sin_family = sa_family_t(AF_INET)
     address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-    withUnsafeMutablePointer(to: &address) {
+    return withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            _ = bind(fd, $0, size)
-            _ = getsockname(fd, $0, &size)
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
-    return Int(UInt16(bigEndian: address.sin_port))
 }
 
 @Suite(.serialized) struct ZZServerTimings {
