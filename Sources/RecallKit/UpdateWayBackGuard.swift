@@ -367,6 +367,10 @@ extension UpdateWayBackGuard.Platform {
         )
     }
 
+    static func runsAnything(in bundle: URL) -> Bool {
+        processes().contains { path(of: $0)?.hasPrefix(bundle.path + "/") == true }
+    }
+
     private static func ownBundle() -> URL? {
         path(of: getpid()).map {
             URL(fileURLWithPath: $0).deletingLastPathComponent().deletingLastPathComponent()

@@ -10,6 +10,35 @@ import os
 
 private struct NoSpace: Error {}
 
+private func productsFolder() throws -> URL {
+    var info = Dl_info()
+    try #require(dladdr(#dsohandle, &info) != 0)
+    var bundle = URL(fileURLWithPath: String(cString: try #require(info.dli_fname)))
+    while bundle.pathComponents.count > 1, bundle.pathExtension != "xctest" {
+        bundle.deleteLastPathComponent()
+    }
+    return bundle.deletingLastPathComponent()
+}
+
+private func startFrozen(_ program: URL, _ arguments: [String]) throws -> pid_t {
+    var attributes: posix_spawnattr_t?
+    var actions: posix_spawn_file_actions_t?
+    try #require(posix_spawnattr_init(&attributes) == 0)
+    defer { posix_spawnattr_destroy(&attributes) }
+    try #require(posix_spawn_file_actions_init(&actions) == 0)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    let flags = POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_CLOEXEC_DEFAULT
+    posix_spawnattr_setflags(&attributes, Int16(flags))
+    for descriptor in 0...2 as ClosedRange<Int32> {
+        posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", O_RDWR, 0)
+    }
+    let words = ([program.path] + arguments).map { strdup($0) } + [nil]
+    defer { words.forEach { free($0) } }
+    var pid: pid_t = 0
+    try #require(posix_spawn(&pid, program.path, &actions, &attributes, words, environ) == 0)
+    return pid
+}
+
 private final class Rig: @unchecked Sendable {
     let root: URL
     let data: URL
@@ -332,6 +361,38 @@ private final class Rig: @unchecked Sendable {
         _ = try rig.prepare(owner: getpid())
         rig.store.clearLeftover()
         #expect(rig.leftovers == ["Previous", "record.json"])
+    }
+
+    @Test func aGuardThatHasNotReadItsCopyYetStillStartsAfterTheCleanup() throws {
+        let rig = try Rig()
+        _ = try rig.prepare(owner: 99_999_998)
+        let products = try productsFolder()
+        let programs = rig.store.command.deletingLastPathComponent()
+        let manager = FileManager.default
+        try manager.copyItem(
+            at: products.appendingPathComponent("RecallTestHelper"),
+            to: rig.store.command
+        )
+        try manager.copyItem(
+            at: products.appendingPathComponent("SQLCipher.framework"),
+            to: programs.appendingPathComponent("SQLCipher.framework")
+        )
+        let go = rig.root.appendingPathComponent("go")
+        try Data().write(to: go)
+        let guardian = try startFrozen(
+            rig.store.command,
+            ["no-command", rig.data.path, rig.data.path, go.path]
+        )
+
+        rig.store.clearLeftover()
+        #expect(rig.leftovers == ["Previous", "record.json"])
+
+        kill(guardian, SIGCONT)
+        var status: Int32 = 0
+        #expect(waitpid(guardian, &status, 0) == guardian)
+        #expect(status == 2 << 8, "the guard didn't get to its own code")
+        rig.store.clearLeftover()
+        #expect(rig.leftovers.isEmpty)
     }
 
     @Test func theGuardOnlyUsesThePersonsOwnDataFolder() throws {
