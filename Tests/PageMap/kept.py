@@ -1,7 +1,8 @@
 import base64, collections, datetime, gzip, http.server, json, os, pathlib, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 work, app, browser, binary, commit = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
-SAME, SILENT = sys.argv[6:] in (["same"], ["silent"]), sys.argv[6:] == ["silent"]
+SAME, SILENT = sys.argv[6:] in (["same"], ["silent"]), sys.argv[6:] in (["silent"], ["long"])
+LONG = sys.argv[6:] == ["long"]
 running = []
 HERE = pathlib.Path(__file__).resolve().parent
 DATA, PORT = work / "data", 45123
@@ -33,7 +34,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             lines = "".join(f"<p>Entry {n} about {page['text']}: the garden budget needs another look.</p>" for n in range(1, 9))
             if "next" in page:
                 host = "localhost" if page["next"] == "turnsite" else "127.0.0.1"
-                lines += f"<script>setTimeout(()=>location.href='http://{host}:{web}/{PAGES[page['next']]['address']}',4000)</script>"
+                lines += f"<script>setTimeout(()=>location.href='http://{host}:{web}/{PAGES[page['next']]['address']}',{1700 if LONG else 4000})</script>"
             sound = "" if SILENT else f"<audio src=/{name}.wav autoplay loop></audio>"
             body = f"<!doctype html><meta charset=utf-8><title>Page {page['title']}</title><style>html{{background:#{page['color']};color:white;font:18px system-ui}}</style>{lines}{sound}".encode()
         self.send_response(200)
@@ -157,7 +158,7 @@ def visit(name, host, *switches):
     subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
     window = looked.get("window") or {}
     result["windows"][name] = {"front": looked.get("front"), "title": window.get("title"), "document": window.get("document"), "pages": [a.get("url") for a in looked.get("tree", {}).get("areas", [])], "fields": [x for x in looked.get("tree", {}).get("outside", []) if x["r"] == "AXTextField"], "color": tool("colors", process.pid, f"{name}={page['color']}", shot).split(" ", 1)[1:], "from": stamp(began)}
-    time.sleep(40 if name == "turn" else 20)
+    time.sleep(600 if LONG and name == "turn" else 40 if name == "turn" else 20)
     status(f"at {name}")
     if SAME and name != "turn":
         result["notes"][f"closed {name}"] = [tool("front", process.pid), tool("key", process.pid, 13, "c")]
@@ -197,6 +198,8 @@ try:
     result["notes"]["call mode"] = recall("call-mode", "on")
     time.sleep(4)
     for name, host, switches in [("open", "127.0.0.1", ()), ("site", "localhost", ()), ("private", "127.0.0.1", (SWITCH,)), ("again", "127.0.0.1", ()), ("turn", "127.0.0.1", ())]:
+        if LONG and name not in ("open", "turn"):
+            continue
         visit(name, host, *switches)
         say("STEP", len(result["windows"]))
     result["notes"]["pause"] = recall("pause")
@@ -226,6 +229,16 @@ try:
                         if key not in seen and len(result["rows"]) < 80:
                             seen.add(key)
                             result["rows"].append([name, kind, source, {k: str(v)[:260] for k, v in item.items()}])
+    if LONG:
+        result["long"] = []
+        at = started - 60
+        while at < time.time() + 60:
+            status_code, raw = ask("/v1/timeline", since=stamp(at), until=stamp(at + 20))
+            if status_code != 200:
+                result["long"].append([stamp(at), status_code])
+            else:
+                result["long"] += [[r.get("startedAt"), r["windowTitle"], r.get("url"), len(r.get("text") or ""), sorted(k for k in ("title", "address", "text") if PAGES["turnsite"][k] in json.dumps(r).lower())] for r in rows(json.loads(raw)) if r.get("windowTitle")]
+            at += 20
     status_code, raw = ask("/v1/frames", since=since, until=until, limit=1000)
     frames = json.loads(raw).get("frames", []) if status_code == 200 else []
     folder = work / "pictures"
