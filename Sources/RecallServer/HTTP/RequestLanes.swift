@@ -80,7 +80,7 @@ final class RequestLanes: Sendable {
     let searching: RequestTurns
     private let usesOwnThreads: Bool
 
-    init(turns: Int, usesOwnThreads: Bool = true) {
+    init(turns: Int, usesOwnThreads: Bool = false) {
         small = RequestTurns(limit: turns - 1)
         big = RequestTurns(limit: turns)
         searching = RequestTurns(limit: turns - 1)
