@@ -669,7 +669,7 @@ Delete path: `BEFORE DELETE ON moments` removes the FTS row while the blocks sti
 
 Meaning index: `EmbeddingIndexer.momentPlan` chunks a moment with `TextBlocks`, keys each chunk by SHA-256 of model and text, embeds only keys not yet in `embedding_vectors`, and saves rows that point at shared vectors. Transcripts keep their own vectors.
 
-Audio: `AudioChunker` holds a 1 second pre-roll while nobody speaks and opens a chunk on the first speech frame. A chunk closes after 3 seconds without speech. `StreamRecorder.save` asks the `SpeechCheck` (Silero VAD through FluidAudio in the app and `recall audio record`) before writing; "no speech" drops the chunk, an unknown answer keeps it, and a pause or delete during the check drops it.
+Audio: `AudioChunker` holds a 1 second pre-roll while nobody speaks and opens a chunk on the first speech frame. A chunk closes after 3 seconds without speech. `StreamRecorder.save` asks the `SpeechCheck` (Silero VAD through FluidAudio in the app and `recall audio record`) before writing; "no speech" drops the chunk, an unknown answer keeps it, and a pause or delete during the check drops it. The check waits at most 5 seconds for its model and answers "unknown" until it has loaded, so a stalled download holds sound in memory for no more than about 5 seconds.
 
 Disk use: `RecallDatabase.databaseBytes` splits used database pages into vectors (`dbstat` over the vector tables) and text. `MediaFolder.bytes(of:)` adds up files. `StorageUsage` turns these and the rows of the last 3 days into the `recall status` lines. `RetentionJob` runs `StorageBudget` after the age rules: oldest video, then oldest audio, then, only when `storage.deleteOldTextWhenFull` is true, oldest text through `deleteRecords`.
 
