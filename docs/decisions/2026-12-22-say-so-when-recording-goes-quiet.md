@@ -12,6 +12,7 @@ If saving waited behind a long database read, the screen text loop could not loo
 - The wait starts again after a lock, a display sleep or a check that was itself held up. The clock stops while the Mac sleeps.
 - Nothing is shown while paused, locked or asleep, or while Recall is trying a failed screen text start again. That already shows its own error. A start that hangs counts after 60 seconds, because nothing is looking at the screen.
 - The menu, its icon, Diagnostics, `recall status` and the note for AI apps all say it, except when the very first look after opening hangs. Then only the menu, its icon and Diagnostics do. The status stays plain "starting", because the updater reads a message there as an unfinished start. There is no new window, sound, notification or status field: `app-status.json` uses its existing `message`.
+- While it shows, the "Switches" line of `recall status` says "not paused" instead of "recording", so the two never disagree.
 - It only says so. It never restarts anything.
 - `recall status` used to call an app "not running" when its status was two minutes old. If that process is still the same app, it now says "open but not answering".
 
