@@ -97,7 +97,7 @@ final class SlowFilter: @unchecked Sendable {
     private var failed = 0
 
     var seen: (asked: Int, failed: Int, total: [Double], system: [Double]) {
-        lock.withLock { (asked, failed, total, system) }
+        lock.withLock { (asked: asked, failed: failed, total: total, system: system) }
     }
 
     func install(seconds: Double, early: Bool) -> Bool {
@@ -159,7 +159,12 @@ final class PopUpWatch: @unchecked Sendable {
             faint: Int
         )
     {
-        lock.withLock { (pictures, whileOpen, unsearched, marked, faint) }
+        lock.withLock {
+            (
+                pictures: pictures, whileOpen: whileOpen, unsearched: unsearched, marked: marked,
+                faint: faint
+            )
+        }
     }
 
     func isOpen(at time: Double) -> Bool {
@@ -177,7 +182,7 @@ final class PopUpWatch: @unchecked Sendable {
                 return
             }
             if found >= Marker.enough {
-                marked.append((at, found))
+                marked.append((at: at, samples: found))
             } else if found > 0 {
                 faint += 1
             }
@@ -348,7 +353,7 @@ enum BrowseRuns {
                 if settled { foundOpen += 1 } else { foundClosed += 1 }
             }
         }
-        let tally = frames.ledger.snapshot
+        let tally = await frames.ledger.snapshot
         let slow = SlowFilter.shared.seen
         let reasons = FilterChangeCount.shared.lines.filter { !$0.hasPrefix("policy") }
         let line = await frames.statusLine()
