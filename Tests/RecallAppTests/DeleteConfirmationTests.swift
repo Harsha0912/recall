@@ -84,3 +84,14 @@ import Testing
     #expect(alert.buttons.map(\.hasDestructiveAction) == [false, true])
     #expect(alert.informativeText.contains("in the last hour."))
 }
+
+@MainActor @Test(arguments: MenuModel.deleteChoices)
+func theDeleteQuestionSaysOlderDatabaseCopiesGoToo(minutes: Int) throws {
+    let alert = DeleteDialogs.confirmationAlert(minutes: minutes)
+    let text = alert.informativeText
+    let note = try #require(text.range(of: RecentDeleter.olderCopiesNote))
+    let end = try #require(text.range(of: "This cannot be undone."))
+    #expect(note.upperBound < end.lowerBound)
+    #expect(text.contains("copies of your history it made on this Mac before an upgrade"))
+    #expect(alert.buttons.map(\.title) == ["Cancel", "Delete"])
+}
