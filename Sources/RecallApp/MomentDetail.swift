@@ -10,11 +10,14 @@ struct MomentDetail: View {
     var request: SearchRequest?
     let canAccess: @MainActor () -> Bool
     let onBack: () -> Void
+    var onCopy: () -> Void = {}
+    var copied: SearchPanelModel.CopyNotice?
     var offloaded: OffloadedMedia?
     var audio: @MainActor () -> AudioCapture = { .unknown }
     var onPlayer: (MomentDetailModel) -> Void = { _ in }
 
     @State private var model = MomentDetailModel()
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var title: String {
         switch item.source {
@@ -346,11 +349,30 @@ struct MomentDetail: View {
 
     private func textSection(_ heading: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            HStack {
+                Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !text.isEmpty {
+                    Button(action: onCopy) {
+                        Label(
+                            copied?.text ?? "Copy",
+                            systemImage: copied.map {
+                                $0.worked ? "checkmark" : "exclamationmark.triangle"
+                            } ?? "doc.on.doc"
+                        )
+                        .contentTransition(still ? .identity : .symbolEffect(.replace))
+                    }
+                    .controlSize(.small)
+                    .help("Copy all of this text (⌘C)")
+                    .accessibilityLabel("Copy all text")
+                    .accessibilityIdentifier("recall.search.detail.copy")
+                }
+            }
             MatchedText(
                 text: text.isEmpty ? "No text was captured for this moment." : text,
                 matches: text.isEmpty ? SearchMatches() : model.matches,
-                current: model.match
+                current: model.match,
+                layout: text.isEmpty ? nil : model.captured
             )
             .equatable()
         }
