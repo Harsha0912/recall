@@ -357,6 +357,48 @@ def breaks(step):
     step("closed", close, 1, kind="behind")
 
 
+def resumes(step):
+    def is_paused():
+        return json.loads((data / "control.json").read_text()).get("paused")
+
+    def write(word):
+        if not panel():
+            open_search()
+            time.sleep(0.4)
+        drive("key", 0, "c")
+        drive("type", 0.12, word)
+
+    def shortcut():
+        drive("key", 15, "toc")
+
+    ways = [
+        ("app", shortcut, shortcut, 3),
+        ("command line", lambda: cli("pause"), lambda: cli("resume"), 3),
+        ("app quick", shortcut, shortcut, 0.3),
+        ("command line quick", lambda: cli("pause"), lambda: cli("resume"), 0),
+    ]
+    for name, stop, go, wait in ways:
+        step(f"{name} before", lambda: write("copper"), 3, kind="copper", query="copper")
+        began_at = time.time()
+        stop()
+        paused_at = time.time()
+        time.sleep(wait)
+        was = is_paused()
+        go()
+        gone = time.time()
+        time.sleep(0.5)
+        note(f"RESUME {name}: paused {was} then {is_paused()}, pause to resume {gone - began_at:.2f} s, resume alone {gone - paused_at - wait:.2f} s")
+        step(f"{name} same window", lambda: None, 4, kind="copper", query="copper", repeats=True)
+        step(f"{name} changed", lambda: write("walnut"), 4, kind="walnut", query="walnut")
+        close()
+        time.sleep(0.6)
+        step(f"{name} new window", lambda: write("amber"), 4, kind="amber", query="amber")
+        close()
+        time.sleep(1)
+    if is_paused():
+        cli("resume")
+
+
 def dark(step):
     step("open", open_search, 2, kind="empty", title="Quick Search")
     step("type copper", lambda: drive("type", 0.17, "copper"), 3, kind="copper", query="copper")
@@ -701,16 +743,24 @@ try:
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
-    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved}
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened, "timeline": timeline, "pages": pages, "moved": moved, "resumes": resumes}
     for asked in [m for m in modes if m not in ("dark", "breaks")]:
         how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved")])]:
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n not in ("opened", "timeline", "pages", "moved", "resumes")])]:
+            usual = marking
+            if name == "resumes":
+                marking = "always"
+                control("always")
+                time.sleep(3)
             try:
                 scene(name, how, script)
             except Exception as error:
                 note("scene", name, how, repr(error)[:300])
                 close()
+            if marking != usual:
+                marking = usual
+                control(usual)
     if breaking:
         try:
             scene("breaks", "0 late", breaks)
