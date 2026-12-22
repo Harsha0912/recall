@@ -36,6 +36,8 @@ nonisolated struct MeetingInviteEvent: Sendable {
             return host == "zoom.us" || host.hasSuffix(".zoom.us")
         case .webex:
             return host == "webex.com" || host.hasSuffix(".webex.com")
+        case .meet:
+            return host == "meet.google.com"
         }
     }
 

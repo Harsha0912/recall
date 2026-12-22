@@ -49,7 +49,7 @@ private func suggestion(_ events: [MeetingInviteEvent], app: MeetingApp = .zoom)
 @Test func meetingInviteRequiresExplicitProviderHost() {
     for (app, host) in [
         (MeetingApp.teams, "teams.microsoft.com"), (.teams, "teams.live.com"),
-        (.zoom, "ZOOM.US"), (.webex, "sample.webex.com"),
+        (.zoom, "ZOOM.US"), (.webex, "sample.webex.com"), (.meet, "meet.google.com"),
     ] {
         let event = fixture("https://\(host)/join")
         for candidate in MeetingApp.allCases {
@@ -61,7 +61,8 @@ private func suggestion(_ events: [MeetingInviteEvent], app: MeetingApp = .zoom)
         "https://evilzoom.us", "https://zoom.us.example.invalid", "https://zoom.us@other.invalid",
         "https://other.invalid@zoom.us", "https://other.invalid/?next=https://zoom.us",
         "https://notwebex.com", "https://teams.microsoft.com.invalid", "http://zoom.us/j/1",
-        "https://zoom.us:8000", "https://a..zoom.us", "zoom.us/j/123",
+        "https://meet.google.com.invalid", "https://zoom.us:8000", "https://a..zoom.us",
+        "zoom.us/j/123",
     ] {
         for app in MeetingApp.allCases {
             #expect(suggestion([fixture(link)], app: app) == nil)
