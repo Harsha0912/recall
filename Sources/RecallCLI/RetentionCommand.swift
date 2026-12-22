@@ -40,7 +40,16 @@ struct RetentionRunCommand: ParsableCommand {
             policy: RetentionPolicy.resolve(config: config, hardware: HardwareTier.current()),
             mediaFiles: LazyMediaFiles { try EncryptedFileStore.open(in: directory) }
         )
-        let report = try job.run(dryRun: dryRun)
+        let now = Date()
+        if !dryRun,
+            let jump = try job.dateJump(by: CleanupDates(dataDirectory: directory), now: now)
+        {
+            FileHandle.standardError.write(
+                Data("Retention: \(jump.line)\n\(DateJump.onlyWhileOpen)\n".utf8)
+            )
+            throw ExitCode.failure
+        }
+        let report = try job.run(now: now, dryRun: dryRun)
         print(report.summary)
         for failure in report.fileErrors {
             FileHandle.standardError.write(Data("could not delete \(failure)\n".utf8))

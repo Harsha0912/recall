@@ -6,6 +6,7 @@ enum MenuModel {
     static let deleteChoices = [5, 15, 60, RecentDuration.minutesPerDay]
     static let pauseChoices = [(15, "15 Minutes"), (60, "1 Hour")]
     static let hotKeyPauseMinutes = 60
+    static let keptTitle = "Old Recordings Kept: Check the Date…"
 
     static func entries(for state: MenuState, now: Date = Date()) -> [MenuEntry] {
         if state.quitCleanupPending {
@@ -29,6 +30,9 @@ enum MenuModel {
         }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
+        if state.asksAboutDate {
+            entries.append(.button(MenuButton(title: keptTitle, action: .settings(.storage))))
+        }
         entries += [
             .separator,
             .button(

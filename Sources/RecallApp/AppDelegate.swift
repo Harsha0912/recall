@@ -59,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sessionWatcher = SessionWatcher()
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
-    var retention = RetentionSchedule()
+    var retention = CleanupTimer()
+    lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
     var databaseWatch: DatabaseFileWatch?
     var startupRecovery: StartupRecovery?
     private(set) var isStarting = false
@@ -175,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var recovery =
             (automatic ? startupRecovery : nil) ?? StartupRecovery(dataDirectory: directory)
         recovery.willTry()
+        cleanupDates.launched()
         Task {
             defer { finishStart() }
             do {

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 
 enum ControlAction: Equatable {
     case pause
@@ -18,6 +19,8 @@ enum ControlAction: Equatable {
 enum MenuAction: Equatable {
     case control(ControlAction)
     case deleteLast(minutes: Int)
+    case confirmDate(DateJump)
+    case keepOldRecordings(DateJump)
     case remoteMCP
     case openAIApps
     case browserAudioSettings

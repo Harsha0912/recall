@@ -113,21 +113,24 @@ extension AppDelegate {
         }
     }
 
-    func runRetention(_ job: RetentionJob, drive: DriveSession?, media: MediaFolder) async throws
-        -> RetentionReport
-    {
+    func runRetention(
+        _ job: RetentionJob,
+        now: Date,
+        drive: DriveSession?,
+        media: MediaFolder
+    ) async throws -> RetentionReport {
         guard keepsOldMediaOnGoogleDrive else {
-            return try await Task.detached { try job.run() }.value
+            return try await Task.detached { try job.run(now: now) }.value
         }
         guard let drive, (try? await drive.isSignedIn()) == true else {
             await showGoogleDrive(note: nil)
-            return try await Task.detached { try job.run(keepsMedia: true) }.value
+            return try await Task.detached { try job.run(now: now, keepsMedia: true) }.value
         }
         let archiver = MediaArchiver(
             drive: DriveClient(accessToken: { try await drive.accessToken() }),
             mediaFolder: media
         )
-        let result = try await Task.detached { try await archiver.offload(job) }.value
+        let result = try await Task.detached { try await archiver.offload(job, now: now) }.value
         let failures = result.archive.errors.count
         let summary = result.archive.summary
         logger.log("google drive: \(failures) errors; \(summary, privacy: .private)")
