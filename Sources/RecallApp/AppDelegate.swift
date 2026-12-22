@@ -61,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var sources: LiveSources? { lifecycleCoordinator.sources }
     var retention = RetentionSchedule()
     var databaseWatch: DatabaseFileWatch?
+    var startupRecovery: StartupRecovery?
+    private(set) var isStarting = false
+    private var startsAgain = false
+    private var isQuitting = false
     var isRetentionRunning = false
     var isFreePageScrubDue = true
     var googleDrive: (client: GoogleClient, session: DriveSession)?
@@ -129,7 +133,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+<<<<<<< 25d2668bc225ba64373d74c4fcabb21fca34e7de
         PermissionGuide.shared.close()
+=======
+        isQuitting = true
+>>>>>>> 91a453ccf9175b016e8b5659c0810b225c2c82b7
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
@@ -159,17 +167,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    func start() {
+    func start(automatic: Bool = false) {
+        guard !isStarting else {
+            startsAgain = startsAgain || !automatic
+            return
+        }
+        isStarting = true
         let directory = dataDirectory
+        var recovery =
+            (automatic ? startupRecovery : nil) ?? StartupRecovery(dataDirectory: directory)
         Task {
+            defer { finishStart() }
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
-                registerHotKeys(config.hotKeys)
+                if !automatic { registerHotKeys(config.hotKeys) }
                 controller.update {
                     $0.isServerEnabled = config.server.isEnabled
                     $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
                 }
-                var context = try await openContext(config: config)
+                var context = try await openContext(
+                    config: config,
+                    reopening: automatic ? recovery : nil
+                )
+                guard !isQuitting else { return }
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
                 let live = try makeSources(context: context)
@@ -181,9 +201,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let pending = (try? context.database.hasPendingBackupRemoval()) != false
                 controller.update {
                     $0.isDatabaseOpen = true
+                    $0.openFailure = nil
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
                 }
+                startupRecovery = nil
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
@@ -211,6 +233,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 runRetentionIfDue()
             } catch {
+                recovery.failed(error)
+                startupRecovery = recovery
                 controller.update {
                     $0.openFailure = "\(error)"
                     $0.initialPauseUnconfirmed = error is InitialCaptureError
@@ -220,12 +244,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openContext(config: RecallConfig) async throws -> CaptureContext {
+    private func finishStart() {
+        isStarting = false
+        guard startsAgain else { return }
+        startsAgain = false
+        guard !isQuitting else { return }
+        controller.retryStartup(after: startupRecovery) { start() }
+    }
+
+    private func openContext(
+        config: RecallConfig,
+        reopening: StartupRecovery?
+    ) async throws -> CaptureContext {
         let upgrade = DatabaseUpgrade(progress: { [weak self] step in
-            Task { @MainActor in self?.controller.update { $0.upgrade = step } }
+            Task { @MainActor in
+                guard let self, self.isStarting else { return }
+                self.controller.update {
+                    $0.upgrade = step
+                    $0.openFailure = nil
+                }
+            }
         })
-        let retry = StartupRetry()
+        let retry = reopening == nil ? StartupRetry() : StartupRetry(delays: [])
         let context = try await retry.run(
+            interactive: reopening == nil,
             onRetry: { [weak self] attempt, delay, error in
                 await self?.startupWaits(attempt: attempt, delay: delay, error: error)
             },
@@ -237,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     try CaptureContext.live(
                         config: config,
                         interactive: interactive,
+                        reopening: reopening,
                         upgrade: upgrade
                     )
                 }.value
