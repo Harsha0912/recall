@@ -383,15 +383,21 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 @Test func recallsOwnWindowsAreKeptClearWhileRecallIsInFront() {
     let main = CGRect(x: 400, y: 260, width: 715, height: 620)
     let welcome = CGRect(x: 500, y: 40, width: 560, height: 500)
-    func questions(_ front: pid_t) -> [CGRect] {
+    func questions(_ front: pid_t, layer: Int = 0) -> [CGRect] {
         PermissionGuideDesktop.read(
-            windows: [window("System Settings", 5, main), window("Recall", 1, welcome)],
+            windows: [
+                window("System Settings", 5, main), window("Recall", 1, welcome, layer: layer),
+            ],
             settingsProcess: 5,
             frontmost: front,
             own: 1
         ).questions
     }
+    let pinned = Int(CGWindowLevelForKey(.floatingWindow))
+    let menuBar = Int(CGWindowLevelForKey(.statusWindow))
     #expect(questions(1) == [welcome])
+    #expect(questions(1, layer: pinned) == [welcome])
+    #expect(questions(1, layer: menuBar).isEmpty)
     #expect(questions(5).isEmpty)
 }
 

@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        PermissionGuide.shared.close()
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()
