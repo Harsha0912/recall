@@ -1,0 +1,50 @@
+#!/bin/bash
+{
+set -u -o pipefail
+[ $# -ge 3 ] || { echo "Usage: Tests/OwnWindowLoop/run.sh EMPTY_FOLDER MODES COMMIT [COMMIT]"; exit 2; }
+[ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
+work=$1 modes=$2
+shift 2
+here=$(cd "$(dirname "$0")" && pwd)
+top=$(git -C "$here" rev-parse --show-toplevel)
+finish() { echo "OWN WINDOW LOOP FINISHED $1 AT $(date +%s)"; exit "$1"; }
+lim() { local seconds=$1; shift; perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"; }
+mkdir -p "$work/apps" "$work/pack" || finish 20
+echo "START $(date +%s) MACOS $(sw_vers -productVersion) TOOLS $(git -C "$here" rev-parse HEAD)"
+for name in stage drive check; do
+    xcrun swiftc -O -swift-version 5 "$here/$name.swift" -o "$work/$name" > "$work/$name.log" 2>&1 || { grep error: "$work/$name.log" | head; finish 25; }
+done
+xcrun clang -fobjc-arc -dynamiclib -framework Foundation -framework ScreenCaptureKit "$here/slow.m" -o "$work/slow.dylib" || finish 25
+codesign -f -s - "$work/slow.dylib" 2>/dev/null
+echo "TOOLS BUILT $(date +%s)"
+git clone -q --no-checkout "$top" "$work/app" && cd "$work/app" || finish 20
+for commit in "$@"; do
+    git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
+    git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
+    RECALL_SIGN_IDENTITY=- lim 1500 scripts/build-app.sh < /dev/null > "$work/build.log" 2>&1 || { grep error: "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
+    short=$(git rev-parse --short=9 HEAD)
+    mkdir -p "$work/apps/$short" && cp -R build/Recall.app "$work/apps/$short/Recall.app" || finish 23
+    echo "BUILT $(git rev-parse HEAD) $(date +%s)"
+done
+killall NotificationCenter 2>/dev/null
+for commit in "$@"; do
+    short=$(git rev-parse --short=9 "$commit")
+    rm -f "$work/filter-log.jsonl"
+    lim 1800 /usr/bin/python3 -B "$here/run.py" "$work" "$work/apps/$short/Recall.app" "$short" "$modes" 2>&1
+    pkill -x RecallApp; pkill -x stage; sleep 2
+    cp "$work/result-$short.json.gz" "$work/pack/" 2>/dev/null
+    mkdir -p "$work/pack/$short"
+    small() { [ -f "$1" ] && sips -Z 520 -s format jpeg -s formatOptions 35 "$1" --out "$work/pack/$short/$2.jpg" > /dev/null 2>&1; }
+    for name in after-setup marker-settings secret-page stopped; do small "$work/shots-$short/$name.png" "$name"; done
+    for picture in $(ls "$work/shots-$short"/1-[1-6]-*.png 2>/dev/null | grep -v bare); do small "$picture" "truth-$(basename "$picture" .png)"; done
+    count=0
+    for picture in $(ls -v "$work/frames-$short-0"/*.jpg 2>/dev/null); do
+        count=$((count + 1))
+        [ $((count % 4)) = 1 ] && [ "$count" -lt 40 ] && small "$picture" "frame-$(basename "$picture" .jpg)"
+    done
+done
+mkdir -p /private/tmp/ownwindowparts
+tar -C "$work/pack" -cf "$work/all.tar" . && split -b 15600 "$work/all.tar" /private/tmp/ownwindowparts/part-
+echo "TAR $(shasum -a 256 "$work/all.tar" | cut -d' ' -f1) PARTS $(ls /private/tmp/ownwindowparts | wc -l | tr -d ' ') BYTES $(stat -f %z "$work/all.tar")"
+finish 0
+}
