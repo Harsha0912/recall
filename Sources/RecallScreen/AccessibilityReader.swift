@@ -35,12 +35,6 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         AXIsProcessTrusted()
     }
 
-    @discardableResult
-    public static func requestPermission() -> Bool {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
-    }
-
     public func snapshot() throws -> ScreenSnapshot? {
         guard Self.isTrusted else {
             throw ReadError.notTrusted
