@@ -120,6 +120,7 @@ struct PerfTyping {
                         look()
                         return model.completed == model.request
                     }
+                    try await Task.sleep(for: .milliseconds(300))
                     let used = Self.cpu() - cpu
                     let wall = (ContinuousClock.now - start) / .milliseconds(1)
                     stalls.stop()
@@ -143,7 +144,6 @@ struct PerfTyping {
                         let short = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
                         print("OP\tsentence: final list\t0\t0\t0\t0\t\(list.count):\(short)")
                     }
-                    try await Task.sleep(for: .milliseconds(300))
                 }
             }
             for name in names { live.show(name, values[name] ?? []) }
