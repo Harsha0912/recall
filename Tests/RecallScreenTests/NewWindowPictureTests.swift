@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 import Foundation
 import RecallCore
 import ScreenCaptureKit
@@ -34,8 +35,14 @@ private final class Desk: @unchecked Sendable {
 
     func pass(_ duration: Duration) { lock.withLock { instant += duration } }
 
-    func open(_ window: UInt32, _ title: String, on display: UInt32 = 1, allowed: Bool = true) {
-        let place = (places[display] ?? .zero).insetBy(dx: 200, dy: 200)
+    func open(
+        _ window: UInt32,
+        _ title: String,
+        on display: UInt32 = 1,
+        at frame: CGRect? = nil,
+        allowed: Bool = true
+    ) {
+        let place = frame ?? (places[display] ?? .zero).insetBy(dx: 200, dy: 200)
         lock.withLock {
             listed[window] = OnScreenWindow(
                 windowID: window,
@@ -55,6 +62,7 @@ private final class Desk: @unchecked Sendable {
         lock.withLock {
             var plan = CaptureFilterPlan(includedProcessIDs: [10, 12], exceptedWindowIDs: [])
             plan.browserProcessIDs = [12]
+            plan.bundleIDs = [12: "com.google.Chrome"]
             let allowed = listed.filter { !refused.contains($0.key) && !$0.value.title.isEmpty }
             plan.clearedBrowserWindows = allowed.mapValues(\.title)
             plan.includedProcessIDs.formUnion(started)
@@ -147,6 +155,13 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
     }
 }
 
+extension ScreenCaptureFrameSource {
+    fileprivate func begins(with plan: CaptureFilterPlan, at time: ContinuousClock.Instant) {
+        way.wants(plan.isWindowByWindow)
+        way.started(with: plan, at: time)
+    }
+}
+
 private struct Rig {
     let desk: Desk
     let source: ScreenCaptureFrameSource
@@ -170,6 +185,7 @@ private struct Rig {
             now: { desk.time }
         )
         displays = (1...count).map(SlowDisplay.init)
+        await source.begins(with: desk.found.plan, at: desk.time)
         await source.beginFlow(
             flow,
             plan: desk.found.plan,
@@ -189,8 +205,13 @@ private struct Rig {
     var display: SlowDisplay { displays[0] }
 
     @discardableResult
-    func frame(on display: UInt32 = 1, ticket: FillTicket? = nil) -> ScreenFrame {
+    func frame(
+        on display: UInt32 = 1,
+        ticket: FillTicket? = nil,
+        pixels: CVPixelBuffer? = nil
+    ) -> ScreenFrame {
         var frame = squareFrame(x: 10, at: 0, displayID: display)
+        frame.pixelBuffer = pixels ?? frame.pixelBuffer
         frame.heldAt = desk.time
         frame.fillTicket = ticket
         if ticket != nil { frame.origin = .snapshot }
@@ -273,6 +294,13 @@ private struct Rig {
         answer(ticket)
         #expect(heldRequests == 1)
         return checking
+    }
+}
+
+private func blackPixels() -> CVPixelBuffer? {
+    PixelBuffers.make(width: 320, height: 192) {
+        $0.setFillColor(gray: 0, alpha: 1)
+        $0.fill(CGRect(x: 0, y: 0, width: 320, height: 192))
     }
 }
 
@@ -903,19 +931,117 @@ private struct Rig {
 
     @Test func aChangeThatHidesSomethingGoesFirst() async throws {
         let rig = try await Rig()
+        rig.desk.open(200, "Docs", allowed: false)
         rig.desk.open(201, "Maps")
-        var plan = rig.desk.found.plan
-        plan.exceptedWindowIDs = [900]
-        let found = FoundScreen(
-            plan: plan,
-            startedAt: rig.desk.time,
-            listed: rig.desk.found.listed,
-            makeFilter: { _ in SCContentFilter() }
-        )
-        let checking = Task { await rig.source.use(found, for: rig.flow) { _ in nil } }
-        try await waitUntil(within: 20) { rig.display.isChanging }
+        let checking = try await rig.changing()
         #expect(rig.display.events == [.change])
         #expect(rig.flow.gate.isClosed)
+        await rig.finish(checking)
+    }
+
+    @Test func aRequestedPictureIsJudgedByWhatItsOwnFilterShows() async throws {
+        let rig = try await Rig(displays: 2)
+        let second = try #require(places[2])
+        rig.desk.open(201, "Maps", at: second)
+        let checking = try await rig.changing(0)
+        #expect(rig.flow.fillTicket(onDisplay: 2, at: second)?.sight == .nothing)
+        let ticket = try #require(rig.displays[1].asked.first)
+        #expect(ticket.sight == .something)
+        rig.answer(ticket)
+        await rig.finish(checking)
+        let released = await rig.release().filter { $0.fillTicket == ticket }
+        #expect(released.map(\.hasNothingToSee) == [false])
+    }
+
+    private func keeps(_ picture: ScreenFrame) async throws -> Bool {
+        let recorder = FrameRecorder(
+            context: try VisualTestFolder().context,
+            source: FakeFrameSource(),
+            frontWindow: FakeFrontWindow()
+        )
+        try await recorder.start()
+        await recorder.handle(CheckedFrame(frame: picture))
+        let kept = await recorder.frameCounts().kept == 1
+        let drops = await recorder.ledger.snapshot.drops
+        #expect(drops == (kept ? [:] : [.nothingToSee: 1]))
+        await recorder.stop()
+        return kept
+    }
+
+    @Test func aBlackWindowThatItsFilterShowsIsKept() async throws {
+        let rig = try await Rig(displays: 2)
+        rig.desk.open(201, "Maps", at: places[2])
+        let checking = try await rig.changing(0)
+        let ticket = try #require(rig.displays[1].asked.first)
+        rig.frame(on: 2, ticket: ticket, pixels: try #require(blackPixels()))
+        await rig.finish(checking)
+        let picture = try #require(await rig.release().first { $0.fillTicket == ticket })
+        #expect(PixelBuffers.isBlack(picture.pixelBuffer))
+        #expect(try await keeps(picture))
+    }
+
+    @Test func aPictureWhoseFilterShowsNothingIsNeitherAskedForNorSaved() async throws {
+        let rig = try await Rig()
+        let screen = try #require(places[1])
+        rig.desk.close(200)
+        rig.desk.open(201, "Maps", at: CGRect(x: 10, y: 10, width: 60, height: 60))
+        rig.desk.open(202, "Bank", at: screen, allowed: false)
+        let checking = try await rig.changing()
+        await rig.step(after: .seconds(3))
+        #expect(rig.display.events == [.change])
+        #expect(rig.looks.withLock { $0 } == 0)
+        let check = try #require(rig.flow.wanted.current)
+        var ticket = try #require(
+            rig.flow.gate.ticket(
+                onDisplay: 1,
+                at: screen,
+                requestedAt: rig.desk.time,
+                wanting: check.plan
+            )
+        )
+        ticket.wanted = check
+        #expect(ticket.windows.map(\.windowID) == [201])
+        #expect(ticket.sight == .nothing)
+        rig.frame(ticket: ticket, pixels: try #require(blackPixels()))
+        #expect(rig.heldRequests == 1)
+        await rig.finish(checking)
+        let picture = try #require(await rig.release().first { $0.fillTicket == ticket })
+        #expect(try await !keeps(picture))
+    }
+
+    @Test(arguments: [("Maps", "Maps 🔊"), ("Maps 🔊", "Maps"), ("Maps 🔊", "Maps 🔇")])
+    func aSoundSignThatChangesKeepsTheWindowChecked(_ before: String, _ after: String)
+        async throws
+    {
+        let rig = try await Rig()
+        rig.desk.open(201, before)
+        let checking = try await rig.changing()
+        let first = try #require(rig.display.asked.first)
+        rig.desk.open(201, after)
+        rig.answer(first)
+        #expect(rig.heldRequests == 1)
+        await rig.step(after: .seconds(2))
+        #expect(rig.display.asked.count == 2)
+        #expect(rig.looks.withLock { $0 } == 0)
+        #expect(rig.display.asked.last?.windows == first.windows)
+        #expect(rig.display.asked.last?.front == first.front)
+        rig.answer(try #require(rig.display.asked.last))
+        #expect(rig.heldRequests == 2)
+        await rig.finish(checking)
+        #expect(await rig.release().count { $0.fillTicket != nil } == 2)
+    }
+
+    @Test(arguments: ["Maps 🔴", "Maps🔊", "Bank 🔊"])
+    func anyOtherTitleChangeIsCheckedAgain(_ title: String) async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let first = try #require(rig.display.asked.first)
+        rig.desk.open(201, title)
+        rig.answer(first)
+        #expect(rig.heldRequests == 0)
+        await rig.step()
+        #expect(rig.looks.withLock { $0 } == 1)
         await rig.finish(checking)
     }
 

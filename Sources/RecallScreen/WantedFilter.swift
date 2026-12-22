@@ -95,7 +95,7 @@ extension FrameFlow {
                 wanting: check.plan
             )
         else { return .needsCheck }
-        guard ticket.ownWindow == nil,
+        guard ticket.ownWindow == nil, ticket.sight == .something,
             ticket.windows.contains(where: { windows.contains($0.windowID) })
         else { return .notNow }
         ticket.wanted = check

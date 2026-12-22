@@ -433,7 +433,7 @@ final class CaptureGate: @unchecked Sendable {
         }
         noteOwnWindow(in: admitted, on: displayID)
         if admitted.ownWindow == nil {
-            admitted.sight = sight(of: windows, on: displayID, at: displayFrame)
+            admitted.sight = sight(of: windows, on: displayID, at: displayFrame, wanting: wanted)
         }
         let listed: Set<UInt32> =
             switch admitted.visibility {
@@ -493,16 +493,20 @@ final class CaptureGate: @unchecked Sendable {
             requestedAt: requestedAt,
             ownWindow: admitted.ownWindow,
             sight: admitted.ownWindow == nil
-                ? sight(of: windows, on: displayID, at: displayFrame) : .something
+                ? sight(of: windows, on: displayID, at: displayFrame, wanting: wanted) : .something
         )
     }
 
     private func sight(
         of windows: [OnScreenWindow],
         on displayID: UInt32,
-        at displayFrame: CGRect
+        at displayFrame: CGRect,
+        wanting wanted: CaptureFilterPlan?
     ) -> Sight {
-        filters.sight(among: windows, on: displayID, at: displayFrame, time: now())
+        if let wanted {
+            return filters.sight(with: wanted, among: windows, at: displayFrame)
+        }
+        return filters.sight(among: windows, on: displayID, at: displayFrame, time: now())
     }
 
     private func judge(

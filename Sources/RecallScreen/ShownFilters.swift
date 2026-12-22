@@ -154,6 +154,20 @@ final class ShownFilters: @unchecked Sendable {
     }
 
     func sight(
+        with plan: CaptureFilterPlan,
+        among windows: [OnScreenWindow],
+        at frame: CGRect
+    ) -> Sight {
+        let leftOut = lock.withLock { self.leftOut }
+        let isEmpty = ShownFilter(plan).hasNothingToSee(
+            among: windows,
+            on: frame,
+            excluding: leftOut
+        )
+        return isEmpty ? .nothing : .something
+    }
+
+    func sight(
         among windows: [OnScreenWindow],
         on displayID: UInt32,
         at frame: CGRect,
