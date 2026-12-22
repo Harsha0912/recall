@@ -49,6 +49,7 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(moment.source.rawValue, at: 7)
             try statement.bind(moment.updatedAt?.timeIntervalSince1970, at: 8)
             _ = try statement.step()
+            database.momentSpan.note(moment)
             let rowID = database.lastInsertRowID
             try writeBlocks(of: moment.text, rowID: rowID)
             try index(rowID: rowID, moment: moment, command: nil)
@@ -94,6 +95,9 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(old.rowID, at: 4)
             try statement.bind(textChanged ? 1 : 0, at: 5)
             _ = try statement.step()
+            var stored = moment
+            stored.timestamp = old.moment.timestamp
+            database.momentSpan.note(stored)
             if reindex {
                 var indexed = moment
                 indexed.appName = old.moment.appName
