@@ -37,10 +37,11 @@ enum GrowthRuns {
             "\(process) \(f((moved.first { $0.0 == process }?.1 ?? 0) / wall * 100, 2))"
         }
         let counts = tally.take().sorted { $0.key < $1.key }.map { "\($0.key)=\(f($0.value, 0))" }
-        say("growth \(name) after \(done): \(shown.joined(separator: " ")) replayd_MB \(f(size())) \(counts.joined(separator: " "))")
+        say("growth \(name) after \(done) at \(f(Date().timeIntervalSince(launched), 0))s: \(shown.joined(separator: " ")) replayd_MB \(f(size())) \(counts.joined(separator: " "))")
     }
 
     static func run(_ name: String, batches: [Int]) async throws {
+        let limit = Double(ProcessInfo.processInfo.environment["PERF_BATCH_SECONDS"] ?? "") ?? 60
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess() else { return say("growth \(name): NOT ALLOWED") }
         let content = try await SCShareableContent.everything()
@@ -70,7 +71,7 @@ enum GrowthRuns {
         var done = 0
         try await measure(name, done: 0, tally: tally)
         for batch in batches {
-            let end = ContinuousClock.now + .seconds(60)
+            let end = ContinuousClock.now + .seconds(limit)
             for _ in 0..<batch where ContinuousClock.now < end {
                 done += 1
                 if name.hasSuffix("-filters") {
@@ -83,10 +84,16 @@ enum GrowthRuns {
                 } else if name.hasSuffix("-dropped") {
                     let next = try await open()
                     stream = next
+                } else if name.hasSuffix("-waiting") {
+                    try await Task.sleep(for: .milliseconds(40))
                 }
             }
             try await measure(name, done: done, tally: tally)
         }
+        try await stream.stopCapture()
+        try await measure(name + "-closed", done: done, tally: tally)
+        stream = try await open()
+        try await measure(name + "-opened-again", done: done, tally: tally)
         try? await stream.stopCapture()
     }
 }
