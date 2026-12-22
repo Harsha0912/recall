@@ -486,7 +486,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         startedAt: ContinuousClock.Instant,
         plan: CaptureFilterPlan,
         displays: [UInt32],
-        listed: [UInt32: Int32] = [:],
+        listed: [UInt32: Int32],
         makeFilter: @Sendable (UInt32) -> SCContentFilter?,
         update: @Sendable (UInt32, SCContentFilter) async -> Bool
     ) async -> FrameFlow.Surveyed {
