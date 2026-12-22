@@ -113,14 +113,16 @@ public struct SearchService: Sendable {
         guard !request.query.trimmingCharacters(in: .whitespaces).isEmpty,
             let query = try await engine.embed([request.query], as: .query).first
         else { return }
-        let floor = MeaningSearch.weakMatchFloor(model: engine.modelID)
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = Self.candidates(for: request)
         let filter = request.vectorFilter
         var screens: [Found] = []
         var speech: [Found] = []
+        var searched = 0
         if request.searchesScreen {
-            let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
+            let nearest = try search.nearestMoments(to: query, filter: filter, limit: candidates)
+            let matches = nearest.matches
+            searched += nearest.searched
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
             let chrome = try EmbeddingIndexer.chromeByApp(
                 for: moments.values.filter { request.keeps($0) },
@@ -130,7 +132,6 @@ public struct SearchService: Sendable {
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
                     return nil
                 }
-                if let floor, match.similarity < floor { lists.markWeak(.screen(moment)) }
                 let chunks = EmbeddingText.chunks(
                     of: moment,
                     maxCharacters: engine.maxCharacters,
@@ -140,15 +141,16 @@ public struct SearchService: Sendable {
             }
         }
         if request.searchesAudio {
-            let matches = try search.nearestTranscripts(
+            let nearest = try search.nearestTranscripts(
                 to: query,
                 filter: filter,
                 limit: candidates
             )
+            let matches = nearest.matches
+            searched += nearest.searched
             let records = try database.transcripts.segments(ids: matches.map(\.ownerID))
             speech = matches.compactMap { match in
                 guard let record = records[match.ownerID] else { return nil }
-                if let floor, match.similarity < floor { lists.markWeak(.audio(record)) }
                 let chunks = EmbeddingText.chunks(of: record, maxCharacters: engine.maxCharacters)
                 return (match.similarity, (.audio(record), Self.snippet(chunks, match.chunk)))
             }
@@ -158,10 +160,17 @@ public struct SearchService: Sendable {
             lists.add(speech.map(\.result), foundBy: .meaning)
             return
         }
+        let share = WordShare(request.query)
+        let rewardedScreens = Self.rewarding(share, in: screens)
+        let rewardedSpeech = Self.rewarding(share, in: speech)
+        if let floor = MeaningSearch.weakMatchFloor(model: engine.modelID, searched: searched) {
+            for match in rewardedScreens + rewardedSpeech where match.similarity < floor {
+                lists.markWeak(match.result.0)
+            }
+        }
         if request.mode == .hybrid {
-            let share = WordShare(request.query)
-            screens = Self.rewarding(share, in: screens)
-            speech = Self.rewarding(share, in: speech)
+            screens = rewardedScreens
+            speech = rewardedSpeech
         }
         lists.add(Self.alternating(screens, speech).map(\.result), foundBy: .meaning)
     }

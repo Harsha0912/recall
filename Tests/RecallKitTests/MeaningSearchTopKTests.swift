@@ -40,7 +40,8 @@ struct MeaningSearchTopKTests {
                     filter: VectorFilter(),
                     limit: limit
                 )
-                #expect(actual == Array(ranked.prefix(limit)), "rows \(end), limit \(limit)")
+                let expected = Array(ranked.prefix(limit))
+                #expect(actual.matches == expected, "rows \(end), limit \(limit)")
             }
         }
         let filtered = try search.nearestTranscripts(
@@ -49,7 +50,8 @@ struct MeaningSearchTopKTests {
             limit: 7
         )
         let speakerB = rows.filter { !owners.prefix(2).contains($0.ownerID) }
-        #expect(filtered == Array(allOwners(speakerB).prefix(7)))
+        #expect(filtered.searched == speakerB.count)
+        #expect(filtered.matches == Array(allOwners(speakerB).prefix(7)))
     }
 
     private func insert(_ rows: ArraySlice<StoredVector>, into database: RecallDatabase) throws {
@@ -116,10 +118,10 @@ struct MeaningSearchTopKTests {
             since: MeaningFixture.start,
             until: MeaningFixture.start.addingTimeInterval(60)
         )
-        let matches = try search.nearestMoments(to: [1], filter: filter, limit: .max)
-        #expect(matches == [.init(ownerID: winner.rowID, chunk: 1, similarity: -1)])
+        let nearest = try search.nearestMoments(to: [1], filter: filter, limit: .max)
+        #expect(nearest.matches == [.init(ownerID: winner.rowID, chunk: 1, similarity: -1)])
         let all = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 1)
         let lastID = try #require(pending.first { $0.moment.text == "end" }?.rowID)
-        #expect(all == [.init(ownerID: lastID, chunk: 0, similarity: .infinity)])
+        #expect(all.matches == [.init(ownerID: lastID, chunk: 0, similarity: .infinity)])
     }
 }

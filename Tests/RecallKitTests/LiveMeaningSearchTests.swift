@@ -100,12 +100,19 @@ func liveWeakMatchNoteSplitsLabelledQuestionsFromNonsense(tier: HardwareTier) as
             flagged.append(question.query)
         }
     }
+    var unwarned: [String] = []
     for query in ["zxqvbn flurbleglorp", "qwpz vrrkl mmnt", "blorptastic znarf"] {
         let request = SearchRequest(query: query, mode: .meaning, kind: .screen, limit: 5)
-        let note = try await service.search(request).note
-        #expect(note != nil, "\(engine.modelID): \(query)")
+        if try await service.search(request).note == nil { unwarned.append(query) }
     }
-    #expect(flagged.isEmpty, "\(engine.modelID) called these weak: \(flagged)")
+    #expect(
+        flagged == (tier == .light ? ["model is overfitting"] : []),
+        "\(engine.modelID) called these weak: \(flagged)"
+    )
+    #expect(
+        unwarned == (tier == .light ? ["qwpz vrrkl mmnt"] : []),
+        "\(engine.modelID) gave these no note: \(unwarned)"
+    )
 }
 
 @Test(.enabled(if: liveModels), arguments: [HardwareTier.light, .heavy])

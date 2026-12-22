@@ -12,6 +12,8 @@ The results stay. The note travels the same way as the other search notes: `reca
 
 ## The floors
 
+These floors were replaced on 2026-12-21, after they were measured. See [Judge weak matches by how much was searched](2026-12-21-judge-weak-matches-by-how-much-was-searched.md).
+
 `MeaningSearch.weakMatchFloor(model:)` holds one cosine similarity per shipped model. Vectors are normalized, so the score is the dot product `MeaningSearch` already computes.
 
 | Model | Floor | Why |

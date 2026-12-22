@@ -1,3 +1,4 @@
+import Foundation
 import RecallEmbeddings
 import RecallStorage
 
@@ -11,34 +12,48 @@ struct MeaningSearch {
     let store: EmbeddingStore
     let model: String
 
-    static func weakMatchFloor(model: String) -> Float? {
-        switch model {
-        case EmbeddingModel.potionBase8M.id: 0.25
-        case EmbeddingModel.bgeSmallEnglish.id: 0.6
-        default: nil
-        }
+    struct Nearest {
+        var matches: [Match]
+        var searched: Int
     }
 
-    func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
+    static func weakMatchFloor(model: String, searched: Int) -> Float? {
+        let small: Float
+        let perTenfold: Float
+        switch model {
+        case EmbeddingModel.potionBase8M.id: (small, perTenfold) = (0.25, 0.012)
+        case EmbeddingModel.bgeSmallEnglish.id: (small, perTenfold) = (0.558, 0.024)
+        default: return nil
+        }
+        let measured = min(max(searched, 20), 20_000)
+        return small + perTenfold * log10(Float(measured) / 20)
+    }
+
+    func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> Nearest {
         var matches = TopMatches(limit: limit)
         try store.forEachMomentVector(model: model, filter: filter) { stored in
             matches.consider(stored, query: query)
         }
-        return matches.top()
+        return Nearest(matches: matches.top(), searched: matches.searched)
     }
 
-    func nearestTranscripts(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
+    func nearestTranscripts(
+        to query: [Float],
+        filter: VectorFilter,
+        limit: Int
+    ) throws -> Nearest {
         var matches = TopMatches(limit: limit)
         try store.forEachTranscriptVector(model: model, filter: filter) { stored in
             matches.consider(stored, query: query)
         }
-        return matches.top()
+        return Nearest(matches: matches.top(), searched: matches.searched)
     }
 
     private struct TopMatches {
         let limit: Int
         private var best: [Int64: Match] = [:]
         private var cutoff: Match?
+        private(set) var searched = 0
 
         init(limit: Int) {
             self.limit = limit
@@ -46,6 +61,7 @@ struct MeaningSearch {
 
         mutating func consider(_ stored: StoredVector, query: [Float]) {
             guard limit > 0, stored.vector.count == query.count else { return }
+            searched += 1
             let similarity = VectorMath.dot(stored.vector, query)
             let match = Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity)
             if let cutoff, !Self.ranksBefore(match, cutoff) { return }
