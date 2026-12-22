@@ -335,10 +335,17 @@ struct SettingsView: View {
                             .foregroundStyle(step.isDone ? .green : .orange)
                             .accessibilityHidden(true)
                         }
-                        Button("Review…") {
-                            PermissionGuide.shared.open(step.permission)
+                        if step.isDone || !PermissionGuide.guided.contains(step.permission) {
+                            Button("Review…") {
+                                PermissionGuide.shared.open(step.permission)
+                            }
+                            .accessibilityLabel("Review \(step.title) in System Settings")
+                        } else {
+                            Button("Allow…") {
+                                Task { await PermissionGuide.shared.begin(step.permission) }
+                            }
+                            .accessibilityLabel("Allow \(step.title)")
                         }
-                        .accessibilityLabel("Review \(step.title) in System Settings")
                     } label: {
                         Text(step.title)
                         Text(step.why)

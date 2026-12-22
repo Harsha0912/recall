@@ -6,14 +6,16 @@ import RecallKit
 @Observable
 final class PermissionGuideModel {
     enum Stage: Equatable {
-        case drag, dragging, dropped, steps, moveFirst
+        case drag, dragging, dropped, steps, moveFirst, removeFirst, reopen, openFromFinder
     }
 
     let permission: Permission
     let name: String
     let bundle: URL
     var side = PermissionGuidePlacement.Side.below
+    var hasTriedClearing = false
     private(set) var stage: Stage
+    private var start = Stage.drag
 
     init(permission: Permission, bundle: URL, name: String, isTemporary: Bool) {
         self.permission = permission
@@ -23,7 +25,9 @@ final class PermissionGuideModel {
     }
 
     var stages: [Stage] {
-        stage == .moveFirst ? [.moveFirst] : [.drag, .dragging, .dropped, .steps]
+        stage == .moveFirst
+            ? [.moveFirst]
+            : [.drag, .dragging, .dropped, .steps, .removeFirst, .reopen, .openFromFinder]
     }
 
     func sample(at stage: Stage) -> PermissionGuideModel {
@@ -37,7 +41,12 @@ final class PermissionGuideModel {
         return sample
     }
 
-    var showsTile: Bool { stage == .drag || stage == .dragging || stage == .dropped }
+    var showsTile: Bool {
+        switch stage {
+        case .drag, .dragging, .dropped, .removeFirst: true
+        case .steps, .moveFirst, .reopen, .openFromFinder: false
+        }
+    }
     var showsArrow: Bool { stage == .drag }
 
     func dragBegan() {
@@ -48,7 +57,7 @@ final class PermissionGuideModel {
     func dragEnded(accepted: Bool, overSettings: Bool) {
         guard stage == .dragging else { return }
         guard overSettings else {
-            stage = .drag
+            stage = start
             return
         }
         stage = accepted ? .dropped : .steps
@@ -61,7 +70,23 @@ final class PermissionGuideModel {
 
     func showDrag() {
         guard stage != .moveFirst else { return }
-        stage = .drag
+        stage = start
+    }
+
+    func askToRemove() {
+        guard stage == .drag else { return }
+        start = .removeFirst
+        stage = start
+    }
+
+    func askToReopen() {
+        guard stage == .drag else { return }
+        stage = .reopen
+    }
+
+    func askToOpenFromFinder() {
+        guard stage == .drag else { return }
+        stage = .openFromFinder
     }
 
     var title: String {
@@ -70,6 +95,9 @@ final class PermissionGuideModel {
         case .dropped: "Check that \(name)’s switch is on"
         case .steps: "Add \(name) with the + button"
         case .moveFirst: "Move \(name) to Applications first"
+        case .removeFirst: "Remove the old \(name) first"
+        case .reopen: "Quit and reopen \(name)"
+        case .openFromFinder: "Open \(name) from Finder"
         }
     }
 
@@ -87,6 +115,14 @@ final class PermissionGuideModel {
         case .moveFirst:
             "This is a temporary copy. Quit it, drag \(name) into Applications and open it "
                 + "from there. Then allow access."
+        case .removeFirst:
+            "If \(name) is already in the list, select it and click −. Its switch can be on and "
+                + "still belong to your old copy. Then drag this \(name) into the list."
+        case .reopen:
+            "macOS already allows this. \(name) can use it after you quit and reopen it."
+        case .openFromFinder:
+            "Another copy is open, or a different app started this one. Quit every \(name), open "
+                + "it from Finder, then choose Allow again."
         }
     }
 
