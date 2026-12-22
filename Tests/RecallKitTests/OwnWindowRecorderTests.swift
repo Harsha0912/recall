@@ -144,7 +144,7 @@ private struct Rig {
         )
     }
 
-    func picture(apps: [String]?, browserWindows: Int = 0) throws {
+    func picture(apps: [String]?, browserWindows: Int = 0, showing copies: [UUID] = []) throws {
         let files = try context.mediaFiles.store()
         let path = try files.write(
             Data("movie".utf8),
@@ -162,7 +162,8 @@ private struct Rig {
                 width: 64,
                 height: 36
             ),
-            frames: [PendingFrame(capturedAt: old, offsetMilliseconds: 0)]
+            frames: [PendingFrame(capturedAt: old, offsetMilliseconds: 0)],
+            showing: copies
         )
         guard let apps else { return }
         try CoverageWriter(database: database, files: context.mediaFiles).attest(
@@ -496,6 +497,116 @@ private struct Rig {
     let shown = try rig.original()
     try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 3)
     #expect(try !rig.review.allows(rig.view([shown], spans: true)))
+}
+
+@Test func recordingMoreShowsOnlyRecallRecordingsMadeUnderTheRulesInEffect() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    let copy = try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 3)
+    let views = [try rig.view([shown], spans: true), try rig.view([copy])]
+    func shows() throws -> [Bool] { try views.map { try rig.review.allows($0, more: true) } }
+    #expect(try shows() == [false, false])
+    func note(_ copy: Moment) throws {
+        _ = try WindowCopyRules.note(
+            copy.id,
+            under: ConfigFile.load(dataDirectory: rig.folder),
+            in: rig.folder,
+            database: rig.database
+        )
+    }
+    try note(copy)
+    #expect(try shows() == [true, true])
+    #expect(try views.map { try rig.review.allows($0) } == [false, false])
+    let file = rig.folder.appendingPathComponent("own-windows.json")
+    let old = try Data(contentsOf: file)
+    let time = rig.old.timeIntervalSinceReferenceDate
+    let timedHide: [String: Any] = [
+        "aiHiddenIntervals": [
+            ["bundleID": "com.example.Vault", "start": time + 1_000, "end": time + 2_000]
+        ]
+    ]
+    try rig.write(timedHide)
+    #expect(try shows() == [false, false])
+    try note(try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 50))
+    try old.write(to: file)
+    #expect(try shows() == [false, false])
+    for rules in [
+        ["excludedBundleIDs": ["com.example.Diary"]], ["excludedHosts": ["clinic.example"]],
+        ["claudeHiddenBundleIDs": ["com.example.Vault"]],
+    ] {
+        try rig.write(rules)
+        #expect(try shows() == [false, false], "\(rules)")
+        try note(try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 100))
+        #expect(try shows() == [false, false], "\(rules)")
+    }
+    for rules in [
+        ["excludedBundleIDs": [OwnApp.bundleID]], ["claudeHiddenBundleIDs": [OwnApp.bundleID]],
+    ] {
+        try rig.write(rules)
+        let last = try rig.original(app: "Recall", bundleID: OwnApp.bundleID, at: 200)
+        try note(last)
+        #expect(try !rig.review.allows(rig.view([last]), more: true), "\(rules)")
+    }
+}
+
+@Test func recordingMoreShowsAPictureOfRecallOnlyThroughItsOwnRecording() throws {
+    let recall = ["com.apple.Notes", OwnApp.bundleID]
+    for (rules, apps, isCopy, allowed) in [
+        ([:], recall, true, true), ([:], recall, false, false),
+        (["claudeHiddenBundleIDs": ["com.example.Vault"]], recall, true, true),
+        (["claudeHiddenBundleIDs": ["com.example.Vault"]], recall, false, false),
+        (
+            ["claudeHiddenBundleIDs": ["com.example.Vault"]], ["com.example.Vault"] + recall, true,
+            false
+        ),
+        (["excludedBundleIDs": ["com.apple.Notes"]], recall, true, false),
+    ] as [([String: [String]], [String], Bool, Bool)] {
+        let rig = try Rig(config: rules)
+        defer { rig.remove() }
+        let front =
+            isCopy
+            ? try rig.original(app: "Recall", bundleID: OwnApp.bundleID)
+            : try rig.original(app: "Reader", bundleID: "com.example.Reader")
+        if isCopy {
+            _ = try WindowCopyRules.note(
+                front.id,
+                under: ConfigFile.load(dataDirectory: rig.folder),
+                in: rig.folder,
+                database: rig.database
+            )
+        }
+        try rig.picture(apps: apps.sorted(), showing: isCopy ? [front.id] : [])
+        let view = try rig.view([front], spans: true)
+        #expect(try rig.review.allows(view, more: true) == allowed, "\(rules) \(apps) \(isCopy)")
+        #expect(try !rig.review.allows(view))
+    }
+}
+
+@Test func aRecallWindowShowingItsOwnLatestRecordingKeepsRecording() async throws {
+    let clock = StoppedClock()
+    let rig = try Rig(clock: { clock.now })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view())
+    #expect(try await rig.becomes(true))
+    let copy = try #require(try rig.copies().last)
+    clock.move(by: 1)
+    var view = try rig.view([copy], title: "Timeline")
+    view.spans = [copy.timestamp.addingTimeInterval(-8)...copy.timestamp.addingTimeInterval(8)]
+    rig.recorder.show(view)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!rig.isRecording)
+    var state = RecordingState()
+    state.ownWindows = .always
+    state.ownWindowsMore = true
+    rig.recorder.follow(state)
+    #expect(try await rig.becomes(true))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(rig.isRecording)
+    _ = try rig.database.deleteRecords(from: copy.timestamp, to: clock.now)
+    #expect(try await rig.becomes(false))
+    #expect(try rig.copies().isEmpty)
 }
 
 @Test func aCopyAlwaysExpiresBeforeTheMemoryItShows() throws {

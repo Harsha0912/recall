@@ -156,6 +156,30 @@ private final class ClosedRemote: RemoteSetupModel {
 }
 
 @MainActor
+@Test func aListThatAddsRecallsNewestRecordingsByItselfIsNeverRecorded() throws {
+    let model = SearchPanelModel()
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 1_000),
+        appName: OwnApp.name,
+        bundleID: OwnApp.bundleID,
+        windowTitle: "Quick Search",
+        text: "saved",
+        source: .accessibility
+    )
+    let own = SearchItem(source: .screen(moment), snippet: "saved", score: 1, foundBy: [.keyword])
+    for (query, items, recorded) in [
+        ("", [own], false), ("  ", [screen("other", at: 900), own], false),
+        ("saved", [own], true), ("", [screen("other", at: 900)], true),
+    ] {
+        model.request.query = query
+        model.accept(SearchResponse(items: items, mode: .keyword), for: model.request)
+        let view = OwnWindowScene.view(of: model, windowID: 9, more: true)
+        #expect((view != nil) == recorded, "\(query) \(items.count)")
+        #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
+    }
+}
+
+@MainActor
 @Test func aSearchThatOnlyNamesAnAppIsLeftOut() {
     let model = SearchPanelModel()
     #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
