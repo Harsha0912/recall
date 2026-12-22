@@ -15,6 +15,7 @@ HOURS = 11 * 3600
 QUIET = 90
 SCREENS = 1_200
 SPEECH = 600
+LONGEST = 40
 SMALL = set(week.STOP) | {"about", "would", "could", "there", "where", "which", "their", "after"}
 
 
@@ -22,7 +23,34 @@ def load(folder):
     moments = []
     for path in sorted(pathlib.Path(folder).glob("part-*.jsonl")):
         moments += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    talks = {}
+    for path in sorted(pathlib.Path(folder).glob("talk-*.jsonl")):
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            talks[row["id"]] = row
+    for moment in moments:
+        if moment["id"] in talks:
+            moment["speech"] = heard(talks[moment["id"]]["speech"])
+            moment["questions"] = moment["questions"] + talks[moment["id"]]["questions"]
     return moments
+
+
+def heard(turns):
+    cut = []
+    for turn in turns:
+        line = []
+        for sentence in re.split(r"(?<=[.?!]) ", turn["text"]):
+            words = sentence.split()
+            if line and len(line) + len(words) > LONGEST:
+                cut.append(turn | {"text": " ".join(line)})
+                line = []
+            line += words
+            while len(line) > LONGEST:
+                cut.append(turn | {"text": " ".join(line[:LONGEST])})
+                line = line[LONGEST:]
+        if line:
+            cut.append(turn | {"text": " ".join(line)})
+    return cut
 
 
 class Background:
