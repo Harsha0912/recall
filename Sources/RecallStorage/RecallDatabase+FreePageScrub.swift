@@ -13,6 +13,20 @@ extension RecallDatabase {
         temporaryFolder: URL = FileManager.default.temporaryDirectory,
         availableBytes: (URL) -> Int64? = { DatabaseUpgrade.availableBytes(in: $0) }
     ) throws -> FreePageScrub {
+        try scrubFreePagesOnceIfDue(
+            rewritten: rewritten,
+            temporaryFolder: temporaryFolder,
+            availableBytes: availableBytes,
+            rewrite: { try $0.execute("VACUUM") }
+        )
+    }
+
+    func scrubFreePagesOnceIfDue(
+        rewritten: Bool = false,
+        temporaryFolder: URL = FileManager.default.temporaryDirectory,
+        availableBytes: (URL) -> Int64? = { DatabaseUpgrade.availableBytes(in: $0) },
+        rewrite: (Database) throws -> Void
+    ) throws -> FreePageScrub {
         try database.locked {
             if try Schema.hasScrubbedFreePages(database) { return .alreadyDone }
             if !rewritten {
@@ -25,10 +39,16 @@ extension RecallDatabase {
                     }
                 }
                 do {
-                    try rewriteUsingDisk()
+                    try usingDiskForTemporaryFiles { try rewrite(database) }
                 } catch {
                     _ = try? emptyJournal()
                     throw error
+                }
+            }
+            if rewritten { database.setBusyTimeout(milliseconds: 250) }
+            defer {
+                if rewritten {
+                    database.setBusyTimeout(milliseconds: Database.busyTimeoutMilliseconds)
                 }
             }
             guard try emptyJournal() else { return .waitingForReaders }
@@ -37,10 +57,10 @@ extension RecallDatabase {
         }
     }
 
-    private func rewriteUsingDisk() throws {
+    private func usingDiskForTemporaryFiles(_ body: () throws -> Void) throws {
         try database.execute("PRAGMA temp_store = FILE")
         defer { try? database.execute("PRAGMA temp_store = DEFAULT") }
-        try database.execute("VACUUM")
+        try body()
     }
 
     private func emptyJournal() throws -> Bool {

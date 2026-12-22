@@ -213,6 +213,44 @@ private let laterMarker = "drumplestavikon"
     #expect(after.database + after.wal == 0)
 }
 
+@Test func aRewriteThatRunsOutOfSpaceGivesItBackAndRunsAgain() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try leaveDeletedText(oldMarker, in: database, forgetScrub: true)
+    let journal = temp.url.path + "-wal"
+    let size = {
+        (try? FileManager.default.attributesOfItem(atPath: journal)[.size] as? Int) ?? 0
+    }
+    var grown = 0
+
+    #expect(throws: StorageError.sqlite(code: SQLITE_FULL, message: "full")) {
+        try database.scrubFreePagesOnceIfDue(rewrite: { connection in
+            try connection.execute("BEGIN IMMEDIATE")
+            try connection.execute("PRAGMA cache_spill = 1")
+            try connection.execute("CREATE TABLE half_copied (body BLOB)")
+            try connection.execute(
+                """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 16)
+                INSERT INTO half_copied SELECT randomblob(1048576) FROM n
+                """
+            )
+            grown = size()
+            try connection.execute("ROLLBACK")
+            throw StorageError.sqlite(code: SQLITE_FULL, message: "full")
+        })
+    }
+
+    #expect(grown > 1_048_576)
+    #expect(size() == 0)
+    #expect(try temporaryStore(of: database) == 0)
+    #expect(try !Schema.hasScrubbedFreePages(database.database))
+    #expect(try database.moments.search("kept").count == 1)
+    #expect(try database.scrubFreePagesOnceIfDue() == .done)
+    let scanner = PageScanner(key: try #require(try temp.keyStore.readKey()))
+    let after = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
+    #expect(after.database + after.wal == 0)
+}
+
 @Test func scrubKeepsItsCopyOutOfMemory() throws {
     let database = try TempDatabase().openDatabase()
     try database.database.execute(
