@@ -1,0 +1,65 @@
+#include <errno.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static atomic_long seen, grown;
+static long num(const char *k) { const char *v = getenv(k); return v ? atol(v) : 0; }
+static int ours(const char *p) { const char *r = getenv("HUNT_ROOT"); return r && p && strstr(p, r); }
+static int fdours(int fd, struct stat *s) {
+  char p[1024]; int e = errno;
+  int ok = fcntl(fd, F_GETPATH, p) == 0 && ours(p) && fstat(fd, s) == 0 && S_ISREG(s->st_mode);
+  errno = e; return ok;
+}
+static int armed(void) { const char *f = getenv("HUNT_ARMED"); int e = errno; int ok = !f || access(f, F_OK) == 0; errno = e; return ok; }
+static int step(void) {
+  if (!armed()) return 0;
+  long n = atomic_fetch_add(&seen, 1) + 1;
+  return num("HUNT_KILL_AT") == n;
+}
+static int full(void) {
+  if (!armed()) return 0;
+  long n = atomic_fetch_add(&grown, 1) + 1, at = num("HUNT_FULL_AT");
+  return at && n >= at && n < at + num("HUNT_FULL_FOR");
+}
+__attribute__((destructor)) static void report(void) {
+  const char *f = getenv("HUNT_COUNT"); if (!f) return;
+  FILE *o = fopen(f, "w"); if (o) { fprintf(o, "%ld %ld\n", atomic_load(&seen), atomic_load(&grown)); fclose(o); }
+}
+static void die(void) { kill(getpid(), SIGKILL); for (;;) pause(); }
+ssize_t w_pwrite(int fd, const void *b, size_t n, off_t o) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) { if (num("HUNT_TORN")) pwrite(fd, b, n / 2, o); die(); }
+    if (o + (off_t)n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return pwrite(fd, b, n, o);
+}
+ssize_t w_write(int fd, const void *b, size_t n) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) { if (num("HUNT_TORN")) write(fd, b, n / 2); die(); }
+    if (lseek(fd, 0, SEEK_CUR) + (off_t)n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return write(fd, b, n);
+}
+int w_ftruncate(int fd, off_t n) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) die();
+    if (n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return ftruncate(fd, n);
+}
+int w_unlink(const char *p) { if (ours(p) && step()) die(); return unlink(p); }
+int w_rename(const char *a, const char *b) { if (ours(a) && step()) die(); return rename(a, b); }
+int w_renamex(const char *a, const char *b, unsigned f) { if (ours(a) && step()) die(); return renamex_np(a, b, f); }
+extern ssize_t write_nc(int, const void *, size_t) __asm("_write$NOCANCEL");
+extern ssize_t pwrite_nc(int, const void *, size_t, off_t) __asm("_pwrite$NOCANCEL");
+#define I(r, o) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } i_##r##_##o = { (void *)r, (void *)o }
+I(w_pwrite, pwrite); I(w_write, write); I(w_ftruncate, ftruncate); I(w_write, write_nc); I(w_pwrite, pwrite_nc);
+I(w_unlink, unlink); I(w_rename, rename); I(w_renamex, renamex_np);
