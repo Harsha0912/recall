@@ -104,6 +104,8 @@ public struct AudioChunker: Sendable {
         open != nil || !leftover.isEmpty
     }
 
+    var openSince: Date? { open?.startedAt }
+
     var heldSamples: Int {
         (open?.samples.count ?? 0) + leftover.count + preRoll.count
     }
