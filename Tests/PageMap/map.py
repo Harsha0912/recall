@@ -135,6 +135,7 @@ try:
         while time.time() < until:
             small(step)
             time.sleep(1)
+        look(f"plain, {step}", 0)
     look("plain", 0)
     for path, name in [("/long", "long"), ("/long#end", "long, scrolled"), ("/drawn", "drawn"), ("/drawn-long", "drawn, long"), ("/drawn-long#end", "drawn, scrolled"), ("/frames", "frames"), ("/form", "form")]:
         go(path)

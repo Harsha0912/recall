@@ -68,6 +68,22 @@ func tree(_ window: AXUIElement, small: Bool) -> [String: Any] {
     return result
 }
 
+func shares(_ path: String, _ wanted: [(String, [Int])]) -> [String: Double] {
+    guard let image = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [:] }
+    let (width, height) = (160, 100)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return [:] }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    var counts: [String: Int] = [:]
+    for index in 0..<(width * height) {
+        let pixel = (0..<3).map { Int(pixels[index * 4 + $0]) }
+        for (name, target) in wanted where zip(pixel, target).allSatisfy({ abs($0 - $1) <= 42 }) { counts[name, default: 0] += 1 }
+    }
+    return counts.mapValues { Double($0) / Double(width * height) }
+}
+
 func front() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
 
 switch args[1] {
@@ -91,6 +107,16 @@ case "key":
         usleep(40_000)
     }
     print(true)
+case "colors":
+    let wanted = args[3].split(separator: ",").map { pair -> (String, [Int]) in
+        let parts = pair.split(separator: "=")
+        let value = Int(parts[1], radix: 16) ?? 0
+        return (String(parts[0]), [value >> 16, value >> 8 & 255, value & 255])
+    }
+    for path in args[4...] {
+        let found = shares(path, wanted).filter { $0.value >= 0.12 }
+        print(path, found.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value * 100))" }.joined(separator: " "))
+    }
 case "press":
     var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0
