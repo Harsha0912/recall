@@ -76,6 +76,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         self.model = model
         model.isReturning = returning
         model.hasMoved = moved
+        if returning { window.title = "Recall" }
         model.startPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)

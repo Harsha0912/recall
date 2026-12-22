@@ -7,6 +7,7 @@ final class PermissionGuide {
     static let shared = PermissionGuide()
     static let guided: Set<Permission> = [.accessibility, .screenRecording]
     static let patience: TimeInterval = 300
+    static let longest: TimeInterval = 900
 
     var openSettings: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var isGranted: (Permission) -> Bool = { Permissions.current().state(of: $0) == .granted }
@@ -19,21 +20,24 @@ final class PermissionGuide {
         PermissionEntry.live.clear($0)
     }
     var schedules = true
+    var displays = true
 
     private(set) var model: PermissionGuideModel?
     private(set) var panel: PermissionGuidePanel?
     private(set) var placement: PermissionGuidePlacement?
     private var clearing: Permission?
+    private(set) var isShown = false
     private var timer: Timer?
     private var lastSettings: CGRect?
     private var lastSeen: TimeInterval = 0
+    private var opened: TimeInterval = 0
     private var lastMoved: TimeInterval = -.infinity
     private var lastChecked: TimeInterval = -.infinity
     private var hasSeenSettings = false
-    private var heights: [CGFloat: CGFloat] = [:]
-    private var measured: PermissionGuideModel.Stage?
+    private var heights: [PermissionGuideModel.Stage: [CGFloat: CGFloat]] = [:]
 
     var isOpen: Bool { model != nil }
+    var isWatching: Bool { timer != nil }
 
     func open(_ permission: Permission) {
         guard let url = permission.settingsURL else { return }
@@ -50,6 +54,7 @@ final class PermissionGuide {
         )
         hasSeenSettings = false
         lastSeen = now()
+        opened = lastSeen
         lastMoved = -.infinity
         lastChecked = -.infinity
         schedule(after: 0.1)
@@ -63,6 +68,7 @@ final class PermissionGuide {
         clearing = permission
         let clear = clearOldEntry
         let outcome = await Task.detached { clear(permission) }.value
+        guard clearing == permission else { return }
         clearing = nil
         open(permission)
         switch outcome {
@@ -73,15 +79,16 @@ final class PermissionGuide {
     }
 
     func close() {
+        clearing = nil
         timer?.invalidate()
         timer = nil
-        panel?.orderOut(nil)
+        hide()
         panel?.contentView = nil
         panel = nil
         placement = nil
         lastSettings = nil
         heights = [:]
-        measured = nil
+        PermissionGuideDesktop.forgetNames()
         model = nil
     }
 
@@ -93,26 +100,26 @@ final class PermissionGuide {
             if isGranted(model.permission) { return close() }
         }
         guard model.stage != .dragging else { return schedule(after: 0.25) }
+        guard time - opened < Self.longest, time - lastSeen < Self.patience else { return close() }
         let desktop = desktop()
         if !desktop.isSettingsRunning, hasSeenSettings || time - lastSeen > 15 { return close() }
         guard let settings = desktop.settings else {
-            if time - lastSeen > Self.patience { return close() }
-            panel?.orderOut(nil)
+            hide()
             return schedule(after: 0.5)
         }
         hasSeenSettings = true
-        lastSeen = time
+        if desktop.isInFront { lastSeen = time }
         if settings != lastSettings { lastMoved = time }
         lastSettings = settings
         guard desktop.isInFront, let screen = screen(for: settings) else {
-            panel?.orderOut(nil)
-            return schedule(after: 0.25)
+            hide()
+            return schedule(after: 0.5)
         }
         place(model, settings: settings, screen: screen)
         if let placement, !desktop.questions.contains(where: placement.frame.intersects) {
             show(model)
         } else {
-            panel?.orderOut(nil)
+            hide()
         }
         schedule(after: time - lastMoved < 0.5 ? 1 / 60 : 0.1)
     }
@@ -120,6 +127,11 @@ final class PermissionGuide {
     func dragEnded(accepted: Bool, at point: NSPoint) {
         model?.dragEnded(accepted: accepted, overSettings: lastSettings?.contains(point) == true)
         update()
+    }
+
+    private func hide() {
+        isShown = false
+        panel?.orderOut(nil)
     }
 
     private func screen(for settings: CGRect) -> CGRect? {
@@ -131,18 +143,31 @@ final class PermissionGuide {
     }
 
     private func place(_ model: PermissionGuideModel, settings: CGRect, screen: CGRect) {
-        if measured != model.stage {
-            measured = model.stage
-            for width in [PermissionGuidePlacement.wide, PermissionGuidePlacement.narrow] {
-                let sample = NSHostingView(rootView: view(model, width: width))
-                heights[width] = sample.fittingSize.height.rounded(.up)
-            }
-        }
-        let placement = PermissionGuidePlacement.fit(settings: settings, screen: screen) {
-            heights[$0] ?? 0
-        }
+        if heights.isEmpty { heights = measure(model) }
+        let placement = PermissionGuidePlacement.fit(
+            settings: settings,
+            screen: screen,
+            height: { [heights] in heights[model.stage]?[$0] ?? 0 },
+            tallest: { [heights] width in heights.values.compactMap { $0[width] }.max() ?? 0 }
+        )
         self.placement = placement
         if model.side != placement.side { model.side = placement.side }
+    }
+
+    private func measure(
+        _ model: PermissionGuideModel
+    ) -> [PermissionGuideModel.Stage: [CGFloat: CGFloat]] {
+        var found: [PermissionGuideModel.Stage: [CGFloat: CGFloat]] = [:]
+        for stage in model.stages {
+            let sample = model.sample(at: stage)
+            for side in [PermissionGuidePlacement.Side.below, .right] {
+                sample.side = side
+                let width = PermissionGuidePlacement.width(for: side)
+                let host = NSHostingView(rootView: view(sample, width: width))
+                found[stage, default: [:]][width] = host.fittingSize.height.rounded(.up)
+            }
+        }
+        return found
     }
 
     private func show(_ model: PermissionGuideModel) {
@@ -151,12 +176,15 @@ final class PermissionGuide {
         let panel = panel ?? PermissionGuidePanel()
         if panel.guideWidth != width {
             panel.guideWidth = width
-            panel.contentView = PermissionGuideHost(rootView: view(model, width: width))
+            let host = PermissionGuideHost(rootView: view(model, width: width))
+            host.sizingOptions = []
+            panel.contentView = host
         }
         if panel.frame != placement.frame { panel.setFrame(placement.frame, display: true) }
         let isNew = self.panel == nil
         self.panel = panel
-        guard schedules, !panel.isVisible else { return }
+        isShown = true
+        guard displays, !panel.isVisible else { return }
         panel.orderFrontRegardless()
         if isNew {
             NSAccessibility.post(

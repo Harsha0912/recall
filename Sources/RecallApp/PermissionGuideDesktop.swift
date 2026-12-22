@@ -13,6 +13,7 @@ struct PermissionGuideDesktop: Equatable {
     static let questionOwners: Set<String> = [
         "universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent",
         "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "tccd",
+        "com.apple.appkit.xpc.openAndSavePanelService",
     ]
 
     var settings: CGRect?
@@ -35,6 +36,7 @@ struct PermissionGuideDesktop: Equatable {
             questionOwners.contains(window.owner)
                 || window.owner.hasPrefix("Open and Save Panel Service")
                 || (window.process == settingsProcess && window != main && window.layer == 0)
+                || (window.process == own && frontmost == own && window.layer == 0)
         }
         return Self(
             settings: main?.frame,
@@ -42,6 +44,22 @@ struct PermissionGuideDesktop: Equatable {
             isSettingsRunning: true,
             isInFront: frontmost == settingsProcess || frontmost == own
         )
+    }
+
+    @MainActor private static var names: [pid_t: String] = [:]
+
+    @MainActor
+    private static func name(of process: pid_t, shown: String?) -> String {
+        if let known = names[process] { return known }
+        let app = NSRunningApplication(processIdentifier: process)
+        let name = app?.executableURL?.lastPathComponent ?? shown ?? ""
+        names[process] = name
+        return name
+    }
+
+    @MainActor
+    static func forgetNames() {
+        names = [:]
     }
 
     @MainActor
@@ -64,7 +82,7 @@ struct PermissionGuideDesktop: Equatable {
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }
             return Window(
-                owner: info[kCGWindowOwnerName] as? String ?? "",
+                owner: name(of: process, shown: info[kCGWindowOwnerName] as? String),
                 process: process,
                 layer: info[kCGWindowLayer] as? Int ?? 0,
                 frame: CGRect(

@@ -25,10 +25,10 @@ private func report(
     #expect(steps.map(\.buttonTitle) == ["Allowed", "Allow…", "Allow…"])
 }
 
-@Test func onlyScreenRecordingWarnsAboutQuitAndReopen() {
+@Test func theListsAreExplainedWithoutDraggingAndOnlyScreenRecordingMayReopen() {
     let steps = OnboardingStep.steps(for: report(.denied, .denied, .denied))
-    #expect(steps.compactMap(\.note).count == 1)
-    #expect(steps[1].note?.contains("Quit & Reopen") == true)
+    #expect(steps.map { $0.note?.contains("click +") == true } == [true, true, false])
+    #expect(steps.map { $0.note?.contains("Quit & Reopen") == true } == [false, true, false])
     #expect(steps.allSatisfy { !$0.why.isEmpty })
 }
 
@@ -72,12 +72,14 @@ private func report(
     var opened: [URL] = []
     var asked: [Permission] = []
     var guided: [Permission] = []
+    var ended = 0
     let model = OnboardingModel(
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.denied, .denied, .notAsked) },
         ask: { asked.append($0) },
         openSettings: { opened.append($0) },
-        guide: { guided.append($0) }
+        guide: { guided.append($0) },
+        endGuide: { ended += 1 }
     )
 
     await model.allow(.accessibility)
@@ -86,7 +88,9 @@ private func report(
     #expect(asked.isEmpty)
     #expect(opened.isEmpty)
 
+    #expect(ended == 0)
     await model.allow(.microphone)
+    #expect(ended == 1)
     #expect(asked == [.microphone])
     #expect(guided.count == 2)
     #expect(model.missing == [.accessibility, .screenRecording, .microphone])

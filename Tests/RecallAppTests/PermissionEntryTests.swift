@@ -148,6 +148,24 @@ private func guide(
 }
 
 @MainActor
+@Test func endingSetupWhileClearingOpensNothing() async {
+    let calls = Calls()
+    let started = OSAllocatedUnfairLock(initialState: false)
+    let guide = guide(.cleared, calls: calls)
+    guide.clearOldEntry = { _ in
+        started.withLock { $0 = true }
+        Thread.sleep(forTimeInterval: 0.2)
+        return .cleared
+    }
+    let begun = Task { await guide.begin(.accessibility) }
+    while !started.withLock({ $0 }) { await Task.yield() }
+    guide.close()
+    await begun.value
+    #expect(guide.model == nil)
+    #expect(calls.all.isEmpty)
+}
+
+@MainActor
 @Test func nothingIsClearedForAWorkingPermissionTheMicrophoneOrATemporaryCopy() async {
     let calls = Calls()
     await guide(.cleared, calls: calls, granted: true).begin(.accessibility)
