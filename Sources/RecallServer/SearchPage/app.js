@@ -7,6 +7,8 @@ import { rememberAmbiguousResults, showTranscript } from "./transcript.js";
 
 const HOUR_MS = 60 * 60_000;
 const AROUND_MS = HOUR_MS / 2;
+const PAUSED = "Recall is paused, so nothing new is saved. "
+  + "Choose Resume Recording in the Recall menu to start again.";
 
 const form = document.getElementById("search-form");
 const status = document.getElementById("status");
@@ -131,14 +133,23 @@ async function start() {
 }
 
 async function showMoment(at) {
-  status.textContent = `Type a word to search the 30 minutes either side of ${momentName(at)}.`;
+  const hint = `Type a word to search the 30 minutes either side of ${momentName(at)}.`;
+  status.textContent = hint;
   openResult({ kind: "screen", startedAt: at.toISOString() }, null);
-  const { windows } = await getJSON("/v1/activity", { ...around(at), limit: 100 })
-    .catch(() => ({ windows: [] }));
-  const places = placesNear(at, windows);
-  if (!searched && places.length > 0) {
+  const [activity, recording] = await Promise.allSettled([
+    getJSON("/v1/activity", { ...around(at), limit: 100 }),
+    getJSON("/v1/recording"),
+  ]);
+  if (searched) return;
+  const places = activity.status === "fulfilled" ? placesNear(at, activity.value.windows) : [];
+  if (places.length > 0) {
     results.replaceChildren(windowList(places, "On screen around then", firstSeen));
   }
+  if (isPaused(recording)) status.textContent = `${hint} ${PAUSED}`;
+}
+
+function isPaused(recording) {
+  return recording.status === "fulfilled" && recording.value.paused;
 }
 
 async function showStartingPoints() {
@@ -154,9 +165,8 @@ async function showStartingPoints() {
   if (windows.length > 0) sections.push(windowList(windows, "Pick up where you left off", justBeforeLeaving));
   if (queries.length > 0) sections.push(recentSearches(queries));
   results.replaceChildren(...sections);
-  if (recording.status === "fulfilled" && recording.value.paused) {
-    status.textContent = "Recall is paused, so nothing new is saved. "
-      + "Choose Resume Recording in the Recall menu to start again.";
+  if (isPaused(recording)) {
+    status.textContent = PAUSED;
   } else if (activity.status === "fulfilled" && activity.value.windows.length === 0
     && queries.length === 0) {
     status.textContent = "Nothing saved in the last 2 hours. Search to look further back.";
