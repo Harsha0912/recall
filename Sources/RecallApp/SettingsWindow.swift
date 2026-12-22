@@ -120,9 +120,11 @@ final class SettingsModel {
 
     var rows: [SettingsRow] { SettingsRow.group(entries) }
 
+    @ObservationIgnored var endGuide: @MainActor () -> Void = { PermissionGuide.shared.close() }
+
     func setLogin(_ enabled: Bool) {
         do {
-            try login.setEnabled(enabled)
+            if try login.setEnabled(enabled) == .requiresApproval { endGuide() }
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "Recall could not change Open at Login."

@@ -16,6 +16,10 @@ struct PermissionGuideDesktop: Equatable {
         "com.apple.appkit.xpc.openAndSavePanelService",
     ]
 
+    static let ownLayers: Set<Int> = [
+        Int(CGWindowLevelForKey(.normalWindow)), Int(CGWindowLevelForKey(.floatingWindow)),
+    ]
+
     var settings: CGRect?
     var questions: [CGRect] = []
     var isSettingsRunning = true
@@ -36,7 +40,7 @@ struct PermissionGuideDesktop: Equatable {
             questionOwners.contains(window.owner)
                 || window.owner.hasPrefix("Open and Save Panel Service")
                 || (window.process == settingsProcess && window != main && window.layer == 0)
-                || (window.process == own && frontmost == own && window.layer == 0)
+                || (window.process == own && frontmost == own && ownLayers.contains(window.layer))
         }
         return Self(
             settings: main?.frame,
@@ -76,8 +80,10 @@ struct PermissionGuideDesktop: Equatable {
                 [.optionOnScreenOnly, .excludeDesktopElements],
                 kCGNullWindowID
             ) as? [[CFString: Any]] ?? []
+        let panels = Set(NSApp.windows.filter { $0 is PermissionGuidePanel }.map(\.windowNumber))
         let windows = list.compactMap { info -> Window? in
-            guard let process = info[kCGWindowOwnerPID] as? pid_t,
+            guard !panels.contains(info[kCGWindowNumber] as? Int ?? 0),
+                let process = info[kCGWindowOwnerPID] as? pid_t,
                 let bounds = info[kCGWindowBounds] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { return nil }

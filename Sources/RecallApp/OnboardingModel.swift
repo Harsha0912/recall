@@ -116,6 +116,7 @@ final class OnboardingModel {
     func setStartsAtLogin(_ enabled: Bool) {
         do {
             let status = try loginItem.setEnabled(enabled)
+            if status == .requiresApproval { endGuide() }
             loginItemMessage = status == .requiresApproval ? LoginItem.describe(status) : nil
         } catch {
             loginItemMessage =

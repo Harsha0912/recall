@@ -108,9 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
         logger.log("launched, data folder \(folder, privacy: .public), trusted \(trusted)")
-        let previous = try? AppStatusFile.read(in: dataDirectory)
         statusWriter.write(controller.state)
-        showOnboardingIfNeeded(previous: previous)
+        showOnboardingIfNeeded(previous: statusWriter.previousRun)
         attachLifecycle()
         startHousekeeping()
         setUpGoogleDrive()
@@ -132,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        PermissionGuide.shared.close()
         let closing = remoteAccess.shutdown()
         meetings.shutdown()
         meetingPrompt.dismiss()

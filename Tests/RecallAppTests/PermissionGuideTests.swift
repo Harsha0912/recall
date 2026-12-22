@@ -1,5 +1,7 @@
 import AppKit
 import RecallKit
+import RecallTestSupport
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -275,6 +277,31 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 }
 
 @MainActor
+@Test func aDropThatChangesNothingShowsTheExactClicksByItself() {
+    func drop(_ permission: Permission) -> Desk {
+        let desk = Desk()
+        desk.guide.open(permission)
+        desk.pass(0.1)
+        desk.guide.model?.dragBegan()
+        desk.guide.dragEnded(accepted: true, at: NSPoint(x: 800, y: 600))
+        return desk
+    }
+    let desk = drop(.accessibility)
+    desk.pass(PermissionGuide.dropPatience - 1)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.desktop.questions = [CGRect(x: 0, y: 800, width: 100, height: 100)]
+    desk.pass(1)
+    desk.desktop.questions = []
+    desk.pass(PermissionGuide.dropPatience - 1)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.pass(2)
+    #expect(desk.guide.model?.stage == .steps)
+    let screen = drop(.screenRecording)
+    screen.pass(PermissionGuide.dropPatience * 2)
+    #expect(screen.guide.model?.stage == .dropped)
+}
+
+@MainActor
 @Test func aTemporaryCopyIsNeverOfferedForDragging() {
     let desk = Desk(isTemporary: true)
     desk.guide.open(.accessibility)
@@ -381,15 +408,21 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 @Test func recallsOwnWindowsAreKeptClearWhileRecallIsInFront() {
     let main = CGRect(x: 400, y: 260, width: 715, height: 620)
     let welcome = CGRect(x: 500, y: 40, width: 560, height: 500)
-    func questions(_ front: pid_t) -> [CGRect] {
+    func questions(_ front: pid_t, layer: Int = 0) -> [CGRect] {
         PermissionGuideDesktop.read(
-            windows: [window("System Settings", 5, main), window("Recall", 1, welcome)],
+            windows: [
+                window("System Settings", 5, main), window("Recall", 1, welcome, layer: layer),
+            ],
             settingsProcess: 5,
             frontmost: front,
             own: 1
         ).questions
     }
+    let pinned = Int(CGWindowLevelForKey(.floatingWindow))
+    let menuBar = Int(CGWindowLevelForKey(.statusWindow))
     #expect(questions(1) == [welcome])
+    #expect(questions(1, layer: pinned) == [welcome])
+    #expect(questions(1, layer: menuBar).isEmpty)
     #expect(questions(5).isEmpty)
 }
 
@@ -401,4 +434,82 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
     let reopen = try #require(model.detail.range(of: "quit Recall and open it again"))
     let remove = try #require(model.detail.range(of: "click −"))
     #expect(reopen.lowerBound < remove.lowerBound)
+}
+
+@Test func theTileCanOnlyBeCopiedIntoOtherApps() {
+    #expect(PermissionGuideDragView.operations(for: .outsideApplication) == .copy)
+    #expect(PermissionGuideDragView.operations(for: .withinApplication).isEmpty)
+}
+
+@MainActor
+@Test(arguments: [PermissionGuidePlacement.Side.below, .right])
+func thePanelIsAsTallDuringADragAsBeforeIt(side: PermissionGuidePlacement.Side) {
+    let heights = [PermissionGuideModel.Stage.drag, .dragging].map { stage in
+        let model = guideModel().sample(at: stage)
+        model.side = side
+        return NSHostingView(
+            rootView: PermissionGuideView(
+                model: model,
+                width: PermissionGuidePlacement.width(for: side),
+                onDragEnd: { _, _ in },
+                onClose: {}
+            )
+        ).fittingSize.height
+    }
+    #expect(heights[0] > 100 && heights[0] == heights[1])
+}
+
+@MainActor
+@Test func askingForTheSameListAgainGivesThePanelItsFullTime() {
+    let desk = Desk()
+    desk.guide.open(.accessibility)
+    for _ in 0..<14 { desk.pass(60) }
+    desk.guide.open(.accessibility)
+    for _ in 0..<14 { desk.pass(60) }
+    #expect(desk.guide.isOpen)
+}
+
+@MainActor
+@Test(arguments: [LoginItemStatus.enabled, .requiresApproval])
+func thePanelEndsWhenLoginItemsOpensInstead(after: LoginItemStatus) {
+    var ended = 0
+    let welcome = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService(afterRegister: after)),
+        check: { Permissions.none },
+        endGuide: { ended += 1 }
+    )
+    welcome.setStartsAtLogin(true)
+    #expect(ended == (after == .requiresApproval ? 1 : 0))
+    ended = 0
+    let settings = SettingsModel(
+        login: LoginItem(service: FakeLoginItemService(afterRegister: after)),
+        check: { Permissions.none },
+        dataDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-guide-\(UUID().uuidString)"),
+        usage: { nil },
+        handle: { _ in }
+    )
+    settings.endGuide = { ended += 1 }
+    settings.setLogin(true)
+    #expect(ended == (after == .requiresApproval ? 1 : 0))
+}
+
+@MainActor
+@Test func thePanelEndsWithTheWelcomeWindow() {
+    var ended = 0
+    let welcome = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { Permissions.none },
+        endGuide: { ended += 1 }
+    )
+    welcome.stopPolling()
+    #expect(ended == 1)
+}
+
+extension Permissions {
+    fileprivate static let none = PermissionReport(
+        accessibility: .denied,
+        screenRecording: .denied,
+        microphone: .denied
+    )
 }
