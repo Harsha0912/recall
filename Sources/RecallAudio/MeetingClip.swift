@@ -22,6 +22,7 @@ struct MeetingClip: Sendable {
     var outcome: SpeechOutcome?
     var heard: [HeardPiece]
     var samplesAfter: Int
+    var discards = 0
 
     func ending(by end: ContinuousClock.Instant, shortest: TimeInterval)
         -> (chunk: AudioChunk?, cut: [Float])

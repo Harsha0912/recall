@@ -29,7 +29,11 @@ private struct EndingCall {
     let input: SystemAudioInput
     let recorder: AudioRecorder
 
-    init(handler other: (any AudioChunkHandler)? = nil, context: CaptureContext? = nil) throws {
+    init(
+        handler other: (any AudioChunkHandler)? = nil,
+        context: CaptureContext? = nil,
+        busyRetry: BusyRetry = .standard
+    ) throws {
         let (clock, survey, control, epoch) = (clock, survey, control, epoch)
         let onControl = onControl
         let deadline = deadline
@@ -60,6 +64,8 @@ private struct EndingCall {
             workFolder: self.context.dataDirectory.appendingPathComponent("work"),
             watchesSleep: false,
             speechCheck: WordsOnly(),
+            busyRetry: busyRetry,
+            savedControl: { control.withLock { $0 } },
             now: { clock.instant }
         )
     }
@@ -242,11 +248,7 @@ struct MeetingEndTests {
         if stop == .privateWindow || stop == .excluded { call.windows.fire() }
         await apply(stop, to: call)
         call.hangUp()
-        if stop == .delete {
-            _ = await call.report()
-        } else {
-            #expect(await call.report() == false)
-        }
+        #expect(await call.report() == false)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -442,6 +444,115 @@ struct MeetingEndTests {
         #expect(try call.files() == 0)
         #expect(PendingMediaRows.count(in: try base.mediaFiles.store().folder) == 0)
         await call.close()
+    }
+
+    private func busyCall(
+        onRetry: OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>
+    ) throws -> (call: EndingCall, writer: RecallDatabase) {
+        let base = try makeTestContext()
+        let url = base.dataDirectory.appendingPathComponent("busy.db")
+        let keys = InMemoryKeyStore()
+        let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+        database.database.setBusyTimeout(milliseconds: 0)
+        let call = try EndingCall(
+            context: CaptureContext(
+                config: base.config,
+                hardware: base.hardware,
+                database: database,
+                mediaFiles: base.mediaFiles
+            ),
+            busyRetry: BusyRetry(attempts: 2) { onRetry.withLock { $0 }?(writer) }
+        )
+        return (call, writer)
+    }
+
+    @Test(arguments: [false, true])
+    func aDeleteDuringABusySaveDropsThatClipAndTheCallGoesOn(databaseFreesUp: Bool)
+        async throws
+    {
+        let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
+            initialState: nil
+        )
+        let (call, writer) = try busyCall(onRetry: onRetry)
+        let request = call.at(14.9)
+        let asked = OSAllocatedUnfairLock(initialState: false)
+        onRetry.withLock {
+            $0 = { [control = call.control] writer in
+                control.withLock { $0.discardBuffersRequestedAt = request }
+                if databaseFreesUp { try? writer.database.execute("COMMIT") }
+                asked.withLock { $0 = true }
+            }
+        }
+        try writer.database.execute("BEGIN IMMEDIATE")
+        try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+        try #require(await eventually(within: 10) { asked.withLock { $0 } })
+        await call.recorder.discardBuffered()
+        if !databaseFreesUp { try writer.database.execute("COMMIT") }
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        #expect(call.source.isRunning)
+
+        call.confirm(at: 16)
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(16))
+        call.confirm(at: 17)
+        call.confirm(at: 18)
+        call.hangUp()
+        #expect(await call.report() == false)
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        #expect(saved.allSatisfy { $0.startedAt >= request })
+        await call.close()
+        #expect(call.handler.chunks.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func aDeleteWhileTheLastClipIsSavedDropsIt(databaseFreesUp: Bool) async throws {
+        let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
+            initialState: nil
+        )
+        let (call, writer) = try busyCall(onRetry: onRetry)
+        onRetry.withLock {
+            $0 = { [control = call.control, request = call.at(15)] writer in
+                control.withLock { $0.discardBuffersRequestedAt = request }
+                if databaseFreesUp { try? writer.database.execute("COMMIT") }
+            }
+        }
+        try await call.talk()
+        try writer.database.execute("BEGIN IMMEDIATE")
+        call.hangUp()
+        #expect(await call.report() == false)
+        if !databaseFreesUp { try writer.database.execute("COMMIT") }
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test func aDeleteDropsAClipHeldBackBeforeTheEndingStarts() async throws {
+        let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
+            initialState: nil
+        )
+        let (call, writer) = try busyCall(onRetry: onRetry)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        onRetry.withLock {
+            $0 = { [input = call.input] writer in
+                let ending = input.finishMeeting() != nil
+                try? writer.database.execute("COMMIT")
+                ended.withLock { $0 = ending }
+            }
+        }
+        try writer.database.execute("BEGIN IMMEDIATE")
+        try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+        try #require(await eventually(within: 10) { ended.withLock { $0 } })
+        await call.recorder.discardBuffered()
+        #expect(call.input.meeting.isEnding)
+        await call.recorder.apply(RecordingState())
+        #expect(!call.source.isRunning)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
     }
 
     @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
