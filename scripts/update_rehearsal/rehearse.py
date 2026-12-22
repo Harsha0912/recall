@@ -359,7 +359,7 @@ def fill(leave):
 
 def case(rig, apps, name):
     old, new = apps["old"], apps["new"]
-    target = {"crash": apps.get("crash"), "hang": apps.get("hang"), "signer": apps.get("signer"), "schema": apps.get("schema")}.get(name, new)
+    target = {"crash": apps.get("crash"), "hang": apps.get("hang"), "signer": apps.get("signer"), "quitstart": apps.get("signer"), "denied": apps.get("signer"), "schema": apps.get("schema")}.get(name, new)
     rig.publish(target, NEW, damage=name if name in ("badzip", "badfeed", "wrongkey") else None)
     automatic = name == "auto"
     keys, before = prepare(rig, old, target, paused=name != "click", automatic=automatic, call=name == "call")
@@ -412,6 +412,22 @@ def case(rig, apps, name):
         guarded = (DATA / "update-way-back").exists()
         until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 240 if guarded else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
+    if name in ("quitstart", "denied"):
+        threading.Thread(target=click, daemon=True).start()
+        until(lambda: installed() == NEW and ready(skip=pid), 90)
+        time.sleep(4)
+        waiting = status().get("message")
+        if name == "quitstart":
+            cli("quit", "--app-only", wait=40)
+            until(lambda: not any("RecallApp" in c for c in processes().values()), 30)
+            run("killall", "SecurityAgent", check=False)
+            time.sleep(60)
+        else:
+            run("killall", "SecurityAgent", check=False)
+            time.sleep(230)
+        guards = [c for c in processes().values() if "update-guard" in c]
+        return say("case", case=name, waiting=waiting, installed=installed(), running=sorted(processes().values()), state=status().get("state"),
+                   message=status().get("message"), blocked=status().get("keychainBlocked"), result=way_back(), guards=len(guards), windows=windows())
     if name == "sleep":
         threading.Thread(target=click, daemon=True).start()
         until(lambda: (status().get("appUpdate") or {}).get("phase") == "restarting", 60)
@@ -460,8 +476,8 @@ def main(names):
     for name in names:
         if name in BROKEN:
             apps[name] = rig.make(name, NEW, program=BROKEN[name], schema=11 if name == "schema" else 10)
-        if name == "signer":
-            apps[name] = rig.make(name, NEW, signer="Two")
+        if name in ("signer", "quitstart", "denied") and "signer" not in apps:
+            apps["signer"] = rig.make("signer", NEW, signer="Two")
     rig.online()
     for name in names:
         try:
