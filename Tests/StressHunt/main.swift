@@ -341,12 +341,16 @@ func verify(_ base: String, _ log: String) throws -> [String] {
     return bad
 }
 func child(_ arguments: [String], _ environment: [String: String]) throws -> (code: Int32, signal: Bool, out: String) {
+    try autoreleasepool { try childInPool(arguments, environment) }
+}
+func childInPool(_ arguments: [String], _ environment: [String: String]) throws -> (code: Int32, signal: Bool, out: String) {
     let p = Process(), pipe = Pipe()
     p.executableURL = Bundle.main.executableURL; p.arguments = arguments
     p.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
     p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
     try p.run()
     let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); p.waitUntilExit()
+    try? pipe.fileHandleForReading.close()
     return (p.terminationStatus, p.terminationReason == .uncaughtSignal, out)
 }
 func every() throws {
@@ -474,6 +478,7 @@ func storms() throws {
     DispatchQueue.concurrentPerform(iterations: workers) { worker in
         var n = 0
         while Date() < end {
+            autoreleasepool {
             n += 1
             let root = dir.appendingPathComponent("s-\(worker)-\(n)-recall-hunt-data")
             do {
@@ -489,11 +494,12 @@ func storms() throws {
                         try p.run(); running.append(p)
                     }
                     for p in running.shuffled() { usleep(UInt32(Foundation.exp(Double.random(in: Foundation.log(20_000)...Foundation.log(4_000_000))))); kill(p.processIdentifier, SIGKILL) }
-                    running.forEach { $0.waitUntilExit() }
+                    running.forEach { $0.waitUntilExit(); try? ($0.standardOutput as? FileHandle)?.close() }
                 }
                 let seen = try child(["storm-check", root.path], [:])
                 lock.withLock { ran += 1; let lines = seen.out.split(separator: "\n").map(String.init); for l in lines { if l.hasPrefix("saved ") { saved += Int(l.dropFirst(6)) ?? 0 } else { failures[l, default: 0] += 1 } }; if seen.code == 2 && lines.isEmpty { failures["check crashed", default: 0] += 1 } }
             } catch { lock.withLock { failures["harness \(error)", default: 0] += 1 } }
+            }
         }
     }
     print("ran \(ran) storms of 3 rounds, 2 processes, 6 kills each; \(saved) confirmed saves checked")
@@ -902,6 +908,7 @@ func busyUpdates(_ seconds: Double) throws {
     DispatchQueue.concurrentPerform(iterations: cores) { worker in
         var n = 0
         while Date() < end {
+            autoreleasepool {
             n += 1
             let (base, facts) = bases.randomElement()!, kind = ["write", "read", "writer"].randomElement()!
             let root = dir.appendingPathComponent("b-\(worker)-\(n)-recall-hunt-data")
@@ -920,7 +927,7 @@ func busyUpdates(_ seconds: Double) throws {
                 }
                 let victims = running.dropFirst().filter { _ in Bool.random() }
                 for p in victims { usleep(UInt32.random(in: 0...1_500_000)); if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
-                running.forEach { $0.waitUntilExit() }
+                running.forEach { $0.waitUntilExit(); try? ($0.standardOutput as? FileHandle)?.close() }
                 var text = ""
                 for out in logs { let part = try String(contentsOf: out, encoding: .utf8); text += part.hasSuffix("\n") || part.isEmpty ? part : part + "\n" }
                 try text.write(to: all, atomically: true, encoding: .utf8)
@@ -929,6 +936,7 @@ func busyUpdates(_ seconds: Double) throws {
                 tally.lock.withLock { tally.ran += 1; if text.contains("! ") || !victims.isEmpty { tally.hit += 1 } }
                 if seen.code != 0 { tally.fail(String(seen.out.replacingOccurrences(of: root.path, with: "DIR").prefix(220)), "\(base.lastPathComponent.prefix(2)) \(kind) \(String(format: "%.1f", length))s") }
             } catch { tally.fail("harness \("\(error)".prefix(150))", "\(worker)-\(n)") }
+            }
         }
     }
     tally.show("updating while busy")
@@ -999,6 +1007,7 @@ func damages(_ seconds: Double) throws {
     DispatchQueue.concurrentPerform(iterations: cores) { worker in
         var n = 0
         while Date() < walEnd {
+            autoreleasepool {
             n += 1
             let root = dir.appendingPathComponent("w-\(worker)-\(n)-recall-hunt-data")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1014,6 +1023,7 @@ func damages(_ seconds: Double) throws {
                 line3 = "\(kind): \(seen.out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))"
             } catch { line3 = "harness \("\(error)".prefix(150))" }
             lock.withLock { c.walRuns += 1; c.lost[line3, default: 0] += 1 }
+            }
         }
     }
     print("journal damage: \(c.walRuns) runs")
