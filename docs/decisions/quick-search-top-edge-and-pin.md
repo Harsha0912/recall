@@ -1,6 +1,6 @@
 # Quick Search movement and pin state
 
-[One top edge and one spacing scale](2026-12-21-one-top-edge-and-spacing-scale.md) replaces the center grip, the pin size and its place, and lets any empty part of a header move the panel. The rest still holds.
+[One top edge and one spacing scale](2026-12-21-one-top-edge-and-spacing-scale.md) replaces the center grip, the pin size and its place and the height of the strip, now 8 points, and lets every part of a header except its controls move the panel. The rest still holds.
 
 Quick Search uses the full width of its top 12 points as a drag surface in search, moment detail and replay. The center grip remains a visual hint. The strip stops above the existing header controls so text selection, search focus and header actions keep their own hit targets.
 
