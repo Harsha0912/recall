@@ -43,7 +43,7 @@ package struct UpdateWayBack: Sendable {
             case .settingsChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because it can’t read a setting that \(failed) saved and might record or share something you chose to keep out. Your history is still on this Mac. Install the newest Recall when it’s available."
             case .choiceNotSaved:
-                "Recall \(failed) didn’t start properly. Recall didn’t go back to \(version), because your last change to recording may not be saved and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
+                "Recall \(failed) didn’t start properly, and nothing is being recorded. Recall didn’t go back to \(version), because your last change to recording may not be saved and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
             case .historyChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
             case .couldNotGoBack:
@@ -160,6 +160,11 @@ package struct UpdateWayBack: Sendable {
         }
     }
 
+    var isPreparing: Bool {
+        let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return names?.contains { $0.hasPrefix(".copy-") } == true
+    }
+
     package func mayGoBack(_ record: Record, sawUpdate: Bool) throws {
         let app = URL(fileURLWithPath: record.app)
         guard Self.exists(app) else {
@@ -234,8 +239,15 @@ package struct UpdateWayBack: Sendable {
         try beforeSwap()
         try mayGoBack(record, sawUpdate: sawUpdate)
         try settingsAreReadable(record)
-        let flags = UInt32(Self.exists(app) ? RENAME_SWAP : RENAME_EXCL)
+        guard try seal(restored) == record.code else { throw Failure.changed }
+        try beforeSwap()
+        let replaces = Self.exists(app)
+        let flags = UInt32(replaces ? RENAME_SWAP : RENAME_EXCL)
         guard renamex_np(restored.path, app.path, flags) == 0 else { throw Failure.unavailable }
+        guard (try? seal(app)) == record.code else {
+            _ = renamex_np(app.path, restored.path, flags)
+            throw Failure.changed
+        }
         let descriptor = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         if descriptor >= 0 {
             fsync(descriptor)
@@ -311,6 +323,18 @@ package struct UpdateWayBack: Sendable {
         return requirement
     }
 
+    static func signerRule(anchored: OSStatus, team: String?) throws -> String? {
+        switch anchored {
+        case errSecCSReqFailed, errSecCSUnsigned: return nil
+        case errSecSuccess:
+            guard let team, !team.isEmpty,
+                team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+            else { throw Failure.unavailable }
+            return appRule(team: team)
+        default: throw Failure.unavailable
+        }
+    }
+
     private static func ownRequirement() throws -> SecRequirement? {
         var own: SecCode?
         var file: SecStaticCode?
@@ -318,10 +342,9 @@ package struct UpdateWayBack: Sendable {
         guard SecCodeCopySelf([], &own) == errSecSuccess, let own else {
             throw Failure.unavailable
         }
-        switch SecCodeCheckValidity(own, [], try requirement("anchor apple generic")) {
-        case errSecSuccess: break
-        case errSecCSReqFailed, errSecCSUnsigned: return nil
-        default: throw Failure.unavailable
+        let anchored = SecCodeCheckValidity(own, [], try requirement("anchor apple generic"))
+        guard anchored == errSecSuccess else {
+            return try signerRule(anchored: anchored, team: nil).map(requirement)
         }
         guard SecCodeCopyStaticCode(own, [], &file) == errSecSuccess, let file,
             SecCodeCopySigningInformation(
@@ -331,10 +354,10 @@ package struct UpdateWayBack: Sendable {
             ) == errSecSuccess
         else { throw Failure.unavailable }
         let team = (details as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
-        guard let team, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
-            SecCodeCheckValidity(own, [], try requirement(rule(team: team))) == errSecSuccess
+        guard let rule = try signerRule(anchored: anchored, team: team), let team,
+            SecCodeCheckValidity(own, [], try requirement(Self.rule(team: team))) == errSecSuccess
         else { throw Failure.unavailable }
-        return try requirement(appRule(team: team))
+        return try requirement(rule)
     }
 
     static func codeHash(of bundle: URL) throws -> Data {

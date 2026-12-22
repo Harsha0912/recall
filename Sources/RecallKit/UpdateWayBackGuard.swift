@@ -88,7 +88,7 @@ package struct UpdateWayBackGuard {
         while true {
             switch follow(record, &watch) {
             case .dismissed:
-                if (try? store.record()) == nil { try? store.forgetCopy() }
+                clearUnlessPreparing()
                 return nil
             case .working:
                 try? store.forgetCopy()
@@ -106,6 +106,10 @@ package struct UpdateWayBackGuard {
                 watch.again(at: platform.uptime())
             }
         }
+    }
+
+    private func clearUnlessPreparing() {
+        if (try? store.record()) == nil, !store.isPreparing { try? store.forgetCopy() }
     }
 
     private func watch(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch {
@@ -227,7 +231,7 @@ package struct UpdateWayBackGuard {
             try? store.forgetCopy()
             warn(sight)
         case .dismissed:
-            if (try? store.record()) == nil { try? store.forgetCopy() }
+            clearUnlessPreparing()
         case .working, .goBack: try? store.forgetCopy()
         }
         return ending

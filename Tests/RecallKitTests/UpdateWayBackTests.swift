@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RecallCore
+import Security
 import Testing
 import os
 
@@ -250,6 +251,57 @@ private final class Rig: @unchecked Sendable {
             try store.goBack(record, sawUpdate: true) {}
         }
         #expect(rig.program == "program 1.1.0")
+    }
+
+    @Test(arguments: [1, 2])
+    func aCopySwappedOutAtTheLastMomentIsNotLeftInPlace(check: Int) throws {
+        for missing in [false, true] {
+            let rig = try Rig()
+            let record = try rig.prepare()
+            if missing {
+                try FileManager.default.removeItem(at: rig.app)
+            } else {
+                try rig.install(version: "1.1.0")
+            }
+            let staged = OSAllocatedUnfairLock<URL?>(initialState: nil)
+            let store = UpdateWayBack(
+                dataDirectory: rig.data,
+                seal: rig.store.seal,
+                clone: { source, target in
+                    staged.withLock { $0 = target }
+                    try UpdateWayBack.copy(source, target)
+                }
+            )
+            var checks = 0
+            #expect(throws: UpdateWayBack.Failure.changed) {
+                try store.goBack(record, sawUpdate: !missing) {
+                    checks += 1
+                    guard checks == check, let staged = staged.withLock({ $0 }) else { return }
+                    try Data("other".utf8).write(
+                        to: staged.appendingPathComponent("Contents/MacOS/RecallApp")
+                    )
+                }
+            }
+            #expect(checks == check)
+            #expect(rig.program == (missing ? nil : "program 1.1.0"))
+        }
+    }
+
+    @Test func theSignerRuleFollowsTheRunningProgram() throws {
+        #expect(try UpdateWayBack.signerRule(anchored: errSecCSReqFailed, team: nil) == nil)
+        #expect(try UpdateWayBack.signerRule(anchored: errSecCSUnsigned, team: nil) == nil)
+        #expect(
+            try UpdateWayBack.signerRule(anchored: errSecSuccess, team: "ABCDE12345")
+                == UpdateWayBack.appRule(team: "ABCDE12345")
+        )
+        for team in [nil, "", "A\" or true", "Ａ"] as [String?] {
+            #expect(throws: UpdateWayBack.Failure.unavailable) {
+                _ = try UpdateWayBack.signerRule(anchored: errSecSuccess, team: team)
+            }
+        }
+        #expect(throws: UpdateWayBack.Failure.unavailable) {
+            _ = try UpdateWayBack.signerRule(anchored: errSecCSSignatureFailed, team: nil)
+        }
     }
 
     @Test func aChangeOfHistoryJustBeforeTheSwapStopsIt() throws {
@@ -900,6 +952,7 @@ private final class World {
         #expect(rig.installed == "1.1.0")
         #expect(world.stopped.isEmpty)
         #expect(world.told == [result?.line])
+        #expect(result?.line.contains("nothing is being recorded") == true)
     }
 
     @Test func nothingIsStoppedWhenTheDataFolderCannotBeWritten() throws {
@@ -994,6 +1047,24 @@ private final class World {
         #expect(try run(rig, world)?.outcome == .wentBack)
         #expect(try rig.store.record().owner == 30)
         #expect(rig.leftovers.contains("Previous"))
+    }
+
+    @Test func aCopyStillBeingMadeIsNotDeleted() throws {
+        let rig = try Rig()
+        _ = try rig.prepare(owner: 10)
+        let world = World()
+        let half = rig.store.folder.appendingPathComponent(".copy-half")
+        update(rig, world) { world.start(20, open: true) }
+        world.at(12) {
+            rig.store.dismiss(pid: 20)
+            try? FileManager.default.createDirectory(
+                at: half,
+                withIntermediateDirectories: false
+            )
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(FileManager.default.fileExists(atPath: half.path))
     }
 
     @Test func aStatusFromAnotherLaunchIsNotTrusted() throws {
