@@ -240,6 +240,7 @@ extension SystemAudioInput {
         let away = lock.withLock { sessionAway }()
         let isLive = lock.withLock { () -> Bool in
             guard session == current else { return false }
+            if away { edge.away() }
             if liveCapture == spare.id { return true }
             guard !interrupted, !away, allows(spare, session: current),
                 allowsMeetingAudio(generation: captureGeneration)

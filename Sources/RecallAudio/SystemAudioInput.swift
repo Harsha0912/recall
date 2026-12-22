@@ -43,6 +43,8 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var updatesBegun = 0
     var updateInFlight: Bool { updateCall != nil }
     var needsFilterSurvey = false
+    var edge = ResumeEdge()
+    private let uptime: @Sendable () -> SuspendingClock.Instant
     var blockedRestart: Task<Void, Never>?
     let waitForBlockedUpdate: @Sendable () async -> Void
     static let blockedUpdate = "system audio filter update blocked"
@@ -89,6 +91,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             }
         },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        uptime: @escaping @Sendable () -> SuspendingClock.Instant = { .now },
         refreshInterval: Duration? = .seconds(2),
         deadline: SurveyDeadline = SurveyDeadline(),
         sourceDeadline: SurveyDeadline = SurveyDeadline(timeout: .seconds(10)),
@@ -117,6 +120,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.source = source
         self.runningApps = runningApps
         self.now = now
+        self.uptime = uptime
         self.refreshInterval = refreshInterval
         self.windowEvents = windowEvents
         self.deadline = deadline
@@ -334,6 +338,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self.onStop = onStop
             self.filter = filter
             held = HeldSystemAudio(keptFrom: surveyedAt)
+            edge = ResumeEdge(openedAt: uptime())
             windowEventTimes = []
             silenceIfUnsafe()
             markSilence()
@@ -344,6 +349,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             throw CancellationError()
         }
         remember(note, session: current)
+        if isAway() {
+            lock.withLock { if session == current { edge.away() } }
+        }
         let samples: @Sendable (AudioSamples) -> Void = { [weak self] in
             guard let self else { return }
             guard self.audioEpoch() == epoch else {
@@ -442,6 +450,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 appliedFilter = nil
                 selfExcludedSince = nil
                 sourceStarted = false
+                edge = ResumeEdge()
                 filterTask = nil
                 needsFilterSurvey = false
                 blockedRestart?.cancel()
@@ -540,6 +549,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             spare?.end()
             stuck.pause()
             ledger.dropped(.away, held.dropAll())
+            edge.away()
         }
     }
 
@@ -574,7 +584,12 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             if away {
                 stuck.pause()
                 spare?.end()
+                edge.away()
                 ledger.dropped(.away, held.dropAll() + piece.seconds)
+                return
+            }
+            guard edge.allows(piece, at: now(), uptime: uptime()) else {
+                ledger.dropped(.away, piece.seconds)
                 return
             }
             guard !surveyCalls.anyOverdue else {

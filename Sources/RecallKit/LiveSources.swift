@@ -125,13 +125,19 @@ public actor LiveSources {
         return stillStopping.union(notAnswering.keys).sorted()
     }
 
-    private func controlChanged(_ control: RecordingControl) async {
-        pauseAhead(control)
+    public func pauseSeen(_ state: RecordingState) async {
+        guard let control = startedControl else { return }
+        await controlChanged(control, seen: state)
+    }
+
+    func controlChanged(_ control: RecordingControl, seen: RecordingState?) async {
+        pauseAhead(control, seen: seen)
         await follow(control)
     }
 
-    private func pauseAhead(_ control: RecordingControl) {
-        let state = control.currentOrPaused()
+    private func pauseAhead(_ control: RecordingControl, seen: RecordingState?) {
+        let current = control.currentOrPaused()
+        let state = current.paused ? current : seen ?? current
         guard state.paused else { return }
         for index in sources.indices {
             Task {
@@ -220,8 +226,8 @@ public actor LiveSources {
     private func startNow(control: RecordingControl) async {
         dropStartRetries()
         observation?.cancel()
-        let watcher = control.observe { [weak self] _ in
-            Task { await self?.controlChanged(control) }
+        let watcher = control.observeReads { [weak self] seen in
+            Task { await self?.controlChanged(control, seen: seen) }
         }
         observation = watcher
         let state = watcher.initial

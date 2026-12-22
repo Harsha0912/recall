@@ -70,7 +70,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             let resampler = try AudioResampler(from: format)
             let batcher = AudioSampleBatcher(isAway: isAway, deliver: onSamples)
             let firstBuffer = OSAllocatedUnfairLock(initialState: true)
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, time in
                 let duration = Double(buffer.frameLength) / format.sampleRate
                 let isFirst = firstBuffer.withLock { first in
                     defer { first = false }
@@ -84,13 +84,19 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     )
                 }
                 let samples = resampler.convert(buffer)
-                batcher.add(
-                    AudioSamples(
-                        samples: samples,
-                        startedAt: Date() - duration,
-                        heardAt: .now - .seconds(duration)
-                    )
+                var piece = AudioSamples(
+                    samples: samples,
+                    startedAt: Date() - duration,
+                    heardAt: .now - .seconds(duration)
                 )
+                let uptime = SuspendingClock.now
+                piece.captured = CaptureTime(
+                    secondsAgo: time.isHostTimeValid
+                        ? AVAudioTime.seconds(forHostTime: mach_absolute_time())
+                            - AVAudioTime.seconds(forHostTime: time.hostTime) : nil,
+                    uptime: uptime
+                )
+                batcher.add(piece)
             }
             self.batcher.withLock { $0 = batcher }
             observer = NotificationCenter.default.addObserver(

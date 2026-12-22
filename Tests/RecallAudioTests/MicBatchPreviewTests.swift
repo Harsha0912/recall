@@ -72,10 +72,10 @@ struct MicBatchPreviewTests {
     ) async throws -> AudioChunk {
         let context = try makeTestContext()
         defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
-        let input = BatchedMic(isAway: isAway)
+        let clock = TestClock(date, origin: origin)
+        let input = BatchedMic(isAway: isAway, now: { clock.instant })
         let handler = CollectingHandler()
         let queue = ChunkQueue(handler: handler)
-        let clock = TestClock(date, origin: origin)
         let gate = PreviewAudioGate(clock: { clock.instant })
         let recorder = StreamRecorder(
             input: input,
