@@ -32,7 +32,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
             return false
         }
-        controller.pauseIfFirstLaunch(record: record)
+        NewInstall.prepare(controller, record: record)
         show()
         return true
     }

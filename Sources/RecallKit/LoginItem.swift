@@ -45,6 +45,11 @@ public struct LoginItem: Sendable {
         return after
     }
 
+    public func enableByDefault() {
+        guard status == .disabled else { return }
+        try? service.register()
+    }
+
     public static func describe(_ status: LoginItemStatus) -> String {
         switch status {
         case .enabled:
