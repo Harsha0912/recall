@@ -20,6 +20,8 @@ case "parts":
     for kind in Parts.kinds { try Parts.run(kind) }
 case "rules":
     Rules.run()
+case "compare":
+    for kind in Compare.kinds { try Compare.run(kind) }
 case "loop":
     try Parts.loop(words[1], seconds: 40)
 case "rush":
