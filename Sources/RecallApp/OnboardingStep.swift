@@ -1,8 +1,10 @@
+import Foundation
 import RecallKit
 
 struct OnboardingStep: Identifiable, Equatable {
     let permission: Permission
     let state: PermissionState
+    var folder = "Applications"
 
     var id: Permission { permission }
 
@@ -25,10 +27,10 @@ struct OnboardingStep: Identifiable, Equatable {
         switch permission {
         case .screenRecording:
             "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
-                + "Applications. If macOS asks, choose Quit & Reopen."
+                + "\(folder). If macOS asks, choose Quit & Reopen."
         case .accessibility:
             "Turn on Recall in the list. If it isn’t there, click + and choose Recall in "
-                + "Applications."
+                + "\(folder)."
         case .microphone:
             nil
         }
@@ -49,8 +51,14 @@ struct OnboardingStep: Identifiable, Equatable {
 
     static func steps(
         for report: PermissionReport,
-        permissions: [Permission] = Permission.requestable
+        permissions: [Permission] = Permission.requestable,
+        bundle: URL = Bundle.main.bundleURL
     ) -> [OnboardingStep] {
-        permissions.map { OnboardingStep(permission: $0, state: report.state(of: $0)) }
+        let folder =
+            PermissionGuideModel.isTemporary(bundle)
+            ? "Applications" : PermissionGuideModel.folder(of: bundle)
+        return permissions.map {
+            OnboardingStep(permission: $0, state: report.state(of: $0), folder: folder)
+        }
     }
 }

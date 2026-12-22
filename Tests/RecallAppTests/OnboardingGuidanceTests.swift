@@ -9,6 +9,12 @@ import UniformTypeIdentifiers
 
 @testable import RecallApp
 
+private let allGranted = PermissionReport(
+    accessibility: .granted,
+    screenRecording: .granted,
+    microphone: .granted
+)
+
 private let allAllowed = OnboardingAccess(
     report: PermissionReport(
         accessibility: .granted,
@@ -274,6 +280,43 @@ struct OnboardingGuidanceTests {
         #expect(!settings.firstSearchExpanded)
         settings.present(.general, state: MenuState())
         #expect(!settings.firstSearchExpanded)
+    }
+
+    private func labels(in window: NSWindow) -> [String] {
+        elements(in: window).compactMap { element in
+            let label: (() -> String?)? = element.accessibilityLabel
+            return label?()
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func theReopenedWindowOffersToStartOnlyWhenSetupIsUnfinished(wasSetUp: Bool) throws {
+        var closed = 0
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { allGranted },
+            endGuide: {},
+            isPaused: { true }
+        )
+        model.isReturning = true
+        model.wasSetUp = wasSetUp
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: nil,
+                runConnect: { _ in .failed(127) },
+                onSkip: { closed += 1 },
+                onFinish: { Issue.record("Nothing may start recording here") }
+            )
+        )
+        let shown = labels(in: window)
+        #expect(shown.contains("Start recording") == !wasSetUp)
+        #expect(shown.contains("Skip for now") == !wasSetUp)
+        #expect(shown.contains("Done") == wasSetUp)
+        let words = text(in: window) + shown.joined(separator: "\n")
+        #expect(words.contains("Recall is paused.") == wasSetUp)
+        try press(wasSetUp ? "Done" : "Skip for now", in: window)
+        #expect(closed == 1)
     }
 
     @Test func theFinishScreenSaysWhenNothingCanBeRecorded() async throws {
