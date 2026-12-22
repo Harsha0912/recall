@@ -93,7 +93,7 @@ enum DownloadAdvice: Equatable {
         {
             return .keep(copy.bundle)
         }
-        return .replace(copy.bundle, orderKnown: !sameVersion)
+        return .replace(copy.bundle, orderKnown: !sameVersion && copy.schema != nil)
     }
 
     static func look(
@@ -111,18 +111,19 @@ enum DownloadAdvice: Equatable {
             else { continue }
             bundles.append(bundle)
         }
-        if bundles.isEmpty { bundles = Array(running.prefix(1)) }
         let copy = RecallCopy(at: download)
         if isRelease, let copy,
             let newer = running.first(where: { RecallCopy(at: $0)?.isNewer(than: copy) == true })
         {
             return .keepNewer(newer)
         }
+        let used = running.first(where: bundles.contains) ?? running.first
+        if let used, !bundles.contains(used) { bundles.append(used) }
         return choose(
             download: copy,
             isRelease: isRelease,
             found: bundles.map { Found(bundle: $0, copy: RecallCopy(at: $0)) },
-            running: running.first(where: bundles.contains),
+            running: used,
             isSameRelease: isSameRelease
         )
     }
@@ -193,7 +194,8 @@ enum DownloadAdvice: Equatable {
         case .keep(nil):
             return "This is the downloaded copy. Close it.\n\n"
                 + "If you already have Recall, open that one and don’t replace it with this "
-                + "download. If you don’t, drag Recall into Applications and open it there."
+                + "download. If you don’t, drag Recall into Applications. Wait for the copy to "
+                + "finish.\(eject) \(open) Recall from there."
         case .keepNewer:
             return "This is the downloaded copy. The Recall you already have in \(place) is newer. "
                 + "Close this one and keep using yours."

@@ -104,6 +104,7 @@ struct DownloadAdviceTests {
         let newer = try mac.put(mac.main, version: version)
         #expect(try mac.advice() == .keepNewer(newer))
         #expect(says(.keepNewer(newer)).allSatisfy { !$0.contains("choose Replace") })
+        #expect(says(.keepNewer(newer)).allSatisfy { $0.contains("keep using yours") })
         try mac.put(mac.personal)
         #expect(try mac.advice() == .keepNewer(newer))
     }
@@ -137,6 +138,18 @@ struct DownloadAdviceTests {
         defer { mac.remove() }
         let old = try mac.put(mac.main)
         #expect(try mac.advice(sameRelease: true) == .replace(old, orderKnown: false))
+    }
+
+    @Test func anOlderCopyWithoutAHistoryFormatKeepsTheWarning() throws {
+        let mac = Mac()
+        defer { mac.remove() }
+        let old = try mac.put(mac.main, version: "0.9.0", schema: nil)
+        #expect(try mac.advice() == .replace(old, orderKnown: false))
+    }
+
+    @Test func theMainFolderIsCalledApplications() {
+        let bundle = URL(filePath: "/Applications/Recall.app")
+        #expect(says(.keep(bundle)).allSatisfy { $0.contains("already have in Applications.") })
     }
 
     @Test func previewsAreOrderedByNumber() {
@@ -182,13 +195,13 @@ struct DownloadAdviceTests {
         #expect(says(.chooseCopy).allSatisfy { $0.contains("open this download again") })
         #expect(try mac.advice(running: [personal]) == .replace(personal, orderKnown: false))
         let build = try mac.put(mac.root.appending(path: "build"))
-        #expect(try mac.advice(running: [build]) == .chooseCopy)
+        #expect(try mac.advice(running: [build]) == .replace(build, orderKnown: false))
         #expect(
             try mac.advice(running: [build, personal]) == .replace(personal, orderKnown: false)
         )
     }
 
-    @Test func aRunningCopyElsewhereCountsOnlyWhenApplicationsHasNone() throws {
+    @Test func aRunningCopyElsewhereCountsBeforeOneThatIsNotRunning() throws {
         let mac = Mac()
         defer { mac.remove() }
         let tools = try mac.put(mac.root.appending(path: "Tools"))
@@ -196,7 +209,8 @@ struct DownloadAdviceTests {
         #expect(advice == .replace(tools, orderKnown: false))
         #expect(says(advice).allSatisfy { $0.contains("/Tools") })
         let main = try mac.put(mac.main)
-        #expect(try mac.advice(running: [tools]) == .replace(main, orderKnown: false))
+        #expect(try mac.advice(running: [tools]) == .replace(tools, orderKnown: false))
+        #expect(try mac.advice() == .replace(main, orderKnown: false))
     }
 
     @Test func aCopyThatCannotBeReadIsNotAFirstInstall() throws {
