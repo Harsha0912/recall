@@ -70,3 +70,9 @@ enum PerfWays {
     }
 }
 """)
+if "askedAt" not in (root / "Sources/RecallKit/SearchRequest.swift").read_text():
+    for file in target.glob("*.swift"):
+        text = file.read_text()
+        kept = [line for line in text.split("\n") if "request.askedAt = " not in line]
+        if len(kept) < len(text.split("\n")):
+            file.write_text("\n".join(kept))
