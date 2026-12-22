@@ -241,8 +241,9 @@ private func makeContext() throws -> CaptureContext {
     await live.stop()
     #expect(await live.report().stillStopping == [recorder.name])
 
+    let discards = recorder.saveGate.discardRequests
     await live.apply(RecordingState(paused: true))
-    try await waitFor { await recorder.statusLine().hasPrefix("mic off") }
+    try await waitFor { recorder.saveGate.discardRequests > discards }
     mic.playTone(seconds: 40, startingAt: Date())
     mic.releaseStop()
     await live.lateStopsFinished()
