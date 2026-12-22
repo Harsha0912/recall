@@ -91,6 +91,11 @@ def make_full(pid):
     return 0
 
 
+def go(page):
+    host = "localhost" if page.startswith("secret") else "127.0.0.1"
+    return str(subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://{host}:{web}/{page}"], capture_output=True).returncode)
+
+
 def safari():
     return int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
 
@@ -149,11 +154,11 @@ def one(number, name):
             subprocess.run(["/usr/bin/pkill", "-x", "NotificationCenter"])
             time.sleep(1)
             tool("front", pid)
-            events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
+            events.append([time.time(), "open " + go(page), page])
             watch(HOLD[page])
             if not any(e[1] == "loaded" and e[2] == page for e in events):
                 tool("front", pid)
-                events.append([time.time(), "second click " + tool("click", pid, 640, 300), page])
+                events.append([time.time(), "second open " + go(page), page])
                 watch(HOLD[page])
             shot = work / "now.png"
             subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True, timeout=20)
@@ -225,8 +230,9 @@ if runs == ["first"]:
     except subprocess.TimeoutExpired:
         say("BARE no answer")
     say("FULL SCREEN after tries", tries)
-    tool("click", safari(), 640, 420)
-    time.sleep(4)
+    go("secret")
+    time.sleep(6)
+    say("STILL FULL", is_full(safari()))
     moved = any(e[1] == "loaded" and e[2] == "secret" for e in events)
     say("NEXT PAGE", moved)
     tries = tries if moved else 0
