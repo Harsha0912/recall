@@ -18,6 +18,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
         + "in Recording. Screens recorded without them can’t be shared."
 
+    static let callModeNote =
+        "Records sound from other apps, including people on calls. Get their consent first."
+
     static let trialNotes =
         "With either trial on, Recall can save encrypted lists of app identifiers, including "
         + "background apps, to check whether images can be shared. It can also save when and "
@@ -66,12 +69,13 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 .control(.toggleCallMode),
                 checked: state.control.callMode
             )
+            entries.append(.info(Self.callModeNote))
             button(
                 "Save Screen Video",
                 .control(.toggleVisualRecord),
                 checked: state.control.visualRecordEnabled
             )
-            entries.append(.info("Turning off video still allows screen text capture."))
+            entries.append(.info("Screen text is still saved when this is off."))
             entries += Self.steadyTrialEntries(for: state)
             button(
                 "Keep Browser Video Without an Address",
@@ -80,7 +84,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             )
             entries.append(
                 .info(
-                    "Trial: keeps recording a browser window whose address can’t be checked, so it may save video of sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions it can check still apply."
+                    "Records a browser window even when its address can’t be checked, so it may save sites you excluded. That video stays on this Mac and is never exported or shared with a model. Exclusions Recall can check still apply."
                 )
             )
             entries.append(.info(Self.trialNotes))
@@ -118,7 +122,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info(Self.screenImagesSetup))
             }
         case .hiddenApps:
-            entries.append(.info(FrontApp.sharingScope))
+            entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
             button("Open Data Folder", .openDataFolder)
             if let drive = state.googleDrive {
@@ -183,7 +187,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 )
             ),
             .info(
-                "Trial: saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
+                "Saves a picture of each display every second, with the pointer, even when nothing changes. Uses more disk and energy, so older video is removed sooner."
             ),
         ]
     }
@@ -194,7 +198,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         now: Date
     ) -> [MenuEntry] {
         if case .unavailable(let reason) = update.availability {
-            return [.info(reason.explanation)] + (reason.nextStep.map { [.info($0)] } ?? [])
+            return [.info(reason.settingsExplanation)]
+                + (reason.nextStep.map { [.info($0)] } ?? [])
         }
         var entries: [MenuEntry] = [.info(update.statusLine)]
         entries += update.choices.map { choice in

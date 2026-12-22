@@ -31,7 +31,7 @@ struct SearchPanelView: View {
                     .accessibilityHidden(model.settings != nil)
             }
             if let settings = model.settings {
-                ViewerSettings(model: settings, back: model.returnToSearch, close: dismiss)
+                ViewerSettings(model: settings, back: model.returnToSearch)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -189,6 +189,12 @@ struct SearchPanelView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: PanelMetrics.grip)
             HStack(spacing: PanelMetrics.tight) {
+                if keepOpen.on, model.settings != nil {
+                    Button(action: dismiss) { Image(systemName: "xmark") }
+                        .buttonStyle(PanelIconButton())
+                        .help("Close Quick Search (⌘W)")
+                        .accessibilityLabel("Close Quick Search")
+                }
                 KeepOpenToggle(
                     keepOpen: keepOpen,
                     flip: toggleKeepOpen ?? { keepOpen.on.toggle() }
