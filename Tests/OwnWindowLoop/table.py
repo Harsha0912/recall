@@ -1,7 +1,7 @@
 import difflib
 import re
 
-NEAR = 7.0
+NEAR = 10.0
 
 
 def plain(text):
