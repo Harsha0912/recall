@@ -123,6 +123,17 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "PerfHunt",
+            dependencies: [
+                "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio", "RecallKit",
+                "RecallEmbeddings", .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "Embeddings", package: "swift-embeddings"),
+                .product(name: "Safetensors", package: "swift-safetensors"),
+            ],
+            path: "Tests/PerfHunt"
+        ),
+
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
