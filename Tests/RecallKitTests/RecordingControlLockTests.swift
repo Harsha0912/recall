@@ -69,10 +69,8 @@ func twoProcessesChangingDifferentSwitchesLoseNothing() async throws {
     while running.contains(where: { $0.0.isRunning }) {
         try await Task.sleep(for: .milliseconds(20))
     }
-    let answers = running.map { process, output in
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+    let answers = running.map { _, output in
+        String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 
     let nothingLost = "lost 0, refused stops 0, stuck starts 0\nok\n"
@@ -341,7 +339,8 @@ func aProcessThatDiesHoldingTheLockLetsItGo() async throws {
 
     #expect(throws: RecordingControlError.self) { try control.update { $0.paused = false } }
     kill(process.processIdentifier, SIGKILL)
-    process.waitUntilExit()
+    try await waitFor(within: 300) { !process.isRunning }
+    try #require(!process.isRunning)
 
     try control.update { $0.paused = false }
     #expect(try !control.read().paused)
