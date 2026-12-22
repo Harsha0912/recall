@@ -306,7 +306,7 @@ struct SettingsView: View {
                 LabeledContent(step.title) {
                     Text(step.isDone ? "Granted" : "Not granted")
                     Button("Review…") {
-                        if let url = step.permission.settingsURL { NSWorkspace.shared.open(url) }
+                        PermissionGuide.shared.open(step.permission)
                     }
                     .accessibilityLabel("Review \(step.title) in System Settings")
                 }

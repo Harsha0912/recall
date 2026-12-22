@@ -67,22 +67,27 @@ private func report(
 }
 
 @MainActor
-@Test func allowingADeniedPermissionOpensItsSettingsPage() async {
+@Test func allowingAccessShowsTheDragHelperAndOnlyTheMicrophoneIsAsked() async {
     var opened: [URL] = []
     var asked: [Permission] = []
+    var guided: [Permission] = []
     let model = OnboardingModel(
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.denied, .denied, .notAsked) },
         ask: { asked.append($0) },
-        openSettings: { opened.append($0) }
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) }
     )
 
     await model.allow(.accessibility)
-    #expect(asked == [.accessibility])
-    #expect(opened == [Permission.accessibility.settingsURL].compactMap { $0 })
+    await model.allow(.screenRecording)
+    #expect(guided == [.accessibility, .screenRecording])
+    #expect(asked.isEmpty)
+    #expect(opened.isEmpty)
 
     await model.allow(.microphone)
-    #expect(opened.count == 1)
+    #expect(asked == [.microphone])
+    #expect(guided.count == 2)
     #expect(model.missing == [.accessibility, .screenRecording, .microphone])
 }
 
@@ -142,18 +147,19 @@ private func report(
     await model.allow(.microphone)
     #expect(asked.isEmpty)
     #expect(opened.isEmpty)
+    var guided: [Permission] = []
     let missing = await PermissionRequester.requestMissing(
         permissions: permissions,
         check: { current },
-        ask: { permission in
-            asked.append(permission)
-            current.screenRecording = .granted
-        },
-        openSettings: { opened.append($0) }
+        ask: { asked.append($0) },
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) }
     )
-    #expect(asked == [.screenRecording])
+    #expect(asked.isEmpty)
     #expect(opened.isEmpty)
-    #expect(missing.isEmpty)
+    #expect(guided == [.screenRecording])
+    #expect(missing == [.screenRecording])
+    current.screenRecording = .granted
     #expect(current.missing == [.microphone])
     model.refresh()
     #expect(model.steps.map(\.permission) == permissions)

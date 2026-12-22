@@ -1,0 +1,85 @@
+import AppKit
+
+struct PermissionGuideDesktop: Equatable {
+    struct Window: Equatable {
+        let owner: String
+        let process: pid_t
+        let layer: Int
+        let frame: CGRect
+        var area: CGFloat { frame.width * frame.height }
+    }
+
+    static let settingsBundle = "com.apple.systempreferences"
+    static let questionOwners: Set<String> = [
+        "universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent",
+        "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "tccd",
+    ]
+
+    var settings: CGRect?
+    var questions: [CGRect] = []
+    var isSettingsRunning = true
+    var isInFront = true
+
+    static func read(
+        windows: [Window],
+        settingsProcess: pid_t?,
+        frontmost: pid_t?,
+        own: pid_t
+    ) -> Self {
+        guard let settingsProcess else {
+            return Self(settings: nil, isSettingsRunning: false, isInFront: false)
+        }
+        let theirs = windows.filter { $0.process == settingsProcess && $0.layer == 0 }
+        let main = theirs.max { $0.area < $1.area }
+        let sheets = windows.filter { window in
+            questionOwners.contains(window.owner)
+                || window.owner.hasPrefix("Open and Save Panel Service")
+                || (window.process == settingsProcess && window != main && window.layer == 0)
+        }
+        return Self(
+            settings: main?.frame,
+            questions: sheets.map(\.frame),
+            isSettingsRunning: true,
+            isInFront: frontmost == settingsProcess || frontmost == own
+        )
+    }
+
+    @MainActor
+    static func current() -> Self {
+        let settings = NSRunningApplication.runningApplications(
+            withBundleIdentifier: settingsBundle
+        ).first { !$0.isTerminated }
+        guard let settings else {
+            return read(windows: [], settingsProcess: nil, frontmost: nil, own: getpid())
+        }
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let list =
+            CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+            ) as? [[CFString: Any]] ?? []
+        let windows = list.compactMap { info -> Window? in
+            guard let process = info[kCGWindowOwnerPID] as? pid_t,
+                let bounds = info[kCGWindowBounds] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds)
+            else { return nil }
+            return Window(
+                owner: info[kCGWindowOwnerName] as? String ?? "",
+                process: process,
+                layer: info[kCGWindowLayer] as? Int ?? 0,
+                frame: CGRect(
+                    x: frame.minX,
+                    y: top - frame.maxY,
+                    width: frame.width,
+                    height: frame.height
+                )
+            )
+        }
+        return read(
+            windows: windows,
+            settingsProcess: settings.processIdentifier,
+            frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            own: getpid()
+        )
+    }
+}
