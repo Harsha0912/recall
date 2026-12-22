@@ -16,15 +16,17 @@ private func entry(
     fresh: Bool?,
     resets: Bool = true,
     identifier: String? = "com.example.recall",
+    isTestCopy: Bool = false,
     isRelease: Bool = true,
     ownsItsRequests: Bool = true,
-    isAlone: Bool = true
+    isAlone: @escaping @Sendable () -> Bool = { true }
 ) -> PermissionEntry {
     PermissionEntry(
         identifier: identifier,
+        isTestCopy: { isTestCopy },
         isRelease: { isRelease },
         ownsItsRequests: { ownsItsRequests },
-        isAlone: { isAlone },
+        isAlone: isAlone,
         freshCheck: {
             calls.add("check \($0.rawValue)")
             return fresh
@@ -72,14 +74,22 @@ func aPermissionThatWorksInAFreshProcessIsNeverCleared(_ permission: Permission)
 @Test func aTestCopyACopyOpenedByAToolOrASecondCopyClearsNothing() {
     let calls = Calls()
     #expect(entry(calls, fresh: false, isRelease: false).clear(.accessibility) == .refused)
+    #expect(entry(calls, fresh: false, isTestCopy: true).clear(.accessibility) == .refused)
     for entry in [
         entry(calls, fresh: false, ownsItsRequests: false),
-        entry(calls, fresh: false, isAlone: false),
+        entry(calls, fresh: false, isAlone: { false }),
     ] {
         #expect(entry.clear(.accessibility) == .openFromFinder)
     }
     #expect(calls.all.isEmpty)
     #expect(PermissionEntry.live.clear(.accessibility) == .refused)
+}
+
+@Test func aSecondCopyOpenedDuringTheCheckStopsTheReset() {
+    let calls = Calls()
+    let late = entry(calls, fresh: false, isAlone: { calls.all.isEmpty })
+    #expect(late.clear(.accessibility) == .openFromFinder)
+    #expect(calls.all == ["check accessibility"])
 }
 
 @Test func onlyACopyThatMacOSOpenedAnswersForItself() {
