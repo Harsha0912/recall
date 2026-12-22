@@ -20,7 +20,7 @@ A pause that Recall holds only in memory, because it couldn't be saved, would en
 
 The guard never opens the library or reads the Keychain. Signed releases are all on schema 10 today, so this doesn't happen yet. Before the first release that changes the schema, Recall must also say so before the update starts.
 
-The guard is the old version and reads the new version's `app-status.json`. It uses only `pid`, `writtenAt`, `databaseOpen`, `keychainBlocked`, `holdsUnsavedChoice` and `state`, and a value it doesn't know never counts as a failure. A release that stops writing `databaseOpen` is left alone, but the guard can't tell that it works and stops watching after 30 minutes. A release that stops writing the file would be taken for one that never started. A test keeps the names. It tells the new copy's status from the old one's by `pid`, because the clock can move back during an update. `writtenAt` counts only when both have the same number, or the file has none.
+The guard is the old version and reads the new version's `app-status.json`. It uses only `pid`, `writtenAt`, `databaseOpen`, `keychainBlocked`, `holdsUnsavedChoice` and `state`, and a value it doesn't know never counts as a failure. A release that stops writing `databaseOpen` is left alone, but the guard can't tell that it works and stops watching after 30 minutes. A release that stops writing the file would be taken for one that never started. A test keeps the names. It tells the new copy's status from the old one's by `pid`, because the clock can move back during an update. `writtenAt` counts only when both have the same number, or the file has none. It knows the old app by its process number and the exact time it started.
 
 ## If neither version works
 
@@ -37,6 +37,7 @@ The guard only puts back the exact app it runs from itself, so another program c
 - Quitting Recall on purpose ends the watch, unless its library failed to open.
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
 - If the guard can't start, the update goes ahead without it and the log says so.
+- If sharing was turned off but that couldn't be saved, it is off only until Recall opens again. That is true for any restart, and the guard doesn't check for it.
 - Other settings files aren't checked, only `config.json` and `control.json`.
 - If Sparkle's installer never ends, the guard tries twice, about 10 minutes apart, and then shows the message that nothing is being recorded.
 - Recall has no check for a second running copy. The guard looks for one right before it swaps.

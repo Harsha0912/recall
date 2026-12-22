@@ -434,6 +434,36 @@ struct UpdateWaitTests {
         #expect(watched == 1)
     }
 
+    @Test func theCopyIsSavedOnlyWhenNothingElseHoldsTheUpdate() {
+        let rig = Rig()
+        rig.mayStart = true
+        rig.idle = 1_000
+        let updater = rig.make()
+        var saves = 0
+        updater.wayBack = {
+            saves += 1
+            return .savingWayBack
+        }
+        updater.setConsent(.automatic)
+        rig.wait = .onCall
+        rig.download(updater)
+        updater.tick()
+        #expect(updater.waitingFor == .onCall)
+        #expect(saves == 0)
+
+        rig.wait = nil
+        rig.idle = 0
+        updater.tick()
+        #expect(updater.waitingFor == .userActive)
+        #expect(saves == 0)
+
+        rig.idle = 1_000
+        updater.tick()
+        #expect(updater.waitingFor == .savingWayBack)
+        #expect(saves > 0)
+        #expect(rig.installs == 0)
+    }
+
     @Test func aVersionThatFailedIsExplainedAndNotInstalledByItselfAgain() {
         let rig = Rig()
         let updater = rig.make()

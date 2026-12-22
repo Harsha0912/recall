@@ -181,26 +181,57 @@ struct OnboardingView: View {
 struct OnboardingDoneView: View {
     let shortcut: String?
     let latestSeen: @MainActor () async -> String?
+    let access: @MainActor () -> OnboardingAccess
     let onAction: (MenuAction) -> Void
     let onDone: () -> Void
     @State private var seen: String?
+    @State private var current: OnboardingAccess?
+
+    private var allowed: OnboardingAccess { current ?? access() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Recording requested", systemImage: "record.circle")
-                .font(.title2).bold()
+            Label(
+                allowed.none ? "Recall can’t record yet" : "Recording requested",
+                systemImage: allowed.none ? "exclamationmark.triangle" : "record.circle"
+            )
+            .font(.title2).bold()
+            .accessibilityAddTraits(.isHeader)
             Text(
-                "Check the Recall menu to see which sources are recording. "
-                    + "Permissions and exclusions can limit what gets saved."
+                allowed.none
+                    ? "Recall needs at least one of these to start."
+                    : "Check the Recall menu to see which sources are recording. "
+                        + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
-            Label(
-                seen.map { "Recently saved from \($0)" }
-                    ?? "For screen text, check Settings → Diagnostics.",
-                systemImage: "eye"
-            )
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+            if !allowed.missing.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Access needed").font(.headline)
+                        ForEach(allowed.missing, id: \.self) { permission in
+                            Text(OnboardingAccess.line(for: permission))
+                        }
+                        if allowed.missing.contains(.screenRecording) {
+                            Text(OnboardingAccess.reopenNote)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Review Permissions…") { onAction(.settings(.permissions)) }
+                        .keyboardShortcut(allowed.none ? .defaultAction : nil)
+                }
+            }
+            if !allowed.missing.contains(.accessibility) {
+                Label(
+                    seen.map { "Recently saved from \($0)" }
+                        ?? "For screen text, check Settings → Diagnostics.",
+                    systemImage: "eye"
+                )
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
             Text(
                 "Search saved history on this Mac without AI. "
                     + "If you connect an AI app, compare its answer with a local result."
@@ -218,16 +249,38 @@ struct OnboardingDoneView: View {
                 Button("Done", action: onDone)
                     .keyboardShortcut(.cancelAction)
                 Button("Open search") { onAction(.openSearchPage) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(allowed.none ? nil : .defaultAction)
             }
         }
         .padding(24)
         .frame(width: 560)
         .task {
             while !Task.isCancelled {
+                current = access()
                 seen = await latestSeen()
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+    }
+}
+
+struct OnboardingAccess: Equatable {
+    var missing: [Permission]
+    var none: Bool
+
+    init(report: PermissionReport, permissions: [Permission] = Permission.requestable) {
+        missing = permissions.filter { report.state(of: $0) != .granted }
+        none = !permissions.isEmpty && missing.count == permissions.count
+    }
+
+    static let reopenNote =
+        "Already allowed screen recording? Quit Recall and open it again."
+
+    static func line(for permission: Permission) -> String {
+        switch permission {
+        case .accessibility: "Accessibility, for searchable screen text"
+        case .screenRecording: "Screen & System Audio Recording, for video and calls"
+        case .microphone: "Microphone, for your voice"
         }
     }
 }

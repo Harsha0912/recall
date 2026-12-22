@@ -44,6 +44,7 @@ public struct RecentDeleter: Sendable {
             )
         } catch {
             report.fileErrors.append("copies on Google Drive: \(error)")
+            report.driveCopiesMayRemain = true
         }
         return report
     }
@@ -54,6 +55,7 @@ public struct DeletionReport: Equatable, Sendable {
     public var filesDeleted = 0
     public var fileErrors: [String] = []
     fileprivate var driveRemovalQueued = false
+    package var driveCopiesMayRemain = false
 
     public init(records: DeletedRecords) {
         self.records = records
@@ -63,7 +65,13 @@ public struct DeletionReport: Equatable, Sendable {
         !fileErrors.isEmpty || !records.backupErrors.isEmpty
     }
 
-    public var summary: String {
+    public var summary: String { summary(listingErrors: true) }
+
+    public var plainSummary: String { summary(listingErrors: false) }
+
+    public var errorDetails: [String] { records.backupErrors + fileErrors }
+
+    private func summary(listingErrors: Bool) -> String {
         func count(_ value: Int, _ unit: String) -> String {
             "\(value) \(unit)" + (value == 1 ? "" : "s")
         }
@@ -74,7 +82,7 @@ public struct DeletionReport: Equatable, Sendable {
             + count(records.audioSegments.count, "audio record") + ", "
             + count(records.videoSegments.count, "video record") + " and "
             + count(records.frames, "frame")
-        var notes = backupNote
+        var notes = backupNote(listingErrors: listingErrors)
         if driveRemovalQueued {
             notes += " Removal of matching copies on Google Drive is pending."
         }
@@ -86,7 +94,7 @@ public struct DeletionReport: Equatable, Sendable {
         return "Deleted \(counts)." + notes
     }
 
-    var backupNote: String {
+    private func backupNote(listingErrors: Bool) -> String {
         var note = ""
         if !records.backups.isEmpty {
             let count = records.backups.count
@@ -95,7 +103,9 @@ public struct DeletionReport: Equatable, Sendable {
                 + "an upgrade, because a copy still holds what you deleted."
         }
         if !records.backupErrors.isEmpty {
-            note += " " + records.backupErrors.joined(separator: "; ") + "."
+            if listingErrors {
+                note += " " + records.backupErrors.joined(separator: "; ") + "."
+            }
             note +=
                 " A backup may still hold what you deleted. "
                 + "Check the backup files in Recall’s data folder."

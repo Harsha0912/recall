@@ -10,6 +10,7 @@ package struct UpdateWayBack: Sendable {
         package let schema: Int
         package let code: Data
         package let owner: Int32
+        package let ownerStart: Date?
         package let hadLibrary: Bool
         package let savedAt: Date
         package let settings: [String]
@@ -104,8 +105,10 @@ package struct UpdateWayBack: Sendable {
         try makeFolder()
         let facts = try Self.facts(of: bundle)
         let code = try seal(bundle)
+        let ownerStart = UpdateProcessProbe.inspect(owner).start
         if let saved = try? record(), saved.app == bundle.path, saved.code == code,
-            saved.owner == owner, saved.hadLibrary == hadLibrary, (try? seal(copy)) == code
+            saved.owner == owner, saved.ownerStart == ownerStart, saved.hadLibrary == hadLibrary,
+            (try? seal(copy)) == code
         {
             return code
         }
@@ -121,6 +124,7 @@ package struct UpdateWayBack: Sendable {
             schema: facts.schema,
             code: code,
             owner: owner,
+            ownerStart: ownerStart,
             hadLibrary: hadLibrary,
             savedAt: now,
             settings: Self.settingNames(in: folder.deletingLastPathComponent())

@@ -113,10 +113,17 @@ private struct NoSpace: Error {}
         state.control.paused = true
         state.isPausing = true
         state.stillClosing = ["Audio"]
-        state.lastTick = .failed("a recorder is still closing")
         writer.write(state)
         let closing = try #require(UpdateReportedStatus.read(in: folder))
         #expect(closing.databaseOpen && !closing.failed && !closing.holdsUnsavedChoice)
+
+        state.control.paused = false
+        state.isPausing = false
+        state.stillClosing = []
+        state.lastTick = .failed("the screen can’t be read")
+        writer.write(state)
+        let failing = try #require(UpdateReportedStatus.read(in: folder))
+        #expect(failing.databaseOpen && failing.failed)
     }
 
     @Test func quittingEndsTheWatchOnlyWhenTheVersionDidNotFail() throws {

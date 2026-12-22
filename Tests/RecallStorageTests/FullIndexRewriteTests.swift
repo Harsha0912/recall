@@ -54,6 +54,31 @@ private final class History {
         )
     }
 
+    func deleteLeavingAnEmptyNote(at offset: Double) throws {
+        let from = Date(timeIntervalSince1970: start + offset - 5)
+        let to = Date(timeIntervalSince1970: start + offset + 10)
+        try database.inTransaction {
+            _ = try database.moments.delete(from: from, to: to)
+            _ = try database.transcripts.delete(from: from, to: to)
+        }
+        #expect(FileManager.default.createFile(atPath: note.path, contents: Data()))
+    }
+
+    var note: URL { database.purgeMarker }
+
+    func journalBytes() throws -> Int {
+        try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal")).count
+    }
+
+    func bothPieces() throws -> [Set<Int64>] { try Schema.searchIndexes.map(pieces) }
+
+    func copied() throws -> History {
+        let copy = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-index-rewrite-copy-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: folder, to: copy)
+        return try History(copying: self, to: copy)
+    }
+
     func another() throws -> RecallDatabase {
         try RecallDatabase(databaseURL: url, keyStore: keyStore)
     }
@@ -277,4 +302,105 @@ private final class History {
     for (index, old) in zip(Schema.searchIndexes, before) {
         #expect(try history.pieces(of: index).isDisjoint(with: old))
     }
+}
+
+@Test func anEmptyNoteIsRewrittenOnceWhileAReaderHoldsTheJournal() throws {
+    let history = try History()
+    try history.save(word, at: 90_000)
+    try history.deleteLeavingAnEmptyNote(at: 90_000)
+    #expect(try history.pages(with: word) > 0)
+    let reader = try history.another()
+    history.database.database.setBusyTimeout(milliseconds: 0)
+    try reader.database.execute("BEGIN")
+    let read = try reader.database.prepare("SELECT count(*) FROM moments")
+    #expect(try read.step())
+
+    #expect(try !history.database.finishPendingPurge())
+    let rewritten = try history.bothPieces()
+    let journal = try history.journalBytes()
+    #expect(try !Data(contentsOf: history.note).isEmpty)
+    for _ in 0..<5 {
+        #expect(try !history.database.finishPendingPurge())
+        #expect(history.database.hasPendingPurge)
+        #expect(try history.journalBytes() == journal)
+    }
+    #expect(try history.bothPieces() == rewritten)
+
+    let restarted = try history.copied()
+    #expect(restarted.database.hasPendingPurge)
+    #expect(try restarted.database.finishPendingPurge())
+    #expect(!restarted.database.hasPendingPurge)
+    try restarted.expectOnlyKeptText(without: word)
+
+    try read.reset()
+    try reader.database.execute("COMMIT")
+    #expect(try history.database.finishPendingPurge())
+    #expect(!history.database.hasPendingPurge)
+    #expect(try history.bothPieces() == rewritten)
+    try history.expectOnlyKeptText(without: word)
+}
+
+@Test func anEmptyNoteThatCannotBeNamedIsRetriedLessAndLessOften() throws {
+    let history = try History()
+    try history.save(word, at: 90_000)
+    try history.deleteLeavingAnEmptyNote(at: 90_000)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o400],
+        ofItemAtPath: history.note.path
+    )
+    let reader = try history.another()
+    history.database.database.setBusyTimeout(milliseconds: 0)
+    try reader.database.execute("BEGIN")
+    let read = try reader.database.prepare("SELECT count(*) FROM moments")
+    #expect(try read.step())
+
+    var rewrites: [TimeInterval] = []
+    var last = try history.bothPieces()
+    for second in stride(from: 1_000.0, through: 1_600, by: 5) {
+        #expect(try !history.database.finishPendingPurge(now: second))
+        let pieces = try history.bothPieces()
+        if pieces != last { rewrites.append(second) }
+        last = pieces
+    }
+    #expect(rewrites == [1_000, 1_060, 1_180, 1_420])
+    #expect(try Data(contentsOf: history.note).isEmpty)
+
+    try read.reset()
+    try reader.database.execute("COMMIT")
+    #expect(try !history.database.finishPendingPurge(now: 1_895))
+    #expect(history.database.hasPendingPurge)
+    #expect(try history.database.finishPendingPurge(now: 1_900))
+    #expect(!history.database.hasPendingPurge)
+    try history.expectOnlyKeptText(without: word)
+}
+
+@Test func aRewriteOfAnEmptyNoteThatFailsIsFinishedAtTheNextStart() throws {
+    let history = try History()
+    try history.save(word, at: 90_000)
+    try history.deleteLeavingAnEmptyNote(at: 90_000)
+    try history.database.database.execute("VACUUM")
+    let size = try history.database.database.prepare("PRAGMA page_count")
+    #expect(try size.step())
+    let limit = size.int(at: 0) + 8
+    try size.reset()
+    try history.database.database.execute("PRAGMA max_page_count = \(limit)")
+
+    #expect(throws: (any Error).self) { try history.database.finishPendingPurge() }
+    #expect(history.database.hasPendingPurge)
+
+    let restarted = try history.copied()
+    #expect(restarted.database.hasPendingPurge)
+    #expect(try restarted.database.finishPendingPurge())
+    #expect(!restarted.database.hasPendingPurge)
+    try restarted.expectOnlyKeptText(without: word)
+}
+
+@Test func theWaitForAnUnnamedNoteStopsGrowingAtAnHour() {
+    var retry = UnnamedNoteRetry()
+    var waits: [TimeInterval] = []
+    for _ in 0..<9 {
+        retry.postpone(from: 10)
+        waits.append(retry.due - 10)
+    }
+    #expect(waits == [60, 120, 240, 480, 960, 1_920, 3_600, 3_600, 3_600])
 }
