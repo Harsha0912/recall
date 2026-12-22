@@ -224,11 +224,13 @@ struct MCPTools: Sendable {
         ])
     }
 
+    static let savedInPart = "Very long windows may be saved in part. Missing text proves nothing."
+
     static let definitions: [JSONValue] = [
         tool(
             "search",
             "Screen text and speech by words or meaning, best first. Screen "
-                + "hits include lines around the best match.",
+                + "hits include lines around the best match. " + savedInPart,
             properties: [
                 "q": text("Words or question."),
                 "phrase": .object([
@@ -265,7 +267,7 @@ struct MCPTools: Sendable {
         AskTool.definition,
         tool(
             "get_timeline",
-            "Screen text and speech newest first. If hasMore use until=nextUntil.",
+            "Screen text and speech newest first. If hasMore use until=nextUntil. " + savedInPart,
             properties: [
                 "since": text("2h, default 1h before until"),
                 "until": text("30m, default now"),

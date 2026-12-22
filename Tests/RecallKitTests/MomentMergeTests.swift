@@ -1,9 +1,9 @@
 import Foundation
 import RecallCore
-import RecallKit
 import RecallScreen
 import Testing
 
+@testable import RecallKit
 @testable import RecallStorage
 
 @Test func textThatKeepsGrowingUpdatesOneMoment() throws {
@@ -637,4 +637,126 @@ func pauseAndStopFinishOnlyAllowedRedactedText(stop: Bool) async throws {
     #expect(first.updatedAt == Date(timeIntervalSince1970: 2))
     #expect(first.text.contains("[REDACTED:api-key]"))
     #expect(!first.text.contains(value))
+}
+
+private func longWindow(_ rows: Range<Int>, at seconds: TimeInterval, newest: Bool = true)
+    -> ScreenSnapshot
+{
+    let text = rows.map { "row \($0) of what the program printed" }.joined(separator: "\n")
+    var snapshot = makeSnapshot(text, at: 1_800_000_000 + seconds)
+    snapshot.isNewestPart = newest
+    return snapshot
+}
+
+@Test func aVeryLongWindowSavesOnlyItsNewLinesAfterAQuietMinute() throws {
+    let (pipeline, store) = try makePipeline([
+        longWindow(0..<1_000, at: 0),
+        longWindow(5..<1_005, at: 90),
+        longWindow(5..<1_004, at: 180),
+        longWindow(8..<1_008, at: 270),
+    ])
+    for _ in 0..<4 { try pipeline.captureOnce() }
+    let texts = try store.recentMoments(from: .distantPast, to: .distantFuture, limit: 10)
+        .sorted { $0.timestamp < $1.timestamp }.map(\.text)
+    #expect(texts.count == 3)
+    #expect(texts[0].hasSuffix("row 999 of what the program printed"))
+    #expect(texts[1].split(separator: "\n").count == 5)
+    #expect(texts[2].contains("row 1007 of") && texts[2].split(separator: "\n").count == 3)
+}
+
+@Test func otherWindowsStillStartAFullMomentAfterAQuietMinute() throws {
+    let (pipeline, store) = try makePipeline([
+        longWindow(0..<1_000, at: 0, newest: false),
+        longWindow(5..<1_005, at: 90, newest: false),
+        longWindow(5_000..<6_000, at: 180),
+        longWindow(8_000..<9_000, at: 270),
+    ])
+    for _ in 0..<4 { try pipeline.captureOnce() }
+    let saved = try store.recentMoments(from: .distantPast, to: .distantFuture, limit: 10)
+    #expect(saved.count == 4)
+    #expect(saved.allSatisfy { $0.text.split(separator: "\n").count == 1_000 })
+}
+
+private func savedRows(_ store: MomentStore) throws -> [[Substring]] {
+    try store.recentMoments(from: .distantPast, to: .distantFuture, limit: 10)
+        .sorted { $0.timestamp < $1.timestamp }
+        .map { $0.text.split(separator: "\n") }
+}
+
+@Test func aFailedSaveOfNewLinesIsTriedAgain() throws {
+    let (pipeline, store) = try makePipeline([
+        longWindow(0..<1_000, at: 0),
+        longWindow(5..<1_005, at: 90),
+        longWindow(5..<1_005, at: 92),
+    ])
+    try pipeline.captureOnce()
+    try store.database.execute(
+        """
+        CREATE TEMP TRIGGER abort_lines BEFORE INSERT ON moments
+        BEGIN SELECT RAISE(ABORT, 'fixture abort'); END
+        """
+    )
+    #expect(throws: StorageError.self) { try pipeline.captureOnce() }
+    try store.database.execute("DROP TRIGGER abort_lines")
+    try pipeline.captureOnce()
+    #expect(try savedRows(store).map(\.count) == [1_000, 5])
+}
+
+@Test func aLongWindowReadDuringAPauseIsForgottenAndLaterSavesItsNewLines() throws {
+    let (_, store) = try makePipeline([])
+    let provider = FakeSnapshotProvider([
+        longWindow(0..<1_000, at: 0),
+        longWindow(5..<1_005, at: 90),
+        longWindow(8..<1_008, at: 180),
+    ])
+    let pipeline = CapturePipeline(provider: provider, store: store, exclusions: .defaults)
+    try pipeline.captureOnce()
+    let before = provider.forgetCount
+    var asks = 0
+    pipeline.maySave = {
+        asks += 1
+        return asks == 1
+    }
+    #expect(try pipeline.captureOnce() == .nothingOnScreen)
+    #expect(provider.forgetCount == before + 1)
+    pipeline.maySave = { true }
+    try pipeline.captureOnce()
+    #expect(try savedRows(store).map(\.count) == [1_000, 8])
+}
+
+@Test func aLongWindowStartsAgainInFullAfterADelete() throws {
+    let (pipeline, store) = try makePipeline([
+        longWindow(0..<1_000, at: 0),
+        longWindow(5..<1_005, at: 90),
+    ])
+    var deletes = 0
+    pipeline.discards = { deletes }
+    try pipeline.captureOnce()
+    deletes = 1
+    try pipeline.captureOnce()
+    #expect(try savedRows(store).map(\.count) == [1_000, 1_000])
+}
+
+@Test func aHeldLongWindowIsSavedBeforeItsNewLines() throws {
+    let (pipeline, store) = try makeHoldingPipeline([
+        longWindow(0..<1_000, at: 0),
+        longWindow(0..<1_001, at: 2),
+        longWindow(5..<1_005, at: 92),
+    ])
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .held)
+    try pipeline.captureOnce()
+    #expect(try savedRows(store).map(\.count) == [1_001, 4])
+}
+
+@Test func aNewLineOfALongWindowIsMaskedByItsOldLabel() throws {
+    let value = "Q7mZ2pX9vL3kR8tW1yB6nC4d"
+    var first = longWindow(0..<1_000, at: 0)
+    first.text += "\napi_key:"
+    var next = longWindow(5..<1_000, at: 90)
+    next.text += "\napi_key:\n" + value
+    let (pipeline, store) = try makePipeline([first, next])
+    try pipeline.captureOnce()
+    try pipeline.captureOnce()
+    #expect(try savedRows(store).last == ["[REDACTED:api-key]"])
 }
