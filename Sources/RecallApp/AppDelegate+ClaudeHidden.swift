@@ -101,6 +101,11 @@ extension AppHideDuration {
         case .always: "Always"
         }
     }
+
+    static let groups: [(title: String, choices: [AppHideDuration])] = [
+        ("New screens only", [.fifteenMinutes, .oneHour, .untilTomorrow]),
+        ("Old and new screens", [.always]),
+    ]
 }
 
 extension FrontApp {
@@ -117,6 +122,10 @@ extension FrontApp {
         "Still hiding screen data for \(name) from AI until "
             + end.formatted(date: .abbreviated, time: .standard)
     }
+
+    static let hiddenAppsNote =
+        "Always hides old and new screens from AI apps. A set time hides only screens recorded during that time, and those stay hidden for good. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
+        + "Recall still records these screens. Quick Search still finds them, and AI apps can still read all audio transcripts. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
 
     func hideNotice(_ duration: AppHideDuration?) -> String {
         switch duration {
