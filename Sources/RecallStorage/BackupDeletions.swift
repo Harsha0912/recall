@@ -81,7 +81,7 @@ extension RecallDatabase {
                 start: start.timeIntervalSince1970,
                 end: end.timeIntervalSince1970,
                 earliest: earliest?.timeIntervalSince1970,
-                moments: try moments.startedEarlier(than: start, overlapping: end) + copies
+                moments: try moments.startedEarlier(than: start, overlapping: end)
             )
         )
         return true
@@ -143,14 +143,7 @@ extension RecallDatabase {
 
     func replay(_ deletion: BackupDeletion) throws {
         try inTransaction {
-            try deleteVideo(showing: deletion.moments)
             try moments.delete(deletion.moments)
-            if let earliest = deletion.earliest {
-                _ = try deleteCopies(
-                    from: Date(timeIntervalSince1970: earliest),
-                    to: .distantFuture
-                )
-            }
         }
         let range = deletion.range
         guard try deleteRecords(from: range.from, to: range.to).purged else {
