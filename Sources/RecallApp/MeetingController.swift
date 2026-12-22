@@ -101,6 +101,10 @@ final class MeetingController {
     private(set) var monitoring = false
     private(set) var incompleteReviews: Set<UUID> = []
     var configured: Bool { !enabled.isEmpty }
+    static let updateWaitsForSaving: Duration = .seconds(180)
+    var savingCallEnd: Bool {
+        savingEnd.map { clock() - $0.since < Self.updateWaitsForSaving } ?? false
+    }
     var onStatus: (MeetingStatus) -> Void = { _ in }
     private let eligible: () -> Bool
     private let micAvailable: () -> Bool
@@ -125,9 +129,14 @@ final class MeetingController {
     private var sound = Sound.off
     private var loop: Task<Void, Never>?
     private var closed = false
+<<<<<<< da65223ed57e6a85ab7bef46fb3fb42f180103f9
     private var losses: [Loss] = []
     private static let mostLosses = 256
     private var savingEnd: (id: UUID, app: MeetingApp, episode: UUID?, withdraw: () -> Void)?
+=======
+    private var savingEnd:
+        (id: UUID, app: MeetingApp, since: ContinuousClock.Instant, withdraw: () -> Void)?
+>>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
 
     init(
         preferences: [MeetingApp: MeetingPreference],
@@ -180,6 +189,25 @@ final class MeetingController {
         }
         save(app, preference)
         refresh()
+    }
+
+    func updateWait(
+        callMode: Bool,
+        onCall: @autoclosure () -> Bool,
+        backupRemoval: Bool,
+        libraryOpen: Bool,
+        libraryFailed: Bool,
+        workIdle: @autoclosure () -> Bool
+    ) -> UpdateWait? {
+        UpdateWait.app(
+            callMode: callMode || status.inCall,
+            onCall: onCall(),
+            savingCall: savingCallEnd,
+            backupRemoval: backupRemoval,
+            libraryOpen: libraryOpen,
+            libraryFailed: libraryFailed,
+            workIdle: workIdle()
+        )
     }
 
     func refresh() {
@@ -418,7 +446,11 @@ final class MeetingController {
                 }
             }
         }
+<<<<<<< da65223ed57e6a85ab7bef46fb3fb42f180103f9
         savingEnd = (id, app, status.episode, withdraw)
+=======
+        savingEnd = (id, app, clock(), withdraw)
+>>>>>>> bb2b84eca7dd679aa0b2781af4e073731645ed90
     }
 
     private func reconcile(
