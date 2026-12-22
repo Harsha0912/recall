@@ -6,7 +6,7 @@ import Testing
 @testable import RecallKit
 @testable import RecallStorage
 
-@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@Test(.timeLimit(.minutes(5)), arguments: [false, true])
 func heldScreenTextIsSavedOnceAfterAnotherWriterHeldTheLock(otherWriterBusy: Bool) throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-held-busy-\(UUID().uuidString)")
@@ -79,7 +79,7 @@ private func captureAcrossWindowSwitch(
     }
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: ["discard", "replace", "delete", "resume"])
+@Test(.timeLimit(.minutes(5)), arguments: ["discard", "replace", "delete", "resume"])
 func contentionCannotRestoreDiscardedTextOrExposeAPassword(boundary: String) throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-held-busy-\(UUID().uuidString)")

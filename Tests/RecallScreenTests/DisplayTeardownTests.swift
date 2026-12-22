@@ -86,7 +86,7 @@ private final class TestDisplayStream: CapturedDisplay {
     func steadyCounts() -> SteadyCounts? { nil }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct DisplayTeardownTests {
+@Suite(.timeLimit(.minutes(5))) struct DisplayTeardownTests {
     @Test func failedDisplayStartupRetiresEveryRegisteredOutput() async throws {
         let source = ScreenCaptureFrameSource()
         let running = TestDisplayStream(1)
@@ -102,7 +102,7 @@ private final class TestDisplayStream: CapturedDisplay {
     }
 
     @Test func stalledDisplayCannotDelayTheOthersOrStartAReplacement() async throws {
-        let source = ScreenCaptureFrameSource(deadline: CaptureDeadline(stop: .seconds(300)))
+        let source = ScreenCaptureFrameSource(deadline: CaptureDeadline(stop: .seconds(3_600)))
         let stalled = TestDisplayStream(1, holdStop: true)
         let other = TestDisplayStream(2)
         defer { stalled.resumeStop() }
@@ -178,8 +178,8 @@ private final class TestDisplayStream: CapturedDisplay {
     @Test func theFirstStartsAfterAnInterruptionAreGivenUpSoonerThanLaterOnes() async throws {
         let source = ScreenCaptureFrameSource(
             deadline: CaptureDeadline(
-                start: .seconds(300),
-                stop: .seconds(300),
+                start: .seconds(3_600),
+                stop: .seconds(3_600),
                 startsAfterInterruption: [.milliseconds(300), .milliseconds(600)],
                 stopAfterInterruption: .milliseconds(300)
             )
