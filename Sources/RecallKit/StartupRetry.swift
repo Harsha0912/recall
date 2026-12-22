@@ -25,6 +25,7 @@ public struct StartupRetry: Sendable {
     }
 
     public func run<Value: Sendable>(
+        interactive: Bool = true,
         onRetry: @Sendable (Int, TimeInterval, any Error) async -> Void = { _, _, _ in },
         onGiveUp: @Sendable (any Error) async -> Void = { _ in },
         _ attempt: @Sendable (_ interactive: Bool) async throws -> Value
@@ -32,7 +33,7 @@ public struct StartupRetry: Sendable {
         var tries = 0
         while true {
             do {
-                return try await attempt(tries == 0)
+                return try await attempt(interactive && tries == 0)
             } catch {
                 guard Self.isTransient(error), tries < delays.count else {
                     await onGiveUp(error)
