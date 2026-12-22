@@ -243,6 +243,10 @@ func ask(
             hits = try await traced(question, database: database, engine: engine)
         } else if way == "people" {
             hits = try await doors.people(question.q)
+        } else if way == "allpeople" {
+            hits = try await doors.people(question.q, 100)
+        } else if way == "allapps" {
+            hits = try await doors.apps(question.q, 100)
         } else if way == "apps" {
             hits = try await doors.apps(question.q)
         } else if let look = looks[way] {

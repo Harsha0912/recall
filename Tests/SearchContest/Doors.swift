@@ -35,20 +35,20 @@ struct Doors {
         self.now = now
     }
 
-    func people(_ question: String) async throws -> [[Double]] {
+    func people(_ question: String, _ shown: Int = 10) async throws -> [[Double]] {
         var request = SearchRequest(query: question, limit: 40)
         setClock(&request, now)
-        return try await panel.results(request).items.prefix(10).map(spot)
+        return try await panel.results(request).items.prefix(shown).map(spot)
     }
 
-    func apps(_ question: String) async throws -> [[Double]] {
+    func apps(_ question: String, _ shown: Int = 10) async throws -> [[Double]] {
         let found = try await queries.search(
             QueryParameters(["q": question, "limit": "20"], now: now),
             answerLines: true,
             phrase: false,
             groupsRepeatedSpeech: true
         )
-        return found.results.prefix(10).map {
+        return found.results.prefix(shown).map {
             [$0.startedAt.timeIntervalSince1970, $0.kind == .audio ? 1 : 0]
         }
     }
