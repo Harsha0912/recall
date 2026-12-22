@@ -2,6 +2,10 @@ import AppKit
 import RecallKit
 
 FunnelDriver.runWorkerIfNeeded()
+if let answer = PermissionEntry.runCheckIfNeeded() {
+    print(answer)
+    exit(EXIT_SUCCESS)
+}
 
 guard VerificationLaunch.current != nil else { exit(EXIT_FAILURE) }
 
