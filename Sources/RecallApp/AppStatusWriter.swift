@@ -14,6 +14,7 @@ final class AppStatusWriter {
     var retention: String?
     var hotKeys: [String]?
     var buffersDiscardedAt: Date?
+    var quitRefusedAt: Date?
     var lifecycle: LifecycleStatus?
     var loginItem: LoginItemStatus?
     var updateReady: (() -> Bool)?
@@ -92,6 +93,7 @@ final class AppStatusWriter {
         )
         status.buildStamp = state.buildStamp
         status.launchID = UpdateLaunchID.current
+        status.quitRefusedAt = quitRefusedAt
         status.updateReady = updateReady?()
         status.appUpdate = state.updateView?.report(at: now)
         status.databaseSchema = databaseSchema?() ?? nil
