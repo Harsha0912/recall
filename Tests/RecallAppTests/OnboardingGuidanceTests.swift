@@ -344,6 +344,36 @@ struct OnboardingGuidanceTests {
         #expect(actions == [.settings(.permissions)])
     }
 
+    @Test func theFinishScreenExplainsTheScreenQuestionOnlyOnMacOS15() throws {
+        func question(_ major: Int) -> String? {
+            OnboardingAccess.screenQuestion(
+                on: OperatingSystemVersion(majorVersion: major, minorVersion: 8, patchVersion: 3)
+            )
+        }
+        #expect(question(14) == nil)
+        #expect(question(26) == nil)
+        let sentence = try #require(question(15))
+        #expect(sentence.contains("“bypass the system private window picker”"))
+        #expect(sentence.contains("comes from macOS"))
+        func shown(_ access: OnboardingAccess, _ question: String?) -> String {
+            text(
+                in: host(
+                    OnboardingDoneView(
+                        shortcut: nil,
+                        latestSeen: { nil },
+                        access: { access },
+                        onAction: { _ in },
+                        onDone: {},
+                        screenQuestion: question
+                    )
+                )
+            )
+        }
+        #expect(shown(allAllowed, sentence).contains(sentence))
+        #expect(!shown(access(.granted, .denied, .granted), sentence).contains(sentence))
+        #expect(!shown(allAllowed, nil).contains("private window picker"))
+    }
+
     @Test func theFinishScreenNamesOnlyWhatIsMissing() {
         func shown(_ access: OnboardingAccess) -> String {
             text(
