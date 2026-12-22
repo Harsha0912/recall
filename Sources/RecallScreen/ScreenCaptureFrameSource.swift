@@ -56,6 +56,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private var reportStop: (@Sendable (String) -> Void)?
     private let deadline: CaptureDeadline
+    private var session: UUID?
+    private var isInterrupted = false
+    private var quickStarts = 0
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
 
@@ -105,19 +108,29 @@ public actor ScreenCaptureFrameSource: FrameSource {
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
         do {
-            surveyed = try await deadline.run(within: deadline.start) {
+            surveyed = try await deadline.run(within: startLimit) {
                 try await self.surveyScreen()
             }
         } catch {
-            if opening == token { records = WindowRecords() }
+            if opening == token {
+                startFailed(error)
+                records = WindowRecords()
+            }
             throw error
         }
         let (content, plan) = (surveyed.content, surveyed.plan)
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
         guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        let stopped: @Sendable (String) -> Void = { reason in
+            Task {
+                if reason != Self.displaysChanged { await self.interrupted(token) }
+                onStop(reason)
+            }
+        }
         deliver = onFrame
-        reportStop = onStop
+        reportStop = stopped
+        session = token
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
             displays: content.displays.count,
@@ -145,12 +158,13 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     settings: settings,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
                     onFrame: gated(flow: flow, displayFrame: displayFrame),
-                    onStop: onStop
+                    onStop: stopped
                 )
                 try await startDisplay(stream)
             }
             guard opening == token else { throw CancellationError() }
-            watchForChanges(flow: flow, onStop: onStop)
+            quickStarts = 0
+            watchForChanges(flow: flow, onStop: stopped)
         } catch {
             if opening == token { await stop() }
             throw error
@@ -165,11 +179,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         streams.append(display)
         do {
-            try await deadline.run(within: deadline.start) { try await display.start() }
+            try await deadline.run(within: startLimit) { try await display.start() }
             try Task.checkCancellation()
             guard streams.contains(where: { $0 === display }) else { throw CancellationError() }
         } catch {
-            if streams.contains(where: { $0 === display }) { await stop() }
+            if streams.contains(where: { $0 === display }) {
+                startFailed(error)
+                await stop()
+            }
             throw error
         }
     }
@@ -213,11 +230,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         windowEvents?.stop()
         windowEvents = nil
         records = WindowRecords()
+        let stopLimit = isInterrupted ? deadline.stopAfterInterruption : deadline.stop
+        isInterrupted = false
+        session = nil
         let task = Task {
             await previous?.stopped()
             await withTaskGroup(of: Void.self) { group in
                 for stream in closing {
-                    group.addTask { await self.close(stream) }
+                    group.addTask { await self.close(stream, within: stopLimit) }
                 }
             }
             shutdown = nil
@@ -226,8 +246,29 @@ public actor ScreenCaptureFrameSource: FrameSource {
         await task.value
     }
 
-    private nonisolated func close(_ stream: any CapturedDisplay) async {
-        let answer: Void? = try? await deadline.run(within: deadline.stop) { await stream.stop() }
+    private var startLimit: Duration {
+        let limits = deadline.startsAfterInterruption
+        guard quickStarts > 0, quickStarts <= limits.count else { return deadline.start }
+        return limits[limits.count - quickStarts]
+    }
+
+    private func startFailed(_ error: any Error) {
+        guard error as? FrameSourceError == .notAnswering else { return }
+        isInterrupted = true
+        quickStarts = max(0, quickStarts - 1)
+    }
+
+    func interrupted(_ stopped: UUID?) {
+        guard stopped == session else { return }
+        isInterrupted = true
+        quickStarts = deadline.startsAfterInterruption.count
+    }
+
+    private nonisolated func close(
+        _ stream: any CapturedDisplay,
+        within limit: Duration
+    ) async {
+        let answer: Void? = try? await deadline.run(within: limit) { await stream.stop() }
         if answer == nil {
             Logger(subsystem: "io.github.harsha0912.recall", category: "visual").error(
                 "gave up on stopping a display stream that macOS did not answer"

@@ -175,6 +175,43 @@ private final class TestDisplayStream: CapturedDisplay {
         await source.stop()
     }
 
+    @Test func theFirstStartsAfterAnInterruptionAreGivenUpSoonerThanLaterOnes() async throws {
+        let source = ScreenCaptureFrameSource(
+            deadline: CaptureDeadline(
+                start: .seconds(300),
+                stop: .seconds(300),
+                startsAfterInterruption: [.milliseconds(300), .milliseconds(600)],
+                stopAfterInterruption: .milliseconds(300)
+            )
+        )
+        let old = TestDisplayStream(1, holdStop: true)
+        defer { old.resumeStop() }
+        try await source.startDisplay(old)
+        await source.interrupted(nil)
+        await source.stop()
+        #expect(old.counts.retirements == 1)
+
+        for _ in 0..<2 {
+            let stuck = TestDisplayStream(1, holdStart: true)
+            defer { stuck.resumeStart() }
+            await #expect(throws: FrameSourceError.notAnswering) {
+                try await source.startDisplay(stuck)
+            }
+            #expect(stuck.counts.retirements == 1)
+        }
+
+        let slow = TestDisplayStream(1, holdStart: true)
+        defer { slow.resumeStart() }
+        let starting = Task { try await source.startDisplay(slow) }
+        try await Task.sleep(for: .seconds(2))
+        #expect(slow.counts.retirements == 0)
+        slow.resumeStart()
+        try await starting.value
+        #expect(slow.counts.retirements == 0)
+        await source.stop()
+        #expect(slow.counts.completions == 1)
+    }
+
     @Test func aWindowCheckThatIsNeverAnsweredReportsTheStreamStoppedOnce() async throws {
         let source = ScreenCaptureFrameSource(
             deadline: CaptureDeadline(refresh: .milliseconds(100))

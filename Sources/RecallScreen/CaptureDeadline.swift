@@ -5,6 +5,8 @@ struct CaptureDeadline: Sendable {
     var start: Duration = .seconds(15)
     var stop: Duration = .seconds(5)
     var refresh: Duration = .seconds(20)
+    var startsAfterInterruption: [Duration] = [.seconds(5), .seconds(10)]
+    var stopAfterInterruption: Duration = .seconds(2)
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     func run<Value: Sendable>(
