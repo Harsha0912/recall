@@ -517,6 +517,35 @@ func theBestMatchesAreTheSameAsBefore(query: String) throws {
     }
 }
 
+private struct Narrowed {
+    var app: String?
+    var minutesAgo: Double?
+    var untilMinutesAgo: Double?
+    var words: [String] = []
+    var speaker: String?
+
+    func date(_ minutes: Double?, before now: Date) -> Date? {
+        minutes.map { now.addingTimeInterval(-$0 * 60) }
+    }
+
+    static let each = [
+        Narrowed(),
+        Narrowed(app: "chat"),
+        Narrowed(app: "Recall"),
+        Narrowed(minutesAgo: 30),
+        Narrowed(untilMinutesAgo: 30),
+        Narrowed(words: ["group 1", "team"]),
+        Narrowed(speaker: "ME"),
+        Narrowed(
+            app: "chat",
+            minutesAgo: 60 * 24 * 12,
+            untilMinutesAgo: 10,
+            words: ["group 1", "team"],
+            speaker: "ME"
+        ),
+    ]
+}
+
 @Test(
     arguments: [
         "ottilie", "ott*", "ottilie fence", "ot* fence", "zoe", "the \"ottilie", "nothing",
@@ -542,21 +571,32 @@ func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
         )
     }
     let whole = history.fixture.database
+    try whole.moments.insert(
+        Moment(
+            timestamp: history.now.addingTimeInterval(-60),
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "Search",
+            text: "Ottilie and the fence in an earlier search",
+            source: .accessibility
+        )
+    )
     let hiding = whole.hiding(ShareFilter(bundleIDs: ["com.example.vault"]))
-    let since = history.now.addingTimeInterval(-12 * 86_400)
 
     for database in [whole, hiding] {
         for (best, newest) in [(3, 2), (20, 10), (60, 20), (120, 40), (500, 40)] {
-            for filtered in [false, true] {
+            for narrowed in Narrowed.each {
+                let since = narrowed.date(narrowed.minutesAgo, before: history.now)
+                let until = narrowed.date(narrowed.untilMinutesAgo, before: history.now)
                 let pages = try [true, false].map { inOnePass in
                     try database.moments.bestAndNewest(
                         query,
                         best: best,
                         newest: newest,
-                        app: filtered ? "chat" : nil,
-                        since: filtered ? since : nil,
-                        until: filtered ? history.now : nil,
-                        mentioning: filtered ? ["group 1", "team"] : [],
+                        app: narrowed.app,
+                        since: since,
+                        until: until,
+                        mentioning: narrowed.words,
                         phrase: phrase,
                         inOnePass: inOnePass
                     )
@@ -566,9 +606,9 @@ func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
                         query,
                         best: best,
                         newest: newest,
-                        since: filtered ? since : nil,
-                        until: filtered ? history.now : nil,
-                        speaker: filtered ? "ME" : nil,
+                        since: since,
+                        until: until,
+                        speaker: narrowed.speaker,
                         phrase: phrase,
                         inOnePass: inOnePass
                     )
@@ -583,6 +623,7 @@ func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
     }
     let found = try whole.moments.bestAndNewest("ottilie", best: 20, newest: 10, inOnePass: false)
     #expect(!found.newest.isEmpty)
+    #expect(!found.newest.contains { $0.moment.bundleID == OwnApp.bundleID })
 }
 
 @Test func theNewestListLeavesOutAHiddenSite() async throws {
