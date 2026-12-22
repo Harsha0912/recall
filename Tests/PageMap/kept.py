@@ -111,7 +111,22 @@ def visit(name, host, *switches):
     process = subprocess.Popen([binary, f"--user-data-dir={work / ('profile-' + name)}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--autoplay-policy=no-user-gesture-required", *switches, f"http://{host}:{web}/{page['address']}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(6)
     tool("front", process.pid)
-    time.sleep(14)
+    time.sleep(6)
+    for attempt in range(3):
+        looked = json.loads(tool("map", process.pid) or "{}")
+        if (looked.get("window") or {}).get("title"):
+            break
+        words = [[x["r"], x.get("t"), x.get("d"), x.get("v")] for x in looked.get("tree", {}).get("outside", []) if any(x.get(k) for k in "tdv")]
+        result["notes"][f"in front of {name} {attempt}"] = [looked.get("window"), looked.get("windows"), words[:40]]
+        tool("key", process.pid, 53)
+        time.sleep(1)
+        if attempt == 1:
+            for button in ("Not now", "Cancel", "Close", "Skip", "Don't Allow", "Maybe later"):
+                if tool("press", process.pid, button) == "true":
+                    result["notes"][f"pressed for {name}"] = button
+                    break
+        time.sleep(2)
+    time.sleep(8)
     looked = json.loads(tool("map", process.pid) or "{}")
     shot = work / f"{name}.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
