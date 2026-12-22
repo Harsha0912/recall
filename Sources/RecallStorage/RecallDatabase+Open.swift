@@ -7,6 +7,8 @@ extension RecallDatabase {
     public static func open(
         in directory: URL,
         keyStore: KeyStore,
+        creates: Bool = true,
+        needsHistory: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase {
         let fileManager = FileManager.default
@@ -18,7 +20,7 @@ extension RecallDatabase {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
 
         let databaseURL = directory.appendingPathComponent(fileName)
-        if !fileManager.fileExists(atPath: databaseURL.path) {
+        if creates, !fileManager.fileExists(atPath: databaseURL.path) {
             try ProcessLock.schema.held(
                 in: directory,
                 timeout: .infinity,
@@ -30,6 +32,8 @@ extension RecallDatabase {
         let database = try RecallDatabase(
             databaseURL: databaseURL,
             keyStore: keyStore,
+            creates: creates,
+            needsHistory: needsHistory,
             upgrade: upgrade
         )
         for suffix in ["", "-wal", "-shm"] {
@@ -67,12 +71,19 @@ extension RecallDatabase {
     public static func openExisting(
         in directory: URL,
         keyStore: KeyStore,
+        needsHistory: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> RecallDatabase? {
         let databaseURL = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: databaseURL.path) else {
             return nil
         }
-        return try open(in: directory, keyStore: keyStore, upgrade: upgrade)
+        return try open(
+            in: directory,
+            keyStore: keyStore,
+            creates: false,
+            needsHistory: needsHistory,
+            upgrade: upgrade
+        )
     }
 }
