@@ -41,9 +41,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
-            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
       - name: Build
         if: steps.tested.outputs.run == ''
@@ -104,9 +104,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
-            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
       - name: Build
         if: steps.tested.outputs.run == ''
@@ -136,9 +136,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
           restore-keys: |
-            spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
       - name: Build
         timeout-minutes: 20
@@ -154,7 +154,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
 
   build-lint-test:
     if: always()
