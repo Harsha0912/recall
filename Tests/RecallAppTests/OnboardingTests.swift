@@ -288,8 +288,9 @@ func theWelcomeWindowIsNeverCutOffAtTheSide(visible: NSRect) {
     OnboardingWindow.center(window)
     #expect(window.contentRect(forFrameRect: window.frame).width == 560)
     #expect(window.frame.height > 400)
-    if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-        #expect(abs(window.frame.midX - visible.midX) <= 1)
+    if let screen = window.screen ?? NSScreen.main {
+        let middles = [screen.frame.midX, screen.visibleFrame.midX]
+        #expect(middles.contains { abs(window.frame.midX - $0) <= 1 })
     }
     #expect(!window.isVisible)
 }

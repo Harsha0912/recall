@@ -140,7 +140,9 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     static func center(_ window: NSWindow) {
-        if let size = window.contentViewController?.view.fittingSize {
+        if let size = window.contentViewController?.view.fittingSize, size.width > 0,
+            size.height > 0
+        {
             window.setContentSize(size)
         }
         window.center()
