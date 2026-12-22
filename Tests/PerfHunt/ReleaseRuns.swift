@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import RecallAudio
 
@@ -6,6 +7,7 @@ enum ReleaseRuns {
         let base = Usage.of().footprint
         let kept: Double
         let ready: Double
+        let trimmed: Double
         do {
             let use = make()
             let start = Date()
@@ -13,9 +15,13 @@ enum ReleaseRuns {
             ready = Date().timeIntervalSince(start) * 1_000
             for _ in 0..<4 { try await use(chunk) }
             kept = Usage.of().footprint - base
+            malloc_zone_pressure_relief(nil, 0)
+            trimmed = Usage.of().footprint - base
         }
         try await Task.sleep(for: .seconds(2))
         let freed = Usage.of().footprint - base
+        malloc_zone_pressure_relief(nil, 0)
+        let freedTrimmed = Usage.of().footprint - base
         let again = make()
         let start = Date()
         try await again(chunk)
@@ -23,7 +29,7 @@ enum ReleaseRuns {
         let warmStart = Date()
         try await again(chunk)
         say(
-            "held \(name): held_MB \(f(kept)) after_release_MB \(f(freed)) first_ms \(f(ready, 0)) "
+            "held \(name): held_MB \(f(kept)) trimmed_MB \(f(trimmed)) after_release_MB \(f(freed)) release_and_trim_MB \(f(freedTrimmed)) first_ms \(f(ready, 0)) "
                 + "reload_ms \(f(reload, 0)) warm_ms \(f(Date().timeIntervalSince(warmStart) * 1_000, 0))"
         )
     }

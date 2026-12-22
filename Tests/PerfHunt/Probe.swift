@@ -63,7 +63,7 @@ func threadCPU() -> Double {
 }
 
 func say(_ line: String) {
-    print("PERF " + line)
+    print("\nPERF " + line)
     fflush(stdout)
 }
 
