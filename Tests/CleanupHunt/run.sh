@@ -6,14 +6,16 @@ build() { swift build -c release -Xswiftc -enable-testing --disable-keychain --c
 if [ "$job" = app ]; then
   build RecallApp; build recall
   o=.build/release; a="$d/Quiet.app/Contents"; mkdir -p "$a/MacOS" "$d/data" "$d/models"
-  cp "$o/RecallApp" "$a/MacOS/"; for f in "$o"/*.framework "$o"/*.bundle; do [ -e "$f" ] && cp -R "$f" "$a/MacOS/"; done
+  cp "$o/RecallApp" "$a/MacOS/"; for f in "$o"/*.bundle; do [ -e "$f" ] && cp -R "$f" "$a/MacOS/"; done
+  for n in Sparkle SQLCipher; do f=$(find .build -type d -name "$n.framework" -path '*macos*' | head -1); [ -n "$f" ] && cp -R "$f" "$a/MacOS/" || echo "NO $n" >> "$p/night.log"; mkdir -p "$o"; [ -d "$o/$n.framework" ] || cp -R "$f" "$o/"; done
   printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>invalid.recall.quiet-trial</string><key>CFBundleExecutable</key><string>RecallApp</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>' > "$a/Info.plist"
   export RECALL_DATA_DIR="$d/data" RECALL_KEYCHAIN_SERVICE=invalid.recall.quiet-trial RECALL_MODELS_DIR="$d/models"
   echo '{"skipped":["accessibility","screenRecording","microphone"]}' > "$d/data/onboarding.json"
   "$a/MacOS/RecallApp" > "$d/app.out" 2>&1 & app=$!
+  sleep 8; kill -0 $app 2>/dev/null || { echo "APP DID NOT START" >> "$p/night.log"; }
   for i in $(seq 44); do
     sleep 10
-    kill -0 $app 2>/dev/null || { echo "APP ENDED"; break; }
+    kill -0 $app 2>/dev/null || { echo "APP ENDED" >> "$p/night.log"; break; }
     { echo "--- $(date +%T)"; /usr/bin/perl -e 'alarm 8; exec @ARGV' "$o/recall" status 2>&1 | grep -E 'Recall app|Screen text|Visual|Audio:|Subsystems' | cut -c1-260; } >> "$d/status.out"
     case $i in 5|14) /usr/sbin/screencapture -x "$d/shot$i.png"; sips -Z 1600 "$d/shot$i.png" > /dev/null 2>&1; sips -c 60 1600 --cropOffset 0 0 "$d/shot$i.png" > /dev/null 2>&1;; esac
   done
