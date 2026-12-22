@@ -308,6 +308,45 @@ extension SearchDragTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func clearingTheFieldKeepsTheSameListHiddenUntilTheNextResults() async throws {
+        let stage = try await PagedStage(hosted: true)
+        defer { stage.close() }
+        let model = stage.model
+        let host = try #require(stage.window.contentView)
+        func finish() async throws {
+            for _ in 0..<400 where model.loading {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(!model.loading)
+            try await returnLayout(stage)
+        }
+        model.request.query = "forecast"
+        try await finish()
+        let rows = try #require(lookup(SearchRowsView.self, in: host))
+        let width = rows.frame.width
+        #expect(!rows.concealed && rows.loadsPictures)
+        #expect(try returnHit(stage, row: 1) === rows)
+
+        model.request.query = "forecasts"
+        host.layoutSubtreeIfNeeded()
+        #expect(!rows.concealed && !rows.loadsPictures)
+        #expect(try returnHit(stage, row: 1) === rows)
+
+        model.request.query = ""
+        host.layoutSubtreeIfNeeded()
+        #expect(rows.concealed)
+        #expect(lookup(SearchRowsView.self, in: host) === rows)
+        #expect(try returnHit(stage, row: 1) !== rows)
+
+        try await finish()
+        #expect(lookup(SearchRowsView.self, in: host) === rows)
+        #expect(!rows.concealed && rows.loadsPictures)
+        #expect(rows.frame.width == width)
+        #expect(try returnHit(stage, row: 1) === rows)
+    }
+
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["RECALL_PANEL_BACK_TIMING"] == "1"),
         .timeLimit(.minutes(10))
