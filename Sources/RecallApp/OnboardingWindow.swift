@@ -47,8 +47,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        AskedWindow.show(window)
         return true
     }
 
