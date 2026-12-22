@@ -13,6 +13,8 @@ package struct BestAndNewest<Hit: Sendable>: Sendable {
 private let newestScanned = 120
 private let fewestPerWindow = 3
 
+private func readsInOnePass(_ ftsQuery: String) -> Bool { ftsQuery.contains("*") }
+
 extension MomentStore {
     package func bestAndNewest(
         _ query: String,
@@ -22,10 +24,37 @@ extension MomentStore {
         since: Date? = nil,
         until: Date? = nil,
         mentioning words: [String] = [],
-        phrase: Bool = false
+        phrase: Bool = false,
+        inOnePass: Bool? = nil
     ) throws -> BestAndNewest<SearchHit> {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else {
             return BestAndNewest()
+        }
+        guard inOnePass ?? readsInOnePass(ftsQuery) else {
+            let hits = try search(
+                query,
+                limit: best,
+                app: app,
+                since: since,
+                until: until,
+                mentioning: words,
+                phrase: phrase
+            )
+            guard hits.count == best else { return BestAndNewest(best: hits) }
+            let known = Set(hits.map(\.moment.id))
+            let recent = try newestHits(
+                ftsQuery,
+                limit: newest,
+                app: app,
+                since: since,
+                until: until,
+                mentioning: words,
+                phrase: phrase
+            )
+            return BestAndNewest(
+                best: hits,
+                newest: recent.filter { !known.contains($0.moment.id) }
+            )
         }
         return try database.whileWanted {
             let statement = try database.prepare(
@@ -101,6 +130,75 @@ extension MomentStore {
             return found
         }
     }
+
+    private func newestHits(
+        _ ftsQuery: String,
+        limit: Int,
+        app: String?,
+        since: Date?,
+        until: Date?,
+        mentioning words: [String],
+        phrase: Bool
+    ) throws -> [SearchHit] {
+        try database.whileWanted {
+            let statement = try database.prepare(
+                """
+                WITH newest AS MATERIALIZED (
+                    SELECT m.rowid AS hit, m.app_name AS app, m.window_title AS title
+                    FROM moments_fts
+                    JOIN moments AS m ON m.rowid = moments_fts.rowid
+                    WHERE moments_fts MATCH ?3
+                      AND (?4 IS NULL OR m.app_name = ?4 COLLATE NOCASE OR m.bundle_id = ?4)
+                      AND (?5 IS NULL OR m.timestamp >= ?5)
+                      AND (?6 IS NULL OR m.timestamp < ?6)
+                      AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
+                      AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
+                      AND \(try shownSQL("m."))
+                    ORDER BY moments_fts.rowid DESC
+                    LIMIT \(max(limit * 3, newestScanned))
+                ),
+                spread AS MATERIALIZED (
+                    SELECT hit,
+                           row_number() OVER (PARTITION BY app, title ORDER BY hit DESC) AS place
+                    FROM newest
+                ),
+                picked AS MATERIALIZED (
+                    SELECT hit FROM spread
+                    WHERE place <= \(max(limit / 8, fewestPerWindow))
+                    ORDER BY hit DESC
+                    LIMIT ?7
+                )
+                SELECT m.id, m.timestamp, m.app_name, m.bundle_id, m.window_title,
+                       m.url, moments_fts.text, m.source, m.updated_at,
+                       snippet(moments_fts, -1, ?1, ?2, '…', 12)
+                FROM moments_fts
+                CROSS JOIN picked ON picked.hit = moments_fts.rowid
+                CROSS JOIN moments AS m ON m.rowid = picked.hit
+                WHERE moments_fts MATCH ?3
+                ORDER BY m.timestamp DESC, m.rowid
+                """
+            )
+            try statement.bind(phrase ? "" : Self.highlightStart, at: 1)
+            try statement.bind(phrase ? "" : Self.highlightEnd, at: 2)
+            try statement.bind(ftsQuery, at: 3)
+            try statement.bind(app, at: 4)
+            try statement.bind(since?.timeIntervalSince1970, at: 5)
+            try statement.bind(until?.timeIntervalSince1970, at: 6)
+            try statement.bind(limit, at: 7)
+            try MentionFilter.bind(words, to: statement, from: 8)
+
+            var hits: [SearchHit] = []
+            while try statement.step() {
+                hits.append(
+                    SearchHit(
+                        moment: try Self.moment(from: statement),
+                        snippet: statement.string(at: 9) ?? ""
+                    )
+                )
+            }
+            return hits
+        }
+    }
 }
 
 extension TranscriptStore {
@@ -111,10 +209,35 @@ extension TranscriptStore {
         since: Date? = nil,
         until: Date? = nil,
         speaker: String? = nil,
-        phrase: Bool = false
+        phrase: Bool = false,
+        inOnePass: Bool? = nil
     ) throws -> BestAndNewest<TranscriptHit> {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else {
             return BestAndNewest()
+        }
+        guard inOnePass ?? readsInOnePass(ftsQuery) else {
+            let hits = try search(
+                query,
+                limit: best,
+                since: since,
+                until: until,
+                speaker: speaker,
+                phrase: phrase
+            )
+            guard hits.count == best else { return BestAndNewest(best: hits) }
+            let known = Set(hits.map(\.record.id))
+            let recent = try newestHits(
+                ftsQuery,
+                limit: newest,
+                since: since,
+                until: until,
+                speaker: speaker,
+                phrase: phrase
+            )
+            return BestAndNewest(
+                best: hits,
+                newest: recent.filter { !known.contains($0.record.id) }
+            )
         }
         return try database.whileWanted {
             let statement = try database.prepare(
@@ -170,6 +293,59 @@ extension TranscriptStore {
                 }
             }
             return found
+        }
+    }
+
+    private func newestHits(
+        _ ftsQuery: String,
+        limit: Int,
+        since: Date?,
+        until: Date?,
+        speaker: String?,
+        phrase: Bool
+    ) throws -> [TranscriptHit] {
+        try database.whileWanted {
+            let statement = try database.prepare(
+                """
+                WITH picked AS MATERIALIZED (
+                    SELECT t.id AS hit
+                    FROM transcripts_fts
+                    JOIN transcript_segments AS t ON t.id = transcripts_fts.rowid
+                    WHERE transcripts_fts MATCH ?3
+                      AND (?4 IS NULL OR t.started_at >= ?4)
+                      AND (?5 IS NULL OR t.started_at < ?5)
+                      AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
+                    ORDER BY transcripts_fts.rowid DESC
+                    LIMIT ?7
+                )
+                SELECT t.id, t.audio_segment_id, t.stream, t.started_at, t.ended_at,
+                       t.speaker, t.text,
+                       snippet(transcripts_fts, 0, ?1, ?2, '…', 12)
+                FROM transcripts_fts
+                CROSS JOIN picked ON picked.hit = transcripts_fts.rowid
+                CROSS JOIN transcript_segments AS t ON t.id = picked.hit
+                WHERE transcripts_fts MATCH ?3
+                ORDER BY t.started_at DESC, t.id
+                """
+            )
+            try statement.bind(phrase ? "" : MomentStore.highlightStart, at: 1)
+            try statement.bind(phrase ? "" : MomentStore.highlightEnd, at: 2)
+            try statement.bind(ftsQuery, at: 3)
+            try statement.bind(since, at: 4)
+            try statement.bind(until, at: 5)
+            try statement.bind(speaker, at: 6)
+            try statement.bind(limit, at: 7)
+
+            var hits: [TranscriptHit] = []
+            while try statement.step() {
+                hits.append(
+                    TranscriptHit(
+                        record: try Self.record(from: statement),
+                        snippet: statement.string(at: 7) ?? ""
+                    )
+                )
+            }
+            return hits
         }
     }
 }
