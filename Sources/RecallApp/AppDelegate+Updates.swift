@@ -85,7 +85,7 @@ extension AppDelegate {
             onCall: UpdateCallCheck().onCall,
             backupRemoval: state.backupRemovalPending,
             libraryOpen: context != nil,
-            libraryFailed: state.openFailure != nil,
+            libraryFailed: state.openFailure != nil && !isStarting,
             workIdle: updateWorkIdle()
         )
     }

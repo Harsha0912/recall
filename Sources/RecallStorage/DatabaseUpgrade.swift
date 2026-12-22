@@ -56,6 +56,7 @@ public struct DatabaseUpgrade: Sendable {
                 url: databaseURL,
                 key: key,
                 exclusive: true,
+                creates: false,
                 busyMilliseconds: busyMilliseconds
             )
         } catch StorageError.sqlite(let code, _) where code & 0xFF == SQLITE_BUSY {
@@ -136,7 +137,7 @@ public struct DatabaseUpgrade: Sendable {
         }
     }
 
-    static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
+    package static func listBackups(in directory: URL, includingSidecars: Bool = false) throws
         -> [(name: String, date: Date)]
     {
         let prefix = RecallDatabase.fileName + backupInfix

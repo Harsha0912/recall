@@ -207,6 +207,12 @@ extension RecallDatabase {
         }
     }
 
+    package func hasLostItsMedia(in directory: URL) throws -> Bool {
+        guard try mediaFilePaths().isEmpty else { return false }
+        return MediaFolder(dataDirectory: directory).hasFiles()
+            || CoverageFiles(dataDirectory: directory).folder.hasFiles()
+    }
+
     func mediaFilePaths() throws -> Set<String> {
         try database.locked {
             let statement = try database.prepare(
