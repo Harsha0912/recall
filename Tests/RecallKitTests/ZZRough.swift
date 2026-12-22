@@ -187,6 +187,8 @@ private struct Window {
     let ending: Ending
     let busy: Bool
     var undone = false
+    var heard = ""
+    var after = ""
 }
 
 @MainActor
@@ -333,15 +335,18 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         let kept = await video.frameCounts().kept
         let from = clock.now
         try await feed("allowed\(cycle)word")
+        var caught = (frame: false, sound: false)
         while Date() < ready {
             let frame = await video.frameCounts().kept >= kept + 2
             let sound = await audio.isHoldingAudio()
+            caught = (caught.frame || frame, caught.sound || sound)
             if frame, sound, !provider.isWaiting { break }
             try await Task.sleep(for: .milliseconds(2))
         }
         _ = await screen.statusLine()
         clock.advance(6)
         windows.append(Window(word: "allowed\(cycle)word", from: from, to: clock.now, allowed: true, ending: ending, busy: busy))
+        windows[windows.count - 1].heard = "picture \(caught.frame) sound \(caught.sound)"
         if ending == .pause, busy {
             windows[windows.count - 1].undone = try await undoWhileLocked()
         } else {
@@ -352,6 +357,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
             try await Task.sleep(for: .milliseconds(Int.random(in: 0...60, using: &dice)))
             try writer.database.execute("COMMIT")
         }
+        windows[windows.count - 1].after = "| \(await audio.statusLine()) | \(await video.problemLine() ?? "no video problem") | saved \(await video.frameCounts().segmentsSaved)"
         clock.advance(60)
         let shut = clock.now
         try await feed("blocked\(cycle)word")
@@ -382,7 +388,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     let pictures = try next.video.segments(from: .distantPast, to: .distantFuture)
     let sounds = try next.audioSegments.segments(from: .distantPast, to: .distantFuture)
     for window in windows {
-        let what = "\(window.word) ended by \(window.ending) busy \(window.busy) undone \(window.undone)"
+        let what = "\(window.word) ended by \(window.ending) busy \(window.busy) undone \(window.undone) \(window.heard) \(window.after)"
         let movies = pictures.filter { $0.startedAt < window.to && $0.endedAt > window.from }.count
         let clips = sounds.filter { $0.startedAt < window.to && $0.endedAt > window.from }.count
         let words = try next.moments.search(window.word).count

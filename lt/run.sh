@@ -30,8 +30,8 @@ if [ $rc -eq 0 ]; then
       [ $code -eq 0 ] || rc=2
     fi
     grep -E '^NIGHT' "$p/run.log" | cut -c1-400; echo "LATE $(grep -c '^error: LATE' "$p/run.log") UNSURE $(grep -c '^error: UNSURE' "$p/run.log")"; grep -E '^error: (LATE|UNSURE)' "$p/run.log" | cut -c1-220 | head -6
-    echo "KINDS"; grep '^error: ROUGH' "$p/run.log" | sed -E 's/seed [0-9]+ cycles [0-9]+ //; s/(allowed|blocked)[0-9]+word/\1/; s/\[.*\]/[files]/; s/gave up on [0-9]+/gave up on N/' | sort | uniq -c | sort -rn | head -25
-    grep -E '^error: ROUGH' "$p/run.log" | cut -c1-260 | head -12
+    echo "KINDS"; grep '^error: ROUGH' "$p/run.log" | sed -E 's/seed [0-9]+ cycles [0-9]+ //; s/(allowed|blocked)[0-9]+word/\1/; s/\[.*\]/[files]/; s/gave up on [0-9]+/gave up on N/; s/ [|] .*[|] saved [0-9]+/ /' | sort | uniq -c | sort -rn | head -25
+    grep -E '^error: ROUGH' "$p/run.log" | cut -c1-700 | head -12
     grep -E '✘|Fatal|unexpected signal' "$p/run.log" | cut -c1-260 | head -8
   done
 fi
