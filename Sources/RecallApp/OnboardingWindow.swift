@@ -42,31 +42,39 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             return false
         }
         firstPauseSaved = NewInstall.prepare(controller, record: record)
-        show(returning: returns, moved: moved)
+        let opened = PermissionReturn.isOpenedByPerson(
+            previous: previous,
+            build: controller.state.buildStamp,
+            isLoginLaunch: PermissionReturn.isLoginLaunch(
+                NSAppleEventManager.shared().currentAppleEvent
+            ),
+            isUpdateLaunch: ProcessInfo.processInfo.environment[UpdateLaunchID.environmentKey]
+                != nil
+        )
+        show(returning: returns, moved: moved, inFront: returns || moved || opened)
         return true
     }
 
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        Self.bringForward(window)
         return true
     }
 
-    func show(returning: Bool = false, moved: Bool = false) {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+    private static func bringForward(_ window: NSWindow, inFront: Bool = true) {
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        if inFront { window.orderFrontRegardless() }
+    }
+
+    func show(returning: Bool = false, moved: Bool = false, inFront: Bool = true) {
+        if let window { return Self.bringForward(window) }
         let model = makeModel(returning: returning, moved: moved)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         Self.center(window)
         model.startPolling()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        if returning || moved { window.orderFrontRegardless() }
+        Self.bringForward(window, inFront: inFront)
     }
 
     func makeModel(

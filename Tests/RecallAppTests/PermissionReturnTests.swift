@@ -1,5 +1,7 @@
 import AppKit
+import RecallCore
 import RecallKit
+import RecallStorage
 import RecallTestSupport
 import Testing
 
@@ -54,6 +56,41 @@ private func returns(
     #expect(!returns(status(.denied, secondsAgo: -3_600)))
     #expect(!returns(status(.denied, secondsAgo: 20), screen: .denied))
     #expect(!returns(status(.denied, secondsAgo: 20), isLoginLaunch: true))
+}
+
+@Test func setupComesToTheFrontOnlyWhenAPersonOpensRecall() throws {
+    func opened(
+        _ previous: AppStatus?,
+        version: String = "1",
+        build: AppBuildStamp? = nil,
+        isLoginLaunch: Bool = false,
+        isUpdateLaunch: Bool = false
+    ) -> Bool {
+        PermissionReturn.isOpenedByPerson(
+            previous: previous,
+            build: build,
+            isLoginLaunch: isLoginLaunch,
+            isUpdateLaunch: isUpdateLaunch,
+            version: version,
+            now: now
+        )
+    }
+    let newer = try #require(
+        AppBuildStamp(info: [
+            "CFBundleShortVersionString": RecallVersion.current,
+            "CFBundleVersion": RecallVersion.current,
+            "RecallRevision": String(repeating: "a", count: 40),
+            "RecallSchemaVersion": Schema.latestVersion,
+        ])
+    )
+    #expect(opened(nil))
+    #expect(opened(status(.denied, secondsAgo: 20)))
+    #expect(opened(status(.denied, secondsAgo: 3_600), version: "2"))
+    #expect(!opened(nil, isLoginLaunch: true))
+    #expect(!opened(status(.denied, secondsAgo: 3_600), isUpdateLaunch: true))
+    #expect(!opened(status(.denied, secondsAgo: 20), isLoginLaunch: true))
+    #expect(!opened(status(.denied, secondsAgo: 20), version: "2"))
+    #expect(!opened(status(.denied, secondsAgo: 20), build: newer))
 }
 
 @Test func aLoginLaunchIsReadFromTheOpenEvent() {
