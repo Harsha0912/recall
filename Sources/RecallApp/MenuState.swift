@@ -198,7 +198,7 @@ struct MenuState: Equatable {
                 "Recall couldn’t confirm the first pause. Finish setup or choose Pause Recording "
                 + "in the Recall menu. Then choose Retry."
         }
-        if isKeyDenied, let openFailure { return "Recall stopped: " + plainError(openFailure) }
+        if let keyDeniedAdvice { return keyDeniedAdvice }
         return Self.preserveHistory
     }
 
