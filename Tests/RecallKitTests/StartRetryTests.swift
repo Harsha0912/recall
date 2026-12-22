@@ -9,7 +9,8 @@ import Testing
 
 @MainActor
 private func eventually(
-    within seconds: Double = 600,
+    within seconds: Double = 180,
+    sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: @MainActor () async throws -> Bool
 ) async throws {
     let deadline = Date().addingTimeInterval(seconds)
@@ -17,6 +18,9 @@ private func eventually(
         if try await condition() { return }
         try await Task.sleep(for: .milliseconds(20))
     }
+    if try await condition() { return }
+    Issue.record("Still waiting after \(seconds) seconds", sourceLocation: sourceLocation)
+    throw WaitRanOut()
 }
 
 private actor FlakySource: CaptureSource {

@@ -158,7 +158,7 @@ private func started(_ sources: [ListeningSource]) async throws -> (LiveSources,
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let discard = Task { await live.discardBuffered() }
-    try await waitFor(within: 10) { await source.calls == ["discard started"] }
+    try await waitFor { await source.calls == ["discard started"] }
     let request = Task { await live.saveSpeechAtNextPause(heardBy: opened) }
     try await Task.sleep(for: .milliseconds(100))
     #expect(await source.calls == ["discard started"])
