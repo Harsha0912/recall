@@ -391,6 +391,7 @@ struct SearchPanelView: View {
         } else {
             results
                 .opacity(model.isCleared ? 0 : 1)
+                .disabled(model.isCleared)
                 .allowsHitTesting(!model.isCleared)
                 .accessibilityHidden(model.isCleared)
         }
@@ -445,6 +446,7 @@ struct SearchPanelView: View {
                         model.showPictures(from: search.context)
                     },
                     loadsPictures: !model.loading || model.held != nil,
+                    concealed: model.isCleared,
                     commands: SearchRowCommands(
                         showInTimeline: { model.openTimeline(at: $0) },
                         copy: { model.copyText(at: $0) }

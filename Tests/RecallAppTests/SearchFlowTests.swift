@@ -502,6 +502,16 @@ struct SearchAimTests {
         #expect(list.aimedRow(at: top + stride + 10) == .row(1))
     }
 
+    @Test func aClickOnTheFirstListAfterClearingHitsTheRowUnderThePointer() {
+        let old = [row("B", 20), row("A", 10)]
+        let (marks, list) = list(old)
+        list.clock = { 50 }
+        list.concealed = true
+        marks.sync(items: [row("C", 30)] + old, scope: SearchRequest(query: "x"))
+        #expect(list.aimedRow(at: 10) == .row(0))
+        #expect(list.aimedRow(at: list.layout.stride + 10) == .row(1))
+    }
+
     @Test func onlyAFinishedListLoadsItsPictures() async throws {
         let rows = (0..<3).map { row("Row \($0)", 100 - Double($0)) }
         let (_, list) = list(rows)

@@ -85,6 +85,7 @@ struct SearchResultsList: NSViewRepresentable {
     var reachedRow: @MainActor (Int) -> Void = { _ in }
     var pictures: SearchPictures?
     var loadsPictures = true
+    var concealed = false
     var commands = SearchRowCommands()
     var trailer: AnyView?
     var trailerHeight: CGFloat = 0
@@ -101,6 +102,7 @@ struct SearchResultsList: NSViewRepresentable {
         view.rows.commands = commands
         view.rows.pictures = pictures
         view.rows.loadsPictures = loadsPictures
+        view.rows.concealed = concealed
         view.rows.update(
             query: query,
             cursor: cursor,
@@ -173,6 +175,7 @@ final class SearchRowsView: NSView {
         }
     }
     var loadsPictures = true
+    var concealed = false
     static let grace: TimeInterval = 0.25
     private var shifted: (ids: [SearchEntryID?], rest: CGFloat, jump: CGFloat, at: TimeInterval)?
     private var knownIDs: [SearchEntryID?] = []
@@ -413,7 +416,7 @@ final class SearchRowsView: NSView {
         let ids = marks.rows.ids
         guard ids != knownIDs else { return }
         let top = enclosingScrollView?.contentView.bounds.minY ?? 0
-        shifted = knownIDs.isEmpty ? nil : (knownIDs, top, 0, clock())
+        shifted = knownIDs.isEmpty || concealed ? nil : (knownIDs, top, 0, clock())
         knownIDs = ids
         excerpts = [:]
     }
