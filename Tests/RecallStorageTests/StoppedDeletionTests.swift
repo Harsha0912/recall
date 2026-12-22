@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -217,7 +218,7 @@ private func startAndWaitForTheFirstRows(
 
 private func checkNothingIsLeft(of deletion: Deletion, in history: History) async throws {
     let all = Set(history.words.keys)
-    try await onGCDThread {
+    try await onOwnThread {
         let database = try history.open()
         let before = try History.titles(database)
         let recent = before.filter { $0.hasPrefix("recent") }.count
@@ -231,7 +232,7 @@ private func checkNothingIsLeft(of deletion: Deletion, in history: History) asyn
     let outputs = try await history.race.run("clean-up", copies: 1)
     #expect(outputs == ["ok"])
 
-    try await onGCDThread {
+    try await onOwnThread {
         let database = try history.open()
         let left = try History.titles(database)
         #expect(!database.hasPendingPurge)
@@ -251,7 +252,7 @@ private func checkNothingIsLeft(of deletion: Deletion, in history: History) asyn
 
 extension ProcessRaceTests {
     @Test func theCheckSeesEveryWordBeforeItIsDeleted() async throws {
-        try await onGCDThread {
+        try await onOwnThread {
             let history = try History.copy()
             defer { history.remove() }
             #expect(try history.stillWritten(history.words.keys).count == history.words.count)
@@ -271,9 +272,9 @@ extension ProcessRaceTests {
     ) async throws {
         var wasMidway = false
         for _ in 0..<(milliseconds == 0 ? 5 : 1) where !wasMidway {
-            let history = try await onGCDThread { try History.copy() }
+            let history = try await onOwnThread { try History.copy() }
             defer { history.remove() }
-            wasMidway = try await onGCDThread {
+            wasMidway = try await onOwnThread {
                 let process = try startAndWaitForTheFirstRows(deletion, in: history)
                 usleep(milliseconds * 1_000)
                 kill(process.processIdentifier, SIGKILL)
@@ -291,7 +292,7 @@ extension ProcessRaceTests {
         _ deletion: Deletion,
         milliseconds: UInt32
     ) async throws {
-        try await onGCDThread {
+        try await onOwnThread {
             var wasMidway = false
             for _ in 0..<(milliseconds == 0 ? 5 : 1) where !wasMidway {
                 let history = try History.copy()

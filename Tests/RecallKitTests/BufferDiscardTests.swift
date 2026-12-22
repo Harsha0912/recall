@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -97,7 +98,7 @@ private actor DiscardCounter: CaptureSource {
         writtenAt: now
     )
     try AppStatusFile.write(status, in: folder)
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
         let control = RecordingControl(dataDirectory: folder)
         for _ in 0..<200 {
             if let request = try? control.read().discardBuffersRequestedAt {
@@ -110,15 +111,9 @@ private actor DiscardCounter: CaptureSource {
         }
     }
 
-    let outcome = try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            continuation.resume(
-                with: Result {
-                    try BufferDiscardRequest(dataDirectory: folder)
-                        .send(now: now, timeout: 10, isRunning: { _ in true })
-                }
-            )
-        }
+    let outcome = try await onOwnThread {
+        try BufferDiscardRequest(dataDirectory: folder)
+            .send(now: now, timeout: 10, isRunning: { _ in true })
     }
 
     #expect(outcome == .confirmed)
