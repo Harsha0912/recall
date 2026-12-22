@@ -117,16 +117,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
-<<<<<<< 36de130316ea16ed99af2fcc5484e435a1c357ad
-        try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
-        if startRecording {
-            do {
-                try RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
-            } catch {
-                DeleteDialogs.showControlProblem(error)
-                return
-            }
-=======
         if startRecording {
             guard model.startRecording(in: dataDirectory) else {
                 AccessibilityNotification.Announcement(OnboardingModel.startFailed).post()
@@ -134,7 +124,6 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             }
         } else {
             try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
->>>>>>> 2f074b9705a2cd71d875d30d49b077e0b0045559
         }
         model.stopPolling()
         self.model = nil
