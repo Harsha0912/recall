@@ -556,7 +556,11 @@ actor StreamRecorder {
         }
         var permission = input.savePermission(generation: inputGeneration)
         if let micSaves {
-            permission = micSaves.permission(answered: answeredDiscards, input: permission)
+            permission = micSaves.permission(
+                startedAt: chunk.startedAt,
+                answered: answeredDiscards,
+                input: permission
+            )
         }
         guard case .refused = write(chunk, outcome: outcome, permission: permission) else { return }
         if isEndingMeeting {
