@@ -107,6 +107,9 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     private(set) var window: SearchWindow?
     private(set) var model: SearchPanelModel?
     private(set) var places = PanelPlaces()
+    static let memory: TimeInterval = 300
+    var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var left: (search: SearchPanelModel.Kept, at: TimeInterval)?
     private var previous: NSRunningApplication?
     private var watchers: [(NotificationCenter, any NSObjectProtocol)] = []
 
@@ -128,6 +131,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             return model
         }
         let model = SearchPanelModel()
+        if settings == nil, let left, clock() - left.at < Self.memory {
+            model.resume(left.search)
+        }
+        left = nil
         model.shortcutIssue = state.searchShortcutIssue
         model.update(state, search: search)
         if let settings { model.showSettings(settings, starting: true) }
@@ -281,7 +288,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         in window: NSWindow,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) -> SearchPanelView {
-        SearchPanelView(
+        model.access = { [weak self, weak window, weak model] in
+            guard let window, window === self?.window, window.isVisible,
+                let context = model?.search?.context
+            else { return false }
+            return canAccess(context)
+        }
+        return SearchPanelView(
             model: model,
             marks: model.marks,
             canAccess: { [weak self, weak window] context in
@@ -305,9 +318,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     }
 
     func update(_ state: MenuState, away: Bool, search: PanelSearch?) {
+        if away || state.isAway || state.isAsleep || state.openFailure != nil { left = nil }
         guard let model else { return }
         let closed = model.search != nil && (!state.isDatabaseOpen || state.openFailure != nil)
         if away || state.isAway || state.isAsleep || closed {
+            left = nil
             dismiss()
             return
         }
@@ -323,6 +338,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         if model.settings != nil { return code == 53 }
         if model.timeline != nil { return code == 46 || code == 49 || code == 53 }
         return model.detail != nil && (code == 49 || code == 53)
+    }
+
+    private var focusTakesArrows: Bool {
+        guard let window, let focus = window.firstResponder, focus !== window,
+            focus !== window.contentView
+        else { return false }
+        return (focus as? NSTextView)?.isFieldEditor != true
     }
 
     func handle(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> Bool {
@@ -376,6 +398,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             }
             return model.timelineKey(code)
         }
+        if code == 15, flags == .command {
+            model.openTimeline()
+            return true
+        }
+        if code == 8, flags == .command { return model.copyText() }
         let marks = model.marks
         guard flags.isEmpty else {
             guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
@@ -401,7 +428,11 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 dismiss(restore: true)
             }
         case 125, 126:
-            guard model.detail == nil else { return false }
+            guard model.detail == nil else {
+                guard model.detailPlayer?.sound != .asking, !focusTakesArrows else { return false }
+                model.step(code == 125 ? 1 : -1)
+                return true
+            }
             guard marks.phase == .idle else { return true }
             model.move(code == 125 ? 1 : -1)
             marks.cursorMoved()
@@ -430,12 +461,16 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model?.settings?.quickSearchShortcut?.cancel()
         guard !keepOpen.on else { return }
         if model?.settings != nil, current.attachedSheet != nil || hasModalWindow() { return }
+        let search = model?.kept
         dismiss()
+        left = search.map { ($0, clock()) }
     }
 
     func dismiss(restore: Bool = false) {
         model?.settings?.quickSearchShortcut?.cancel()
         model?.closeTimeline()
+        model?.pictures?.clear()
+        left = nil
         model = nil
         keepOpen.on = false
         for (center, token) in watchers { center.removeObserver(token) }
@@ -459,6 +494,58 @@ final class SearchWindow: NSPanel {
     var keys: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
     var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
+
+    private var choseText = false
+    private var pressed: String?
+    private var swallowing = false
+
+    private func copy() -> Bool {
+        if let editor = firstResponder as? NSTextView {
+            if choseText, editor.selectedRange().length > 0 {
+                editor.copy(nil)
+                return true
+            }
+        } else if model?.detail != nil {
+            let before = NSPasteboard.general.changeCount
+            _ = firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+            if NSPasteboard.general.changeCount != before { return true }
+        }
+        return keys?(8, .command) ?? false
+    }
+
+    private func noteTextChoice(_ event: NSEvent) {
+        guard let editor = firstResponder as? NSTextView else { return }
+        switch event.type {
+        case .leftMouseDown, .leftMouseDragged:
+            let point = editor.convert(event.locationInWindow, from: nil)
+            if editor.visibleRect.contains(point) { choseText = true }
+        case .keyDown:
+            let moves: Set<UInt16> = [115, 119, 123, 124]
+            if event.modifierFlags.contains(.shift), moves.contains(event.keyCode) {
+                choseText = true
+            }
+        default: break
+        }
+    }
+
+    func isLatePress(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            let place = model?.place
+            if event.clickCount > 1, let pressed, pressed != place {
+                swallowing = true
+                return true
+            }
+            swallowing = false
+            pressed = place
+            return false
+        case .leftMouseDragged: return swallowing
+        case .leftMouseUp:
+            defer { swallowing = false }
+            return swallowing
+        default: return false
+        }
+    }
 
     private func captureShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isKeyWindow, let model = model?.settings,
@@ -485,6 +572,8 @@ final class SearchWindow: NSPanel {
         }
         if captureShortcut(event) { return true }
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            if key == "c", model?.settings == nil, model?.timeline == nil, copy() { return true }
+            if key == "r", model?.settings == nil { return keys?(15, .command) ?? false }
             if key == "w" { return keys?(13, .command) ?? false }
             if key == "," { return keys?(43, .command) ?? false }
             if key == "c", model?.settings != nil {
@@ -492,7 +581,9 @@ final class SearchWindow: NSPanel {
             }
             if let editor = firstResponder as? NSTextView {
                 switch key {
-                case "a": editor.selectAll(nil)
+                case "a":
+                    editor.selectAll(nil)
+                    choseText = true
                 case "c": editor.copy(nil)
                 case "v": editor.paste(nil)
                 case "x": editor.cut(nil)
@@ -518,12 +609,15 @@ final class SearchWindow: NSPanel {
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let previous = firstResponder
         let changed = super.makeFirstResponder(responder)
+        if changed, previous !== firstResponder { choseText = false }
         if changed, previous !== firstResponder { model?.timeline?.player.opening?.cancel() }
         return changed
     }
 
     override func sendEvent(_ event: NSEvent) {
         if captureShortcut(event) { return }
+        if isLatePress(event) { return }
+        noteTextChoice(event)
         switch event.type {
         case .keyDown:
             let flags = event.modifierFlags.intersection([.control, .command, .option, .shift])

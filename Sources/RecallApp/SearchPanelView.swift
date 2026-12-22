@@ -19,6 +19,7 @@ struct SearchPanelView: View {
 
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @State private var slow = false
 
     var body: some View {
         ZStack {
@@ -86,6 +87,11 @@ struct SearchPanelView: View {
                     request: model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
+                    onTimeline: { model.openTimeline() },
+                    onCopy: { model.copyText() },
+                    copied: model.copied,
+                    onStep: model.step,
+                    canStep: model.canStep,
                     offloaded: model.search?.offloaded,
                     audio: { model.audioCapture },
                     onPlayer: { model.detailPlayer = $0 }
@@ -110,7 +116,10 @@ struct SearchPanelView: View {
                 .accessibilityIdentifier("recall.search.timeline")
             }
         }
-        .task(id: model.search == nil ? nil : model.request) {
+        .task(
+            id: model.search == nil
+                ? nil : SearchTurn(request: model.request, attempt: model.attempt)
+        ) {
             if let search = model.search { await model.refresh(model.request, using: search) }
         }
         .task(id: model.latestWatch) {
@@ -135,11 +144,25 @@ struct SearchPanelView: View {
 
     private var header: some View {
         HStack(spacing: PanelMetrics.gap) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(focused ? Color.accentColor : .secondary)
-                .frame(width: PanelMetrics.control, height: PanelMetrics.control)
-                .accessibilityHidden(true)
+            ZStack {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .opacity(slow ? 0 : 1)
+                    .accessibilityHidden(true)
+                if slow {
+                    ProgressView().controlSize(.small).accessibilityLabel("Searching history")
+                }
+            }
+            .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            .task(id: model.loading) {
+                guard model.loading, model.search != nil else {
+                    slow = false
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { slow = true }
+            }
             TextField("Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
@@ -323,10 +346,12 @@ struct SearchPanelView: View {
             message("History unavailable", guidance, "lock")
         } else if model.search == nil && model.completed == nil {
             ProgressView("Opening history…").controlSize(.small)
-        } else if model.loading {
-            ProgressView().controlSize(.small).accessibilityLabel("Searching history")
         } else if let error = model.error {
-            message("Search unavailable", error, "exclamationmark.circle")
+            message("Search unavailable", error, "exclamationmark.circle") {
+                Button("Try Again", action: model.retry)
+            }
+        } else if model.loading, model.items.isEmpty {
+            Color.clear
         } else if model.items.isEmpty {
             if model.request.phrase
                 && model.request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -347,27 +372,40 @@ struct SearchPanelView: View {
             } else {
                 message(
                     "No matches",
-                    model.note ?? "Try fewer words or a wider time range.",
+                    model.note
+                        ?? (model.filtered
+                            ? "Only searched \(model.activeFilters.formatted(.list(type: .and)))."
+                            : "Try fewer words."),
                     "magnifyingglass"
-                )
+                ) {
+                    if model.filtered {
+                        Button("Remove Filters", action: model.resetFilters)
+                    }
+                }
             }
         } else {
             results
         }
     }
 
-    private func message(_ title: String, _ subtitle: String, _ icon: String) -> some View {
-        VStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 28)).foregroundStyle(.secondary)
-            Text(title).font(.title3.weight(.semibold))
-            Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    private func message(
+        _ title: String,
+        _ subtitle: String,
+        _ icon: String,
+        @ViewBuilder action: () -> some View = { EmptyView() }
+    ) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(subtitle)
+        } actions: {
+            action()
         }
-        .padding(24)
     }
 
     private var results: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SearchListHeader(
                     title: model.listTitle,
                     summary: marks.isDragging ? SearchSelectionBar.title(marks.summary) : nil,
@@ -375,7 +413,7 @@ struct SearchPanelView: View {
                     busy: model.latestDemand != nil,
                     action: model.requestLatest
                 )
-                .padding(.horizontal, 23).padding(.top, 13)
+                .padding(.horizontal, PanelMetrics.edge).padding(.top, PanelMetrics.gap)
                 SearchResultsList(
                     marks: marks,
                     query: model.request.phrase ? "" : model.request.query,
@@ -383,7 +421,7 @@ struct SearchPanelView: View {
                     completed: model.completed,
                     canInteract: { [weak model] in
                         guard let model else { return false }
-                        return !model.listCovered
+                        return !model.listCovered && !model.loading
                     },
                     open: { index in
                         guard model.detail == nil, model.timeline == nil else { return }
@@ -395,9 +433,17 @@ struct SearchPanelView: View {
                         model.reachedRow(index)
                         actions.reachedRow(index)
                     },
+                    pictures: model.search.map { search in
+                        model.showPictures(from: search.context) { canAccess(search.context) }
+                    },
+                    commands: SearchRowCommands(
+                        showInTimeline: { model.openTimeline(at: $0) },
+                        copy: { model.copyText(at: $0) }
+                    ),
                     trailer: model.hasMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
+                .opacity(slow ? 0.45 : 1)
             }
             if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
@@ -455,15 +501,16 @@ struct SearchPanelView: View {
                 Label(issue, systemImage: "keyboard.badge.exclamationmark")
                     .lineLimit(1).help(issue)
             }
-            if let note = model.note, !model.loading, !model.items.isEmpty {
+            if let note = model.note, !model.loading, !model.items.isEmpty, !model.onlyNearest {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
             let marking = !marks.selection.isEmpty && !model.loading
             if !model.items.isEmpty && !model.loading {
-                hint("↑ ↓", "Select")
-                hint("⇧ ↑ ↓", "Extend")
-                hint("↩", "Open")
+                ViewThatFits(in: .horizontal) {
+                    hints(extend: true)
+                    hints(extend: false)
+                }
             }
             Button {
                 if !marking || !marks.escape() { dismiss() }
@@ -479,6 +526,32 @@ struct SearchPanelView: View {
         .padding(.horizontal, PanelMetrics.edge).frame(height: 40)
     }
 
+    private func hints(extend: Bool) -> some View {
+        HStack(spacing: PanelMetrics.gap) {
+            if extend {
+                hint("↑ ↓", "Select")
+                hint("⇧ ↑ ↓", "Extend")
+            }
+            command("⌘C", model.copied == nil ? "Copy" : "Copied", "Copy text") {
+                model.copyText()
+            }
+            command("⌘R", "Timeline", "Show in Timeline") { model.openTimeline() }
+            command("↩", "Open", "Open moment", action: model.open)
+        }
+    }
+
+    private func command(
+        _ key: String,
+        _ title: String,
+        _ label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) { hint(key, title) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .help(label)
+    }
+
     private func hint(_ key: String, _ title: String) -> some View {
         HStack(spacing: 5) {
             Text(key).font(.system(size: 11, weight: .medium))
@@ -490,6 +563,11 @@ struct SearchPanelView: View {
         .frame(minHeight: PanelMetrics.control)
         .contentShape(Rectangle())
     }
+}
+
+private struct SearchTurn: Equatable {
+    let request: SearchRequest
+    let attempt: Int
 }
 
 extension EnvironmentValues {

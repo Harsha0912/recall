@@ -68,6 +68,11 @@ struct AutoscrollRamp: Equatable {
     }
 }
 
+struct SearchRowCommands {
+    var showInTimeline: (@MainActor (Int) -> Void)?
+    var copy: (@MainActor (Int) -> Void)?
+}
+
 @MainActor
 struct SearchResultsList: NSViewRepresentable {
     @ObservedObject var marks: SearchSelectionModel
@@ -78,6 +83,8 @@ struct SearchResultsList: NSViewRepresentable {
     let open: @MainActor (Int) -> Void
     var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
+    var pictures: SearchPictures?
+    var commands = SearchRowCommands()
     var trailer: AnyView?
     var trailerHeight: CGFloat = 0
 
@@ -90,6 +97,8 @@ struct SearchResultsList: NSViewRepresentable {
         view.rows.open = open
         view.rows.focus = focus
         view.rows.reachedRow = reachedRow
+        view.rows.commands = commands
+        view.rows.pictures = pictures
         view.rows.update(
             query: query,
             cursor: cursor,
@@ -153,6 +162,18 @@ final class SearchRowsView: NSView {
     var open: @MainActor (Int) -> Void = { _ in }
     var focus: @MainActor (Int) -> Void = { _ in }
     var reachedRow: @MainActor (Int) -> Void = { _ in }
+    var commands = SearchRowCommands()
+    var pictures: SearchPictures? {
+        didSet {
+            guard pictures !== oldValue else { return }
+            oldValue?.changed = {}
+            pictures?.changed = { [weak self] in self?.arrange() }
+        }
+    }
+    static let grace: TimeInterval = 0.25
+    private var shifted: (ids: [SearchEntryID?], at: TimeInterval)?
+    private var knownIDs: [SearchEntryID?] = []
+    private var excerpts: [Int: (snippet: String, tidy: String)] = [:]
     var ramp = AutoscrollRamp()
     var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private(set) var layout = SearchRowLayout()
@@ -164,6 +185,9 @@ final class SearchRowsView: NSView {
     private var trailerHost: NSHostingView<AnyView>?
     private var elements: [SearchRowElement] = []
     private var pressPoint: NSPoint?
+    private var pressShift = 0
+    private var tipped = NSRect.null
+    private var tips: [SearchEntryID?] = []
     private var travelled = false
     private var pointer: NSPoint?
     private var autoscroll: Task<Void, Never>?
@@ -313,15 +337,21 @@ final class SearchRowsView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard canInteract() else { return }
         let point = convert(event.locationInWindow, from: nil)
+        let aimed = aimedRow(at: point.y)
+        guard aimed != .gone else { return }
         var modifiers: SearchSelectionModel.Modifiers = []
         if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
         if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
         marks.pointerDown(
-            row: layout.row(at: point.y, count: marks.rows.count),
+            row: aimed.index,
             modifiers: modifiers,
             cursor: cursor
         )
         guard marks.phase != .idle else { return }
+        pressShift =
+            aimed.index.flatMap { index in
+                layout.row(at: point.y, count: marks.rows.count).map { index - $0 }
+            } ?? 0
         pressPoint = event.locationInWindow
         pointer = event.locationInWindow
     }
@@ -342,7 +372,10 @@ final class SearchRowsView: NSView {
         guard canInteract() else { interrupt(); return }
         let point = convert(event.locationInWindow, from: nil)
         let row =
-            visibleRect.contains(point) ? layout.row(at: point.y, count: marks.rows.count) : nil
+            visibleRect.contains(point)
+            ? layout.row(at: point.y, count: marks.rows.count).map {
+                travelled ? $0 : $0 + pressShift
+            } : nil
         let ranged = marks.isDragging
         let release = marks.pointerUp(row: row)
         endGesture()
@@ -363,7 +396,98 @@ final class SearchRowsView: NSView {
         return layout.rows(from: visible.minY, to: visible.maxY, count: marks.rows.count)
     }
 
+    enum Aim: Equatable {
+        case row(Int)
+        case none
+        case gone
+
+        var index: Int? { if case .row(let index) = self { index } else { nil } }
+    }
+
+    private func noteShift() {
+        let ids = marks.rows.ids
+        guard ids != knownIDs else { return }
+        shifted = knownIDs.isEmpty ? nil : (knownIDs, clock())
+        knownIDs = ids
+        excerpts = [:]
+    }
+
+    @objc func view(
+        _ view: NSView,
+        stringForToolTip tag: NSView.ToolTipTag,
+        point: NSPoint,
+        userData: UnsafeMutableRawPointer?
+    ) -> String {
+        guard canInteract(), let index = layout.row(at: point.y, count: marks.rows.count) else {
+            return ""
+        }
+        return resultRow(at: index).tip
+    }
+
+    func aimedRow(at y: CGFloat) -> Aim {
+        let count = marks.rows.count
+        guard let shifted, clock() - shifted.at < Self.grace else {
+            return layout.row(at: y, count: count).map(Aim.row) ?? .none
+        }
+        guard let before = layout.row(at: y, count: shifted.ids.count) else {
+            return layout.row(at: y, count: count).map(Aim.row) ?? .none
+        }
+        guard let id = shifted.ids[before] else { return .gone }
+        return marks.rows.index(of: id).map(Aim.row) ?? .gone
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard canInteract() else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        guard case .row(let index) = aimedRow(at: point.y),
+            marks.rows.ids.indices.contains(index)
+        else { return nil }
+        focus(index)
+        return menu(forRow: index)
+    }
+
+    func menu(forRow index: Int) -> NSMenu {
+        let id = marks.rows.ids[index]
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(
+            _ title: String,
+            _ symbol: String,
+            key: String = "",
+            modifiers: NSEvent.ModifierFlags = .command,
+            _ action: @escaping @MainActor (Int) -> Void
+        ) {
+            let item = SearchRowMenuItem(title: title) { [weak self] in
+                guard let self, self.canInteract(), let id, let row = self.marks.rows.index(of: id)
+                else { return }
+                action(row)
+            }
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.keyEquivalent = key
+            item.keyEquivalentModifierMask = modifiers
+            menu.addItem(item)
+        }
+        add("Open", "arrow.up.forward.app", key: "\r", modifiers: []) { [weak self] in
+            self?.open($0)
+        }
+        if let show = commands.showInTimeline {
+            add("Show in Timeline", "timeline.selection", key: "r") { show($0) }
+        }
+        if let copy = commands.copy {
+            add("Copy Text", "doc.on.doc", key: "c") { copy($0) }
+        }
+        menu.addItem(.separator())
+        let marked = marks.isMarked(index)
+        add(
+            marked ? "Deselect" : "Select",
+            marked ? "circle" : "checkmark.circle",
+            key: "\r"
+        ) { [weak self] in self?.marks.toggle(at: $0) }
+        return menu
+    }
+
     private func modelChanged() {
+        noteShift()
         let count = marks.rows.count
         if elements.count != count {
             reachedVisible = nil
@@ -434,6 +558,26 @@ final class SearchRowsView: NSView {
             host.isHidden = false
             hosts[index] = host
         }
+        let onScreen = visibleRows
+        if tipped != visible || tips != rows.ids {
+            tipped = visible
+            tips = rows.ids
+            removeAllToolTips()
+            for index in onScreen {
+                addToolTip(layout.frame(index, width: bounds.width), owner: self, userData: nil)
+            }
+        }
+        if canInteract(), !onScreen.isEmpty {
+            pictures?.want(onScreen.map { rows.items[$0] })
+        }
+    }
+
+    private func excerpt(at index: Int) -> String {
+        let item = marks.rows.items[index]
+        if let known = excerpts[index], known.snippet == item.snippet { return known.tidy }
+        let tidy = SearchPanelRow.tidy(item)
+        excerpts[index] = (item.snippet, tidy)
+        return tidy
     }
 
     private func resultRow(at index: Int) -> SearchPanelRow {
@@ -442,7 +586,9 @@ final class SearchRowsView: NSView {
             query: completed?.query ?? query,
             selected: cursor == index,
             marked: marks.selection.contains(marks.rows.ids[index]),
-            phrase: completed?.phrase == true
+            phrase: completed?.phrase == true,
+            picture: pictures?.image(for: marks.rows.items[index]),
+            tidied: excerpt(at: index)
         )
     }
 
@@ -542,6 +688,7 @@ final class SearchRowsView: NSView {
     private func endGesture() {
         stopAutoscroll()
         pressPoint = nil
+        pressShift = 0
         travelled = false
         pointer = nil
         reachedDrag = nil
@@ -567,6 +714,14 @@ final class SearchRowsView: NSView {
     fileprivate func press(_ index: Int) -> Bool {
         guard marks.rows.ids.indices.contains(index) else { return false }
         open(index)
+        return true
+    }
+
+    fileprivate func perform(_ command: (@MainActor (Int) -> Void)?, _ index: Int) -> Bool {
+        guard canInteract(), let command, marks.rows.ids.indices.contains(index) else {
+            return false
+        }
+        command(index)
         return true
     }
 
@@ -638,6 +793,24 @@ final class SearchRowsView: NSView {
     }
 }
 
+final class SearchRowMenuItem: NSMenuItem {
+    private let run: @MainActor () -> Void
+
+    init(title: String, run: @escaping @MainActor () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(chosen), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func chosen() {
+        let run = run
+        MainActor.assumeIsolated { run() }
+    }
+}
+
 final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
     let index: Int
     private weak var list: SearchRowsView?
@@ -703,6 +876,16 @@ final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
             },
             NSAccessibilityCustomAction(name: "Select through here") { [weak list, index] in
                 MainActor.assumeIsolated { list?.extend(to: index) ?? false }
+            },
+            NSAccessibilityCustomAction(name: "Show in Timeline") { [weak list, index] in
+                MainActor.assumeIsolated {
+                    list.map { $0.perform($0.commands.showInTimeline, index) } ?? false
+                }
+            },
+            NSAccessibilityCustomAction(name: "Copy text") { [weak list, index] in
+                MainActor.assumeIsolated {
+                    list.map { $0.perform($0.commands.copy, index) } ?? false
+                }
             },
         ]
     }

@@ -1,0 +1,14 @@
+# Pictures, copying and the Timeline from a search result
+
+A result shows the saved frame its moment opens with. Pictures load for visible rows only, one at a time, at utility priority. At most 80 small pictures stay in memory. One goes when its row leaves the list, and closing the panel clears the rest. They use the same access check and frame checks as an opened moment. A picture that lives only on Google Drive is not downloaded, and a local-only screen is not shown. Both show the app icon instead.
+
+Command-C copies the text of the selected results. Text you selected yourself in the search field still wins. Command-R shows a result in the Timeline with two minutes on each side, starting at that moment. That adds moments you did not choose, unlike a Timeline of selected results, so you can see what happened around one. Speech is listed even when its audio is no longer saved. Right-click and VoiceOver actions offer the same commands. Up and Down move between results while one is open, unless you are using its text or frame slider.
+
+**Clicks and keys that arrive late**
+
+- Old rows stay visible, and dim, while a new search runs. They ignore clicks until the new rows arrive.
+- Arrow keys, Return and Command-R pressed during a search apply to its results. Typing again forgets them.
+- For a quarter of a second after the list changes, for new moments or a new search, a click still hits the row that was under the pointer. If that row is gone, the click does nothing.
+- The second half of a double-click is dropped when the first half changed the screen. It can't press a button on the next screen or answer the question about playing sound.
+
+Clicking another app keeps the search for five minutes. Locking, sleeping, Escape and Command-W forget it.

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallKit
 import RecallStorage
@@ -54,11 +55,40 @@ final class SearchPanelModel: ObservableObject {
         focus += 1
     }
 
-    private var openWhenReady: SearchRequest?
+    struct Waiting: Equatable {
+        let request: SearchRequest
+        let timeline: Bool
+    }
+
+    var access: @MainActor () -> Bool = { true }
+    var openWhenReady: Waiting?
+    private var queuedMoves = 0
+    @Published private(set) var attempt = 0
+    @Published private(set) var copied: String?
+    private var copies = 0
+    private(set) var pictures: SearchPictures?
+
+    func showPictures(from context: CaptureContext, allowed: @escaping @MainActor () -> Bool)
+        -> SearchPictures
+    {
+        if let pictures { return pictures }
+        let made = SearchPictures(context: context, allowed: allowed)
+        pictures = made
+        return made
+    }
+
+    func retry() {
+        guard error != nil, !loading else { return }
+        error = nil
+        completed = nil
+        attempt += 1
+    }
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
             if oldValue != request {
                 openWhenReady = nil
+                queuedMoves = 0
+                error = nil
                 stopPage()
             }
         }
@@ -82,7 +112,10 @@ final class SearchPanelModel: ObservableObject {
     @Published var focus = 0
     let marks = SearchSelectionModel()
     @Published private(set) var items: [SearchItem] = [] {
-        didSet { marks.sync(items: items, scope: request) }
+        didSet {
+            marks.sync(items: items, scope: request)
+            pictures?.keepOnly(items)
+        }
     }
     @Published private(set) var note: String?
     @Published private(set) var error: String?
@@ -186,6 +219,7 @@ final class SearchPanelModel: ObservableObject {
 
     var listTitle: String {
         if request.phrase { return "Phrase matches · Previews may omit words" }
+        if onlyNearest { return "No close match · These are the nearest and may be unrelated" }
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Top matches · \(period.rawValue)"
         }
@@ -246,17 +280,60 @@ final class SearchPanelModel: ObservableObject {
         items = result.items
         note = result.note
         error = nil
-        selection = 0
+        selection = max(0, min(items.count - 1, queuedMoves))
+        queuedMoves = 0
         completed = input
         cursor = next
         hasMore = next != nil
-        if openWhenReady == input {
+        if let waiting = openWhenReady, waiting.request == input {
             openWhenReady = nil
-            detail = items.first
+            guard items.indices.contains(selection) else { return }
+            let chosen = items[selection]
+            if waiting.timeline { showMoment(chosen) } else { detail = chosen }
         }
     }
 
+    func step(_ delta: Int) {
+        guard let detail, detailPlayer?.sound != .asking, !loading, canStep(delta),
+            items.indices.contains(selection), items[selection].rowKey == detail.rowKey
+        else { return }
+        move(delta)
+        self.detail = items[selection]
+    }
+
+    func canStep(_ delta: Int) -> Bool {
+        detail != nil && items.indices.contains(selection + delta)
+    }
+
+    var activeFilters: [String] {
+        var names: [String] = []
+        if period != .all { names.append(period.rawValue) }
+        if request.kind != .all { names.append(request.kind.rawValue.capitalized) }
+        if let app = request.app { names.append(app) }
+        if let speaker = request.speaker { names.append(speaker) }
+        if request.mode != .hybrid { names.append(searchBy?.rawValue.capitalized ?? "Phrase") }
+        return names
+    }
+
+    var onlyNearest: Bool { note == SearchService.weakMatchNote && !items.isEmpty }
+
+    struct Kept {
+        let request: SearchRequest
+        let period: SearchPeriod
+    }
+
+    var kept: Kept? {
+        guard filtered || !request.query.isEmpty else { return nil }
+        return Kept(request: request, period: period)
+    }
+
+    func resume(_ kept: Kept) {
+        request = kept.request
+        if kept.period != .all { period = kept.period }
+    }
+
     func move(_ delta: Int) {
+        if loading, !request.query.isEmpty { queuedMoves = max(0, queuedMoves + delta) }
         guard !loading, !items.isEmpty else { return }
         selection = max(0, min(items.count - 1, selection + delta))
         reachedRow(selection)
@@ -517,12 +594,103 @@ final class SearchPanelModel: ObservableObject {
         if latestDemand != nil { latestDemand = nil }
     }
 
+    private func waitToOpen(timeline: Bool) {
+        guard !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        openWhenReady = Waiting(request: request, timeline: timeline)
+    }
+
+    func openTimeline(at index: Int? = nil) {
+        guard settings == nil, timeline == nil else { return }
+        if let detail {
+            showMoment(detail)
+            return
+        }
+        guard !loading else {
+            waitToOpen(timeline: true)
+            return
+        }
+        if index == nil, !marks.selection.isEmpty, let search {
+            if let chosen = marks.handoff(
+                context: search.context,
+                canAccess: { [weak self] _ in self?.access() == true }
+            ) {
+                showTimeline(chosen.items, canAccess: chosen.canAccess)
+            }
+            return
+        }
+        let row = index ?? selection
+        guard items.indices.contains(row) else { return }
+        selection = row
+        showMoment(items[row])
+    }
+
+    @discardableResult
+    func copyText(at index: Int? = nil, to board: NSPasteboard = .general) -> Bool {
+        guard settings == nil, timeline == nil, access() else { return false }
+        let chosen: [SearchItem]
+        if let detail {
+            guard detailPlayer?.message == nil else {
+                announce("This moment is no longer available")
+                return false
+            }
+            chosen = [detail]
+        } else {
+            guard !loading else { return false }
+            if index == nil, !marks.selection.isEmpty {
+                chosen = marks.selection.items(in: marks.rows).sorted { $0.time < $1.time }
+            } else {
+                let row = index ?? selection
+                guard items.indices.contains(row) else { return false }
+                chosen = [items[row]]
+            }
+        }
+        let text = chosen.map(\.fullText).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard !text.isEmpty else {
+            announce("No text to copy")
+            return false
+        }
+        board.clearContents()
+        guard board.setString(text, forType: .string) else {
+            announce("Couldn’t copy. Try again.")
+            return false
+        }
+        announce(chosen.count == 1 ? "Copied text" : "Copied text from \(chosen.count) moments")
+        return true
+    }
+
+    private func announce(_ notice: String) {
+        copies += 1
+        let mine = copies
+        copied = notice
+        NSAccessibility.post(
+            element: NSApplication.shared,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: notice,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.copies == mine else { return }
+            self.copied = nil
+        }
+    }
+
+    var place: String {
+        if settings != nil { return "settings" }
+        if let timeline {
+            return
+                "timeline \(ObjectIdentifier(timeline).hashValue) \(timeline.player.sound == .asking)"
+        }
+        if detail != nil { return "detail \(detailPlayer?.sound == .asking)" }
+        return "list"
+    }
+
     func open() {
         guard detail == nil, timeline == nil else { return }
         if loading {
-            if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                openWhenReady = request
-            }
+            waitToOpen(timeline: false)
             return
         }
         guard items.indices.contains(selection) else { return }
@@ -535,5 +703,14 @@ final class SearchPanelModel: ObservableObject {
         timeline = nil
         detail = nil
         focus += 1
+    }
+}
+
+extension SearchItem {
+    var fullText: String {
+        switch source {
+        case .screen(let moment): moment.text
+        case .audio(let record): record.text
+        }
     }
 }

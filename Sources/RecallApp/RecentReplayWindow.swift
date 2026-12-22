@@ -17,9 +17,11 @@ struct RecentReplayWindow: Equatable, Sendable {
     var duration: TimeInterval { end.timeIntervalSince(start) }
 
     @concurrent
-    static func items(in window: RecentReplayWindow, context: CaptureContext) async throws
-        -> [SearchItem]
-    {
+    static func items(
+        in window: RecentReplayWindow,
+        context: CaptureContext,
+        withoutAudio: Bool = false
+    ) async throws -> [SearchItem] {
         try Task.checkCancellation()
         guard window.duration > 0 else { return [] }
         let database = context.database
@@ -48,7 +50,8 @@ struct RecentReplayWindow: Equatable, Sendable {
                     from: window.start,
                     to: window.end,
                     after: cursor,
-                    limit: pageSize
+                    limit: pageSize,
+                    withoutAudio: withoutAudio
                 )
                 found += page.rows.map { item(.audio($0)) }
                 cursor = page.next
