@@ -521,7 +521,7 @@ The code has no comments. These are the facts the comments held that names and t
 - SQLCipher does not check the key at `PRAGMA key`. A wrong key shows up as "file is not a database" on the first read, which Recall reports as `StorageError.wrongKey`.
 - SQLite makes `-wal` and `-shm` with the main file's permissions, so `recall.db` is set to 0600 before the first write, and that makes all three 0600. An existing data folder is set back to 0700 on open.
 - The connection lock also keeps "run a statement, then read `sqlite3_changes` or the last row ID" from mixing with another thread's statement. It is recursive so a transaction body can call store methods.
-- `ProcessLock` blocks in `flock`, so it runs on a plain thread, never in a Swift task. It retries after EINTR. The lock file is 0600 in a 0700 folder. The two lock files are `recall.db-keys.lock` (making a key) and `recall.db-schema.lock` (opening and migrating).
+- `ProcessLock` blocks its thread while it waits, so never take one on the main thread. It retries after EINTR. The lock file is 0600 in a 0700 folder. The lock files beside the database are `recall.db-keys.lock` (making a key), `recall.db-schema.lock` (opening and migrating) and `recall.db-purge.lock` (scrubbing deleted text).
 - Schema steps are append-only. Never edit an old step, because people have files made by it.
 - SQLite treats a negative LIMIT as no limit, so the range queries bind -1 when there is none.
 - `frame(nearest:)` runs one indexed lookup on each side of the time instead of sorting every frame. Meaning search filters run in SQL while vectors stream past one by one; for transcripts the time filter applies to the segment start.

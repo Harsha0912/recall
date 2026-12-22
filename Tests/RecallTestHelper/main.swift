@@ -56,6 +56,10 @@ do {
         print(changeOften(in: dataDirectory, \.callMode, stopsAt: false))
     case "hold-control-lock":
         try holdControlLock(in: dataDirectory)
+    case "delete-recent":
+        try deleteRecent(in: dataDirectory, keyStore: keyStore, environment: environment)
+    case "clean-up":
+        try cleanUp(in: dataDirectory, keyStore: keyStore, environment: environment)
     default:
         print("error: unknown command \(arguments[1])")
         exit(2)

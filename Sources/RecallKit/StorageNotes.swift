@@ -6,9 +6,9 @@ public enum StorageNotes {
         var lines: [String] = []
         if purgePending {
             lines.append(
-                "Scrub pending: deleted text is out of search, but scrubbing it from the database "
-                    + "file did not finish. Recall finishes it at its next start, delete or "
-                    + "retention run."
+                "Scrub pending: deleted text is out of search, and Recall is still scrubbing it "
+                    + "from the database file. If that was cut short, Recall finishes it at its "
+                    + "next start, delete or retention run."
             )
         }
         let waiting = PendingMediaRows.count(in: MediaFolder(dataDirectory: dataDirectory))

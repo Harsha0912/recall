@@ -244,11 +244,13 @@ extension AppDelegate {
             await sources?.discardBuffered()
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
+            controller.update { $0.deletionsRunning += 1 }
             do {
                 let result = try await Task.detached { () throws -> DeletionReport? in
                     guard watch.isStillThere() else { return nil }
                     return try deleter.deleteLast(minutes: minutes)
                 }.value
+                controller.update { $0.deletionsRunning -= 1 }
                 guard let report = result else { return }
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
                 await localServer?.clearFrameCache()
@@ -261,6 +263,7 @@ extension AppDelegate {
                     failed: report.hasFailures
                 )
             } catch {
+                controller.update { $0.deletionsRunning -= 1 }
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 guard isCurrent() else { return }
                 DeleteDialogs.showResult(

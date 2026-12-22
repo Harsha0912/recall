@@ -729,3 +729,15 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.sourceLines = ["Visual record: paused"]
     #expect(!state.showsVideoRemoval)
 }
+
+@Test func theMenuSaysADeleteIsStillRunningUntilItEnds() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    #expect(!infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
+    state.deletionsRunning = 1
+    #expect(infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
+    #expect(state.menuStatus == "Recording")
+    state.deletionsRunning = 0
+    #expect(!infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
+}
