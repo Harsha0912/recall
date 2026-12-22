@@ -106,7 +106,7 @@ Close the TextEdit window first. Open **Delete Recent** in the menu and review t
 
 Deletion can also remove older database upgrade backups outside the chosen interval.
 
-Only on a disposable history, choose **Last 15 minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
+Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
 
 On source installs, run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 

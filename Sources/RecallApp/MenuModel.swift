@@ -161,9 +161,9 @@ enum MenuModel {
         let deletes = deleteChoices.map { minutes in
             let duration =
                 switch minutes {
-                case 60: "1 hour"
-                case RecentDuration.minutesPerDay: "24 hours"
-                default: "\(minutes) minutes"
+                case 60: "Hour"
+                case RecentDuration.minutesPerDay: "24 Hours"
+                default: "\(minutes) Minutes"
                 }
             return MenuEntry.button(
                 MenuButton(

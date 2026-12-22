@@ -59,7 +59,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let deletes = buttons(submenu("Delete Recent", in: entries) ?? [])
     #expect(
         deletes.map(\.title) == [
-            "Last 5 minutes…", "Last 15 minutes…", "Last 1 hour…", "Last 24 hours…",
+            "Last 5 Minutes…", "Last 15 Minutes…", "Last Hour…", "Last 24 Hours…",
         ]
     )
     #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
