@@ -838,24 +838,27 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     await rig.recorder.stop()
 }
 
-@Test func aPrivateWindowJustBeforeTheSwitchKeepsItsSoundOut() async throws {
+@Test(arguments: [true, false])
+func aPrivateWindowJustBeforeTheSwitchKeepsItsSoundOut(staysOpen: Bool) async throws {
     let rig = try await StuckRig(playing: [call])
     await rig.getStuckAndTry()
     try #require(rig.source.isListening)
 
     rig.windowEvents.fire()
-    rig.survey.set(
-        AudioSilence(bundleIDs: [], everything: true, reason: "a private window is open")
-    )
+    if staysOpen {
+        rig.survey.set(
+            AudioSilence(bundleIDs: [], everything: true, reason: "a private window is open")
+        )
+    }
     rig.source.play([call.processID: callLevel], from: rig.clock.wall(at: 14), seconds: 0.4)
     #expect(await eventually(within: 20) { rig.source.switchCount == 1 })
     rig.source.play([call.processID: 0.7], from: rig.clock.wall(at: 14.4), seconds: 1.6)
     rig.clock.set(rig.clock.wall(at: 16))
     await rig.input.refreshFilter()
-    await rig.play([call.processID: 0.7], from: 16, until: 22)
+    await rig.play([call.processID: callLevel], from: 16, until: 22)
 
     #expect(await rig.savedSeconds(of: 0.7) == 0)
-    #expect(rig.seconds(of: callLevel) <= 6)
+    #expect(rig.seconds(of: callLevel) <= (staysOpen ? 6 : 12))
 }
 
 @Test func aPauseDuringTheSwitchSavesNothingMore() async throws {
@@ -938,9 +941,8 @@ private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
             return !handler.all.isEmpty
         }
     )
-    await check.value
-
     watch.answer()
+    await check.value
     await input.stop()
     #expect(source.openCaptures == 0)
 }
