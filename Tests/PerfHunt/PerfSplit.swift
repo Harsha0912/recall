@@ -102,6 +102,78 @@ struct PerfSplit {
         }
     }
 
+    func lists() async throws {
+        let words = PerfText.words
+        let starts = ["ka", "lo", "mi", "ra", "te", "vo", "sh", "br", "de", "po", "k", "l", "m", "r", "t"]
+        let kinds: [(String, [String])] = [
+            ("one and two letters", starts),
+            ("three letters", starts.prefix(10).map { $0 + "l" }),
+            ("common words", (0..<12).map { words[$0 * 3] }),
+            ("less common words", (0..<12).map { words[300 + $0 * 41] }),
+            ("rare words", (0..<12).map { words[9_000 + $0 * 911] }),
+            ("two words", (0..<12).map { "\(words[60 + $0 * 7]) \(words[140 + $0 * 11])" }),
+            ("a word and two letters", starts.prefix(10).map { "\(words[66]) \($0)" }),
+            ("five words, one wrong", (0..<6).map { "\(words[20 + $0]) \(words[90 + $0]) zzqx \(words[300 + $0])" }),
+        ]
+        let last = try database.moments.recentMoments(
+            from: .distantPast,
+            to: .distantFuture,
+            app: nil,
+            before: nil,
+            limit: 1
+        ).first!.timestamp.addingTimeInterval(120)
+        let hidden = database.hiding(Self.rules)
+        for (place, source) in [("own", database), ("hidden", hidden)] {
+            let panel = Perf.panel(source, folder)
+            let queries = RecallQueries(
+                database: source,
+                searcher: ServiceSearch(database: source, engine: PerfEngine()),
+                control: RecordingControl(dataDirectory: folder),
+                dataDirectory: folder
+            )
+            for (name, list) in kinds {
+                for mode in [SearchMode.hybrid, .keyword] {
+                    var rows: [String] = []
+                    for query in list {
+                        var request = SearchRequest(query: query, mode: mode, limit: 40)
+                        request.askedAt = last
+                        var page = try await panel.page(request)
+                        for depth in 0..<4 {
+                            rows += page.items.map { "\(depth) \($0.rowKey) \($0.similar) \($0.snippet)" }
+                            rows += page.similar.map { "\($0.key) \($0.value)" }.sorted()
+                            guard let next = page.next, depth < 3 else { break }
+                            page = try await panel.page(after: next)
+                        }
+                    }
+                    Self.report("\(place), Quick Search, \(mode), \(name)", rows)
+                    rows = []
+                    for query in list {
+                        for limit in ["10", "20"] {
+                            let reply = try await queries.search(
+                                QueryParameters(
+                                    ["q": query, "limit": limit, "mode": mode.rawValue],
+                                    now: last
+                                )
+                            )
+                            rows += reply.results.map {
+                                "\($0.kind) \($0.startedAt.timeIntervalSince1970) \($0.snippet)"
+                            }
+                        }
+                    }
+                    Self.report("\(place), AI app, \(mode), \(name)", rows)
+                }
+            }
+        }
+    }
+
+    private static func report(_ name: String, _ rows: [String]) {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in rows.joined(separator: "\n").utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3
+        }
+        print("OP\t\(name)\t0\t0\t0\t0\t\(rows.count) rows \(String(hash, radix: 16))")
+    }
+
     func names() async throws {
         let words = PerfText.words
         let kinds: [(String, [String])] = [
