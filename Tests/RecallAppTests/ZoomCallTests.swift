@@ -589,6 +589,24 @@ struct ZoomNotesTests {
         #expect(controller.incompleteReviews.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(5)), arguments: [false, true])
+    func aNormalEndDoesNotHideSoundLostEarlier(savedFirst: Bool) async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try missing(fixture)
+        try fixture.see(.possible(zoom))
+        controller.audioLost(
+            fixture.start.addingTimeInterval(1)...fixture.start.addingTimeInterval(2)
+        )
+        if !savedFirst { try fixture.see(.none) }
+        fixture.reports[0](true)
+        while controller.savingCallEnd { try await Task.sleep(for: .milliseconds(10)) }
+        if savedFirst { try fixture.see(.none) }
+        let review = try #require(controller.status.previous)
+        #expect(!review.soundLost)
+        #expect(controller.incompleteReviews == [review.id])
+    }
+
     @Test func aPauseAfterTheHelperIsGoneDropsTheUnsavedSound() throws {
         let fixture = Fixture()
         let controller = fixture.controller
@@ -734,7 +752,7 @@ struct ZoomNotesTests {
                 canAccess: { true }
             )
             #expect(model.gap.contains("Zoom’s sound stopped during this call") == soundLost)
-            #expect(model.gap.contains("The end of this call") != soundLost)
+            #expect((model.gap == MeetingNotesModel.incompleteNote) != soundLost)
             #expect(model.contextText.hasSuffix(model.gap))
         }
     }
