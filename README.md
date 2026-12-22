@@ -555,6 +555,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
+- `private-windows-off-since` holds one time: since when Recall has recorded video with `recordPrivateWindows` off. Pictures from several displays are shared with AI apps only after it.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
@@ -739,7 +740,7 @@ If an image is unavailable, check the connected session under **Settings → AI 
 
 If you just copied a marked interval, saving the overlapping video segment can take a few seconds. Try the same interval again. The agent’s request still uses the times you give it. Turning on sampling later cannot make an older recording shareable.
 
-With either video trial on, Recall can save encrypted lists of app identifiers, including background apps. An unidentified app with no visible windows is left out of the screen capture filter. A visible unidentified app, a hidden app in the filter, or a second display recorded within an hour can prevent sharing.
+With either video trial on, Recall can save encrypted lists of app identifiers, including background apps. An unidentified app with no visible windows is left out of the screen capture filter. A visible unidentified app or a hidden app in the filter can prevent sharing. With several displays, each picture shows one of them. If the app doesn’t say which, Recall lists the displays that have a picture for that time and the app asks again. This works for recordings Recall started with `recordPrivateWindows` off, after updating to a version with this feature. For anything else, a second display recorded within an hour prevents sharing.
 
 If the server fails to start, check that Recall is running with screen images enabled. Recall accepts four visual connections across all clients, and idle sessions can hold a connection. Close any you no longer need and start a fresh Codex session. Do the same after a screen lock closes the connection.
 

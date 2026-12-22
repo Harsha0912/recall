@@ -11,10 +11,19 @@ import uuid
 
 
 UNAVAILABLE = {
-    "kind": "screen_stills_status", "status": "unavailable",
-    "note": ("Unavailable. Nothing was shared. Check the time and recording. The user can check "
-             "the session in Recall under Settings → AI Apps on This Mac → Manage. Do not assume "
-             "permission is pending or that an image exists."),
+    "kind": "screen_stills_status", "status": "unavailable", "reason": "no_shareable_image",
+    "note": ("Unavailable. Nothing was shared, and no other image stands in for it. Either no image "
+             "was saved then, it is not saved yet, or Recall's sharing rules keep it back. Recall "
+             "does not say which. The user can check the session in Recall under Settings → AI Apps "
+             "on This Mac → Manage. Do not assume permission is pending or that an image exists."),
+}
+
+
+NOT_READY = {
+    "kind": "screen_stills_status", "status": "unavailable", "reason": "not_ready",
+    "note": ("Unavailable. Nothing was looked up or shared. The Mac may be locked, image access may "
+             "have changed, another request may be waiting for review, or this connection asked too "
+             "often. Wait a minute and try again."),
 }
 
 
@@ -107,9 +116,9 @@ class Reply:
         require(isinstance(parsed, dict), "invalid_image_note")
         return parsed
 
-    def denied(self):
+    def denied(self, expected=UNAVAILABLE):
         require(not self.images, "unexpected_pixels")
-        require(self.note == UNAVAILABLE, "unproven_refusal")
+        require(self.note == expected, "unproven_refusal")
 
     def awaiting_review(self):
         require(not self.images, "unapproved_pixels")

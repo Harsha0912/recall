@@ -13,6 +13,7 @@ actor FrameFlow {
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
     private nonisolated let missed: MissedPictures?
+    nonisolated let presence: AppPresence?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -24,6 +25,7 @@ actor FrameFlow {
         displays: Int,
         exclusions: ExclusionList,
         ledger: FrameLedger,
+        presence: AppPresence? = nil,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         ownWindows: OwnWindows = .shared,
@@ -38,10 +40,12 @@ actor FrameFlow {
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
-            ledger: ledger
+            ledger: ledger,
+            presence: presence
         )
         self.ledger = ledger
         self.missed = missed
+        self.presence = presence
         self.exclusions = exclusions
         self.now = now
     }
@@ -89,6 +93,7 @@ actor FrameFlow {
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
         if frame.origin == .stream { missed?.changed(on: frame.displayID, at: frame.heldAt) }
+        presence?.look()
         guard frame.origin != .snapshot || frame.fillTicket != nil else {
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
@@ -134,6 +139,8 @@ actor FrameFlow {
             stamped.filter = admitted.filter
             stamped.visibility = frame.visibility.merged(with: admitted.visibility)
                 .merged(with: frame.fillTicket?.visibility ?? .eligible)
+            let start = min(drawn, frame.earliestCapture)
+            let isListedInTime = witness.hasListing(frame.displayID, by: start)
             let exact = witness.apps(
                 for: admitted,
                 displayID: frame.displayID,
@@ -142,7 +149,8 @@ actor FrameFlow {
             )
             stamped.apps = exact
             stamped.shareApps = exact.flatMap {
-                witness.streamable(displayID: frame.displayID, at: frame.earliestCapture, exact: $0)
+                isListedInTime
+                    ? witness.streamable(displayID: frame.displayID, at: start, exact: $0) : nil
             }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.ownWindow = admitted.ownWindow

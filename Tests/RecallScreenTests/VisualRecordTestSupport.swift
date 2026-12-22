@@ -48,7 +48,7 @@ struct VisualTestFolder {
             var isFolder: ObjCBool = false
             let full = folder.appendingPathComponent(path).path
             if FileManager.default.fileExists(atPath: full, isDirectory: &isFolder),
-                !isFolder.boolValue
+                !isFolder.boolValue, path != PrivateWindowNote.fileName
             {
                 paths.append(path)
             }

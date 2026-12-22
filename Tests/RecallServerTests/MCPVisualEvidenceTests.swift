@@ -59,7 +59,6 @@ private func toolText(_ server: any VisualEndpoint, _ name: String, _ arguments:
 private struct SourceCase {
     let name: String
     let expected: VisualWithheld
-    var displays: [UInt32] = [1]
     var config: String?
     let moments: (Date) -> [Moment]
 }
@@ -103,9 +102,6 @@ struct MCPVisualEvidenceTests {
             SourceCase(name: "seen only after", expected: .unprovenApp) { start in
                 [seen(start, from: 2.5)]
             },
-            SourceCase(name: "two displays", expected: .otherDisplay, displays: [1, 2]) { start in
-                [seen(start)]
-            },
             SourceCase(name: "password prompt", expected: .protected) { start in
                 [
                     VisualFixture.moment(
@@ -131,10 +127,7 @@ struct MCPVisualEvidenceTests {
         ]
 
         for test in cases {
-            let fixture = try await VisualFixture.make(
-                displays: test.displays,
-                moments: test.moments
-            )
+            let fixture = try await VisualFixture.make(moments: test.moments)
             defer { fixture.remove() }
             if let config = test.config { try fixture.configure(config) }
             let frame = try #require(
@@ -153,7 +146,7 @@ struct MCPVisualEvidenceTests {
         }
     }
 
-    @Test func aQuietSecondDisplayStillCountsAsAnotherDisplay() async throws {
+    @Test func anEarlierSecondDisplayDoesNotHoldBackTheFirst() async throws {
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
         let frame = fixture.frames[1]
@@ -170,10 +163,15 @@ struct MCPVisualEvidenceTests {
         )
 
         let preview = try await fixture.preview(frame)
-        #expect(preview == .failure(.otherDisplay))
-        try fixture.approve(frame, as: .forge)
-        #expect(try await screenImage(try fixture.server(), ["at": fixture.at(2)]).isUnavailable)
-        #expect(fixture.opens.value == 0)
+        let still = try preview.get()
+        #expect(still.frameID == id && still.displayID == 1)
+        try fixture.approve(frame)
+        let server = try fixture.server()
+        #expect(
+            try await completedScreenImage(server, ["at": fixture.at(2)]).images == [still.image]
+        )
+        let second = try await screenImage(server, ["at": fixture.at(2), "display": 2])
+        #expect(second.isUnavailable)
     }
 
     @Test func craftedFrameRowsAreWithheld() async throws {

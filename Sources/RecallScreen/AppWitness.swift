@@ -43,6 +43,10 @@ final class AppWitness: @unchecked Sendable {
         return Self.apps(in: [before.admitted, admitted], streamShows: shown)
     }
 
+    func hasListing(_ displayID: UInt32, by time: ContinuousClock.Instant) -> Bool {
+        lock.withLock { last[displayID].map { $0.at <= time } ?? false }
+    }
+
     func streamable(
         displayID: UInt32,
         at start: ContinuousClock.Instant,
@@ -103,7 +107,9 @@ final class AppWitness: @unchecked Sendable {
 
     private func remember(_ plan: CaptureFilterPlan) {
         for (processID, bundleID) in plan.bundleIDs {
-            if plan.unnamedBackgroundProcesses.contains(processID), names[processID] == nil {
+            if plan.unnamedBackgroundProcesses.contains(processID),
+                names[processID] == nil || names[processID] == [WindowServerProcess.bundleID]
+            {
                 continue
             }
             names[processID, default: []].insert(bundleID)

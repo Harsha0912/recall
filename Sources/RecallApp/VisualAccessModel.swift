@@ -424,8 +424,10 @@ final class VisualAccessModel {
             "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden from AI. For new recordings, turn on Save Screen Video and Steady Video Sampling."
         case .foreground:
             "Unverified recording. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
+        case .severalDisplays:
+            "Several displays. The app didn’t say which display it wanted, so Recall listed them and shared nothing. It can ask again for one display."
         case .otherDisplay:
-            "Multiple displays. Another display was recorded within an hour of this time, so Recall can’t verify the active display."
+            "Another display was recorded within an hour of this time, when Recall may have recorded private windows. Recall shares images from several displays only for recordings it started with private windows off."
         case .withheld:
             "No eligible image. No image passed all the recording and privacy checks. Try a different time."
         }

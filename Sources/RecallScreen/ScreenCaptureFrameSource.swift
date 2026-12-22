@@ -45,9 +45,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
     private var arrival = ArrivalBlock()
+    private var presence: AppPresence?
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var presenceWatch: AppPresenceWatch?
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
     private var refresher: CoalescingRefresh?
@@ -110,6 +112,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
+        let presence = recordingEvidence ? captureSurvey().newPresence() : nil
+        self.presence = presence
+        presence?.look()
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
@@ -142,6 +147,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             displays: content.displays.count,
             exclusions: exclusions,
             ledger: settings.ledger,
+            presence: presence,
             missed: settings.missed
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
@@ -240,6 +246,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
+        presenceWatch?.stop()
+        presenceWatch = nil
         streamsResting = false
         surveyPace = SurveyPace()
         windowEvents?.stop()
@@ -313,6 +321,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func periodicRefresh(for flow: FrameFlow, resting: Bool) async {
         guard self.flow === flow, !Task.isCancelled else { return }
+        flow.presence?.look()
         await restStreams(resting)
         guard self.flow === flow, !Task.isCancelled else { return }
         flow.gate.lookForOwnWindow()
@@ -384,7 +393,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
-            records: records
+            records: records,
+            presence: presence
         )
     }
 
@@ -533,10 +543,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             ) { _ in onStop(Self.displaysChanged) }
         )
         let center = NSWorkspace.shared.notificationCenter
-        for name in [
-            NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ] {
+        presenceWatch = flow.presence.map { AppPresenceWatch($0) }
+        for name in AppPresenceWatch.changes {
             observers.append(
                 center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                     Task { await self?.refresh(for: flow) }
