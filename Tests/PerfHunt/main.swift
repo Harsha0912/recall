@@ -50,6 +50,8 @@ case "keep":
     try await HelperRuns.keep(words[1])
 case "same":
     try HelperRuns.same()
+case "mixed":
+    try await MixedRuns.run(seconds: Int(number(1, 90)), files: Array(words.dropFirst(2)))
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
@@ -74,7 +76,10 @@ default:
 
 try await Task.sleep(for: .seconds(3))
 let finally = Usage.of()
+var resources = rusage()
+getrusage(RUSAGE_SELF, &resources)
 say(
     "sum \(verb): after_MB \(f(finally.footprint)) peak_MB \(f(finally.lifetimePeak)) cpu_s \(f(finally.cpu, 2)) "
-        + "wall_s \(f(Date().timeIntervalSince(launched)))"
+        + "wall_s \(f(Date().timeIntervalSince(launched))) faults \(resources.ru_minflt) "
+        + "system_s \(f(Double(resources.ru_stime.tv_sec) + Double(resources.ru_stime.tv_usec) / 1e6, 2))"
 )
