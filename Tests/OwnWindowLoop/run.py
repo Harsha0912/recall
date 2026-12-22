@@ -434,6 +434,7 @@ try:
     notes.line("place|660|90|600|640")
     time.sleep(25)
     snap("secret-page")
+    note("windows without a bundle ID", sorted({w["owner"] for w in drive("screen") or [] if w.get("bundle") == "none"}))
     if modes == ["lists"]:
         for title in ("Birch stool", "Cedar bench", "Maple desk"):
             notes.line(f"page|{title} plan|DDEEDD|{title.lower()} plan|Four legs and one long rail.|Sand it twice.")

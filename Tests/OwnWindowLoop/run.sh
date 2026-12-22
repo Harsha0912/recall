@@ -24,12 +24,38 @@ xcrun clang -fobjc-arc -dynamiclib -framework Foundation -framework ScreenCaptur
 codesign -f -s - "$work/slow.dylib" 2>/dev/null
 echo "TOOLS BUILT $(date +%s)"
 git clone -q --no-checkout "$top" "$work/app" && cd "$work/app" || finish 20
+counting=0
+[ "$modes" = count ] && { counting=1; modes=lists; }
+patch_copy() {
+    /usr/bin/python3 - "$here/Lists" <<'PATCH'
+import sys
+p = "Sources/RecallKeychain/KeychainKeyStore.swift"
+s = open(p).read()
+line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+assert s.count(line) == 1
+extra = '        if service.hasPrefix("invalid.recall.window") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n'
+open(p, "w").write(s.replace(line, line + extra))
+p = "Package.swift"
+s = open(p).read()
+line = '        .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),\n'
+assert s.count(line) == 1
+target = '        .executableTarget(name: "ListCount", dependencies: ["RecallStorage", "RecallCore"], path: "ListCount", swiftSettings: [.swiftLanguageMode(.v5)]),\n'
+open(p, "w").write(s.replace(line, target + line))
+PATCH
+    rm -rf ListCount && cp -R "$here/Lists" ListCount
+}
 for commit in "$@"; do
+    git checkout -q -- . 2>/dev/null
     git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
     git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
+    if [ "$counting" = 1 ]; then patch_copy || finish 24; fi
     RECALL_SIGN_IDENTITY=- lim 1500 scripts/build-app.sh < /dev/null > "$work/build.log" 2>&1 || { grep error: "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
     short=$(git rev-parse --short=9 HEAD)
     mkdir -p "$work/apps/$short" && cp -R build/Recall.app "$work/apps/$short/Recall.app" || finish 23
+    if [ "$counting" = 1 ]; then
+        lim 900 swift build -c release --product ListCount > "$work/count.log" 2>&1 || { grep error: "$work/count.log" | head; finish 24; }
+        cp -R "$(swift build -c release --show-bin-path)" "$work/count-$short" || finish 24
+    fi
     echo "BUILT $(git rev-parse HEAD) $(date +%s)"
 done
 killall NotificationCenter 2>/dev/null
@@ -38,6 +64,7 @@ for commit in "$@"; do
     rm -f "$work/filter-log.jsonl"
     lim 1800 /usr/bin/python3 -B "$here/run.py" "$work" "$work/apps/$short/Recall.app" "$short" "$modes" 2>&1
     pkill -x RecallApp; pkill -x stage; sleep 2
+    [ "$counting" = 1 ] && lim 300 "$work/count-$short/ListCount" "$work/data-$short" org.example.secret 2>&1 | tail -400
     cp "$work/result-$short.json.gz" "$work/pack/" 2>/dev/null
     mkdir -p "$work/pack/$short"
     small() { [ -f "$1" ] && sips -Z 520 -s format jpeg -s formatOptions 35 "$1" --out "$work/pack/$short/$2.jpg" > /dev/null 2>&1; }

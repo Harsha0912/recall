@@ -85,6 +85,9 @@ func onScreen() -> [[String: Any]] {
         return [
             "owner": row["kCGWindowOwnerName"] ?? "", "pid": row["kCGWindowOwnerPID"] ?? 0,
             "layer": row["kCGWindowLayer"] ?? 0,
+            "bundle": (row["kCGWindowOwnerPID"] as? Int32).flatMap {
+                NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+            } ?? "none",
             "frame": ["X", "Y", "Width", "Height"].map { box[$0] ?? -1 },
         ] as [String: Any]
     }
