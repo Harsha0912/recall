@@ -48,7 +48,7 @@ struct SettingsFocusTests {
         (responder as? NSTextView)?.isFieldEditor == true
     }
 
-    @Test func theListHasTheKeyboardHoweverSettingsWasOpened() async throws {
+    @Test(.opensAWindow) func theListHasTheKeyboardHoweverSettingsWasOpened() async throws {
         _ = NSApplication.shared
         for fromSearch in [true, false] {
             let fixture = try PanelSearchFixture()
@@ -78,7 +78,8 @@ struct SettingsFocusTests {
         }
     }
 
-    @Test func recordingAShortcutTakesTheKeyboardFromTheSearchFieldAndAClickGivesItBack()
+    @Test(.opensAWindow)
+    func recordingAShortcutTakesTheKeyboardFromTheSearchFieldAndAClickGivesItBack()
         async throws
     {
         _ = NSApplication.shared
@@ -129,7 +130,7 @@ struct SettingsFocusTests {
         return nil
     }
 
-    @Test func theWholeSearchFieldTakesClicks() async throws {
+    @Test(.opensAWindow) func theWholeSearchFieldTakesClicks() async throws {
         _ = NSApplication.shared
         let panel = hiddenPanel()
         let model = settings()
@@ -151,7 +152,8 @@ struct SettingsFocusTests {
         }
     }
 
-    @Test func leavingRemoteMCPThroughAResultKeepsTheKeyboardInTheSearchField() async throws {
+    @Test(.opensAWindow)
+    func leavingRemoteMCPThroughAResultKeepsTheKeyboardInTheSearchField() async throws {
         _ = NSApplication.shared
         for onPage in [false, true] {
             let panel = hiddenPanel()
@@ -189,7 +191,7 @@ struct SettingsFocusTests {
         return ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollers)
     }
 
-    @Test func aFoundSettingIsInViewEvenFarDownItsPage() async throws {
+    @Test(.opensAWindow) func aFoundSettingIsInViewEvenFarDownItsPage() async throws {
         _ = NSApplication.shared
         let panel = hiddenPanel()
         let model = settings()
@@ -231,7 +233,7 @@ struct SettingsFocusTests {
         }
     }
 
-    @Test func everySectionFitsAtTheUsualSize() async throws {
+    @Test(.opensAWindow) func everySectionFitsAtTheUsualSize() async throws {
         _ = NSApplication.shared
         let panel = hiddenPanel()
         let model = settings()

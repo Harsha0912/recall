@@ -24,7 +24,7 @@ private func descendant<View: NSView>(_ type: View.Type, in view: NSView) -> Vie
 }
 
 extension SearchDragTests {
-    @Test(.timeLimit(.minutes(2)))
+    @Test(.opensAWindow, .timeLimit(.minutes(2)))
     func oneClickOnTheChevronOrItsPaddingReturnsToTheMarkedSearch() async throws {
         let active = NSApplication.shared.isActive
         let request = SearchRequest(query: "Ticket", kind: .screen, app: "Browser", limit: 40)
