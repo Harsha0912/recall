@@ -38,6 +38,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var runningApps: NSKeyValueObservation?
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
     private var refresher: CoalescingRefresh?
@@ -190,6 +191,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
+        runningApps?.invalidate()
+        runningApps = nil
         streamsResting = false
         surveyPace = SurveyPace()
         windowEvents?.stop()
@@ -215,6 +218,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func periodicRefresh(for flow: FrameFlow, resting: Bool) async {
         guard self.flow === flow, !Task.isCancelled else { return }
+        flow.presence?.look()
         await restStreams(resting)
         guard self.flow === flow, !Task.isCancelled else { return }
         let denied = streams.map { $0.takeTicketDenial() }.contains(true)
@@ -401,6 +405,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 queue: nil
             ) { _ in onStop(Self.displaysChanged) }
         )
+        runningApps = flow.presence?.watchRunningApps()
         let center = NSWorkspace.shared.notificationCenter
         for name in [
             NSWorkspace.didLaunchApplicationNotification,

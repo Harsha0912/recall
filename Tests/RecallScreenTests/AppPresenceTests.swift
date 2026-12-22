@@ -59,19 +59,28 @@ private func survey(
     at seconds: Double,
     apps: [RunningApp] = [notes],
     windows: [ScreenWindow] = [notesWindow],
-    change: (inout CaptureFilterPlan) -> Void = { _ in }
+    excepted: Set<UInt32> = [],
+    browser: Int32? = nil,
+    reads: BrowserWindowReads = BrowserWindowReads(),
+    titles: WindowTitleReads = WindowTitleReads()
 ) {
-    let listed = apps.map { ScreenApp(processID: $0.processID, bundleID: $0.bundleID) }
-    var plan = CaptureFilterPlan.make(
-        apps: listed,
-        windows: windows,
-        exclusions: rules,
-        ownProcessID: recallApp.processID,
-        ownBundleID: recall,
-        recordingEvidence: true
+    let listed = apps.map {
+        ScreenApp(
+            processID: $0.processID,
+            bundleID: $0.bundleID,
+            kind: $0.processID == browser ? .browser : .other
+        )
+    }
+    presence.surveyed(
+        AppPresence.Survey(
+            apps: listed,
+            windows: windows,
+            exceptedWindowIDs: excepted,
+            browserReads: reads,
+            titleReads: titles
+        ),
+        at: at(seconds)
     )
-    change(&plan)
-    presence.surveyed(apps: listed, windows: windows, plan: plan, at: at(seconds))
 }
 
 private func watch(
@@ -192,59 +201,227 @@ private struct AppPresenceNotice {
     #expect(presence.bundleIDs(from: at(9), through: at(9)) == nil)
 }
 
-@Test func anExcludedOrPrivateWindowAnywhereMeansNoAppList() {
-    let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
-    func window(_ title: String, app: RunningApp = notes, shown: Bool = false) -> ScreenWindow {
-        ScreenWindow(
-            windowID: 12,
-            processID: app.processID,
-            title: title,
-            frame: frame,
-            isOnScreen: shown
-        )
+private let web = RunningApp(processID: 42, bundleID: "org.example.web")
+
+private func webWindow(_ title: String = "Plain page", shown: Bool = false) -> ScreenWindow {
+    ScreenWindow(
+        windowID: 12,
+        processID: web.processID,
+        title: title,
+        frame: CGRect(x: 0, y: 0, width: 400, height: 300),
+        isOnScreen: shown
+    )
+}
+
+private func page(_ address: String?, titles: [String]?) -> BrowserWindowReads {
+    var reads = BrowserWindowReads()
+    reads.addresses[12] = address
+    reads.accessibilityTitles[12] = titles
+    if address == nil { reads.unreadable.insert(12) }
+    return reads
+}
+
+private func named(
+    exclusions: ExclusionList = rules,
+    app: RunningApp = web,
+    during survey: (AppPresence, Double) -> Void
+) -> Set<String>? {
+    let world = World([notes, app])
+    let presence = presence(world, exclusions: exclusions)
+    for second in 0...10 {
+        world.set(Double(second))
+        presence.look()
+        survey(presence, Double(second))
     }
-    let otherRecall = RunningApp(processID: 98, bundleID: recall)
-    let cases: [([RunningApp], ScreenWindow, (inout CaptureFilterPlan) -> Void)] = [
-        ([notes], window("Private Browsing"), { _ in }),
-        ([notes], window("Bank"), { $0.exceptedWindowIDs.insert(12) }),
-        ([notes], window("Bank"), { $0.localOnlyBrowserWindows[12] = "Bank" }),
-        ([notes, otherRecall], window("Timeline", app: otherRecall), { _ in }),
-        ([notes, vault], window("Groceries"), { _ in }),
-    ]
-    for (apps, extra, change) in cases {
-        let world = World([notes])
-        let presence = presence(world)
-        for second in 0...10 {
-            world.set(Double(second))
-            presence.look()
-            guard second == 5 else {
-                survey(presence, at: Double(second))
-                continue
-            }
-            survey(presence, at: 5, apps: apps, windows: [notesWindow, extra], change: change)
+    return presence.bundleIDs(from: at(8), through: at(8))
+}
+
+@Test func aBrowserWindowOnAnAllowedPageKeepsTheAppListOnScreenOrNot() {
+    for shown in [true, false] {
+        let list = named { presence, second in
+            survey(
+                presence,
+                at: second,
+                apps: [notes, web],
+                windows: [notesWindow, webWindow(shown: shown)],
+                excepted: shown ? [] : [12],
+                browser: web.processID,
+                reads: page("https://allowed.example/", titles: ["Plain page - Web"])
+            )
         }
-        #expect(presence.bundleIDs(from: at(8), through: at(8)) == nil)
+        #expect(list == [notes.bundleID, web.bundleID])
     }
 }
 
-@Test func recordingPrivateWindowsDoesNotMakeThemShareable() {
+@Test func aPrivateBlockedOrUnreadBrowserWindowMeansNoAppList() {
     var recorded = rules
     recorded.recordsPrivateWindows = true
+    let unsafe = [
+        page("https://allowed.example/", titles: ["Plain page - Web (Private Browsing)"]),
+        page("https://blocked.example/", titles: ["Plain page - Web"]),
+        page("https://allowed.example/", titles: nil),
+        page(nil, titles: ["Plain page - Web"]),
+        BrowserWindowReads(unreadable: [12], trusted: false),
+    ]
+    for exclusions in [rules, recorded] {
+        for reads in unsafe {
+            for shown in [true, false] {
+                let list = named(exclusions: exclusions) { presence, second in
+                    survey(
+                        presence,
+                        at: second,
+                        apps: [notes, web],
+                        windows: [notesWindow, webWindow(shown: shown)],
+                        browser: web.processID,
+                        reads: reads
+                    )
+                }
+                #expect(list == nil)
+            }
+        }
+    }
+}
+
+@Test func aBrowserThatIsAlwaysPrivateMeansNoAppList() {
+    var recorded = rules
+    recorded.recordsPrivateWindows = true
+    let onion = RunningApp(processID: web.processID, bundleID: "org.torproject.torbrowser")
+    let list = named(exclusions: recorded, app: onion) { presence, second in
+        survey(
+            presence,
+            at: second,
+            apps: [notes, onion],
+            windows: [notesWindow, webWindow()],
+            browser: web.processID,
+            reads: page("https://allowed.example/", titles: ["Plain page"])
+        )
+    }
+    #expect(list == nil)
+}
+
+@Test func aWindowSeenAsPrivateStaysUnsafeUntilItCloses() {
+    var titles = WindowTitleReads()
+    titles.titles[12] = ["Plain page (Private Browsing)"]
+    func list(closing: Double) -> Set<String>? {
+        named { presence, second in
+            survey(
+                presence,
+                at: second,
+                apps: [notes, web],
+                windows: second < closing
+                    ? [notesWindow, webWindow(shown: second < 2)] : [notesWindow],
+                titles: second < 2 ? titles : WindowTitleReads()
+            )
+        }
+    }
+    #expect(list(closing: 20) == nil)
+    #expect(list(closing: 5) == nil)
+    #expect(list(closing: 3) == [notes.bundleID, web.bundleID])
+}
+
+@Test func aWindowLeftOutOfTheVideoMeansNoAppList() {
+    let list = named { presence, second in
+        survey(
+            presence,
+            at: second,
+            apps: [notes, web],
+            windows: [notesWindow, webWindow(shown: true)],
+            excepted: second == 5 ? [12] : []
+        )
+    }
+    #expect(list == nil)
+}
+
+@Test func anExcludedAppOrAnotherRecallInTheListingMeansNoAppList() {
+    let otherRecall = RunningApp(processID: web.processID, bundleID: recall)
+    let excluded = RunningApp(processID: web.processID, bundleID: vault.bundleID)
+    for app in [otherRecall, excluded] {
+        let list = named { presence, second in
+            survey(
+                presence,
+                at: second,
+                apps: second == 5 ? [notes, app] : [notes],
+                windows: second == 5 ? [notesWindow, webWindow()] : [notesWindow]
+            )
+        }
+        #expect(list == nil)
+    }
+}
+
+@Test func failedOrMissingSurveysMeanNoAppList() {
+    let failed = named { presence, second in
+        if second == 6 {
+            presence.surveyFailed(at: at(second))
+        } else {
+            survey(presence, at: second)
+        }
+    }
+    #expect(failed == nil)
+    let missing = named { presence, second in
+        if second < 2 || second > 8 { survey(presence, at: second) }
+    }
+    #expect(missing == nil)
+}
+
+@Test func newsAboutOneAppNeverStandsInForTheWholeList() {
     let world = World([notes])
-    let presence = presence(world, exclusions: recorded)
-    watch(presence, world, through: 4)
-    let hidden = ScreenWindow(
-        windowID: 12,
-        processID: notes.processID,
-        title: "Private Browsing",
-        isOnScreen: false
+    let answers = Answers()
+    let late = AppPresence(
+        exclusions: rules,
+        ownProcessID: recallApp.processID,
+        ownBundleID: recall,
+        read: { answers.hold($0) },
+        now: { world.now }
     )
-    for second in 5...10 {
+    for second in 0...8 {
+        world.set(Double(second))
+        late.look()
+        if second < 8 { answers.give(.init(apps: [notes])) }
+        survey(late, at: Double(second))
+    }
+    late.appChanged(tool)
+    #expect(late.bundleIDs(from: at(8), through: at(8)) == nil)
+    answers.give(.init(apps: [notes]))
+    #expect(late.bundleIDs(from: at(8), through: at(8)) == [notes.bundleID, tool.bundleID])
+}
+
+private final class Answers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [@Sendable (AppPresence.Reading?) -> Void] = []
+    func hold(_ done: @escaping @Sendable (AppPresence.Reading?) -> Void) {
+        lock.withLock { waiting.append(done) }
+    }
+    func give(_ reading: AppPresence.Reading) {
+        let ready = lock.withLock {
+            defer { waiting = [] }
+            return waiting
+        }
+        for done in ready { done(reading) }
+    }
+}
+
+@Test func aSurveyReportsWhatItSawToTheRunningAppHistory() {
+    let world = World([notes])
+    let presence = presence(world)
+    var checked = CaptureSurvey(
+        exclusions: rules,
+        recordingEvidence: true,
+        ownProcessID: recallApp.processID,
+        processBundleID: recall
+    )
+    checked.presence = presence
+    let excluded = ScreenApp(processID: vault.processID, bundleID: vault.bundleID)
+    for second in 0...20 {
         world.set(Double(second))
         presence.look()
-        survey(presence, at: Double(second), windows: [notesWindow, hidden])
+        _ = checked.plan(
+            apps: second == 12 ? [excluded] : [],
+            windows: [],
+            listedAt: at(Double(second))
+        )
     }
-    #expect(presence.bundleIDs(from: at(8), through: at(8)) == nil)
+    #expect(presence.bundleIDs(from: at(11), through: at(11)) == nil)
+    #expect(presence.bundleIDs(from: at(18), through: at(18)) == [notes.bundleID])
 }
 
 @Test func recallItselfIsAllowedOnlyWhileNoneOfItsWindowsIsShown() {

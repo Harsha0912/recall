@@ -34,6 +34,7 @@ private struct Listed {
     var layer: Int
     var title = ""
     var frame = CGRect(x: 100, y: 100, width: 200, height: 150)
+    var isOnScreen = true
 }
 
 private let notesWindow = Listed(processID: notesID, windowID: 11, layer: 0)
@@ -59,23 +60,26 @@ private func plan(
         recordingEvidence: sampling,
         windowServer: server
     )
+    let windows = listed.map {
+        ScreenWindow(
+            windowID: $0.windowID,
+            processID: $0.processID,
+            title: $0.title,
+            frame: $0.frame,
+            isOnScreen: $0.isOnScreen,
+            layer: $0.layer
+        )
+    }
     let apps = survey.identified(
         [
             ScreenApp(processID: notesID, bundleID: "org.example.notes"),
             ScreenApp(processID: serverID, bundleID: serverBundleID),
-        ] + extra
+        ] + extra,
+        windows: windows
     )
     return CaptureFilterPlan.make(
         apps: apps,
-        windows: listed.map {
-            ScreenWindow(
-                windowID: $0.windowID,
-                processID: $0.processID,
-                title: $0.title,
-                frame: $0.frame,
-                layer: $0.layer
-            )
-        },
+        windows: windows,
         exclusions: exclusions,
         ownProcessID: 99,
         recordingEvidence: sampling
@@ -171,9 +175,13 @@ func anyFailedCheckLeavesTheWindowServerUnknown(server: WindowServerProcess) asy
 }
 
 @Test func namingTheWindowServerChangesNothingThatIsRecorded() {
-    let listed = [notesWindow, menuBar]
+    var away = menuBar
+    away.isOnScreen = false
     let bare = ExclusionList(bundleIDs: ["com.apple"], hosts: [], privateWindowMarkers: [])
-    for exclusions in [ExclusionList.defaults, bare] {
+    for (listed, exclusions) in [
+        ([notesWindow, menuBar], ExclusionList.defaults), ([notesWindow, menuBar], bare),
+        ([notesWindow, away], .defaults),
+    ] {
         for sampling in [true, false] {
             let before = plan(
                 listed,
@@ -193,6 +201,7 @@ func anyFailedCheckLeavesTheWindowServerUnknown(server: WindowServerProcess) asy
             #expect(after.leftOutProcessIDs == before.leftOutProcessIDs)
             #expect(after.browserProcessIDs == before.browserProcessIDs)
             #expect(after.videoDoubts == before.videoDoubts)
+            #expect(after.unnamedBackgroundProcesses == before.unnamedBackgroundProcesses)
             if !sampling || exclusions == bare { #expect(after == before) }
         }
     }
@@ -217,5 +226,6 @@ func anyFailedCheckLeavesTheWindowServerUnknown(server: WindowServerProcess) asy
         server.path($0).map(WindowServerProcess.paths.contains) == true
     }
 
+    try #require(!running.isEmpty)
     #expect(running.allSatisfy(server.isWindowServer))
 }

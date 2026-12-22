@@ -32,7 +32,8 @@ actor FrameFlow {
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
-            ledger: ledger
+            ledger: ledger,
+            presence: presence
         )
         self.ledger = ledger
         self.presence = presence
@@ -189,7 +190,6 @@ actor FrameFlow {
             appliedAt: appliedAt,
             tightened: tightened
         )
-        if let presence { result.released = result.released.map(presence.sealed) }
         ledger.report()
         return result
     }

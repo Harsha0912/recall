@@ -29,7 +29,11 @@ struct WindowServerProcess: Sendable {
         return isSignedByApple(processID)
     }
 
-    func naming(_ apps: [ScreenApp], exclusions: ExclusionList) -> [ScreenApp] {
+    func naming(
+        _ apps: [ScreenApp],
+        shown: Set<Int32>,
+        exclusions: ExclusionList
+    ) -> [ScreenApp] {
         guard
             !CaptureFilterPlan.belongs(
                 bundleID: Self.bundleID,
@@ -37,7 +41,9 @@ struct WindowServerProcess: Sendable {
             )
         else { return apps }
         return apps.map { app in
-            guard app.bundleID.isEmpty, isWindowServer(app.processID) else { return app }
+            guard app.bundleID.isEmpty, shown.contains(app.processID),
+                isWindowServer(app.processID)
+            else { return app }
             var named = app
             named.bundleID = Self.bundleID
             return named

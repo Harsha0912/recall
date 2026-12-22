@@ -26,7 +26,13 @@ struct CaptureSurvey: Sendable {
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         phase("window list")
         let startedAt = ContinuousClock.now
-        let content = try await SCShareableContent.everything()
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.everything()
+        } catch {
+            presence?.surveyFailed(at: startedAt)
+            throw error
+        }
         phase("reading windows")
         return (content, plan(of: content, listedAt: startedAt))
     }
@@ -35,8 +41,19 @@ struct CaptureSurvey: Sendable {
         of content: SCShareableContent,
         listedAt time: ContinuousClock.Instant = .now
     ) -> CaptureFilterPlan {
-        let apps = identified(content.screenApps(detection: detection))
-        let windows = content.screenWindows()
+        plan(
+            apps: content.screenApps(detection: detection),
+            windows: content.screenWindows(),
+            listedAt: time
+        )
+    }
+
+    func plan(
+        apps listed: [ScreenApp],
+        windows: [ScreenWindow],
+        listedAt time: ContinuousClock.Instant
+    ) -> CaptureFilterPlan {
+        let apps = identified(listed, windows: windows)
         let deadline = ContinuousClock.now + addresses.budget
         let titleReads = WindowTitleReads.recorded(
             windows: windows,
@@ -61,7 +78,16 @@ struct CaptureSurvey: Sendable {
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence
         )
-        presence?.surveyed(apps: apps, windows: windows, plan: plan, at: time)
+        presence?.surveyed(
+            AppPresence.Survey(
+                apps: apps,
+                windows: windows,
+                exceptedWindowIDs: plan.exceptedWindowIDs,
+                browserReads: reads,
+                titleReads: titleReads
+            ),
+            at: time
+        )
         return plan
     }
 
@@ -73,8 +99,10 @@ struct CaptureSurvey: Sendable {
         )
     }
 
-    func identified(_ apps: [ScreenApp]) -> [ScreenApp] {
-        recordingEvidence ? windowServer.naming(apps, exclusions: exclusions) : apps
+    func identified(_ apps: [ScreenApp], windows: [ScreenWindow]) -> [ScreenApp] {
+        guard recordingEvidence else { return apps }
+        let shown = Set(windows.lazy.filter(\.isOnScreen).map(\.processID))
+        return windowServer.naming(apps, shown: shown, exclusions: exclusions)
     }
 
     func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {

@@ -9,6 +9,7 @@ struct RunningApp: Equatable, Sendable {
 
 final class AppPresence: @unchecked Sendable {
     typealias Instant = ContinuousClock.Instant
+    typealias Reader = @Sendable (@escaping @Sendable (Reading?) -> Void) -> Void
 
     static let settle: Duration = .seconds(5)
     static let longestGap: Duration = .seconds(6)
@@ -19,27 +20,36 @@ final class AppPresence: @unchecked Sendable {
         var ownWindowShown = false
     }
 
+    struct Survey {
+        var apps: [ScreenApp]
+        var windows: [ScreenWindow]
+        var exceptedWindowIDs: Set<UInt32>
+        var browserReads: BrowserWindowReads
+        var titleReads: WindowTitleReads
+    }
+
     private struct Sighting {
         var at: Instant
         var bundleIDs: Set<String>?
+        var isComplete = true
     }
 
     private let lock = NSLock()
     private var running: [Sighting] = []
     private var surveys: [Sighting] = []
+    private var barred: Set<UInt32> = []
     private let protected: ExclusionList
     private let excluded: [String]
     private let ownProcessID: Int32
     private let ownBundleID: String
-    private let read: @Sendable (@escaping @Sendable (Reading?) -> Void) -> Void
+    private let read: Reader
     private let now: @Sendable () -> Instant
 
     init(
         exclusions: ExclusionList,
         ownProcessID: Int32,
         ownBundleID: String,
-        read: @escaping @Sendable (@escaping @Sendable (Reading?) -> Void) -> Void = AppPresence
-            .live,
+        read: @escaping Reader = AppPresence.live,
         now: @escaping @Sendable () -> Instant = { .now }
     ) {
         var protected = exclusions
@@ -57,44 +67,69 @@ final class AppPresence: @unchecked Sendable {
     }
 
     func appChanged(_ app: RunningApp?) {
-        guard let app else { return record(nil, in: \.running) }
-        record(isExcluded(app) ? nil : names([app]), in: \.running)
+        let names = app.flatMap { isExcluded($0) ? nil : names([$0]) }
+        record(names, isComplete: false, in: \.running)
         look()
     }
 
-    func surveyed(
-        apps: [ScreenApp],
-        windows: [ScreenWindow],
-        plan: CaptureFilterPlan,
-        at time: Instant
-    ) {
+    func surveyed(_ survey: Survey, at time: Instant) {
         let leftOut = CaptureFilterPlan.leftOut(
-            apps: apps,
+            apps: survey.apps,
             exclusions: protected,
             ownProcessID: ScreenWindow.noOwner,
             ownBundleID: nil
         )
-        let others = Set(
-            apps.lazy.filter { [self] in
-                $0.processID != ownProcessID && isRecall($0.bundleID)
-            }.map(\.processID)
+        let apps = Dictionary(survey.apps.map { ($0.processID, $0) }) { first, _ in first }
+        let before = lock.withLock { barred }
+        let unsafe = Set(
+            survey.windows.lazy.filter { [self] window in
+                guard let app = apps[window.processID], app.processID != ownProcessID else {
+                    return false
+                }
+                return isUnsafe(window, of: app, in: survey)
+                    || (before.contains(window.windowID) && !window.isNormalOnScreen)
+            }.map(\.windowID)
         )
-        let unsafe = windows.contains { window in
-            guard window.processID != ownProcessID else { return false }
-            if protected.isPrivateWindow(title: window.title) { return true }
-            guard window.mayShowAPage else { return false }
-            return others.contains(window.processID)
-                || plan.exceptedWindowIDs.contains(window.windowID)
-                || plan.localOnlyBrowserWindows[window.windowID] != nil
+        lock.withLock { barred = unsafe }
+        record(leftOut.isEmpty && unsafe.isEmpty ? [] : nil, at: time, in: \.surveys)
+    }
+
+    func surveyFailed(at time: Instant) {
+        record(nil, at: time, in: \.surveys)
+    }
+
+    private func isUnsafe(_ window: ScreenWindow, of app: ScreenApp, in survey: Survey) -> Bool {
+        if protected.isPrivateWindow(title: window.title)
+            || survey.titleReads.isPrivate(window, exclusions: protected)
+            || survey.browserReads.titlePrivacy(of: window.windowID, exclusions: protected)
+                == .privateWindow
+        {
+            return true
         }
-        record(leftOut.isEmpty && !unsafe ? [] : nil, at: time, in: \.surveys)
+        guard window.mayShowAPage else { return false }
+        if isRecall(app.bundleID)
+            || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID, exclusions: protected)
+        {
+            return true
+        }
+        guard app.isBrowser else {
+            return survey.exceptedWindowIDs.contains(window.windowID)
+        }
+        var shown = window
+        shown.isOnScreen = true
+        let read = BrowserVideoRead(
+            window: shown,
+            app: app,
+            reads: survey.browserReads,
+            exclusions: protected
+        )
+        return read != .cleared && read != .leftOut(nil)
     }
 
     func bundleIDs(from start: Instant, through end: Instant) -> Set<String>? {
         lock.withLock {
             guard let seen = Self.covering(running, from: start, through: end),
-                let surveyed = Self.covering(surveys, from: start, through: end),
-                zip(seen, seen.dropFirst()).allSatisfy({ $1.at - $0.at <= Self.longestGap })
+                let surveyed = Self.covering(surveys, from: start, through: end)
             else { return nil }
             var all: Set<String> = []
             for sighting in seen + surveyed {
@@ -123,10 +158,13 @@ final class AppPresence: @unchecked Sendable {
         from start: Instant,
         through end: Instant
     ) -> ArraySlice<Sighting>? {
-        guard let first = sightings.lastIndex(where: { $0.at <= start - settle }),
-            let last = sightings.last, last.at >= end
+        let settled = sightings.lastIndex { $0.isComplete && $0.at <= start - settle }
+        guard let settled else { return nil }
+        let complete = sightings[settled...].filter(\.isComplete)
+        guard let last = complete.last, last.at >= end,
+            zip(complete, complete.dropFirst()).allSatisfy({ $1.at - $0.at <= longestGap })
         else { return nil }
-        return sightings[first...]
+        return sightings[settled...]
     }
 
     private func saw(_ reading: Reading?) {
@@ -155,14 +193,19 @@ final class AppPresence: @unchecked Sendable {
     private func record(
         _ bundleIDs: Set<String>?,
         at asked: Instant? = nil,
+        isComplete: Bool = true,
         in history: ReferenceWritableKeyPath<AppPresence, [Sighting]>
     ) {
         lock.withLock {
             let asked = asked ?? now()
             let time = max(asked, self[keyPath: history].last?.at ?? asked)
-            self[keyPath: history].append(Sighting(at: time, bundleIDs: bundleIDs))
+            self[keyPath: history].append(
+                Sighting(at: time, bundleIDs: bundleIDs, isComplete: isComplete)
+            )
             let cutoff = time - Self.memory
-            if let anchor = self[keyPath: history].lastIndex(where: { $0.at <= cutoff }) {
+            if let anchor = self[keyPath: history].lastIndex(where: {
+                $0.isComplete && $0.at <= cutoff
+            }) {
                 self[keyPath: history].removeFirst(anchor)
             }
         }
@@ -170,7 +213,7 @@ final class AppPresence: @unchecked Sendable {
 }
 
 extension AppPresence {
-    static let live: @Sendable (@escaping @Sendable (Reading?) -> Void) -> Void = { done in
+    static let live: Reader = { done in
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 let apps = NSWorkspace.shared.runningApplications.map(RunningApp.init)
@@ -182,6 +225,17 @@ extension AppPresence {
                             && window.frame.height >= ScreenWindow.normalMinimumSide)
                 }
                 done(Reading(apps: apps, ownWindowShown: shown ?? false))
+            }
+        }
+    }
+}
+
+extension AppPresence {
+    func watchRunningApps() -> NSKeyValueObservation {
+        NSWorkspace.shared.observe(\.runningApplications, options: [.new, .old]) {
+            [weak self] _, change in
+            for app in (change.newValue ?? []) + (change.oldValue ?? []) {
+                self?.appChanged(RunningApp(app))
             }
         }
     }
