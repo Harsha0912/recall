@@ -34,6 +34,7 @@ public struct SearchService: Sendable {
             mode = .keyword
             note = "Keyword search only. \(unavailableReason)"
         }
+        if mode != .keyword { database.readAhead() }
         var lists = ResultLists()
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)
