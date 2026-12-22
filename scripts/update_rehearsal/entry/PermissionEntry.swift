@@ -13,11 +13,27 @@ struct PermissionEntry: Sendable {
     ]
 
     var identifier: String?
+    var isRelease: @Sendable () -> Bool
+    var ownsItsRequests: @Sendable () -> Bool
+    var isAlone: @Sendable () -> Bool
     var freshCheck: @Sendable (Permission) -> Bool?
     var reset: @Sendable (String, String) -> Bool
 
     static let live = PermissionEntry(
         identifier: Bundle.main.bundleIdentifier,
+        isRelease: { SignedUpdateIdentity.isRelease },
+        ownsItsRequests: {
+            openedByMacOS(
+                Bundle.main.bundleIdentifier,
+                parent: getppid(),
+                environment: ProcessInfo.processInfo.environment
+            )
+        },
+        isAlone: {
+            guard let identifier = Bundle.main.bundleIdentifier else { return false }
+            return NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+                .allSatisfy { $0.processIdentifier == getpid() }
+        },
         freshCheck: { permission in
             guard let executable = Bundle.main.executableURL else { return nil }
             let answer = run(executable, [checkFlag, permission.rawValue])
@@ -28,12 +44,25 @@ struct PermissionEntry: Sendable {
         }
     )
 
-    func clear(_ permission: Permission) -> Outcome {
+    func clear(
+        _ permission: Permission,
+        isStillWanted: @Sendable () -> Bool = { true }
+    ) -> Outcome {
         guard let service = Self.services[permission], let identifier, !identifier.isEmpty,
-            let allowed = freshCheck(permission)
+            isRelease(), ownsItsRequests(), isAlone(), let allowed = freshCheck(permission)
         else { return .failed }
         if allowed { return .alreadyAllowed }
+        guard isStillWanted() else { return .failed }
         return reset(service, identifier) ? .cleared : .failed
+    }
+
+    static func openedByMacOS(
+        _ identifier: String?,
+        parent: pid_t,
+        environment: [String: String]
+    ) -> Bool {
+        guard let identifier, parent == 1 else { return false }
+        return environment["XPC_SERVICE_NAME"]?.hasPrefix("application.\(identifier).") == true
     }
 
     static func runCheckIfNeeded(
