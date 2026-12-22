@@ -150,7 +150,7 @@ struct CountedChunks: AudioChunkHandler {
 }
 
 enum OutliveRuns {
-    static func run(seconds: Int) async throws {
+    static func run(seconds: Int, alone: Bool) async throws {
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess() else { return say("outlive: NOT ALLOWED") }
         let opened = Date()
@@ -179,7 +179,14 @@ enum OutliveRuns {
             await source.apply(state)
             try await source.start()
         }
+        if alone {
+            Task {
+                try await Task.sleep(for: .seconds(60))
+                try await AnswerRuns.run("picture-filters", calls: 8_000, gap: 0)
+            }
+        }
         let began = ContinuousClock.now
+        var lastDetail = -1
         var received = 0
         var chunks = 0.0
         while (ContinuousClock.now - began) / .seconds(1) < Double(seconds) {
@@ -191,6 +198,11 @@ enum OutliveRuns {
             say("outlive \(f((ContinuousClock.now - began) / .seconds(1), 0))s replayd \(AnswerRuns.replayd()) pictures +\(snapshot.received - received) kept \(counts.kept) sound_pieces \(f(chunks, 0)) \(totals.suffix(110))")
             received = snapshot.received
             say("outlive status \(await frames.statusLine().prefix(150)) | \(await sound.statusLine().prefix(150))")
+            let heard = await sound.statusDetails().joined(separator: " | ")
+            if Int((ContinuousClock.now - began) / .seconds(30)) != lastDetail {
+                lastDetail = Int((ContinuousClock.now - began) / .seconds(30))
+                say("outlive sound \(heard.prefix(300))")
+            }
         }
         await saved(context, "before stopping", since: opened)
         let stopping = Tally()

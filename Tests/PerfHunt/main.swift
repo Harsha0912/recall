@@ -101,7 +101,7 @@ case "answers":
     try await AnswerRuns.run(words[1], calls: Int(number(2, 8_000)), gap: Int(number(3, 0)))
     exit(0)
 case "outlive":
-    try await OutliveRuns.run(seconds: Int(number(1, 300)))
+    try await OutliveRuns.run(seconds: Int(number(1, 300)), alone: words.contains("alone"))
     exit(0)
 case "bursts":
     try await GrowthRuns.bursts(words[1], seconds: Int(number(2, 30)), rounds: Int(number(3, 2)))
