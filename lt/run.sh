@@ -10,7 +10,7 @@ echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MODE $mode"
 echo "HEAD $(git -C "$here" rev-parse HEAD)"
 o="--disable-keychain --cache-path $p/cache"
 parent=parent:61ba1161be68105f98ba97d155623aa704389000; old=old:f0ea44195d4fcb6807fa249843f3d3a80a249032; new=new:cbee3b42621608af0aaaf9cd6714d0d04f8ceb70
-[ "$mode" = turns ] && versions="$parent $old $new" || versions="$new"
+case "$mode" in turns) versions="$parent $old $new";; serverparent) versions="$parent";; *) versions="$new";; esac
 for v in $versions; do
   n=${v%%:*}
   git clone -q "$here" "$p/$n"
@@ -34,7 +34,7 @@ if [ $rc -eq 0 ] && [ "$mode" = turns ]; then
 elif [ $rc -eq 0 ]; then
   bad=0; good=0; end=$(($(date +%s) + 1200))
   while [ $((good + bad)) -lt 60 ] && [ "$(date +%s)" -lt $end ]; do
-    if (cd "$p/new" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then good=$((good + 1)); else bad=$((bad + 1)); grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; fi
+    if (cd "$p/$n" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then good=$((good + 1)); else bad=$((bad + 1)); grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; fi
   done
   echo "SERVER GROUP passed $good failed $bad $(grep -E 'Test run with' "$p/run.log" | tail -1)"
 fi
