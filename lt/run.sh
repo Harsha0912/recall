@@ -5,6 +5,7 @@ shard=$1
 here=$(cd "$(dirname "$0")/.." && pwd)
 p=$(mktemp -d /private/tmp/recalljob.XXXXXXXX)
 rc=0
+voiceseed=4
 fail() { echo "FAIL $1"; rc=1; }
 echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824)) MACHINE $(ioreg -rd1 -c IOPlatformExpertDevice | grep IOPlatformUUID | shasum -a 256 | cut -c1-12) MACOS $(sw_vers -productVersion)"
 git clone -q "$here" "$p/src" && cd "$p/src" || exit 20
@@ -52,9 +53,9 @@ r() {
   [ "$code" -eq 0 ] || { echo "RUN $* EXIT $code"; tail -5 "$p/run.log" | cut -c1-300; fail run; }
 }
 voices() {
-  /usr/bin/python3 -I - "$p" <<'PY'
+  /usr/bin/python3 -I - "$p" "$voiceseed" <<'PY'
 import random, sys
-r = random.Random(4)
+r = random.Random(int(sys.argv[2]))
 who = ["Priya", "Tom", "the vendor", "our designer", "the client", "Lena", "the finance team", "support"]
 did = ["reviewed", "sent back", "approved", "questioned", "rewrote", "postponed", "explained", "forgot"]
 what = ["the quarterly budget", "the launch plan", "the late invoice", "the new contract", "the search page", "the travel schedule", "the hiring notes", "the customer survey"]
@@ -99,8 +100,8 @@ if [ $rc -eq 0 ]; then
       r ocridle
       export MallocLargeCache=0; echo NO_LARGE_CACHE; r ocridle;;
     speechab)
+      voiceseed=$((16#$(ioreg -rd1 -c IOPlatformExpertDevice | grep IOPlatformUUID | shasum -a 256 | cut -c1-7))); echo "VOICE_SEED $voiceseed"
       voices
-      cp -R .build/release/PerfHunt "$p/keep-PerfHunt"
       build_one() {
         git checkout -q --detach "$2" || { fail checkout; return; }
         swift build --disable-keychain --cache-path "$p/cache" -c release -Xswiftc -enable-testing --product PerfHunt < /dev/null > "$p/build.log" 2>&1 || { fail "build $1"; return; }
