@@ -9,10 +9,6 @@ package struct ScoredChunk {
 extension EmbeddingStore {
     static let chunkPageSize = 4_096
 
-    package func canScanDirectly(_ filter: VectorFilter) -> Bool {
-        filter == VectorFilter() && hidden.isEmpty
-    }
-
     package func searchableMoments(_ rowIDs: [Int64]) throws -> Set<Int64> {
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
         var kept: Set<Int64> = []

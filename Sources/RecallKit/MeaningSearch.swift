@@ -59,7 +59,7 @@ struct MeaningSearch {
         limit: Int,
         betweenPasses: () throws -> Void = {}
     ) throws -> [Match]? {
-        guard store.canScanDirectly(filter) else { return nil }
+        guard filter == VectorFilter() else { return nil }
         guard limit > 0 else { return [] }
         let wanted = kind == .moment ? max(limit, min(limit, 100_000) * 4 + 100) : limit
         let deletions = try store.deletions()
