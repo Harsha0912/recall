@@ -222,7 +222,20 @@ func keepSaving(_ folder: URL, _ mode: String, log: URL) throws {
 }
 
 func compare(_ folder: URL, log: URL, confirmed: Int, name: String) throws {
-    let database = try RecallDatabase.open(in: folder, keyStore: FixedKeys())
+    let database: RecallDatabase
+    do {
+        database = try RecallDatabase.open(in: folder, keyStore: FixedKeys())
+        let check = try database.database.prepare("PRAGMA integrity_check(3)")
+        var answers: [String] = []
+        while try check.step() { answers.append(check.string(at: 0) ?? "") }
+        guard answers == ["ok"] else {
+            say("crash \(name): DAMAGED \(answers.joined(separator: "; ").prefix(200))")
+            return
+        }
+    } catch {
+        say("crash \(name): DAMAGED \(error)")
+        return
+    }
     let lines = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").prefix(
         confirmed
     )
