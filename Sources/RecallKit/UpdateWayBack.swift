@@ -71,9 +71,16 @@ package struct UpdateWayBack: Sendable {
         seal: @escaping @Sendable (URL) throws -> Data,
         clone: @escaping @Sendable (URL, URL) throws -> Void
     ) {
-        folder = dataDirectory.appendingPathComponent(Self.folderName, isDirectory: true)
+        folder = Self.realPath(dataDirectory)
+            .appendingPathComponent(Self.folderName, isDirectory: true)
         self.seal = seal
         self.clone = clone
+    }
+
+    private static func realPath(_ url: URL) -> URL {
+        guard let path = realpath(url.path, nil) else { return url }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
 
     var copy: URL { folder.appendingPathComponent(Self.copyName, isDirectory: true) }

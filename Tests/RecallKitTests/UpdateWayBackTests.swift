@@ -209,6 +209,19 @@ private final class Rig: @unchecked Sendable {
         #expect(throws: UpdateWayBack.Failure.unavailable) { _ = try rig.prepare() }
     }
 
+    @Test func aDataFolderReachedThroughALinkStillWorks() throws {
+        let rig = try Rig()
+        let link = rig.root.appendingPathComponent("linked")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: rig.data)
+        let store = UpdateWayBack(
+            dataDirectory: link,
+            seal: { try Data(contentsOf: $0.appendingPathComponent("Contents/Info.plist")) },
+            clone: UpdateWayBack.copy
+        )
+        try store.prepare(bundle: rig.app, owner: 10, hadLibrary: true, now: Date())
+        #expect(try store.record().version == "1.0.0")
+    }
+
     @Test func onlyTheNewVersionCanEndTheWatch() throws {
         let rig = try Rig()
         let record = try rig.prepare(owner: 10)
