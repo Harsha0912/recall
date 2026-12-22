@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @testable import RecallAudio
 
@@ -15,6 +16,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private let holdsStoppingStarts: Bool
     private let holdsStops: Bool
     private let heard: @Sendable (Date) -> ContinuousClock.Instant
+    private let connected = OSAllocatedUnfairLock(initialState: true)
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -48,6 +50,10 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     var isHoldingStart: Bool { lock.withLock { heldStart != nil } }
 
     var isHoldingStop: Bool { lock.withLock { heldStop != nil } }
+
+    func hasDevice() -> Bool { connected.withLock { $0 } }
+
+    func connect(_ value: Bool) { connected.withLock { $0 = value } }
 
     func permission() -> AudioPermission {
         lock.withLock {

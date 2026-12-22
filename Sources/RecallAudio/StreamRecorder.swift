@@ -246,6 +246,7 @@ actor StreamRecorder {
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
         let gaps = self.gaps
+        gaps?.starting(hasMicrophone: input.hasDevice())
         let isAway = self.isAway
         let stream = self.stream
         do {
@@ -298,7 +299,6 @@ actor StreamRecorder {
             )
         } catch {
             continuation.finish()
-            if case AudioInputError.noDevice = error { gaps?.noMicrophone() }
             guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else { return }
             failuresInARow += 1
             phase = .waiting("\(error)")

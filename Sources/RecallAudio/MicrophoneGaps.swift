@@ -8,16 +8,19 @@ final class MicrophoneGaps: Sendable {
         var date: Date
         var instant: ContinuousClock.Instant
 
-        func gap(until end: ContinuousClock.Instant) -> ClosedRange<Date>? {
+        func missing(until end: ContinuousClock.Instant) -> TimeInterval? {
             let length = end - instant
-            guard length >= MicrophoneGaps.shortest else { return nil }
-            return date...date.addingTimeInterval(length / .seconds(1))
+            return length >= MicrophoneGaps.shortest ? length / .seconds(1) : nil
+        }
+
+        func gap(until end: ContinuousClock.Instant) -> ClosedRange<Date>? {
+            missing(until: end).map { date...date.addingTimeInterval($0) }
         }
     }
 
     private struct State {
         var isOn = false
-        var wasAway = false
+        var hasMicrophone = true
         var heard: Mark?
     }
 
@@ -39,13 +42,15 @@ final class MicrophoneGaps: Sendable {
         handler.withLock { $0 }(gap)
     }
 
+    private var mark: Mark { Mark(date: Date(), instant: now()) }
+
     var open: ClosedRange<Date>? {
         let instant = now()
-        return state.withLock { $0.heard?.gap(until: instant) }
+        return state.withLock { $0.hasMicrophone ? $0.heard?.gap(until: instant) : nil }
     }
 
     func turnOn() {
-        let mark = Mark(date: Date(), instant: now())
+        let mark = self.mark
         state.withLock { state in
             guard !state.isOn else { return }
             state = State(isOn: true, heard: mark)
@@ -57,14 +62,19 @@ final class MicrophoneGaps: Sendable {
     }
 
     func away() {
-        state.withLock { $0.wasAway = true }
+        let mark = self.mark
+        state.withLock { if $0.isOn { $0.heard = mark } }
     }
 
-    func noMicrophone() {
-        let instant = now()
+    func starting(hasMicrophone: Bool) {
+        let mark = self.mark
         let gap = state.withLock { state -> ClosedRange<Date>? in
-            defer { state.heard = nil }
-            return state.heard?.gap(until: instant)
+            guard state.isOn else { return nil }
+            let had = state.hasMicrophone
+            state.hasMicrophone = hasMicrophone
+            guard !hasMicrophone else { return nil }
+            defer { state.heard = mark }
+            return had ? state.heard?.gap(until: mark.instant) : nil
         }
         if let gap { report(gap) }
     }
@@ -74,18 +84,18 @@ final class MicrophoneGaps: Sendable {
     }
 
     func hear(_ piece: AudioSamples.Part) {
-        let gap = state.withLock { state -> ClosedRange<Date>? in
+        let length = (piece.heardUntil - piece.heardAt) / .seconds(1)
+        let missing = state.withLock { state -> TimeInterval? in
             guard state.isOn else { return nil }
-            let gap = state.wasAway ? nil : state.heard?.gap(until: piece.heardAt)
-            state.wasAway = false
-            state.heard = Mark(
-                date: piece.startedAt.addingTimeInterval(
-                    (piece.heardUntil - piece.heardAt) / .seconds(1)
-                ),
-                instant: piece.heardUntil
-            )
-            return gap
+            defer {
+                state.hasMicrophone = true
+                state.heard = Mark(
+                    date: piece.startedAt.addingTimeInterval(length),
+                    instant: piece.heardUntil
+                )
+            }
+            return state.heard?.missing(until: piece.heardAt)
         }
-        if let gap { report(gap) }
+        if let missing { report(piece.startedAt.addingTimeInterval(-missing)...piece.startedAt) }
     }
 }

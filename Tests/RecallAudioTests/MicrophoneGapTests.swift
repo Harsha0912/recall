@@ -115,11 +115,59 @@ private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
 
     @Test func aMacWithoutAMicrophoneMissesNothing() async throws {
         let rig = try GapRig(failingStarts: .max, failingWith: AudioInputError.noDevice("mic"))
+        rig.mic.connect(false)
         try await rig.recorder.start()
         rig.clock.set(rig.at(20))
         #expect(rig.recorder.openMicrophoneGap == nil)
         #expect(rig.reported.isEmpty)
         await rig.close()
+    }
+
+    @Test(arguments: [true, false])
+    func aBriefNoDeviceErrorDoesNotHideTheGap(comesBack: Bool) async throws {
+        let rig = try GapRig(failingStarts: 1, failingWith: AudioInputError.noDevice("mic"))
+        try await rig.recorder.start()
+        await rig.mic.started(times: 2)
+        rig.clock.set(rig.at(12))
+        #expect(rig.recorder.openMicrophoneGap != nil)
+        if comesBack {
+            rig.speak(from: 12, to: 14)
+            #expect(rig.reported.count == 1)
+            expect(rig.reported.first, from: rig.at(0), to: rig.at(12))
+            #expect(rig.recorder.openMicrophoneGap == nil)
+        }
+        await rig.close()
+    }
+
+    @Test func anUnpluggedMicrophoneIsMissingUntilRecallKnowsAndOnceItIsBack() {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let gaps = MicrophoneGaps(now: { clock.instant })
+        let reported = OSAllocatedUnfairLock(initialState: 0)
+        gaps.onGap { _ in reported.withLock { $0 += 1 } }
+        func start(at second: Double, connected: Bool) {
+            clock.set(clock.wall(at: second))
+            gaps.starting(hasMicrophone: connected)
+        }
+        gaps.turnOn()
+        start(at: 2, connected: false)
+        #expect(reported.withLock { $0 } == 1)
+        start(at: 30, connected: false)
+        clock.set(clock.wall(at: 40))
+        #expect(gaps.open == nil)
+        #expect(reported.withLock { $0 } == 1)
+        start(at: 50, connected: true)
+        #expect(gaps.open != nil)
+        let start = clock.wall(at: 51)
+        gaps.hear(
+            AudioSamples(
+                samples: TestAudio.silence(seconds: 1),
+                startedAt: start,
+                heardAt: clock.heard(at: start)
+            )
+        )
+        #expect(reported.withLock { $0 } == 2)
+        clock.set(clock.wall(at: 52))
+        #expect(gaps.open == nil)
     }
 
     enum Stop: CaseIterable, Sendable {
@@ -136,7 +184,10 @@ private func expect(_ gap: ClosedRange<Date>?, from: Date, to: Date) {
         case .pause: await rig.recorder.apply(RecordingState(paused: true))
         case .lock:
             rig.away.withLock { $0 = true }
-            rig.speak(from: 3, to: 20)
+            for second in 3..<20 {
+                rig.clock.set(rig.at(Double(second) + 1))
+                rig.speak(from: Double(second), to: Double(second) + 1)
+            }
         }
         if stop != .lock { #expect(rig.recorder.openMicrophoneGap == nil) }
         rig.clock.set(rig.at(20))

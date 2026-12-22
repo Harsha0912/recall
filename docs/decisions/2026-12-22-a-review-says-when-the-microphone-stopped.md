@@ -18,7 +18,7 @@ Recall cannot tell whether anyone spoke, so the review says that parts of the ca
 
 - Silence. A quiet or muted microphone still delivers sound.
 - A pause, sleep or a lock. Each of these already ends the call's notes, and that review is already incomplete. The time away is not counted against the next call.
-- A Mac with no microphone. There was nothing to record.
+- A Mac with no microphone connected. There was nothing to record. Recall asks macOS which microphones exist each time it tries to start, because a microphone that fails to start for a moment is still a gap.
 - Less than a second inside the call. Headsets often switch as a call starts or ends, and warning about those edges would put the warning on most headset calls.
 
 ## How it works
@@ -27,7 +27,7 @@ Recall cannot tell whether anyone spoke, so the review says that parts of the ca
 
 ## The other sound
 
-Zoom, browser and Teams sound needed no change. When it stops, the approval for it ends. Zoom and Meet notes carry on with the microphone and say the app's sound stopped. Teams and Webex notes end, and the review is incomplete.
+Zoom, browser and Teams sound needed no change. If it fails to start, Recall already marks the call incomplete. When it stops after that, the approval for it ends. Zoom and Meet notes carry on with the microphone and say the app's sound stopped. Teams and Webex notes end, and the review is incomplete.
 
 Nothing about what is captured, filtered or saved has changed.
 
@@ -37,6 +37,6 @@ System audio that stops arriving without an error is not reported. Recall cannot
 
 If Zoom's sound joins the notes after they started, the review does not say that the first part has only the microphone. It may have been a waiting room.
 
-If the main microphone is unplugged and the Mac has no other, the gap is reported only up to when Recall finds that out.
+If the only microphone is unplugged, the gap is reported only up to when Recall next tries to start it. After it is plugged back in, the gap counts from the last try that found none, which can be up to a minute early. If the call ends before Recall tries again, that last part is not reported.
 
 Tests use generated audio and scripted device changes. No real headset has been tried. `MicrophoneGapTests.swift` and `MeetingCoverageTests.swift` cover this.

@@ -243,7 +243,7 @@ struct MeetingCoverageTests {
         }
         if gap == .before { controller.microphoneMissed(range(-30, 0.5)) }
         for _ in 0..<5 { try fixture.see(signal) }
-        if gap == .edges { controller.microphoneMissed(range(-1, 1.6)) }
+        if gap == .edges { controller.microphoneMissed(range(-1, microphoneOnly ? 2.6 : 1.6)) }
         if gap == .during { controller.microphoneMissed(range(3, 4.5)) }
         if gap == .openAtTheEnd { fixture.missing = range(4, 7) }
         if gap == .openAfterTheEnd { fixture.missing = range(5.8, 7) }
