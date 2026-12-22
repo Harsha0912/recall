@@ -14,7 +14,7 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
-if ["capture", "stage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+if ["capture", "growth", "stage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
     print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
     exit(3)
 }
@@ -90,6 +90,8 @@ case "whole":
     )
 case "capture":
     try await CaptureRuns.run(words[1], seconds: number(2, 30))
+case "growth":
+    try await GrowthRuns.run(words[1], batches: words.dropFirst(2).compactMap(Int.init))
 case "notices":
     CaptureRuns.notices()
     exit(0)
