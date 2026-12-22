@@ -41,6 +41,9 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var showsVideoRemoval: Bool {
+        sourceLines.contains { $0.hasPrefix("Visual record: ") && $0.contains(" discarded video") }
+    }
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?
