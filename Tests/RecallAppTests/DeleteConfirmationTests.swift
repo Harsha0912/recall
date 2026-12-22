@@ -61,11 +61,12 @@ import Testing
 }
 
 @MainActor @Test func aFailedPauseIsNotReportedAsAFailedDeletion() {
-    let alert = DeleteDialogs.controlProblemAlert(CocoaError(.fileWriteOutOfSpace))
-    #expect(alert.messageText == "Recall could not save that change")
-    #expect(alert.informativeText.contains("whether Recall is recording"))
-    #expect(!(alert.messageText + alert.informativeText).localizedCaseInsensitiveContains("delete"))
-    #expect(alert.buttons.map(\.title) == ["OK"])
+    let message = DeleteDialogs.controlProblemMessage(CocoaError(.fileWriteOutOfSpace))
+    let text = DeleteDialogs.controlProblemTitle + message
+    #expect(text.contains("could not save that change"))
+    #expect(text.contains("out of storage space"))
+    #expect(text.contains("whether Recall is recording"))
+    #expect(!text.localizedCaseInsensitiveContains("delete"))
 }
 
 @MainActor @Test func theDeleteQuestionNamesTheTimeChosenInTheMenu() {
