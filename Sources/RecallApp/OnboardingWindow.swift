@@ -50,7 +50,15 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             NSApp.activate()
             return
         }
-        let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
+        let window = makeWindow(model: OnboardingModel(menuBarItemShown: menuBarItemShown))
+        window.center()
+        model?.startPolling()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func makeWindow(model: OnboardingModel) -> NSWindow {
+        fit(model, to: NSScreen.main)
         let setup = ClaudeSetup.forThisApp(dataDirectory: dataDirectory)
         let view = OnboardingView(
             model: model,
@@ -68,12 +76,34 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
         self.window = window
         self.model = model
-        model.startPolling()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        return window
+    }
+
+    private func fit(_ model: OnboardingModel?, to screen: NSScreen?) {
+        guard let model, let visible = screen?.visibleFrame else { return }
+        let height = Self.contentHeight(in: visible)
+        if model.maxHeight != height { model.maxHeight = height }
+    }
+
+    static func contentHeight(in visible: NSRect) -> CGFloat {
+        NSWindow.contentRect(forFrameRect: visible, styleMask: [.titled, .closable]).height
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        fit(model, to: window?.screen)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let window, let visible = window.screen?.visibleFrame else { return }
+        let origin = Self.origin(for: window.frame, in: visible)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
+    }
+
+    static func origin(for frame: NSRect, in visible: NSRect) -> NSPoint {
+        let lowest = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
+        return NSPoint(x: frame.minX, y: lowest)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -87,6 +117,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
+<<<<<<< 36de130316ea16ed99af2fcc5484e435a1c357ad
         try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
         if startRecording {
             do {
@@ -95,6 +126,15 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
                 DeleteDialogs.showControlProblem(error)
                 return
             }
+=======
+        if startRecording {
+            guard model.startRecording(in: dataDirectory) else {
+                AccessibilityNotification.Announcement(OnboardingModel.startFailed).post()
+                return
+            }
+        } else {
+            try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
+>>>>>>> 2f074b9705a2cd71d875d30d49b077e0b0045559
         }
         model.stopPolling()
         self.model = nil
