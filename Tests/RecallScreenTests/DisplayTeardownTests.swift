@@ -109,7 +109,7 @@ private final class TestDisplayStream: CapturedDisplay {
         try await source.startDisplay(stalled)
         try await source.startDisplay(other)
         let stopping = Task { await source.stop() }
-        try await waitUntil(within: 5) {
+        try await waitUntil {
             stalled.counts.stops == 1 && other.counts.completions == 1
         }
         #expect(stalled.counts.retirements == 1)
@@ -243,7 +243,7 @@ private final class TestDisplayStream: CapturedDisplay {
         let old = TestDisplayStream(1, holdStart: true)
         defer { old.resumeStart() }
         let starting = Task { try await source.startDisplay(old) }
-        try await waitUntil(within: 5) { old.counts.starts == 1 }
+        try await waitUntil { old.counts.starts == 1 }
         await source.stop()
         let replacement = TestDisplayStream(1)
         try await source.startDisplay(replacement)
@@ -262,7 +262,7 @@ private final class TestDisplayStream: CapturedDisplay {
         defer { stalled.resumeStop() }
         try await source.startDisplay(stalled)
         let closing = Task { await source.stop() }
-        try await waitUntil(within: 5) { stalled.counts.stops == 1 }
+        try await waitUntil { stalled.counts.stops == 1 }
         let replacement = await source.captureSurvey()
         #expect(retired.records !== replacement.records)
         stalled.resumeStop()
@@ -318,14 +318,14 @@ private final class TestDisplayStream: CapturedDisplay {
             throw CancellationError()
         }
         let first = Task { await events.request() }
-        try await waitUntil(within: 5) { attempts.withLock { $0 == 1 } }
+        try await waitUntil { attempts.withLock { $0 == 1 } }
         await events.request()
         await source.stop()
         await source.beginFlow(current, plan: plan, displays: [1])
         let replacement = TestDisplayStream(1, holdStart: true)
         defer { replacement.resumeStart() }
         let opening = Task { try await source.startDisplay(replacement) }
-        try await waitUntil(within: 5) { replacement.counts.starts == 1 }
+        try await waitUntil { replacement.counts.starts == 1 }
         let began = await source.lastSurveyAt
         release.continuation.finish()
         await first.value

@@ -159,7 +159,7 @@ import Testing
         inbox.finish()
         resume.finish()
     }
-    try await waitUntil(within: 5) { inbox.hasWaitingReader }
+    try await waitUntil { inbox.hasWaitingReader }
     try #require(inbox.hasWaitingReader)
     for second in 0..<3 {
         inbox.put(CheckedFrame(frame: squareFrame(x: second, at: Double(second))))
@@ -179,7 +179,7 @@ func anIdleFrameReaderStopsOnFinishOrCancellation(cancel: Bool) async throws {
         return await reader.next()
     }
     defer { inbox.finish() }
-    try await waitUntil(within: 5) { inbox.hasWaitingReader }
+    try await waitUntil { inbox.hasWaitingReader }
     try #require(inbox.hasWaitingReader)
     if cancel {
         consumer.cancel()
