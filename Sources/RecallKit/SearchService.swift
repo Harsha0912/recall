@@ -108,9 +108,17 @@ public struct SearchService: Sendable {
         for request: SearchRequest,
         engine: (any EmbeddingEngine)?
     ) async throws -> NearestMatches? {
-        guard let engine, !request.query.trimmingCharacters(in: .whitespaces).isEmpty,
-            let query = try await engine.embed([request.query], as: .query).first
-        else { return nil }
+        guard let engine, !request.query.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
+        let vectors: [[Float]]
+        do {
+            vectors = try await engine.embed([request.query], as: .query)
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+        guard let query = vectors.first else { return nil }
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = request.limit * Self.candidateFactor
         let filter = request.vectorFilter
