@@ -26,6 +26,7 @@ echo "TOOLS BUILT $(date +%s)"
 git clone -q --no-checkout "$top" "$work/app" && cd "$work/app" || finish 20
 counting=0
 [ "$modes" = count ] && { counting=1; modes=lists; }
+[ "$modes" = given ] && counting=1
 patch_copy() {
     /usr/bin/python3 - "$here/Lists" <<'PATCH'
 import sys
@@ -42,10 +43,11 @@ assert s.count(line) == 1
 target = '        .executableTarget(name: "ListCount", dependencies: ["RecallStorage", "RecallCore"], path: "ListCount", swiftSettings: [.swiftLanguageMode(.v5)]),\n'
 open(p, "w").write(s.replace(line, target + line))
 PATCH
-    rm -rf ListCount && cp -R "$here/Lists" ListCount
+    rm -rf ListCount && cp -R "$here/Lists" ListCount && mv ListCount/ListGiver.swift Sources/RecallStorage/ListGiver.swift
 }
 for commit in "$@"; do
     git checkout -q -- . 2>/dev/null
+    rm -rf ListCount Sources/RecallStorage/ListGiver.swift
     git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
     git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
     if [ "$counting" = 1 ]; then patch_copy || finish 24; fi

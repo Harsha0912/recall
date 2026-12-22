@@ -254,7 +254,9 @@ def scene(name, how, script):
         shot_at = time.time()
         picture = snap(prefix + shown.replace(" ", "-"))
         bare = snap(prefix + shown.replace(" ", "-") + "-bare", False) if both and pointer else None
-        this["steps"].append(dict(more, name=shown, kind=kind, began=start, acted=acted, ended=time.time(), panel=area, pointer=pointer, own=own, shotAt=shot_at, cursorPicture=picture, plainPicture=bare))
+        now = status()
+        said = next((line for line in now.get("sources") or [] if line.startswith("Recall windows")), "")
+        this["steps"].append(dict(more, said=said, saidAt=now.get("writtenAt"), name=shown, kind=kind, began=start, acted=acted, ended=time.time(), panel=area, pointer=pointer, own=own, shotAt=shot_at, cursorPicture=picture, plainPicture=bare))
 
     step("behind", lambda: None, 1, kind="behind")
     mark(True)
@@ -424,6 +426,14 @@ def remembered(step):
         step("closed", close, 2, kind="behind")
 
 
+def recent(step):
+    for _ in range(2):
+        step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
+        step("type poplar", lambda: drive("type", 0.12, "poplar tray"), 3, kind="poplar", query="poplar tray", repeats=True)
+        step("poplar memory", lambda: drive("key", 36), 8, kind="poplar memory", title="Opened memory")
+        step("closed", close, 2, kind="behind")
+
+
 def fetch(this, number):
     since, until = this["marked"] - 3, this["unmarked"] + 4
     listed = json.loads(ask("/v1/frames", since=stamp(since), until=stamp(until), limit=1000) or b"{}").get("frames", [])
@@ -439,8 +449,26 @@ def fetch(this, number):
     return found
 
 
-def three_settings():
-    for name, excluded, more in (("list-a", [], False), ("list-b", [SECRET], False), ("list-c", [SECRET], True)):
+def opened(step):
+    for number in range(8):
+        word, query = (("copper", "copper lantern invoice"), ("violet", "violet harbour"), ("walnut", "walnut ladder"), ("amber", "amber kettle"))[number % 4]
+        step("open", open_search, 1.2, kind="empty", title="Quick Search", both=False, repeats=True)
+        step(f"type {word} {number}", lambda: drive("type", 0.12, query), 3, kind=word, query=query, both=False, repeats=True)
+        step(f"{word} memory {number}", lambda: drive("key", 36), 6, kind="detail " + word, title="Opened memory", both=False)
+        step("closed", close, 1.5, kind="behind", both=False)
+
+
+def lists_tool(*words):
+    done = subprocess.run([str(work / f"count-{label}/ListCount"), str(data), SECRET, *map(str, words)], capture_output=True, text=True, timeout=120)
+    for line in (done.stdout + done.stderr[-300:]).splitlines():
+        if not line.startswith("LISTFRAME"):
+            say(line)
+    return done.returncode == 0
+
+
+def three_settings(given):
+    order = [("list-b", [SECRET], False), ("list-a", [], False), ("list-c", [SECRET], True)] if given else [("list-a", [], False), ("list-b", [SECRET], False), ("list-c", [SECRET], True)]
+    for name, excluded, more in order:
         settings(excluded)
         control(marking, more)
         time.sleep(10)
@@ -467,6 +495,24 @@ def moments(since, until):
     return kept, sample
 
 
+def nearby(this, more):
+    lines, out, ruled = [], 0, 0
+    recall_texts, _ = moments(began, this["unmarked"] + 4)
+    for s in this["steps"]:
+        if s.get("title") != "Opened memory":
+            continue
+        word = s["kind"].replace("detail ", "").split()[0]
+        if any(m["title"] == "Opened memory" and s["began"] - 1 <= m["began"] <= s["ended"] for m in this["moments"]):
+            continue
+        out += 1
+        pages = [when(row[2]) for row in result.get("seeded", []) if row[0] == "Garden Notes" and word in (row[1] or "").lower()]
+        close_by = [m for m in recall_texts if pages and m["began"] < s["acted"] and abs(m["began"] - max(pages)) <= 120]
+        ruled += bool(close_by)
+        lines.append(f"LEFTOUT {this['name']} {s['name']}: page time known {bool(pages)} Recall texts within 2 minutes {len(close_by)} status {s['said']!r} at {s['saidAt']}")
+    lines.append(f"LEFTOUT {this['name']} record more {more}: {out} opened memories without text, {ruled} of them near a Recall text")
+    return lines
+
+
 def collect(this, number):
     since, until = this["marked"] - 3, this["unmarked"] + 4
     found = this.pop("fetched", None) or fetch(this, number)
@@ -489,6 +535,16 @@ def collect(this, number):
         "timeline": tool("get_timeline", since=stamp(this["marked"]), until=stamp(this["unmarked"]))[:6000],
         "search": tool("search", q="copper", since=stamp(this["marked"]), until=stamp(this["unmarked"]), app="Recall")[:3000],
     }
+    if this["name"] == "opened":
+        for s in this["steps"]:
+            if " memory " in s["name"]:
+                word = s["kind"].split()[1]
+                near = [x for x in this["shots"] if table.during(s, x) and x["windowOnly"]]
+                text = [m for m in this["moments"] if m["title"] == "Opened memory" and s["began"] - 1 <= m["began"] <= s["ended"]]
+                truth = " ".join((this["truths"] or {}).get(s["name"]) or [])
+                say(f"OPENED {this['mode']} {s['name']}: right page {word in table.plain(truth)} from Recall itself {'Recall •' in truth} drawn pictures {len(near)} text saved {len(text)} status {s['said']!r} at {s['saidAt']}")
+    for line in nearby(this, this["name"] not in ("list-a", "list-b", "list-recent")):
+        say(line)
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
@@ -537,6 +593,7 @@ try:
     for title, color, text in PAGES:
         notes.line(f"page|{title}|{color}|{text}")
         time.sleep(5)
+    secret_from = time.time()
     secret.line("page|Quiet page|E0E0E0|KESTREL|KESTREL|KESTREL")
     secret.line("place|20|90|620|640")
     notes.line("page|Juniper shelf plan|DDEEDD|juniper shelf plan|Three boards and six brackets.|Measure the wall first.")
@@ -544,23 +601,27 @@ try:
     time.sleep(25)
     snap("secret-page")
     note("windows without a bundle ID", sorted({w["owner"] for w in drive("screen") or [] if w.get("bundle") == "none"}))
-    if modes == ["lists"]:
+    if modes in (["lists"], ["given"]):
         for title in ("Birch stool", "Cedar bench", "Maple desk"):
             notes.line(f"page|{title} plan|DDEEDD|{title.lower()} plan|Four legs and one long rail.|Sand it twice.")
             time.sleep(10)
         secret.process.stdin.close()
-        time.sleep(8)
+        secret_to = time.time()
+        time.sleep(130 if modes == ["given"] else 8)
         for title in ("Linden clock", "Hazel frame", "Willow tray"):
             notes.line(f"page|{title} plan|DDEEDD|{title.lower()} plan|Two corners and a glass front.|Hang it by the door.")
             time.sleep(10)
     notes.line("place|90|90|1100|690")
-    if modes != ["lists"]:
+    if modes not in (["lists"], ["given"]):
         secret.process.stdin.close()
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.")
     time.sleep(14)
-    if modes != ["lists"]:
+    if modes not in (["lists"], ["given"]):
         settings([SECRET])
     note("seeded", len(json.loads(ask("/v1/frames", since=stamp(began), until=stamp(time.time()), limit=1000) or b"{}").get("frames", [])), "pictures;", (status().get("sources") or [])[:8])
+    rows = json.loads(ask("/v1/timeline", since=stamp(began), until=stamp(time.time()), limit=200) or b"{}").get("entries") or []
+    result["seeded"] = [[row.get("app"), row.get("windowTitle"), row.get("startedAt"), row.get("endedAt")] for row in rows]
+    say("SEEDED", len(rows), "entries; of the excluded app", [row for row in result["seeded"] if row[0] == "Quiet Notes"])
     if not enable_marker():
         subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=dict(os.environ, RECALL_DATA_DIR=str(data)), stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         time.sleep(3)
@@ -573,16 +634,31 @@ try:
     subprocess.run(["/usr/bin/killall", "NotificationCenter"], capture_output=True)
     time.sleep(6)
     note("library", (work / "filter-log.jsonl").read_text()[:200] if (work / "filter-log.jsonl").exists() else "missing")
-    if modes == ["lists"]:
-        three_settings()
+    if modes in (["lists"], ["given"]):
+        if modes == ["given"]:
+            note("before", lists_tool())
+            note("given", lists_tool(secret_from, secret_to))
+        time.sleep(130)
+        three_settings(modes == ["given"])
+        if modes == ["given"]:
+            settings([])
+            control(marking, False)
+            notes.line("page|Poplar tray plan|DDEEDD|poplar tray plan|One board and two handles.|Oil it on Sunday.")
+            time.sleep(12)
+            notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.")
+            time.sleep(36)
+            found = json.loads(ask("/v1/timeline", since=stamp(time.time() - 60), until=stamp(time.time()), limit=50) or b"{}").get("entries") or []
+            result["seeded"] += [[row.get("app"), row.get("windowTitle"), row.get("startedAt"), row.get("endedAt")] for row in found]
+            note("given to the recent page", lists_tool(secret_from, secret_to))
+            scene("list-recent", "0 late", recent)
         modes = []
     darkens = "dark" in modes
     breaking = "breaks" in modes
-    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused}
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused, "opened": opened}
     for asked in [m for m in modes if m not in ("dark", "breaks")]:
         how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else every)]:
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else [n for n in every if n != "opened"])]:
             try:
                 scene(name, how, script)
             except Exception as error:

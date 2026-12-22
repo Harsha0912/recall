@@ -9,7 +9,7 @@ struct TestKeys: KeyStore, Sendable {
     func addKey(_ key: Data, named name: KeyName) throws -> Bool { false }
 }
 
-guard ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1", CommandLine.arguments.count == 3 else {
+guard ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1", [3, 5].contains(CommandLine.arguments.count) else {
     print("Only for cloud Macs. Nothing was read.")
     exit(3)
 }
@@ -17,6 +17,14 @@ let folder = URL(fileURLWithPath: CommandLine.arguments[1])
 let wanted = CommandLine.arguments[2]
 let database = try RecallDatabase.open(in: folder, keyStore: TestKeys())
 let files = LazyMediaFiles(dataDirectory: folder, keyStore: TestKeys())
+if CommandLine.arguments.count == 5 {
+    guard let from = Double(CommandLine.arguments[3]), let to = Double(CommandLine.arguments[4]) else { exit(2) }
+    let given = try ListGiver.give(database: database, files: files, until: Date().addingTimeInterval(-20)) { start, end in
+        let both = end.timeIntervalSince1970 >= from - 2 && start.timeIntervalSince1970 <= to + 2
+        return VisibleApps(bundleIDs: (["com.apple.finder", "org.example.notes"] + (both ? [wanted] : [])).sorted(), browserWindows: 0)
+    }
+    print("LISTS GIVEN \(given)")
+}
 let reader = CoverageReader(database: database, files: files)
 let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
 var counts: [String: [String: Int]] = [:]
