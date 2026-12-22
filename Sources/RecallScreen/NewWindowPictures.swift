@@ -13,19 +13,19 @@ struct FoundScreen: Sendable {
 
 actor NewWindowPictures {
     typealias Instant = ContinuousClock.Instant
-    typealias Ask = @Sendable (UInt32, SCContentFilter, Date, FillTicket) -> Void
+    typealias Ask = @Sendable (UInt32, SCContentFilter, Date, FillTicket) -> Bool
 
     static let retryAfter: Duration = .milliseconds(500)
     static let spacing: Duration = .seconds(2)
-    static let mostPictures = 10
-    static let mostChecks = 10
+    static let longestRetry: Duration = .seconds(4)
+    static let quickChecks = 4
 
     private enum Stage { case waiting, running, ended }
 
     private struct Request {
         var at: Instant
         var check: WantedFilter.Check
-        var count: Int
+        var misses: Int
     }
 
     private let flow: FrameFlow
@@ -100,7 +100,10 @@ actor NewWindowPictures {
     }
 
     func step() async {
-        guard isCurrent else { return }
+        guard isCurrent else {
+            loop?.cancel()
+            return
+        }
         if askForPictures() { checkIsWanted = true }
         guard checkIsWanted, await checkAgain(), isCurrent else { return }
         _ = askForPictures()
@@ -130,13 +133,13 @@ actor NewWindowPictures {
             case .needsCheck: needsCheck = true
             case .ready(let ticket):
                 guard let filter = found.makeFilter(display) else { continue }
+                guard ask(display, filter, requestedAt, ticket) else { continue }
                 requests[display] = Request(
                     at: ticket.requestedAt,
                     check: found.check,
-                    count: (requests[display]?.count ?? 0) + 1
+                    misses: misses(on: display)
                 )
                 flow.ledger.askedFor()
-                ask(display, filter, requestedAt, ticket)
             }
         }
         return needsCheck
@@ -144,24 +147,32 @@ actor NewWindowPictures {
 
     private func isDue(_ display: UInt32) -> Bool {
         guard let last = requests[display] else { return true }
-        guard last.count < Self.mostPictures else { return false }
         guard last.check == found.check else { return true }
-        let kept = flow.wanted.lastKept(on: display).map { $0 >= last.at } ?? false
-        return flow.clock() - last.at >= (kept ? Self.spacing : Self.retryAfter)
+        let retry = min(Self.retryAfter * (1 << min(last.misses, 4)), Self.longestRetry)
+        return flow.clock() - last.at >= (wasKept(last, on: display) ? Self.spacing : retry)
+    }
+
+    private func wasKept(_ request: Request, on display: UInt32) -> Bool {
+        flow.wanted.lastKept(on: display).map { $0 >= request.at } ?? false
+    }
+
+    private func misses(on display: UInt32) -> Int {
+        guard let last = requests[display], !wasKept(last, on: display) else { return 0 }
+        return last.misses + 1
     }
 
     private func checkAgain() async -> Bool {
         let time = flow.clock()
-        guard checking == nil, checks < Self.mostChecks, time - checkedAt >= Self.retryAfter
-        else { return false }
+        let gap = checks < Self.quickChecks ? Self.retryAfter : Self.spacing
+        guard checking == nil, time - checkedAt >= gap else { return false }
         checks += 1
-        checkedAt = time
         checkIsWanted = false
         let look = lookAgain
         let task = Task { await look() }
         checking = task
         let next = await task.value
         checking = nil
+        checkedAt = flow.clock()
         guard let next else { return false }
         switch next.plan.difference(from: found.plan, listed: next.listed) {
         case .onlyAdds:

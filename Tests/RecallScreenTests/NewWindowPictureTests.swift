@@ -84,6 +84,7 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
     private var waiting: CheckedContinuation<Bool, Never>?
     private var retired = false
     private var missed = 0
+    private var stuck = false
 
     init(_ id: UInt32) { displayID = id }
 
@@ -102,12 +103,20 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
     func steadyCounts() -> SteadyCounts? { nil }
     func picture(ownWindow: Bool) { lock.withLock { missed += 1 } }
 
-    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {
+    func picture(
+        showing filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) -> Bool {
         lock.withLock {
+            guard !stuck || tickets.isEmpty else { return false }
             seen.append(.picture)
             tickets.append(ticket)
+            return true
         }
     }
+
+    func neverAnswers() { lock.withLock { stuck = true } }
 
     func update(_ filter: SCContentFilter) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -334,17 +343,85 @@ private struct Rig {
         await rig.finish(checking)
     }
 
-    @Test func thePictureIsRepeatedEveryTwoSecondsAtMostTenTimes() async throws {
+    @Test(arguments: [4, 12]) func thePictureIsRepeatedEveryTwoSecondsUntilTheChangeEnds(
+        _ seconds: Int
+    ) async throws {
         let rig = try await Rig()
         rig.desk.open(201, "Maps")
         let checking = try await rig.changing()
-        rig.answer(try #require(rig.display.asked.last))
-        for _ in 0..<3 { await rig.step() }
+        let before = rig.held
+        var answered = 0
+        for _ in 0..<(seconds * 2) {
+            if rig.display.asked.count > answered {
+                rig.answer(try #require(rig.display.asked.last), after: .zero)
+                answered += 1
+            }
+            await rig.step()
+        }
+        #expect(rig.display.asked.count == seconds / 2 + 1)
+        #expect(rig.held == before + answered)
+        #expect(rig.looks.withLock { $0 } == 0)
+        await rig.finish(checking)
+        #expect(rig.display.changes == 1)
+        #expect(await rig.release().contains { $0.fillTicket != nil })
+    }
+
+    @Test(arguments: [4, 12]) func picturesThatAlwaysComeTooLateAreAskedForLessAndNeverUsed(
+        _ seconds: Int
+    ) async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let before = rig.held
+        var answered = 0
+        for _ in 0..<(seconds * 2) {
+            await rig.step()
+            if rig.display.asked.count > answered {
+                rig.answer(rig.display.asked[answered], after: .milliseconds(200))
+                answered += 1
+            }
+        }
+        #expect(rig.held == before)
+        #expect((3...7).contains(rig.display.asked.count))
+        await rig.finish(checking)
+        rig.answer(try #require(rig.display.asked.last), after: .zero)
+        #expect(rig.held == before)
+        #expect(rig.display.changes == 1)
+        #expect(await rig.release().allSatisfy { $0.fillTicket == nil })
+    }
+
+    @Test func aRequestThatIsNeverAnsweredIsTheOnlyOne() async throws {
+        let rig = try await Rig()
+        rig.display.neverAnswers()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        for _ in 0..<24 { await rig.step() }
         #expect(rig.display.asked.count == 1)
-        await rig.step()
-        #expect(rig.display.asked.count == 2)
-        for _ in 0..<40 { await rig.step() }
-        #expect(rig.display.asked.count == NewWindowPictures.mostPictures)
+        #expect(rig.flow.ledger.snapshot.askedFor == 1)
+        await rig.finish(checking)
+        #expect(rig.display.changes == 1)
+        let late = try #require(rig.display.asked.first)
+        rig.answer(late)
+        #expect(await rig.release().allSatisfy { $0.fillTicket == nil })
+    }
+
+    @Test(arguments: [1, 5, 11]) func aSecondWindowIsFoundHoweverLateItOpensInALongChange(
+        _ seconds: Int
+    ) async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        for turn in 0..<(seconds * 2) {
+            rig.desk.open(201, "Maps \(turn)")
+            await rig.step()
+        }
+        rig.desk.open(202, "Mail")
+        await rig.windowsChanged(after: .zero)
+        for _ in 0..<4 { await rig.step() }
+        let ticket = try #require(rig.display.asked.last)
+        #expect(ticket.wanted?.plan.shownWindowIDs == [200, 201, 202])
+        #expect(rig.looks.withLock { $0 } <= 4 + seconds / 2 + 2)
+        #expect(rig.display.changes == 1)
         await rig.finish(checking)
     }
 

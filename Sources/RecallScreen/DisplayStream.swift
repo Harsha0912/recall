@@ -153,11 +153,15 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         }
     }
 
-    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {
-        guard !steady, !childWindows else { return }
-        lock.withLock {
+    func picture(
+        showing filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) -> Bool {
+        guard !steady, !childWindows else { return false }
+        return lock.withLock {
             guard onFrame != nil, !awaitsPicture, CGDisplayBounds(displayID) == place else {
-                return
+                return false
             }
             awaitsPicture = true
             takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
@@ -171,6 +175,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
                 frame.heldAt = .now
                 send?(frame)
             }
+            return true
         }
     }
 

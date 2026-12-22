@@ -14,12 +14,20 @@ protocol CapturedDisplay: AnyObject, Sendable {
     func takeTicketDenial() -> Bool
     func steadyCounts() -> SteadyCounts?
     func picture(ownWindow: Bool)
-    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket)
+    func picture(
+        showing filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) -> Bool
 }
 
 extension CapturedDisplay {
     func picture(ownWindow: Bool) {}
-    func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {}
+    func picture(
+        showing filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) -> Bool { false }
 }
 
 private final class DisplayReference: @unchecked Sendable {
@@ -460,7 +468,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
             return
         }
         watch.phase("filter update")
-        await use(found(content, plan: plan, startedAt: startedAt), for: flow) { source in
+        await use(
+            found(content, plan: plan, startedAt: startedAt),
+            for: flow,
+            late: late
+        ) { source in
             let startedAt = ContinuousClock.now
             let unwatched = SurveyWatch(name: "new window", write: { _ in })
             let again = await source.repeatSurvey(for: flow) { try await survey($0, unwatched) }
@@ -491,6 +503,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     func use(
         _ found: FoundScreen,
         for flow: FrameFlow,
+        late: Task<Void, Never>? = nil,
         lookAgain:
             @escaping @Sendable (isolated ScreenCaptureFrameSource) async -> FoundScreen?
     ) async {
@@ -526,7 +539,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
             }
         )
         if let early {
+            late?.cancel()
+            let ending = deadline.watch(within: deadline.refresh) { [weak self] in
+                await self?.stoppedAnswering(flow)
+            }
             let tookPicture = await early.end()
+            ending.cancel()
             if newWindows === early { newWindows = nil }
             if tookPicture, self.flow === flow { await refresher?.request() }
         }
@@ -582,7 +600,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             },
             ask: { id, filter, requestedAt, ticket in
                 targets.first { $0.display?.displayID == id }?.display?
-                    .picture(showing: filter, requestedAt: requestedAt, ticket: ticket)
+                    .picture(showing: filter, requestedAt: requestedAt, ticket: ticket) ?? false
             },
             sleep: deadline.sleep
         )

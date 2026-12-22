@@ -2,7 +2,7 @@
 
 Status: accepted, December 22, 2026. It only runs when `checkedBrowserWindows` is on, and that is off.
 
-With that switch on, the filter names only the browser windows Recall has checked. A new window is missing from pictures until it has been checked and macOS has changed the filter. The check takes about 0.1 to 0.4 seconds. The change can take several seconds, and until now nothing else was checked while it ran.
+With that switch on, the filter names only the browser windows Recall has checked. A new window is missing from pictures until it has been checked and macOS has changed the filter. The check takes about 0.1 to 0.4 seconds. On a real Mac with macOS 27 a change usually took 4 to 6 seconds, and 8 to 12 in the first minute after Recall started. Until now nothing else was checked while it ran.
 
 ## What we chose
 
@@ -11,8 +11,8 @@ With that switch on, the filter names only the browser windows Recall has checke
 - **The picture is judged by its own filter.** Its ticket holds the check it was taken with. The windows on screen must pass that check when the picture is asked for and again when it arrives, within 150 ms.
 - **It is dropped when anything changes meanwhile:** a newer check, a filter change that ends, a window that has to leave, a stop, a delete or a display change. It then waits for the next check like every other picture, and is dropped if that check hides something.
 - **No child windows.** `includeChildWindows` belongs to the stream configuration, not the filter. With it on, the picture could show sheets and pop-ups that nobody checked, so nothing is asked for unless the stream was started with it off. That needs macOS 14.2.
-- **Repeated while the change runs.** Every 2 seconds after a picture that was kept, every half second after one that wasn't, at most 10 for each display and change. There is never more than one waiting for each display.
-- **New windows are checked during the change.** If another window opens, or a title changes, Recall checks again at most every half second and 10 times for each change. If windows were only added, the next picture uses the new filter. If something has to be hidden, the gate closes at once, held pictures are dropped and the next change hides it.
+- **Repeated while the change runs.** Every 2 seconds after a picture that was kept. After one that wasn't, Recall waits half a second, then twice as long each time, up to 4 seconds. There is never more than one waiting for each display, so a slow Mac doesn't collect requests.
+- **New windows are checked during the change.** If another window opens, or a title changes, Recall checks again. The first four checks are at least half a second apart, later ones 2 seconds. If windows were only added, the next picture uses the new filter. If something has to be hidden, the gate closes at once, held pictures are dropped and the next change hides it.
 - **Never two filter changes at once.** Apple's documentation says nothing about overlapping calls to `updateContentFilter`, so the second change still waits for the first.
 
 ## What it costs
@@ -23,6 +23,6 @@ Each new window costs at least one full picture and one extra check after the ch
 
 - A picture is saved only after the change has ended and one more check has passed. If another window is in front by then, it is dropped, like any other picture.
 - A window whose address can't be read yet isn't allowed yet. It is looked at again by the next check, up to 2 seconds later.
-- Nobody has measured how fast macOS 27 answers a picture request while it changes a filter. If that takes more than 150 ms, the picture is dropped and asked for again.
+- Nobody has measured how fast macOS 27 answers a picture request while it changes a filter. If that takes more than 150 ms, the picture is dropped, and the window appears when the change ends, as it would without this.
 
 Tests are in `NewWindowPictureTests.swift` and use made-up windows, a made-up clock and a made-up display.
