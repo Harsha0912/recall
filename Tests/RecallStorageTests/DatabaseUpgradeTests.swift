@@ -73,6 +73,9 @@ private final class Steps: @unchecked Sendable {
     let upgraded = try old.open(fixedUpgrade())
 
     #expect(try upgraded.schemaVersion() == Schema.latestVersion)
+    let synchronous = try upgraded.database.prepare("PRAGMA synchronous")
+    #expect(try synchronous.step())
+    #expect(synchronous.int(at: 0) == 2)
     let backupName = "recall.db-backup-20270115-080000"
     #expect(try old.files().contains(backupName))
     let backup = old.folder.appendingPathComponent(backupName)
