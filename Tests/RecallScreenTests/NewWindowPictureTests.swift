@@ -824,7 +824,15 @@ private func blackPixels() -> CVPixelBuffer? {
         #expect(dropped == 1)
         #expect(await rig.release().isEmpty)
         let counts = rig.flow.ledger.snapshot
-        #expect(counts.earlyHides == EarlyHides(closings: 1, needless: 1, pictures: dropped))
+        #expect(
+            counts.earlyHides
+                == EarlyHides(
+                    closings: 1,
+                    needless: 1,
+                    pictures: dropped,
+                    needlessPictures: dropped
+                )
+        )
         #expect(counts.lines.contains(counts.earlyHides.line))
         #expect(rig.display.changes == 1)
         #expect(rig.held == 0)
@@ -973,7 +981,8 @@ private func blackPixels() -> CVPixelBuffer? {
         rig.desk.open(201, "Maps", at: places[2])
         let checking = try await rig.changing(0)
         let ticket = try #require(rig.displays[1].asked.first)
-        rig.frame(on: 2, ticket: ticket, pixels: try #require(blackPixels()))
+        let black: CVPixelBuffer = try #require(blackPixels())
+        rig.frame(on: 2, ticket: ticket, pixels: black)
         await rig.finish(checking)
         let picture = try #require(await rig.release().first { $0.fillTicket == ticket })
         #expect(PixelBuffers.isBlack(picture.pixelBuffer))
@@ -1002,46 +1011,101 @@ private func blackPixels() -> CVPixelBuffer? {
         ticket.wanted = check
         #expect(ticket.windows.map(\.windowID) == [201])
         #expect(ticket.sight == .nothing)
-        rig.frame(ticket: ticket, pixels: try #require(blackPixels()))
+        let black: CVPixelBuffer = try #require(blackPixels())
+        rig.frame(ticket: ticket, pixels: black)
         #expect(rig.heldRequests == 1)
         await rig.finish(checking)
         let picture = try #require(await rig.release().first { $0.fillTicket == ticket })
         #expect(try await !keeps(picture))
     }
 
-    @Test(arguments: [("Maps", "Maps 🔊"), ("Maps 🔊", "Maps"), ("Maps 🔊", "Maps 🔇")])
-    func aSoundSignThatChangesKeepsTheWindowChecked(_ before: String, _ after: String)
-        async throws
-    {
+    private func refusesToAsk(_ rig: Rig) throws -> Bool {
+        let check = try #require(rig.flow.wanted.current)
+        guard case .needsCheck = rig.flow.newWindowPicture(on: 1, with: check, showing: [201])
+        else { return false }
+        return true
+    }
+
+    @Test(arguments: [
+        ("Maps", "Maps 🔊"), ("Maps 🔊", "Maps"), ("Maps 🔊", "Maps 🔇"),
+        ("Maps", "Maps 🔴"), ("Maps", "Bank 🔊"),
+    ])
+    func aTitleThatChangesIsCheckedAgainEvenIfOnlyItsSoundSignDid(
+        _ before: String,
+        _ after: String
+    ) async throws {
         let rig = try await Rig()
         rig.desk.open(201, before)
         let checking = try await rig.changing()
         let first = try #require(rig.display.asked.first)
+        #expect(try !refusesToAsk(rig))
         rig.desk.open(201, after)
         rig.answer(first)
-        #expect(rig.heldRequests == 1)
-        await rig.step(after: .seconds(2))
-        #expect(rig.display.asked.count == 2)
-        #expect(rig.looks.withLock { $0 } == 0)
-        #expect(rig.display.asked.last?.windows == first.windows)
-        #expect(rig.display.asked.last?.front == first.front)
-        rig.answer(try #require(rig.display.asked.last))
-        #expect(rig.heldRequests == 2)
-        await rig.finish(checking)
-        #expect(await rig.release().count { $0.fillTicket != nil } == 2)
-    }
-
-    @Test(arguments: ["Maps 🔴", "Maps🔊", "Bank 🔊"])
-    func anyOtherTitleChangeIsCheckedAgain(_ title: String) async throws {
-        let rig = try await Rig()
-        rig.desk.open(201, "Maps")
-        let checking = try await rig.changing()
-        let first = try #require(rig.display.asked.first)
-        rig.desk.open(201, title)
-        rig.answer(first)
         #expect(rig.heldRequests == 0)
+        #expect(try refusesToAsk(rig))
         await rig.step()
         #expect(rig.looks.withLock { $0 } == 1)
+        #expect(rig.display.asked.count == 2)
+        let second = try #require(rig.display.asked.last)
+        #expect(second.wanted != first.wanted)
+        #expect(second.windows.contains { $0.windowID == 201 && $0.title == after })
+        rig.answer(second)
+        #expect(rig.heldRequests == 1)
+        await rig.finish(checking)
+        let requested = await rig.release().compactMap(\.fillTicket)
+        #expect(requested == [second])
+    }
+
+    @Test(arguments: [("Maps", "Maps 🔊"), ("Maps 🔊", "Maps"), ("Maps 🔊", "Maps 🔇")])
+    func aSoundSignThatChangesOnAnExcludedWindowMeansNoPicture(
+        _ before: String,
+        _ after: String
+    ) async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, before)
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        rig.desk.open(201, after, allowed: false)
+        rig.answer(ticket)
+        #expect(rig.heldRequests == 0)
+        #expect(try refusesToAsk(rig))
+        await rig.step()
+        #expect(rig.looks.withLock { $0 } == 1)
+        #expect(rig.flow.gate.isClosed)
+        #expect(rig.display.asked == [ticket])
+        await rig.finish(checking)
+        #expect(await rig.release().isEmpty)
+        #expect(rig.heldRequests == 0)
+    }
+
+    @Test func aFailedExtraCheckIsTriedAgain() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let found = rig.desk.found
+        let checking = Task {
+            await rig.source.use(found, for: rig.flow) { _ in
+                let look = rig.looks.withLock {
+                    $0 += 1
+                    return $0
+                }
+                return look <= 2 ? nil : rig.desk.found
+            }
+        }
+        try await waitUntil(within: 20) { rig.display.isChanging }
+        rig.desk.open(202, "Mail")
+        await rig.windowsChanged()
+        #expect(rig.looks.withLock { $0 } == 1)
+        await rig.step(after: .milliseconds(100))
+        #expect(rig.looks.withLock { $0 } == 1)
+        await rig.step()
+        #expect(rig.looks.withLock { $0 } == 2)
+        #expect(rig.display.asked.allSatisfy { !$0.windows.contains { $0.windowID == 202 } })
+        await rig.step()
+        #expect(rig.looks.withLock { $0 } == 3)
+        let ticket = try #require(rig.display.asked.last)
+        #expect(ticket.windows.contains { $0.windowID == 202 })
+        await rig.step(after: .seconds(3))
+        #expect(rig.looks.withLock { $0 } == 3)
         await rig.finish(checking)
     }
 

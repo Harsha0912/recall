@@ -175,7 +175,10 @@ actor NewWindowPictures {
     private func use(_ next: FoundScreen?) -> Bool {
         checking = nil
         checkedAt = flow.clock()
-        guard let next else { return false }
+        guard let next else {
+            checkIsWanted = true
+            return false
+        }
         if ([first] + shown.values).contains(where: { hides($0, in: next) }) {
             stage = .ended
             let closed = flow.gate.mustHide(since: next.startedAt, generation: generation)

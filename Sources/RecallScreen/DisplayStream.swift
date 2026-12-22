@@ -9,6 +9,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let stream: SCStream
     private let streamConfiguration: SCStreamConfiguration
     private let snapshotConfiguration: SCStreamConfiguration
+    private let requests: RequestedPictures
     private let maxFramesPerSecond: Double
     private let steady: Bool
     private let stopWatcher: StreamStopWatcher
@@ -17,7 +18,6 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let lock = NSLock()
     private var filter: SCContentFilter
     private var filterGeneration = 0
-    private var requests: RequestedPictureRule
     private var cadence: SteadyCadence?
     private var timer: DispatchSourceTimer?
     private var fillTicket: (@Sendable (UInt32) -> FillTicket?)?
@@ -32,11 +32,6 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
-        requests = RequestedPictureRule(
-            steady: settings.trial.steadySampling,
-            childWindows: childWindows,
-            place: CGDisplayBounds(display.displayID)
-        )
         self.fillTicket = fillTicket
         self.onFrame = onFrame
         self.filter = filter
@@ -53,6 +48,14 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         }
         streamConfiguration = configuration()
         snapshotConfiguration = configuration()
+        requests = RequestedPictures(
+            RequestedPictureRule(
+                settings: settings,
+                snapshots: snapshotConfiguration,
+                startedAt: display.frame
+            ),
+            place: { [displayID] in CGDisplayBounds(displayID) }
+        )
         maxFramesPerSecond = settings.maxFramesPerSecond
         steady = settings.trial.steadySampling
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
@@ -160,19 +163,17 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         ticket: FillTicket
     ) -> Bool {
         lock.withLock {
-            guard requests.begins(isDelivering: onFrame != nil, at: CGDisplayBounds(displayID))
-            else { return false }
-            takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
-                [weak self] frame in
-                guard let self else { return }
-                let send = lock.withLock {
-                    requests.mayDeliver(at: CGDisplayBounds(displayID)) ? onFrame : nil
-                }
-                guard var frame, Self.snapshotFailure(frame) == nil else { return }
-                frame.heldAt = .now
-                send?(frame)
+            requests.ask(isDelivering: onFrame != nil) { arrived in
+                takeSnapshot(
+                    filter: filter,
+                    requestedAt: requestedAt,
+                    ticket: ticket,
+                    arrived: arrived
+                )
+            } send: { [weak self] frame in
+                guard let self, let send = lock.withLock({ onFrame }) else { return }
+                send(frame)
             }
-            return true
         }
     }
 

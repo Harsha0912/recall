@@ -55,10 +55,12 @@ struct EarlyHides: Equatable, Sendable {
     var closings = 0
     var needless = 0
     var pictures = 0
+    var needlessPictures = 0
 
     var line: String {
-        "closed early: \(closings) times, \(needless) with nothing to hide at the next check, "
-            + "\(pictures) pictures dropped"
+        "closed early: \(closings) times, \(pictures) pictures dropped; "
+            + "nothing to hide at the next check: \(needless) times, "
+            + "\(needlessPictures) pictures dropped"
     }
 }
 
@@ -125,6 +127,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private let lock = NSLock()
     private var tally = FrameTally()
     private let reportsSurveyCounts: Bool
+    private var droppedSinceClosing = 0
     private var pendingReleased = 0
     private var pendingDrops: [FrameDrop: Int] = [:]
     private var lastLog: ContinuousClock.Instant?
@@ -220,18 +223,31 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     func closedEarly(dropping count: Int) {
         lock.withLock {
             tally.earlyHides.closings += 1
-            tally.earlyHides.pictures += max(0, count)
+            countEarlyLocked(count)
         }
     }
 
     func droppedEarly(_ count: Int) {
-        lock.withLock { tally.earlyHides.pictures += count }
+        lock.withLock { countEarlyLocked(count) }
+    }
+
+    func forgetClosing() {
+        lock.withLock { droppedSinceClosing = 0 }
+    }
+
+    private func countEarlyLocked(_ count: Int) {
+        tally.earlyHides.pictures += max(0, count)
+        droppedSinceClosing += max(0, count)
     }
 
     func hidEarly(needless: Bool, dropping count: Int) {
         let line = lock.withLock {
-            if needless { tally.earlyHides.needless += 1 }
-            tally.earlyHides.pictures += max(0, count)
+            countEarlyLocked(count)
+            if needless {
+                tally.earlyHides.needless += 1
+                tally.earlyHides.needlessPictures += droppedSinceClosing
+            }
+            droppedSinceClosing = 0
             return tally.earlyHides.line
         }
         write("visual filter " + line)

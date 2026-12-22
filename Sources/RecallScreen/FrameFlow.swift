@@ -75,6 +75,7 @@ actor FrameFlow {
         plan = nil
         sync.reset()
         gate.reset()
+        ledger.forgetClosing()
         held.reset()
         missed?.reset()
         witness.reset()
