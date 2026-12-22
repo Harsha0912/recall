@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import SQLCipher
 import Testing
 
 @testable import RecallStorage
@@ -97,7 +98,7 @@ private let laterMarker = "drumplestavikon"
     let before = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
     #expect(before.database + before.wal > 0, "the old database must still hold the words")
 
-    #expect(try database.scrubFreePagesOnceIfDue() == .done(checkpointBusy: false))
+    #expect(try database.scrubFreePagesOnceIfDue() == .done)
 
     let after = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
     #expect(after.database == 0, "\(oldMarker) still in recall.db")
@@ -126,7 +127,112 @@ private let laterMarker = "drumplestavikon"
         return
     }
     #expect(needed > 0)
-    #expect(try database.scrubFreePagesOnceIfDue() == .done(checkpointBusy: false))
+    #expect(try database.scrubFreePagesOnceIfDue() == .done)
+}
+
+@Test func scrubWaitsWhenTheTemporaryFolderIsShortOfSpace() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try database.database.execute("DROP TABLE free_pages_scrubbed")
+    let other = URL(fileURLWithPath: "/another-disk")
+
+    let skipped = try database.scrubFreePagesOnceIfDue(
+        temporaryFolder: other,
+        availableBytes: { $0 == other ? 0 : .max }
+    )
+
+    guard case .notEnoughSpace(_, 0) = skipped else {
+        Issue.record("expected a skip, got \(skipped)")
+        return
+    }
+    #expect(try !Schema.hasScrubbedFreePages(database.database))
+}
+
+@Test func scrubGivesBackTheJournalBeforeItChecksForSpace() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try leaveDeletedText(oldMarker, in: database, forgetScrub: true)
+    try database.moments.insert(makeMoment("kept later", at: 1_700_000_100))
+    let journal = temp.url.path + "-wal"
+    let size = {
+        (try? FileManager.default.attributesOfItem(atPath: journal)[.size] as? Int) ?? 0
+    }
+    #expect(size() > 0)
+    var atCheck: Int?
+
+    _ = try database.scrubFreePagesOnceIfDue(availableBytes: { _ in
+        atCheck = atCheck ?? size()
+        return 0
+    })
+
+    #expect(atCheck == 0)
+    #expect(try database.moments.search("kept").count == 2)
+}
+
+@Test func scrubIsNotDoneUntilTheOldPagesLeaveTheFile() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try leaveDeletedText(oldMarker, in: database, forgetScrub: true)
+    database.database.setBusyTimeout(milliseconds: 20)
+    let scanner = PageScanner(key: try #require(try temp.keyStore.readKey()))
+    let reader = try temp.openDatabase()
+    try reader.database.execute("BEGIN")
+    #expect(try reader.moments.count() == 1)
+
+    #expect(try database.scrubFreePagesOnceIfDue() == .waitingForReaders)
+    #expect(try !Schema.hasScrubbedFreePages(database.database))
+    #expect(try scanner.pagesContaining(oldMarker, databaseURL: temp.url).database > 0)
+    #expect(try database.scrubFreePagesOnceIfDue(rewritten: true) == .waitingForReaders)
+
+    try reader.database.execute("COMMIT")
+    #expect(try database.scrubFreePagesOnceIfDue(rewritten: true) == .done)
+    let after = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
+    #expect(after.database + after.wal == 0)
+    #expect(try database.moments.search("kept").count == 1)
+    #expect(try database.scrubFreePagesOnceIfDue() == .alreadyDone)
+}
+
+@Test func aFailedScrubKeepsEverythingAndRunsAgain() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try leaveDeletedText(oldMarker, in: database, forgetScrub: true)
+    try database.database.execute(Schema.freePagesScrubbedTable)
+    database.database.setBusyTimeout(milliseconds: 20)
+    let writer = try temp.openDatabase()
+    try writer.database.execute("BEGIN IMMEDIATE")
+
+    #expect(throws: StorageError.self) { try database.scrubFreePagesOnceIfDue() }
+
+    try writer.database.execute("ROLLBACK")
+    let store = try database.database.prepare("PRAGMA temp_store")
+    #expect(try store.step() && store.int(at: 0) == 0)
+    #expect(try database.moments.search("kept").count == 1)
+    #expect(try !Schema.hasScrubbedFreePages(database.database))
+    #expect(try database.scrubFreePagesOnceIfDue() == .done)
+    let scanner = PageScanner(key: try #require(try temp.keyStore.readKey()))
+    let after = try scanner.pagesContaining(oldMarker, databaseURL: temp.url)
+    #expect(after.database + after.wal == 0)
+}
+
+@Test func scrubKeepsItsCopyOutOfMemory() throws {
+    let database = try TempDatabase().openDatabase()
+    try database.database.execute(
+        """
+        CREATE TABLE filler (body BLOB);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 64)
+        INSERT INTO filler SELECT randomblob(1048576) FROM n;
+        DROP TABLE free_pages_scrubbed;
+        """
+    )
+    let before = sqlite3_memory_used()
+    #expect(before > 0, "SQLite must be counting its memory")
+    _ = sqlite3_memory_highwater(1)
+
+    #expect(try database.scrubFreePagesOnceIfDue() == .done)
+
+    #expect(sqlite3_memory_highwater(0) - before < 32 * 1_048_576)
+    let store = try database.database.prepare("PRAGMA temp_store")
+    #expect(try store.step() && store.int(at: 0) == 0)
 }
 
 private func leaveDeletedText(
