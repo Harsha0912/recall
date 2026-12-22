@@ -8,22 +8,35 @@ struct ViewerSettings: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button(action: back) {
-                    Label("Search", systemImage: "chevron.left")
+                if model.page == nil {
+                    Button(action: back) {
+                        Label("Search", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Return to Search (Escape)")
+                    .accessibilityIdentifier("recall.settings.search")
+                } else if !model.cleaningUp {
+                    Button(action: model.closePage) {
+                        Label(SettingsSection.aiApps.rawValue, systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Back to AI Apps (Escape)")
+                    .accessibilityLabel("Back to AI Apps")
+                    .accessibilityIdentifier("recall.settings.back")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .help("Return to Search (Escape)")
-                .accessibilityIdentifier("recall.settings.search")
                 Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 17))
-                        .foregroundStyle(.secondary)
+                if model.page == nil || model.cleaningUp {
+                    Button(action: close) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close Quick Search (⌘W)")
+                    .accessibilityLabel("Close Quick Search")
                 }
-                .buttonStyle(.plain)
-                .help("Close Quick Search (⌘W)")
-                .accessibilityLabel("Close Quick Search")
             }
             .overlay { Text("Settings").font(.headline) }
             .padding(.horizontal, 20)

@@ -13,6 +13,27 @@ extension AppDelegate {
         "Recall could not delete the Drive copies of recordings you deleted, "
         + "so Google Drive stays on. Try again soon."
 
+    nonisolated static let badCopyNote =
+        "Some recordings do not match their copy on Google Drive, or have an incomplete or "
+        + "duplicate copy there, so they are not counted as backed up. They stay on this Mac."
+
+    nonisolated static func backUpNote(after report: ArchiveReport, showing current: String?)
+        -> String?
+    {
+        guard report.badCopies.isEmpty else { return badCopyNote }
+        return current == badCopyNote && report.unchecked.isEmpty ? nil : current
+    }
+
+    nonisolated static func retentionNote(after report: ArchiveReport, showing current: String?)
+        -> String?
+    {
+        guard report.errors.isEmpty else {
+            return "Some old recordings could not be checked on Google Drive, "
+                + "so they stay on this Mac."
+        }
+        return current == badCopyNote ? current : nil
+    }
+
     var keepsOldMediaOnGoogleDrive: Bool {
         GoogleDriveSwitch.isOn(in: dataDirectory)
     }
@@ -82,6 +103,9 @@ extension AppDelegate {
                 logger.log(
                     "google drive backup: \(failures) errors; \(summary, privacy: .private)"
                 )
+                let shown = controller.state.googleDrive?.note
+                let note = Self.backUpNote(after: report, showing: shown)
+                if note != shown { await showGoogleDrive(note: note) }
             } catch {
                 let reason = String(describing: error)
                 logger.error("google drive backup: \(reason, privacy: .private)")
@@ -107,10 +131,8 @@ extension AppDelegate {
         let failures = result.archive.errors.count
         let summary = result.archive.summary
         logger.log("google drive: \(failures) errors; \(summary, privacy: .private)")
-        let note =
-            result.archive.errors.isEmpty
-            ? nil
-            : "Some old recordings could not be checked on Google Drive, so they stay on this Mac."
+        let shown = controller.state.googleDrive?.note
+        let note = Self.retentionNote(after: result.archive, showing: shown)
         await showGoogleDrive(note: note)
         return result.retention
     }

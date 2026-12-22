@@ -4,16 +4,25 @@ import RecallKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SettingsPage {
+    case remoteMCP
+}
+
 @MainActor
 @Observable
 final class SettingsModel {
     var section = SettingsSection.general {
         didSet {
+            closePage()
             if section != .advanced { quickSearchShortcut?.cancel() }
             if section != .aiApps { firstSearchExpanded = false }
         }
     }
     var firstSearchExpanded = false
+    private(set) var page: SettingsPage?
+    var remote: (any RemoteSetupModel)?
+    @ObservationIgnored var pageChanged: @MainActor () -> Void = {}
+    var cleaningUp: Bool { page == .remoteMCP && remote?.quitBlocked == true }
     var state = MenuState()
     var loginStatus = LoginItemStatus.notFound
     var permissions: PermissionReport?
@@ -53,6 +62,28 @@ final class SettingsModel {
         presentation = UUID()
         self.section = section
         firstSearchExpanded = section == .aiApps
+    }
+
+    func openRemote() {
+        guard let remote else { return }
+        remote.setupFocused()
+        guard page != .remoteMCP else { return }
+        section = .aiApps
+        firstSearchExpanded = false
+        page = .remoteMCP
+        pageChanged()
+    }
+
+    func closePage() {
+        guard page != nil else { return }
+        page = nil
+        remote?.setupClosed()
+        pageChanged()
+    }
+
+    func focused() {
+        if page == .remoteMCP { remote?.setupFocused() }
+        refresh()
     }
 
     func refresh() {
@@ -134,83 +165,106 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            List(
-                SettingsSection.allCases,
-                selection: Binding<SettingsSection?>(
-                    get: { model.section },
-                    set: { if let section = $0 { model.section = section } }
-                )
-            ) { section in
-                Label {
-                    Text(section.rawValue)
-                } icon: {
-                    Image(systemName: section.symbol)
-                        .frame(width: 24, height: 20)
-                        .accessibilityHidden(true)
-                }
-                .padding(.vertical, 4)
+            if !model.cleaningUp {
+                sidebar
+                Divider()
             }
-            .listStyle(.sidebar)
-            .frame(width: 178)
-            .accessibilityLabel("Settings sections")
-            .focused($sidebarFocused)
-            .onAppear { sidebarFocused = true }
-            Divider()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.section.rawValue)
-                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                Form {
-                    if model.section == .general { login }
-                    if model.section == .advanced, let shortcut = model.quickSearchShortcut {
-                        QuickSearchShortcutRow(shortcut: shortcut)
-                    }
-                    if model.section == .advanced, let marker = model.contextRange {
-                        ContextRangeSettings(controller: marker)
-                    }
-                    if model.section == .recording, let meetings = model.meetings {
-                        MeetingSettings(
-                            controller: meetings,
-                            manual: model.state.control.callMode,
-                            review: { model.handle(.reviewMeeting($0)) }
-                        )
-                    }
-                    if model.section == .permissions { permissionRows }
-                    if model.section == .aiApps {
-                        firstSearch
-                        AgentInstructionsView()
-                    }
-                    if model.section == .storage { StorageSummary(measure: model.storage) }
-                    ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
-                        switch row {
-                        case .entry(.info(let text)):
-                            Text(verbatim: text)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        case .entry(.button(let item)):
-                            control(item).disabled(!item.isEnabled)
-                        case .updateChoice(let items):
-                            updateChoice(items)
-                        default: EmptyView()
-                        }
-                    }
-                    if model.section == .hiddenApps { HiddenAppsSection(model: model) }
-                    if model.section == .storage && model.state.googleDrive != nil {
-                        Text(
-                            "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
-                        )
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
+            if model.page == .remoteMCP, let remote = model.remote {
+                VStack(alignment: .leading, spacing: 0) {
+                    title("Remote MCP", below: 4)
+                    RemoteAccessView(access: remote)
                 }
-                .formStyle(.grouped)
-                .id(model.section)
-                .id(model.presentation)
+            } else {
+                pane
             }
         }
         .onChange(of: model.section) { model.refresh() }
+        .onChange(of: model.page) { if model.page != nil { sidebarFocused = false } }
+    }
+
+    private func title(_ text: String, below: CGFloat = 16) -> some View {
+        Text(text)
+            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, below)
+    }
+
+    private var sidebar: some View {
+        List(
+            SettingsSection.allCases,
+            selection: Binding<SettingsSection?>(
+                get: { model.section },
+                set: { if let section = $0 { model.section = section } }
+            )
+        ) { section in
+            Label {
+                Text(section.rawValue)
+            } icon: {
+                Image(systemName: section.symbol)
+                    .frame(width: 24, height: 20)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 4)
+        }
+        .listStyle(.sidebar)
+        .frame(width: 178)
+        .accessibilityLabel("Settings sections")
+        .focused($sidebarFocused)
+        .onAppear { sidebarFocused = model.page == nil }
+    }
+
+    private var pane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title(model.section.rawValue)
+            Form {
+                if model.section == .general { login }
+                if model.section == .advanced, let shortcut = model.quickSearchShortcut {
+                    QuickSearchShortcutRow(shortcut: shortcut)
+                }
+                if model.section == .advanced, let marker = model.contextRange {
+                    ContextRangeSettings(controller: marker)
+                }
+                if model.section == .recording, let meetings = model.meetings {
+                    MeetingSettings(
+                        controller: meetings,
+                        manual: model.state.control.callMode,
+                        review: { model.handle(.reviewMeeting($0)) }
+                    )
+                }
+                if model.section == .permissions { permissionRows }
+                if model.section == .aiApps {
+                    firstSearch
+                    AgentInstructionsView()
+                }
+                if model.section == .storage { StorageSummary(measure: model.storage) }
+                ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
+                    switch row {
+                    case .entry(.info(let text)):
+                        Text(verbatim: text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .entry(.button(let item)):
+                        control(item).disabled(!item.isEnabled)
+                    case .updateChoice(let items):
+                        updateChoice(items)
+                    default: EmptyView()
+                    }
+                }
+                if model.section == .hiddenApps { HiddenAppsSection(model: model) }
+                if model.section == .storage && model.state.googleDrive != nil {
+                    Text(
+                        "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
+                    )
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .formStyle(.grouped)
+            .id(model.section)
+            .id(model.presentation)
+        }
     }
 
     private var firstSearch: some View {

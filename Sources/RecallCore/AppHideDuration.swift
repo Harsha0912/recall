@@ -44,26 +44,44 @@ extension ShareFilter {
         return active.values.sorted { $0.bundleID.lowercased() < $1.bundleID.lowercased() }
     }
 
+    package func timerEnd(of bundleID: String, now: Date) -> Date? {
+        let key = bundleID.lowercased()
+        return intervals.filter {
+            $0.bundleID.lowercased() == key && $0.start <= now && $0.end >= now
+        }.map(\.end).max()
+    }
+
+    package func timersRun(of bundleID: String, through time: Date) -> Date {
+        let key = bundleID.lowercased()
+        let own = intervals.filter { $0.bundleID.lowercased() == key }
+        return own.sorted { $0.start < $1.start }.reduce(time) { last, span in
+            span.start <= last ? max(last, span.end) : last
+        }
+    }
+
     package mutating func setAppHide(
         _ bundleID: String,
         duration: AppHideDuration?,
         now: Date,
-        calendar: Calendar
+        calendar: Calendar,
+        keepingUntil kept: Date? = nil
     ) {
         let key = bundleID.lowercased()
         if duration == .always && bundleIDs.contains(where: { $0.lowercased() == key }) { return }
         bundleIDs.removeAll { $0.lowercased() == key }
+        if duration == .always {
+            bundleIDs.append(bundleID)
+            return
+        }
         let replaced = intervals.filter { span in
             span.bundleID.lowercased() == key && span.start <= now && span.end >= now
         }
         intervals.removeAll(where: replaced.contains)
-        let end = duration?.end(from: now, calendar: calendar)
-        if duration != nil && end == nil {
-            bundleIDs.append(bundleID)
-        }
+        let chosen = duration?.end(from: now, calendar: calendar) ?? now
+        let end = max(chosen, kept ?? chosen)
         let starts = Set(replaced.map(\.start) + [now])
-        for start in starts.sorted() where start < (end ?? now) {
-            intervals.append(AppHideInterval(bundleID: bundleID, start: start, end: end ?? now))
+        for start in starts.sorted() where start < end {
+            intervals.append(AppHideInterval(bundleID: bundleID, start: start, end: end))
         }
     }
 
