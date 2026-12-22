@@ -1,6 +1,7 @@
 import fcntl
 import functools
 import glob
+import hashlib
 import http.server
 import json
 import os
@@ -359,7 +360,7 @@ def fill(leave):
 
 def case(rig, apps, name):
     old, new = apps["old"], apps["new"]
-    target = {"crash": apps.get("crash"), "hang": apps.get("hang"), "signer": apps.get("signer"), "quitstart": apps.get("signer"), "denied": apps.get("signer"), "schema": apps.get("schema")}.get(name, new)
+    target = {"crash": apps.get("crash"), "unsaved": apps.get("unsaved"), "hang": apps.get("hang"), "signer": apps.get("signer"), "quitstart": apps.get("signer"), "denied": apps.get("signer"), "schema": apps.get("schema")}.get(name, new)
     rig.publish(target, NEW, damage=name if name in ("badzip", "badfeed", "wrongkey") else None)
     automatic = name == "auto"
     keys, before = prepare(rig, old, target, paused=name != "click", automatic=automatic, call=name == "call")
@@ -412,6 +413,11 @@ def case(rig, apps, name):
         guarded = (DATA / "update-way-back").exists()
         until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 240 if guarded else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
+    if name == "unsaved":
+        said = click(60)
+        until(lambda: "Recall" in windows(), 240)
+        time.sleep(20)
+        return outcome(name, before, began, pid, said, open=[c for c in processes().values() if "RecallApp" in c])
     if name in ("quitstart", "denied"):
         threading.Thread(target=click, daemon=True).start()
         until(lambda: installed() == NEW and ready(skip=pid), 90)
@@ -467,7 +473,14 @@ def case(rig, apps, name):
 
 
 ABORT = "#include <stdlib.h>\nint main(void) { abort(); }\n"
-BROKEN = {"schema": ABORT, "crash": ABORT, "hang": "#include <unistd.h>\nint main(void) { for (;;) sleep(60); }\n"}
+def unsaved():
+    place = hashlib.sha256(os.path.realpath(DATA).encode()).hexdigest()
+    name = f"user.uid.{os.getuid()}.{BUNDLE}.unsaved-pause.{place}"
+    return ('#include <notify.h>\n#include <stdlib.h>\n#include <unistd.h>\nint main(void) { int t; '
+            f'if (notify_register_check("{name}", &t) || notify_set_state(t, 1)) return 7; sleep(3); abort(); }}\n')
+
+
+BROKEN = {"unsaved": unsaved(), "schema": ABORT, "crash": ABORT, "hang": "#include <unistd.h>\nint main(void) { for (;;) sleep(60); }\n"}
 
 
 def main(names):
