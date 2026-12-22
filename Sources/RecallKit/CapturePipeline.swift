@@ -6,7 +6,7 @@ import RecallStorage
 public final class CapturePipeline {
     private let store: MomentStore
     private let provider: any ScreenSnapshotProvider
-    private let exclusions: ExclusionList
+    private let list: LiveExclusions
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
@@ -43,7 +43,8 @@ public final class CapturePipeline {
     public init(
         provider: any ScreenSnapshotProvider,
         store: MomentStore,
-        exclusions: ExclusionList,
+        exclusions: ExclusionList = .defaults,
+        live: LiveExclusions? = nil,
         redactor: Redactor = Redactor(),
         ocr: OCRFallback? = nil,
         shortestUpdateGap: TimeInterval = 0,
@@ -52,7 +53,7 @@ public final class CapturePipeline {
         self.clock = clock
         self.provider = provider
         self.store = store
-        self.exclusions = exclusions
+        list = live ?? LiveExclusions(exclusions)
         self.redactor = redactor
         self.ocr = ocr
         self.shortestUpdateGap = shortestUpdateGap
@@ -139,7 +140,7 @@ public final class CapturePipeline {
             bundleID: snapshot.bundleID,
             windowTitle: snapshot.windowTitle,
             url: snapshot.url,
-            exclusions: exclusions,
+            exclusions: list.current,
             isBrowser: snapshot.isBrowser
         ) {
             ocr?.leaveWindow()

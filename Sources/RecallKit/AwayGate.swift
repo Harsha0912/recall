@@ -79,7 +79,7 @@ public final class AwayGate: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         result.isAway = Self.audioStops(reasons)
-        result.screenAway = Self.screenStops(reasons)
+        result.screenAway = state.screenAway || Self.screenStops(reasons)
         return result
     }
 

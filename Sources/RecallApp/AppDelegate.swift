@@ -197,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !isQuitting else { return }
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
+                try ConfigFile.useSavedExclusions(in: &context)
                 let live = try makeSources(context: context)
                 self.context = context
                 todayReadAt = nil

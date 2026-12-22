@@ -18,7 +18,9 @@ extension FrameRecorder {
 
     private func startOrStopCapture() async {
         defer { watchVideoSpace() }
-        if wantsCapture && capturing && state.visualTrial != trialInEffect {
+        if wantsCapture, capturing,
+            state.visualTrial != trialInEffect || context.exclusions.version != listInEffect
+        {
             await stopCapture(keepOpenSegments: true)
         }
         let wanted = wantsCapture && (capturing ? videoGap.hold == nil : canStartVideo())
@@ -42,6 +44,8 @@ extension FrameRecorder {
         restartTask = nil
         let trial = state.visualTrial
         let discards = bufferDiscards
+        let exclusions = context.exclusions
+        let (list, version) = exclusions.versioned
         let rate =
             trial.steadySampling
             ? FrameKeeper.steadyFramesPerSecond : context.visualRecord.maxFramesPerSecond
@@ -59,12 +63,15 @@ extension FrameRecorder {
         var settings = FrameSourceSettings(
             resolutionScale: context.visualRecord.resolutionScale,
             maxFramesPerSecond: rate,
-            exclusions: context.config.exclusions,
+            exclusions: list,
             ledger: ledger,
             trial: trial
         )
         let frontWindow = self.frontWindow
-        let isAway = self.isAway
+        let recorderIsAway = self.isAway
+        let isAway: @Sendable () -> Bool = {
+            recorderIsAway() || exclusions.version != version
+        }
         settings.arrival = ArrivalBlock(isBlocked: isAway)
         missed = trial.steadySampling ? nil : MissedPictures()
         settings.missed = missed
@@ -104,6 +111,7 @@ extension FrameRecorder {
         capturing = true
         capturingSince = restartTiming.clock()
         trialInEffect = trial
+        listInEffect = version
         session = trial == .off ? nil : CaptureSessionID()
         self.inbox = inbox
         consumer = Task {

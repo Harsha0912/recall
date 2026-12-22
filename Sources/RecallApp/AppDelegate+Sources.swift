@@ -15,19 +15,21 @@ extension AppDelegate {
         LocalPlayLive.shared.use(coverage)
         let pipeline = try CapturePipeline.live(
             config: context.config,
+            exclusions: context.exclusions,
             store: context.database.moments,
             frames: frames,
             shortestUpdateGap: 30
         )
         let gate = awayGate
-        let isAway: @Sendable () -> Bool = { gate.isAway }
+        let exclusions = context.exclusions
+        let isAway: @Sendable () -> Bool = { gate.isAway || exclusions.isChanging }
         let pause = SavedPause(control: controller.control)
         let isPaused: @Sendable () -> Bool = { pause.isPaused }
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
             isAway: isAway,
-            isPaused: isPaused,
+            isPaused: { pause.isPaused || exclusions.isChanging },
             changes: pause.changes,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
             onReport: { [weak self] report in
@@ -37,7 +39,7 @@ extension AppDelegate {
         let recorders = LiveSources.standard(
             context: context,
             screenText: screenText,
-            isAway: { gate.isAway || pause.isPaused },
+            isAway: { isAway() || pause.isPaused },
             audioAway: { gate.stopsAudio || pause.isPaused },
             audioEpoch: { gate.audioEpoch },
             savedControl: { [control = controller.control] in

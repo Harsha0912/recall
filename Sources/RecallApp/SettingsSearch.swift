@@ -37,6 +37,8 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case systemAudio = "System Audio (Call Mode)"
     case meetingNotes = "Meeting notes"
     case browserAudio = "Review Unverified Browser Audio"
+    case excludedApps = "Never record an app"
+    case excludedSites = "Never record a website"
     case connectApps = "Manage Codex and Claude Desktop"
     case claudeCode = "Connect to Claude Code"
     case copyContext = "Copy Context for Claude"
@@ -82,6 +84,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .connectApps, .claudeCode, .copyContext, .screenImages, .firstAnswer,
             .agentInstructions:
             .aiApps
+        case .excludedApps, .excludedSites: .neverRecorded
         case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
@@ -108,6 +111,10 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .systemAudio: "speaker speakers sound music computer meeting"
         case .meetingNotes: "zoom teams microsoft webex call calls mic microphone transcript"
         case .browserAudio: "sound chrome safari website"
+        case .excludedApps:
+            "exclude excluded block blacklist ignore skip leave out private password"
+        case .excludedSites:
+            "exclude excluded block blacklist ignore skip leave out site web bank host domain"
         case .connectApps: "openai anthropic mcp connect assistant agent"
         case .claudeCode: "anthropic mcp terminal assistant agent"
         case .copyContext: "clipboard paste prompt"

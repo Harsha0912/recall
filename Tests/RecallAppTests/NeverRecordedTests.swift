@@ -1,0 +1,74 @@
+import Foundation
+import RecallCore
+import RecallKit
+import Testing
+
+@testable import RecallApp
+
+@MainActor
+@Test func aTypedWebsiteIsCheckedBeforeItIsAdded() {
+    func answer(_ text: String, _ entries: [ExclusionEntry] = []) -> (
+        entry: ExclusionEntry?, problem: String?
+    ) { NeverRecordedSection.answer(to: text, among: entries) }
+    for text in ["example.com", " https://Example.com/page?q=1 ", "*.example.com", "example.com."] {
+        #expect(answer(text).entry == .site("example.com"), "\(text)")
+        #expect(answer(text).problem == nil)
+    }
+    for text in ["", "   ", "example", "two words.com", "..", "https://"] {
+        #expect(answer(text).entry == nil && answer(text).problem != nil, "\(text)")
+    }
+    #expect(answer("www.chase.com").problem == "Recall already leaves out www.chase.com.")
+    let taken = answer("Example.com", [.site("https://example.com/")])
+    #expect(taken.entry == nil && taken.problem == "example.com is already in the list.")
+}
+
+@MainActor
+@Test func thePageShowsWhatIsInTheFile() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = SettingsModel(dataDirectory: folder, usage: { nil }, handle: { _ in })
+    model.section = .neverRecorded
+    model.refresh()
+    #expect(model.neverRecorded == [])
+    let file = ConfigFile.url(in: folder)
+    try Data(
+        #"{"excludedBundleIDs": ["com.example.A", "odd one"], "excludedHosts": ["a.example"]}"#.utf8
+    )
+    .write(to: file)
+    model.refresh()
+    #expect(
+        model.neverRecorded == [.app("com.example.A"), .app("odd one"), .site("a.example")]
+    )
+    #expect(model.neverRecorded?.map(\.isUnderstood) == [true, false, true])
+    try Data("{broken".utf8).write(to: file)
+    model.refresh()
+    #expect(model.neverRecorded == nil)
+}
+
+@Test func removingSaysWhenRecallsOwnListStillLeavesItOut() {
+    #expect(ExclusionEntry.site("chase.com").removalNote().contains("still leaves it out"))
+    #expect(ExclusionEntry.site("a.example").removalNote().contains("From now on"))
+}
+
+@MainActor
+@Test func thePageSaysWhatAnEntryReallyDoes() {
+    let parent = ExclusionEntry.site("example.com")
+    let child = ExclusionEntry.site("a.example.com")
+    #expect(child.removalNote(among: [parent, child]).contains("Another entry"))
+    #expect(parent.removalNote(among: [parent, child]).contains("From now on"))
+    #expect(
+        ExclusionEntry.site("localhost").isUnderstood && ExclusionEntry.site("com").isUnderstood
+    )
+    #expect(!ExclusionEntry.app("Slack").isUnderstood)
+    var list = ExclusionList.defaults
+    #expect(child.note(inUse: nil) == nil)
+    #expect(child.note(inUse: list)?.contains("config.json") == true)
+    list.hosts.append("example.com")
+    #expect(child.note(inUse: list) == nil)
+    let answer = NeverRecordedSection.answer(to: "www.example.com", among: [])
+    #expect(answer.entry == .site("www.example.com"))
+    #expect(answer.problem?.contains("For all of example.com") == true)
+    #expect(NeverRecordedSection.answer(to: "www.com", among: []).problem == nil)
+    #expect(NeverRecordedSection.unique([child, parent, child]) == [child, parent])
+}
