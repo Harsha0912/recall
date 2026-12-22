@@ -34,34 +34,37 @@ package struct NewerFirst {
     }
 
     func ordered(_ matches: [SearchItem]) -> [SearchItem] {
-        let sorted = matches.map { ($0, score($0, matching: $0.score)) }
-            .enumerated()
-            .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }
-            .map { (offset: $0.offset, item: $0.element.0) }
-        guard keepsTiedPagesFirst else { return sorted.map(\.item) }
-        let pages = sorted.filter { $0.item.score > 0 && Self.isPage($0.item) }
-        let tied = Dictionary(grouping: pages, by: \.item.score)
-        var waiting = pages.sorted { $0.item.score > $1.item.score }[...]
+        let totals = matches.map { score($0, matching: $0.score) }
+        let isBefore = { (left: Int, right: Int) in
+            (totals[right], left) < (totals[left], right)
+        }
+        let order = matches.indices.sorted(by: isBefore)
+        guard keepsTiedPagesFirst else { return order.map { matches[$0] } }
+        var waiting = matches.indices
         var placed: Set<Int> = []
         var result: [SearchItem] = []
-        for match in sorted {
-            while let page = waiting.first, placed.contains(page.offset) { waiting.removeFirst() }
-            if !Self.isPage(match.item), let best = waiting.first?.item.score,
-                best <= match.item.score
-            {
-                for page in tied[match.item.score] ?? []
-                where page.offset < match.offset && placed.insert(page.offset).inserted {
-                    result.append(page.item)
+        for index in order {
+            var tied: [Int] = []
+            while let next = waiting.first {
+                if !placed.contains(next) {
+                    guard next < index, Self.isTied(matches[next], with: matches[index]) else {
+                        break
+                    }
+                    tied.append(next)
                 }
+                waiting.removeFirst()
             }
-            if placed.insert(match.offset).inserted { result.append(match.item) }
+            for place in tied.sorted(by: isBefore) + [index]
+            where placed.insert(place).inserted {
+                result.append(matches[place])
+            }
         }
         return result
     }
 
-    private static func isPage(_ item: SearchItem) -> Bool {
-        if case .screen = item.source { return true }
-        return false
+    private static func isTied(_ page: SearchItem, with line: SearchItem) -> Bool {
+        guard case .screen = page.source, case .audio = line.source else { return false }
+        return page.score > 0 && page.score == line.score
     }
 
     func score(_ item: SearchItem, matching score: Double) -> Double {

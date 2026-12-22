@@ -605,6 +605,59 @@ func anOldPageStaysBeforeANewerSpokenLineThatMatchesJustAsWell(strength: Double)
     #expect(ordered(items) == ["a line said today", "best page", "old page"])
 }
 
+@Test(arguments: [2.0 / 11, 2.0 / 12])
+func aTiedPageNeverPassesALineThatWasAheadOfIt(score: Double) {
+    let items = [
+        match("a line said yesterday", spoken: true, daysAgo: 1, score: score),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "a line said yesterday", "old page"])
+}
+
+private struct FixedRandom: RandomNumberGenerator {
+    private var state: UInt64 = 22
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
+}
+
+@Test func keepingTiedPagesFirstOnlyRestoresTheOldOrder() {
+    var random = FixedRandom()
+    for _ in 0..<200 {
+        let items = (0..<30).map { index in
+            match(
+                "\(index)",
+                spoken: Bool.random(using: &random),
+                daysAgo: Double.random(in: 0...20, using: &random),
+                score: Double(Int.random(in: 0...6, using: &random)) / 40
+            )
+        }.sorted { $0.score > $1.score }
+        let newer = NewerFirst(
+            query: "ottilie fence",
+            matches: 200,
+            strength: NewerFirst.forPeople,
+            now: MeaningFixture.start
+        )
+        let old = items.map(\.text)
+        let totals = items.map { newer.score($0, matching: $0.score) }
+        let shown = newer.ordered(items).map { old.firstIndex(of: $0.text)! }
+
+        #expect(shown.sorted() == Array(items.indices))
+        for (place, first) in shown.enumerated() {
+            for second in shown[(place + 1)...] where totals[first] < totals[second] {
+                #expect(first < second)
+            }
+        }
+    }
+}
+
 @Test func aTiedPageMovesUpOnceTheBetterPageHasItsPlace() {
     let items = [
         match("best page", daysAgo: 0.01, score: 2.0 / 11),
