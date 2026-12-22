@@ -29,7 +29,7 @@ package struct UpdateNowClient {
         case unconfirmed
     }
 
-    private struct Unsent: Error {}
+    private struct Unsent: Error { let line: String }
 
     private struct Followed {
         var last: AppStatus
@@ -53,6 +53,16 @@ package struct UpdateNowClient {
         "Recall didn’t answer, so nothing was requested. It may be busy. Run `recall status`, then try again."
     package static let unsent =
         "Recall’s private folder for update requests isn’t usable, so nothing was requested. Run `recall status`."
+    package static let fullDisk =
+        "This Mac’s disk is full, so the request couldn’t be sent and nothing was requested. Free up some space, then try again. An update that is already running continues."
+
+    static func unsentLine(_ error: any Error) -> String {
+        guard let code = (error as? POSIXError)?.code, [.ENOSPC, .EDQUOT].contains(code) else {
+            return unsent
+        }
+        return fullDisk
+    }
+
     package static let unconfirmedRequest =
         "Recall didn’t confirm this request and may still act on it. Run `recall update-now --follow` to see whether an update is running."
     package static let unready =
@@ -96,8 +106,8 @@ package struct UpdateNowClient {
         let outcome: Outcome
         do {
             outcome = try request(mode, wait: wait, say: say)
-        } catch is Unsent {
-            outcome = refuse(Self.unsent)
+        } catch let error as Unsent {
+            outcome = refuse(error.line)
         }
         say(outcome.line)
         return outcome
@@ -240,7 +250,7 @@ package struct UpdateNowClient {
             session: session,
             historyBefore: action == .check ? historyBefore ?? second : nil
         )
-        do { try box.post(request) } catch { throw Unsent() }
+        do { try box.post(request) } catch { throw Unsent(line: Self.unsentLine(error)) }
         if let reply = waitForAnswer(request, launch: launch, pid: app.pid, for: Self.answerLimit) {
             return reply
         }
