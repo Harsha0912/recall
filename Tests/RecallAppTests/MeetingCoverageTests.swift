@@ -177,7 +177,7 @@ struct MeetingCoverageTests {
         let fixture = Fixture()
         let controller = fixture.controller
         func lose(_ from: Double, _ to: Double) {
-            controller.microphoneLost(
+            controller.audioLost(
                 fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
             )
         }
@@ -204,7 +204,7 @@ struct MeetingCoverageTests {
         try fixture.see(.possible(zoom))
         try fixture.see(.possible(zoom))
         try fixture.see(.possible(zoom))
-        fixture.controller.microphoneLost(
+        fixture.controller.audioLost(
             fixture.start...fixture.start.addingTimeInterval(3)
         )
         try fixture.see(.none)

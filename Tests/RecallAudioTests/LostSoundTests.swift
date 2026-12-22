@@ -62,7 +62,7 @@ struct LostSoundTests {
             }
         )
         let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
-        recorder.onMicrophoneLoss { range in lost.withLock { $0.append(range) } }
+        recorder.onLostSound { range in lost.withLock { $0.append(range) } }
         try await recorder.start()
         let busy = save == .keptForLater || save == .noteFails
         if busy { try writer.database.execute("BEGIN IMMEDIATE") }
@@ -115,6 +115,70 @@ struct LostSoundTests {
         await queue.waitUntilDone()
         #expect(input.missedSamples.withLock { $0 } == (playing ? input.samples.count : 0))
         withExtendedLifetime(playback) {}
+    }
+
+    @Test(arguments: [true, false])
+    func aPauseReportsTheClipsItDropsAndALockDoesNot(pause: Bool) async throws {
+        let context = try makeTestContext()
+        defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+        let engine = GatedEngine()
+        let pipeline = TranscriptionPipeline(
+            engine: engine,
+            makeDiarizer: { _ in nil },
+            database: context.database,
+            storedAudio: FakeStoredAudio()
+        )
+        let mic = FakeAudioInput()
+        let recorder = AudioRecorder(
+            context: context,
+            chunkHandler: pipeline,
+            inputs: [.mic: mic],
+            options: AudioRecorderOptions(streams: [.mic]),
+            timing: .fast,
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            reportsStreamCounts: true
+        )
+        let lost = OSAllocatedUnfairLock<[ClosedRange<Date>]>(initialState: [])
+        recorder.onLostSound { range in lost.withLock { $0.append(range) } }
+        try await recorder.start()
+        let start = Date() - 70
+        let words = TestAudio.syllables(seconds: 65)
+        mic.push(words, startingAt: start)
+        let audio = context.database.audioSegments
+        #expect(await eventually { await engine.waitingCount == 1 })
+        #expect(
+            await eventually {
+                (try? audio.segments(from: .distantPast, to: .distantFuture).count) == 2
+            }
+        )
+        let heard = "processed samples \(words.count),"
+        #expect(await eventually { await recorder.statusDetails().contains { $0.contains(heard) } })
+        var state = RecordingState(paused: pause)
+        state.isAway = !pause
+        await recorder.apply(state)
+        let ranges = lost.withLock { $0 }
+        #expect(ranges.contains { $0.contains(start + 45) } == pause)
+        #expect(ranges.contains { $0.contains(start + 62) } == pause)
+        #expect(!ranges.contains { $0.contains(start + 10) })
+        await engine.openGate()
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        await pipeline.waitUntilIdle()
+    }
+
+    @Test(arguments: [true, false])
+    func aShortWordBeforeAGapIsReportedAndANoiseIsNot(word: Bool) {
+        var chunker = AudioChunker(stream: .mic, detector: ThresholdDetector())
+        let start = Date()
+        let sound = TestAudio.tone(seconds: word ? 0.5 : 0.06) + TestAudio.silence(seconds: 0.2)
+        #expect(chunker.append(sound, startingAt: start).isEmpty)
+        #expect(chunker.takeSpeechTooShortToKeep() == nil)
+        #expect(chunker.append(TestAudio.silence(seconds: 1), startingAt: start + 5).isEmpty)
+        let range = chunker.takeSpeechTooShortToKeep()
+        #expect((range != nil) == word)
+        #expect(range.map { $0.contains(start + 0.2) } ?? true)
+        #expect(chunker.takeSpeechTooShortToKeep() == nil)
     }
 
     @Test func onlyAudibleSoundCountsAsMissed() {

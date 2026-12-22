@@ -546,7 +546,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
                 return
             }
             guard filterTask == nil, appliedFilter == filter else {
-                held.miss(piece.samples[...])
+                if sourceStarted { held.miss(piece.samples[...]) }
                 ledger.dropped(.settling, piece.seconds)
                 return
             }

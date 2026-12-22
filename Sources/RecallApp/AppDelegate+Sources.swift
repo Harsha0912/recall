@@ -45,8 +45,8 @@ extension AppDelegate {
         ).map { source -> any StatusSource in
             if let audio = source as? AudioRecorder {
                 statusItem.audio = audio
-                audio.onMicrophoneLoss { [weak self] range in
-                    Task { @MainActor in self?.meetings.microphoneLost(range) }
+                audio.onLostSound { [weak self] range in
+                    Task { @MainActor in self?.meetings.audioLost(range) }
                 }
             }
             guard let recorder = source as? any CaptureSource else { return source }
