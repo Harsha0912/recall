@@ -28,6 +28,11 @@ struct FrameHold<Item> {
         unaccountedSince == nil && dropBefore.map { time >= $0 } ?? true
     }
 
+    func accepts(from time: Instant, checkedFrom: Instant) -> Bool {
+        let isAccounted = unaccountedSince == nil || lastEvent.map { checkedFrom > $0 } ?? false
+        return isAccounted && dropBefore.map { time >= $0 } ?? true
+    }
+
     func holds(_ isMatch: (Item) -> Bool) -> Bool {
         items.contains { isMatch($0.item) }
     }

@@ -32,6 +32,10 @@ final class HeldFrames: @unchecked Sendable {
         }
     }
 
+    func accepts(from time: ContinuousClock.Instant, checkedFrom: ContinuousClock.Instant) -> Bool {
+        lock.withLock { hold.accepts(from: time, checkedFrom: checkedFrom) }
+    }
+
     @discardableResult
     func add(_ frame: ScreenFrame) -> Bool {
         guard let copy = PixelBuffers.copy(frame.pixelBuffer) else {

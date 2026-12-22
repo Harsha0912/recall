@@ -119,10 +119,25 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
     private let now: @Sendable () -> ContinuousClock.Instant
     public let surveys: SurveyWatch
     let screenshots: ScreenshotTimes
+    let extras: ExtraScreenshots?
     private let write: @Sendable (String) -> Void
 
-    public init(
+    public convenience init(
         reportsSurveyCounts: Bool = false,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        write: @escaping @Sendable (String) -> Void = FrameLedger.log
+    ) {
+        self.init(
+            reportsSurveyCounts: reportsSurveyCounts,
+            extraScreenshots: nil,
+            now: now,
+            write: write
+        )
+    }
+
+    init(
+        reportsSurveyCounts: Bool = false,
+        extraScreenshots: ExtraScreenshots.Count?,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         write: @escaping @Sendable (String) -> Void = FrameLedger.log
     ) {
@@ -130,7 +145,11 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         self.now = now
         self.write = write
         surveys = SurveyWatch(name: "visual filter", now: now, write: write)
-        screenshots = ScreenshotTimes(write: write)
+        let screenshots = ScreenshotTimes(write: write)
+        self.screenshots = screenshots
+        extras = extraScreenshots.map {
+            ExtraScreenshots(times: screenshots, count: $0, now: now)
+        }
         if reportsSurveyCounts { tally.surveyCounts = ScreenSurveyCounts() }
     }
 
