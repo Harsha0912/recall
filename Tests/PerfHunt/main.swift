@@ -1,0 +1,44 @@
+import Foundation
+import RecallScreen
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let words = Array(CommandLine.arguments.dropFirst())
+let verb = words.first ?? ""
+
+func number(_ index: Int, _ fallback: Double) -> Double {
+    words.count > index ? Double(words[index]) ?? fallback : fallback
+}
+
+func scenes(_ index: Int) -> [Scene] {
+    words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
+}
+
+switch verb {
+case "text":
+    for scene in scenes(1) {
+        try TextRuns.text(scene, ticks: Int(number(2, 900)), gap: number(3, 30))
+    }
+case "parts":
+    for scene in scenes(1) { TextRuns.parts(scene, rounds: 60) }
+case "loop":
+    try TextRuns.loop(scenes(1)[0], seconds: number(2, 20))
+case "day":
+    try await TextRuns.day(hours: Int(number(1, 8)), engine: words.count > 2 ? words[2] : "hash")
+case "video":
+    try await VideoRuns.recorder(
+        width: Int(number(1, 2_056)), height: Int(number(2, 1_328)), minutes: number(3, 12)
+    )
+case "hold":
+    VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
+case "stages":
+    try await AudioRuns.stages(Array(words.dropFirst()))
+case "whole":
+    try await AudioRuns.whole(
+        Array(words.dropFirst(3)), minutes: Int(number(1, 12)), relabels: words[2] == "relabel"
+    )
+case "wake":
+    try await WakeRuns.run(words[1], seconds: number(2, 60))
+default:
+    print("unknown")
+    exit(2)
+}
