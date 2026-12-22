@@ -26,11 +26,7 @@ private func report(
     let steps = OnboardingStep.steps(for: report(.granted, .denied, .notAsked))
     #expect(steps.map(\.permission) == [.accessibility, .screenRecording, .microphone])
     #expect(steps.map(\.isDone) == [true, false, false])
-<<<<<<< ce205ea358ef5c54d6bccb10a8a4de30e2bb68ba
-    #expect(steps.map(\.buttonTitle) == ["Allowed", "Allow…", "Allow…"])
-=======
-    #expect(steps.map(\.buttonTitle) == ["Granted", "Open System Settings…", "Allow…"])
->>>>>>> 28764436e228e047f81e3d771c44c52dc474b915
+    #expect(steps.map(\.buttonTitle) == ["Granted", "Allow…", "Allow…"])
 }
 
 @Test func theListsAreExplainedWithoutDraggingAndOnlyScreenRecordingMayReopen() {

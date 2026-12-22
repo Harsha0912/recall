@@ -367,26 +367,19 @@ struct OnboardingStepRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-<<<<<<< ce205ea358ef5c54d6bccb10a8a4de30e2bb68ba
-            if isNext {
-                allow.buttonStyle(.borderedProminent)
-            } else {
-                allow
-=======
             if step.isDone {
                 Text(step.buttonTitle)
                     .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            } else if isNext {
+                allow.buttonStyle(.borderedProminent)
             } else {
-                Button(step.buttonTitle, action: onAllow)
-                    .accessibilityLabel("\(step.title): \(step.buttonTitle)")
->>>>>>> 28764436e228e047f81e3d771c44c52dc474b915
+                allow
             }
         }
     }
 
     private var allow: some View {
         Button(step.buttonTitle, action: onAllow)
-            .disabled(step.isDone)
             .accessibilityLabel("\(step.title): \(step.buttonTitle)")
     }
 }
