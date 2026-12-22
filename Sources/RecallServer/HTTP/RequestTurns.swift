@@ -22,6 +22,8 @@ final class RequestTurns: Sendable {
         state = OSAllocatedUnfairLock(initialState: State(free: self.limit))
     }
 
+    var counts: String { state.withLock { "free \($0.free) waiting \($0.waiting.count)" } }
+
     var waitingCount: Int { state.withLock { $0.waiting.count } }
 
     func whileHeld<Value: Sendable>(

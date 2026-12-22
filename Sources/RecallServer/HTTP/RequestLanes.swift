@@ -136,8 +136,11 @@ final class RequestLanes: Sendable {
         _ size: QuestionSize?,
         _ work: @escaping @Sendable () async -> HTTPResponse
     ) async -> HTTPResponse {
+        let trace = ServerTrace.current
+        trace?.mark("server \(size.map { "\($0)" } ?? "no line") small \(small.counts) big \(big.counts) searching \(searching.counts)")
         let question: @Sendable () async -> HTTPResponse = { [self] in
-            await onQuestionThreads(work)
+            trace?.mark("server has its turn")
+            return await onQuestionThreads(work)
         }
         do {
             switch size {
@@ -201,6 +204,10 @@ final class RequestThreads: TaskExecutor {
         label = "io.github.harsha0912.recall.server." + name
         self.qos = qos
         self.limit = limit
+    }
+
+    func run(_ work: @escaping @Sendable () -> Void) {
+        DispatchQueue(label: label, qos: qos).async(execute: work)
     }
 
     func enqueue(_ job: consuming ExecutorJob) {

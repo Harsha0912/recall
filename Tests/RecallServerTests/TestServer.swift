@@ -7,6 +7,13 @@ import Testing
 
 @testable import RecallServer
 
+enum TestLanes {
+    static func make() -> RequestLanes {
+        ProcessInfo.processInfo.environment["TRACE_SHARED"] == nil
+            ? RequestLanes(turns: 4) : .shared
+    }
+}
+
 struct TestServer {
     let folder: URL
     let database: RecallDatabase
@@ -20,7 +27,7 @@ struct TestServer {
     static func start(
         allowedOrigins: [String] = [],
         claudeHidden: ShareFilter = ShareFilter(),
-        lanes: RequestLanes = RequestLanes(turns: 4)
+        lanes: RequestLanes = TestLanes.make()
     ) async throws -> TestServer {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("recall-server-tests-\(UUID().uuidString)")
