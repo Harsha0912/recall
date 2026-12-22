@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 2 ] || { echo "Usage: Tests/PageMap/map.sh BROWSER EMPTY_FOLDER"; exit 2; }
+[ $# = 2 ] || [ $# = 3 ] || { echo "Usage: Tests/PageMap/map.sh BROWSER EMPTY_FOLDER"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 browser=$1 work=$2
 here=$(cd "$(dirname "$0")" && pwd)
@@ -11,5 +11,5 @@ xcrun swiftc -O -swift-version 5 "$here/map.swift" -o "$work/tool" 2>&1 | grep e
 . "$here/browsers.sh"
 binary=/usr/bin/true
 [ "$browser" = safari ] || fetch "$browser" || finish 26
-/usr/bin/python3 -B "$here/map.py" "$work" "$browser" "$binary" 2>&1
+/usr/bin/python3 -B "$here/map.py" "$work" "$browser" "$binary" ${3:+"$3"} 2>&1
 finish $?

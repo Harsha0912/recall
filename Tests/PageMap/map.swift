@@ -117,6 +117,26 @@ case "colors":
         let found = shares(path, wanted).filter { $0.value >= 0.12 }
         print(path, found.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value * 100))" }.joined(separator: " "))
     }
+case "write":
+    guard front() else { print(false); exit(0) }
+    for letter in args[3] {
+        let unit = Array(String(letter).utf16)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            event?.flags = []
+            event?.keyboardSetUnicodeString(stringLength: unit.count, unicodeString: unit)
+            event?.post(tap: .cghidEventTap)
+        }
+        usleep(15_000)
+    }
+    print(true)
+case "click":
+    guard front(), let x = Double(args[3]), let y = Double(args[4]) else { print(false); exit(0) }
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(60_000)
+    }
+    print(true)
 case "about":
     var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0

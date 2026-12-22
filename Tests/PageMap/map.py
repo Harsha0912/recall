@@ -81,6 +81,38 @@ def seal(value):
     say("SEALED END", len(body))
 
 
+def field(step):
+    time.sleep(1.2)
+    try:
+        rows = json.loads(tool("about", "AXTextField", "AXWindow") or "[]")
+    except ValueError:
+        rows = []
+    shown = [[row.get("AXIdentifier", "")[:40], row.get("AXTitle"), row.get("AXValue"), row.get("AXFocused")] for row in rows]
+    found = json.loads(tool("small") or "{}").get("tree", {})
+    result["notes"][f"field {step}"] = [shown, [area.get("url") for area in found.get("areas") or []]]
+    say("FIELD", step)
+
+
+def typing(kind):
+    tool("front")
+    field(f"{kind}, before")
+    tool("key", 37, "c")
+    field(f"{kind}, chosen")
+    tool("write", "news.example.com")
+    field(f"{kind}, typed")
+    tool("click", 700, 500)
+    field(f"{kind}, page clicked")
+    tool("key", 37, "c")
+    tool("write", "news.example.com")
+    tool("key", 48, "t")
+    field(f"{kind}, other page")
+    tool("key", 48, "ts")
+    field(f"{kind}, back")
+    tool("key", 53)
+    tool("key", 53)
+    field(f"{kind}, escape")
+
+
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web = f"http://127.0.0.1:{server.server_address[1]}"
@@ -127,6 +159,16 @@ try:
     pid = launch(web + "/plain")
     if tool("access") != "true":
         raise RuntimeError("no access")
+    if safari and len(sys.argv) > 4:
+        time.sleep(3)
+        launch(web + "/story")
+        goal["path"] = "/story"
+        time.sleep(3)
+        typing("page")
+        launch(web + "/paper.pdf")
+        time.sleep(4)
+        typing("paper")
+        raise RuntimeError("only typing")
     for step, seconds in [("nothing asked", 12), ("AXManualAccessibility", 10), ("AXEnhancedUserInterface", 10)]:
         if step.startswith("AX"):
             result["notes"][step] = tool("ask", step)
