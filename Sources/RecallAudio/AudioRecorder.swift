@@ -108,7 +108,7 @@ public actor AudioRecorder: CaptureSource {
                 speechCheck: speechCheck,
                 saveGate: saveGate,
                 onLoss: { range in
-                    _ = range
+                    if stream == .mic { lostSound.withLock { $0 }(range) }
                 },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
@@ -356,7 +356,7 @@ public actor AudioRecorder: CaptureSource {
         if state.paused, let queue {
             let dropped = await queue.dropWaiting()
             let report = lostSound.withLock { $0 }
-            _ = (saver.delete(segments: dropped), report)
+            saver.delete(segments: dropped).forEach(report)
             if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
                 meetingEnd.report(false)
             }

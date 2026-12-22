@@ -441,6 +441,7 @@ actor StreamRecorder {
             phase = .off
             return
         }
+        incompleteMeeting = inputGeneration
         retryTask?.cancel()
         retryTask = Task { [weak self, wait = timing.wait] in
             await wait(delay)
@@ -506,7 +507,8 @@ actor StreamRecorder {
 
     private func reportShortSpeech() {
         guard let range = chunker.takeSpeechTooShortToKeep() else { return }
-        _ = range
+        incompleteMeeting = inputGeneration
+        onLoss(range)
     }
 
     private enum Judged {
@@ -601,7 +603,8 @@ actor StreamRecorder {
         switch write(chunk, outcome: outcome, permission: permission) {
         case .saved, .failed(kept: true): return
         case .failed(kept: false):
-            return
+            incompleteMeeting = inputGeneration
+            onLoss(chunk.range)
         case .refused where isEndingMeeting: endClips.append(clip)
         case .refused:
             onLoss(chunk.range)
