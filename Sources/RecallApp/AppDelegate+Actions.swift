@@ -54,6 +54,12 @@ extension AppDelegate {
                 return
             }
             showSettings(.general)
+        case .finishSetup:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            controller.update { $0.hasReopenedSetup = true }
+            OnboardingWindow.shared(for: dataDirectory).showSetup()
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:

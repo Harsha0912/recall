@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -30,6 +31,58 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(900))
     #expect(try !controller.control.read().paused)
     #expect(controller.state.pausedUntil == nil)
+}
+
+@MainActor
+@Test func theFirstSaveEndsTheOfferToFinishSetup() async throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let database = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent("recall.db"),
+        keyStore: InMemoryKeyStore()
+    )
+    let controller = makeController()
+    try controller.perform(.pause)
+    controller.update {
+        $0.isDatabaseOpen = true
+        $0.hasEverSaved = false
+    }
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.isSetupUnfinished)
+
+    _ = try database.pins.insert(Pin(time: start, app: "Notes", title: "Generated"))
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == true)
+    #expect(!controller.state.isSetupUnfinished)
+
+    _ = try database.deleteRecords(from: .distantPast, to: .distantFuture)
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == true)
+
+    controller.update { $0.hasEverSaved = nil }
+    await controller.noticeFirstSave(in: database)
+    #expect(controller.state.hasEverSaved == nil)
+}
+
+@MainActor
+@Test func aSavedScreenEndsTheOfferToFinishSetupAtOnce() {
+    let controller = makeController()
+    controller.update { $0.hasEverSaved = false }
+    controller.show(.captured(.unchanged, momentCount: 0))
+    #expect(controller.state.hasEverSaved == false)
+
+    let moment = Moment(
+        timestamp: start,
+        appName: "Notes",
+        bundleID: "example.notes",
+        windowTitle: "Draft",
+        text: "generated",
+        source: .accessibility
+    )
+    controller.show(.captured(.saved(moment), momentCount: 1))
+    #expect(controller.state.hasEverSaved == true)
 }
 
 @MainActor

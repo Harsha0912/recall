@@ -39,6 +39,8 @@ struct MenuState: Equatable {
     var storageLimitNote: String?
     var upgrade: UpgradeProgress?
     var momentCount: Int?
+    var hasEverSaved: Bool?
+    var hasReopenedSetup = false
     var lastScreenText: Date?
     var lastMicEnd: Date?
     var today: TodaySummary?
@@ -187,6 +189,16 @@ struct MenuState: Equatable {
                 + "in the Recall menu. Then choose Retry."
         }
         return Self.preserveHistory
+    }
+
+    var isSetupUnfinished: Bool {
+        guard hasEverSaved == false, isDatabaseOpen, !isAway, stillClosing.isEmpty, !isPausing
+        else { return false }
+        return phase == .paused(until: nil)
+    }
+
+    var reopenAction: MenuAction {
+        isSetupUnfinished && !hasReopenedSetup ? .finishSetup : .openSearchPage
     }
 
     var isSetupPending: Bool {

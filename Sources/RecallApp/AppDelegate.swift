@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         -> Bool
     {
         if OnboardingWindow.shared(for: dataDirectory).bringForwardIfVisible() { return false }
-        openSearchPage()
+        handle(controller.state.reopenAction)
         return false
     }
 
@@ -180,10 +180,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lifecycleCoordinator.sources = live
                 databaseWatch = DatabaseFileWatch(dataDirectory: directory)
                 let pending = (try? context.database.hasPendingBackupRemoval()) != false
+                let hasEverSaved = try? context.database.hasEverSaved()
                 controller.update {
                     $0.isDatabaseOpen = true
                     $0.initialPauseUnconfirmed = false
                     $0.backupRemovalPending = pending
+                    $0.hasEverSaved = hasEverSaved
                 }
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")

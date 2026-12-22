@@ -457,6 +457,50 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
 }
 
 @MainActor
+@Test func finishingSetupReplacesTheReopenedWindowThatCannotStart() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true))
+    try OnboardingRecord(skipped: []).save(in: directory)
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let model = owner.makeModel(
+        returning: true,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    #expect(model.keepsRecording)
+    _ = owner.makeWindow(model: model)
+    owner.closeLastPage()
+    #expect(owner.window == nil)
+    #expect(try control.read().paused)
+}
+
+@MainActor
+@Test func finishingSetupLaterStartsAgainFromTheFirstPage() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try RecordingControl(dataDirectory: directory).write(RecordingState(paused: true))
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let window = owner.makeWindow(model: model)
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    owner.closeLastPage()
+    #expect(owner.window === window)
+
+    setup.rootView.onFinish()
+    #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    owner.closeLastPage()
+    #expect(owner.window == nil)
+}
+
+@MainActor
 @Test func theWindowSaysSoWhenAnotherChangeRefusesTheStart() throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -481,5 +525,30 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
 
     setup.rootView.onFinish()
     #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    #expect(try !control.read().paused)
+}
+
+@MainActor
+@Test func closingSetupAgainLeavesAResumedRecordingAlone() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("setup-\(UUID().uuidString)")
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    let owner = OnboardingWindow(dataDirectory: directory)
+    func close() {
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { report(.granted, .granted, .granted) }
+        )
+        _ = owner.windowShouldClose(owner.makeWindow(model: model))
+    }
+    owner.firstPauseSaved = false
+    close()
+    #expect(owner.window == nil)
+    #expect(try control.read().paused)
+    try control.write(RecordingState(paused: false))
+    close()
+    #expect(owner.window == nil)
     #expect(try !control.read().paused)
 }

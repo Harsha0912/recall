@@ -29,6 +29,9 @@ enum MenuModel {
         }
         if let notice = state.lostChoiceNotice { entries.append(notice) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
+        if state.isSetupUnfinished {
+            entries.append(.button(MenuButton(title: "Finish Setup…", action: .finishSetup)))
+        }
         entries += [
             .separator,
             .button(
@@ -330,6 +333,7 @@ extension MenuState {
         case .asleep: "Paused While Asleep"
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
+        case .paused where isSetupUnfinished: "Paused • Setup Not Finished"
         default: stateLine
         }
     }
