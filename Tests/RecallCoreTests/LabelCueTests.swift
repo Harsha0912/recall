@@ -91,12 +91,13 @@ func unusualCharactersAlwaysRunTheLabelRules(character: String) {
     #expect(letters.firstMatch(in: text, range: whole) == nil)
     #expect(plain.count > 30_000)
     for word in ["pin", "security", "code", "cvv", "cvc", "csc", "card", "number"] {
-        for letter in Set(word) {
-            let one = try NSRegularExpression(
-                pattern: String(letter),
-                options: [.caseInsensitive]
-            )
-            #expect(one.firstMatch(in: text, range: whole) == nil)
+        let letters = Array(word)
+        for length in 1...3 {
+            for start in 0...(letters.count - length) {
+                let part = String(letters[start..<(start + length)])
+                let one = try NSRegularExpression(pattern: part, options: [.caseInsensitive])
+                #expect(one.firstMatch(in: text, range: whole) == nil, "\(part)")
+            }
         }
     }
 }
