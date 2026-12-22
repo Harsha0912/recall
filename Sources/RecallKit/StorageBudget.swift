@@ -126,7 +126,7 @@ public struct BudgetReport: Equatable, Sendable {
         return line + " Still over budget." + failures
     }
 
-    public func deletionNote(calendar: Calendar = .current, locale: Locale = .current) -> String? {
+    func deletionNote(calendar: Calendar, locale: Locale) -> String? {
         var kinds: [String] = []
         if !videoSegments.isEmpty || localOnly > 0 { kinds.append("video") }
         if !audioSegments.isEmpty { kinds.append("sound") }

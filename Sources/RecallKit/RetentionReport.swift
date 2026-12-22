@@ -30,6 +30,14 @@ public struct RetentionReport: Equatable, Sendable {
         self.frames = frames
     }
 
+    public func limitNote(calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        guard let budget, let note = budget.deletionNote(calendar: calendar, locale: locale)
+        else { return nil }
+        let isLow = policy.fitsFreeSpace && budget.budget < policy.budgetBytes ?? 0
+        return note + " To keep more, \(isLow ? "free up space or " : "")set a higher limit in "
+            + "config.json."
+    }
+
     public var summary: String {
         let verb = dryRun ? "Would delete" : "Deleted"
         let audio = "\(audioSegments.count) audio files older than \(policy.audioDays) days"

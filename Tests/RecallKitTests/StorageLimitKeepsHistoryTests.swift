@@ -370,21 +370,44 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     #expect(try history.videoFiles() == before)
 }
 
-@Test func theNoteSaysWhatTheLimitDeletedAndHowNew() throws {
+@Test func theNoteSaysWhatTheLimitDeletedAndWhatToDo() throws {
     let history = try History(videoPerDay: 2_800_000_000, days: 13)
     defer { history.remove() }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = .gmt
     func note(_ report: RetentionReport) -> String? {
-        report.budget?.deletionNote(calendar: calendar, locale: Locale(identifier: "en_US"))
+        report.limitNote(calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+    func expected(_ report: RetentionReport, _ advice: String) throws -> String {
+        let newest = try #require(report.budget?.videoSegments.map(\.startedAt).max())
+        let day = calendar.component(.day, from: newest)
+        return "Recall reached its storage limit and deleted video from January \(day) and "
+            + "earlier. To keep more, \(advice) in config.json."
     }
 
-    #expect(note(try history.clean(free: gigabyte)) == nil)
-    let report = try history.clean(policy(20), free: gigabyte)
-    let newest = try #require(report.budget?.videoSegments.map(\.startedAt).max())
-    let day = calendar.component(.day, from: newest)
-    #expect(
-        note(report)
-            == "Recall reached its storage limit and deleted video from January \(day) and earlier."
-    )
+    var schedule = RetentionSchedule()
+    #expect(note(try history.clean(&schedule, at: 0, free: gigabyte)) == nil)
+    for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
+    let low = try history.clean(&schedule, at: 6, free: gigabyte)
+    #expect(try note(low) == expected(low, "free up space or set a higher limit"))
+
+    let byHand = try history.clean(policy(20), at: 6, free: gigabyte)
+    #expect(try note(byHand) == expected(byHand, "set a higher limit"))
+}
+
+@Test func manyRestartsOnAFullDiskDeleteNothingMore() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: 0)
+    for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
+    try history.clean(&schedule, at: 6, free: 0)
+    let before = try history.videoFiles()
+
+    for restart in 0..<6 {
+        var restarted = RetentionSchedule()
+        try history.clean(&restarted, at: 6 + Double(restart) / 10, free: 0)
+    }
+
+    #expect(try history.videoFiles() == before)
 }

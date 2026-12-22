@@ -10,7 +10,7 @@ With generated history on `main`, 36 GB of video and 1 GB free, one cleanup left
 - **What was added** is the smaller of two numbers: how much Recall's size grew since the last cleanup, and the size of the video and audio recorded since then. The first leaves room for what expired. The second means that a wrong or partial size can't cost old history.
 - **The last cleanup's time and size stay in memory.** After a start, the first cleanup deletes nothing for lack of space. Nothing new is stored. A cleanup that fails doesn't move the mark.
 - **Copies of the database from before an upgrade still go first** when space is low. They repeat what the database holds.
-- **Settings > Storage says when the limit deleted something,** what kind and how new. The line stays until the limit deletes again or Recall quits.
+- **Settings > Storage says when the limit deleted something,** what kind, how new and how to keep more. Freeing space is suggested only when low space caused it. The line stays until the limit deletes again or Recall quits.
 
 ## What stays the same
 
