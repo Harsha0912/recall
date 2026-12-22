@@ -84,9 +84,7 @@ enum MenuModel {
                             [
                                 .button(
                                     MenuButton(
-                                        title: offer.endpoint.app == .zoom
-                                            ? "Mark Microphone Notes"
-                                            : "Allow This App’s Audio During Call",
+                                        title: offer.menuTitle,
                                         action: .replyToMeeting(offer, true)
                                     )
                                 ),
