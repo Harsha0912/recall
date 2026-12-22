@@ -122,7 +122,7 @@ final class MeetingNotesModel: ObservableObject {
     var missesTheEnd: Bool { incomplete || endsMidSpeech }
     static let silentNote =
         "No sound from the browser was recorded, so other people may be missing."
-    static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
+    static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
 

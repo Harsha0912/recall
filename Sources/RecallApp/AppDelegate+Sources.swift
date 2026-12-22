@@ -43,7 +43,12 @@ extension AppDelegate {
             frames: frames,
             liveCoverage: coverage
         ).map { source -> any StatusSource in
-            if let audio = source as? AudioRecorder { statusItem.audio = audio }
+            if let audio = source as? AudioRecorder {
+                statusItem.audio = audio
+                audio.onMicrophoneLoss { [weak self] range in
+                    Task { @MainActor in self?.meetings.microphoneLost(range) }
+                }
+            }
             guard let recorder = source as? any CaptureSource else { return source }
             return AwayAwareSource(wrapping: recorder, gate: gate)
         }
