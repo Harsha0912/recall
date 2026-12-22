@@ -36,6 +36,7 @@ public struct SearchService: Sendable {
             mode = .keyword
             note = "Keyword search only. \(unavailableReason)"
         }
+        if mode != .keyword { database.readAhead() }
         var query: [Float]?
         if mode != .keyword, let engine, request.hasWords {
             try Task.checkCancellation()

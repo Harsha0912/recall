@@ -14,6 +14,7 @@ public final class RecallDatabase: @unchecked Sendable {
     private let identity: HistoryFileID?
     let purgeMarker: URL
     let purgeRunning = NSLock()
+    let ahead: ReadAhead
     var rewrittenMark: Data?
     var unnamedNoteRetry = UnnamedNoteRetry()
     let isDeletingInBatches = OSAllocatedUnfairLock(initialState: false)
@@ -44,6 +45,7 @@ public final class RecallDatabase: @unchecked Sendable {
         )
         embeddings = EmbeddingStore(database: database)
         pins = PinStore(database: database)
+        ahead = ReadAhead()
     }
 
     init(
@@ -62,6 +64,7 @@ public final class RecallDatabase: @unchecked Sendable {
         self.video = video
         embeddings = EmbeddingStore(database: other.database, hidden: moments.hidden)
         self.pins = pins
+        ahead = other.ahead
     }
 
     public func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
