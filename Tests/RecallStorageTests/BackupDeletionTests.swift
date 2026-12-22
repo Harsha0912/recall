@@ -415,7 +415,7 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         let (_, new) = try await restored(old)
 
         try expectSame(new, as: old.database)
-        #expect(try titles(in: new) == ["early", "other"])
+        #expect(try allTitles(in: new) == ["early", "other"])
         #expect(try windowVideos(in: new) == ["media/video/day/early.mp4.enc"])
     }
 
@@ -435,7 +435,7 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         let (_, new) = try await restored(old)
 
         try expectSame(new, as: old.database)
-        #expect(try titles(in: new).isEmpty)
+        #expect(try allTitles(in: new).isEmpty)
         #expect(try windowVideos(in: new).isEmpty)
     }
 
@@ -453,8 +453,8 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         try await old.backup().sendDeletions()
         let (_, new) = try await restored(old)
 
-        #expect(try titles(in: old.database) == ["kept", "shown"])
-        #expect(try titles(in: new) == ["kept", "shown"])
+        #expect(try allTitles(in: old.database) == ["kept", "shown"])
+        #expect(try allTitles(in: new) == ["kept", "shown"])
         #expect(try windowVideos(in: new) == ["media/video/day/shown.mp4.enc"])
     }
 
@@ -470,9 +470,24 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         let (_, new) = try await restored(old)
 
         for database in [old.database, new] {
-            #expect(try titles(in: database).isEmpty)
+            #expect(try allTitles(in: database).isEmpty)
             #expect(try windowVideos(in: database).isEmpty)
         }
+    }
+
+    @Test func aRecallWindowDeletedAtItsFirstSecondTakesItsLaterPicture() async throws {
+        let old = try OldMac(moments: 0)
+        try recordWindow("shown", from: 1_000, pictureAfter: 1, in: old.database)
+        _ = try await old.backup().run(now: day)
+        _ = try old.database.deleteCopyVideo(endedBefore: at(1_100))
+
+        _ = try old.database.deleteRecords(from: at(995), to: at(1_000.5))
+        try await old.backup().sendDeletions()
+        let (_, new) = try await restored(old)
+
+        try expectSame(new, as: old.database)
+        #expect(try allTitles(in: new).isEmpty)
+        #expect(try windowVideos(in: new).isEmpty)
     }
 
     @Test func aDeletionThatTouchesNothingInTheBackupLeavesItsRecallWindows() async throws {
@@ -513,15 +528,25 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         )
     }
 
+    private func allTitles(in database: RecallDatabase) throws -> Set<String> {
+        Set(
+            try database.moments.moments(from: .distantPast, to: .distantFuture)
+                .map(\.windowTitle)
+        )
+    }
+
     private func windowVideos(in database: RecallDatabase) throws -> [String] {
         try database.video.segments(from: .distantPast, to: .distantFuture).map(\.file)
             .filter { $0.hasPrefix("media/video/day/") }
     }
 
     @discardableResult
-    private func recordWindow(_ name: String, from start: Double, in database: RecallDatabase)
-        throws -> UUID
-    {
+    private func recordWindow(
+        _ name: String,
+        from start: Double,
+        pictureAfter wait: Double = 0,
+        in database: RecallDatabase
+    ) throws -> UUID {
         let copy = Moment(
             timestamp: at(start),
             appName: "Recall",
@@ -533,8 +558,13 @@ private func restored(_ old: OldMac, _ name: String = "new") async throws
         )
         try database.moments.insert(copy)
         _ = try database.insertVideo(
-            windowVideo(name, from: start, to: start + 2),
-            frames: [PendingFrame(capturedAt: at(start + 1), offsetMilliseconds: 1_000)],
+            windowVideo(name, from: start + wait, to: start + 2),
+            frames: [
+                PendingFrame(
+                    capturedAt: at(start + 1),
+                    offsetMilliseconds: Int((1 - wait) * 1_000)
+                )
+            ],
             showing: [copy.id]
         )
         return copy.id

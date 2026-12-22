@@ -147,7 +147,7 @@ extension RecallDatabase {
                 try earliestRecording(overlapping: start, end),
             ].compactMap(\.self).min()
             if let shownFrom { _ = try deleteCopies(from: shownFrom, to: .distantFuture) }
-            try removeVideo(ofCopies: deletion.rows.moments)
+            try removeVideo(ofCopies: deletion.rows.moments + inside)
             try remove(deletion.rows)
             _ = try video.deleteFrames(from: start, to: end)
             _ = try video.deleteSegments(from: start, to: end)
