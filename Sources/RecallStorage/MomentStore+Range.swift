@@ -15,12 +15,14 @@ extension MomentStore {
             let statement = try database.prepare(
                 """
                 SELECT \(withText ? Self.columns : Self.columnsWithoutText)
-                FROM moments AS m WHERE \(Self.overlapsSQL) AND \(shown)
+                FROM moments AS m
+                WHERE \(Self.overlapsSQL) AND timestamp >= ?4 AND \(shown)
                 ORDER BY m.\(order) LIMIT ?3
                 """
             )
             try TimeRange.bind(start, end, to: statement)
             try statement.bind(limit ?? -1, at: 3)
+            try statement.bind(database.earliestStart(ofMomentsReaching: start), at: 4)
             var moments: [Moment] = []
             while try statement.step() {
                 moments.append(try Self.moment(from: statement))
