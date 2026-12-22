@@ -14,7 +14,7 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
-if ["bursts", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+if ["bursts", "crowd", "display", "idleapp", "shape", "capture", "growth", "stage", "session", "workstage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
     print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
     exit(3)
 }
@@ -89,7 +89,7 @@ case "whole":
         Array(words.dropFirst(3)), minutes: Int(number(1, 12)), relabels: words[2] == "relabel"
     )
 case "capture":
-    try await CaptureRuns.run(words[1], seconds: number(2, 30))
+    try await CaptureRuns.run(words[1], seconds: number(2, 30), times: Int(number(3, 1)))
 case "session":
     try await SessionRuns.run(
         Set(words[1].split(separator: "+").map(String.init)), work: Int(number(2, 10)),
@@ -99,6 +99,17 @@ case "workstage":
     WorkStage.run(work: Int(number(1, 10)), quiet: Int(number(2, 6)), hidden: Int(number(3, 100)))
 case "bursts":
     try await GrowthRuns.bursts(words[1], seconds: Int(number(2, 30)), rounds: Int(number(3, 2)))
+case "shape":
+    try await CrowdRuns.shape()
+    exit(0)
+case "crowd":
+    try CrowdRuns.crowd(Int(number(1, 100)))
+case "idleapp":
+    CrowdRuns.idle()
+case "display":
+    CrowdRuns.display(
+        width: UInt32(number(1, 1_470)), height: UInt32(number(2, 956)), doubled: words[3] == "2x"
+    )
 case "growth":
     try await GrowthRuns.run(words[1], batches: words.dropFirst(2).compactMap(Int.init))
 case "notices":

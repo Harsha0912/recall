@@ -113,7 +113,7 @@ enum CaptureRuns {
         say("on-screen \(line.joined(separator: " ")) seconds_since_input \(f(UserInput.secondsSinceLast()))")
     }
 
-    static func run(_ mode: String, seconds: Double) async throws {
+    static func run(_ mode: String, seconds: Double, times: Int = 1) async throws {
         _ = await MainActor.run { NSApplication.shared }
         guard CGPreflightScreenCaptureAccess() else {
             say("capture \(mode): NOT ALLOWED")
@@ -128,6 +128,8 @@ enum CaptureRuns {
         for part in mode.split(separator: "+").map(String.init) {
             switch part {
             case "nothing": break
+            case "shotsexcluding":
+                try await stream("shotsexcluding", context: context, tally: tally, finish: &finish)
             case "lists1", "lists3":
                 let count = part == "lists1" ? 1 : 3
                 finish.append(
@@ -236,29 +238,31 @@ enum CaptureRuns {
         }
         try await Task.sleep(for: .seconds(6))
         for lines in report { say("  before \(mode): " + (await lines()).joined(separator: " | ")) }
-        let resting = UserInput.isResting()
-        _ = tally.take()
-        let machine = ProcessTimes.machine()
-        let before = try ProcessTimes.read()
-        let start = ContinuousClock.now
-        try await Task.sleep(for: .seconds(seconds))
-        let after = try ProcessTimes.read()
-        let wall = (ContinuousClock.now - start) / .seconds(1)
-        let busy = ProcessTimes.machine() - machine
-        let counts = tally.take()
-        let moved = ProcessTimes.moved(from: before, to: after)
-        let percent = { (value: Double) in f(value / wall * 100, 2) }
-        let named = { (name: String) in percent(moved.first { $0.0 == name }?.1 ?? 0) }
-        say(
-            "capture \(mode): replayd \(named("replayd")) self \(named("SELF")) "
-                + "WindowServer \(named("WindowServer")) machine \(percent(busy)) "
-                + "resting \(resting)->\(UserInput.isResting()) all "
-                + moved.prefix(9).map { "\($0.0.replacingOccurrences(of: " ", with: "_"))=\(percent($0.1))" }
-                .joined(separator: " ")
-                + " counts "
-                + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\(f($0.value, 1))" }
-                .joined(separator: " ")
-        )
+        for time in 0..<times {
+            let resting = UserInput.isResting()
+            _ = tally.take()
+            let machine = ProcessTimes.machine()
+            let before = try ProcessTimes.read()
+            let start = ContinuousClock.now
+            try await Task.sleep(for: .seconds(seconds))
+            let after = try ProcessTimes.read()
+            let wall = (ContinuousClock.now - start) / .seconds(1)
+            let busy = ProcessTimes.machine() - machine
+            let counts = tally.take()
+            let moved = ProcessTimes.moved(from: before, to: after)
+            let percent = { (value: Double) in f(value / wall * 100, 2) }
+            let named = { (name: String) in percent(moved.first { $0.0 == name }?.1 ?? 0) }
+            say(
+                "capture \(mode)\(times > 1 ? "#\(time)" : ""): replayd \(named("replayd")) self \(named("SELF")) "
+                    + "WindowServer \(named("WindowServer")) machine \(percent(busy)) "
+                    + "resting \(resting)->\(UserInput.isResting()) all "
+                    + moved.prefix(9).map { "\($0.0.replacingOccurrences(of: " ", with: "_"))=\(percent($0.1))" }
+                    .joined(separator: " ")
+                    + " counts "
+                    + counts.sorted { $0.key < $1.key }.map { "\($0.key)=\(f($0.value, 1))" }
+                    .joined(separator: " ")
+            )
+        }
         for lines in report { say("  after \(mode): " + (await lines()).joined(separator: " | ")) }
         for end in finish { await end() }
     }
@@ -276,9 +280,13 @@ enum CaptureRuns {
             exclusions: .defaults
         )
         let (content, plan) = try await CaptureSurvey(exclusions: .defaults).take()
-        guard let display = content.displays.first else { throw FrameSourceError.noDisplays }
-        nonisolated(unsafe) let filter = content.filter(for: display, plan: plan)
-        if part == "shots" {
+        guard let display = content.displays.max(by: { $0.width * $0.height < $1.width * $1.height })
+        else { throw FrameSourceError.noDisplays }
+        nonisolated(unsafe) let filter =
+            part == "shotsexcluding"
+            ? SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+            : content.filter(for: display, plan: plan)
+        if part.hasPrefix("shots") {
             let scale = Double(filter.pointPixelScale) * settings.resolutionScale
             nonisolated(unsafe) let configuration = DisplayStream.configuration(
                 width: Int(Double(display.width) * scale),
@@ -328,7 +336,11 @@ enum WindowStage {
         var windows: [NSWindow] = []
         var labels: [NSTextField] = []
         for index in 0..<(shown + hidden) {
-            let place = NSRect(x: 20 + index * 37 % 800, y: 60 + index * 23 % 400, width: 420, height: 260)
+            let screen = NSScreen.screens.max { $0.frame.width < $1.frame.width }?.frame ?? .zero
+            let place = NSRect(
+                x: screen.minX + CGFloat(20 + index * 37 % 800),
+                y: screen.minY + CGFloat(60 + index * 23 % 400), width: 420, height: 260
+            )
             let window = NSWindow(
                 contentRect: place, styleMask: [.titled, .closable, .resizable],
                 backing: .buffered, defer: false
