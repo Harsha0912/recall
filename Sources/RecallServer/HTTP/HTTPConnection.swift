@@ -6,21 +6,25 @@ final class HTTPConnection: @unchecked Sendable {
     private let timeouts: HTTPTimeouts
     private let handler: HTTPListener.Handler
     private let activity: RequestActivity
+    private let lanes: RequestLanes
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
     private var buffer = Data()
     private var finished = false
     private var deadline: DispatchWorkItem?
     private var hold: RequestActivity.Hold?
+    private var work: Task<Void, Never>?
 
     init(
         connection: NWConnection,
         timeouts: HTTPTimeouts,
         activity: RequestActivity,
+        lanes: RequestLanes,
         handler: @escaping HTTPListener.Handler
     ) {
         self.connection = connection
         self.timeouts = timeouts
         self.activity = activity
+        self.lanes = lanes
         self.handler = handler
     }
 
@@ -44,21 +48,16 @@ final class HTTPConnection: @unchecked Sendable {
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
                 hold = activity.begin()
+                let size = QuestionSize(of: request)
                 startDeadline(after: timeouts.handler) { connection in
-                    connection.respond(
-                        .error(
-                            APIError(
-                                status: 503,
-                                code: "busy",
-                                message: "Recall took too long to answer. Try again shortly."
-                            )
-                        )
-                    )
+                    if size != nil { connection.work?.cancel() }
+                    connection.respond(.error(APIError.busy))
                 }
-                Task { [self] in
-                    let response = await handler(request)
+                work = lanes.start { [self] in
+                    let response = await lanes.answer(size) { await self.handler(request) }
                     queue.async { self.respond(response) }
                 }
+                if size != nil { watchForHangUp() }
             case .invalid(let status, let reason):
                 respond(.error(APIError(status: status, code: "bad_request", message: reason)))
             case .incomplete:
@@ -68,6 +67,16 @@ final class HTTPConnection: @unchecked Sendable {
                     receive()
                 }
             }
+        }
+    }
+
+    private func watchForHangUp() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
+            [self] _, _, isComplete, error in
+            guard !finished else { return }
+            guard isComplete || error != nil else { return watchForHangUp() }
+            work?.cancel()
+            close()
         }
     }
 
