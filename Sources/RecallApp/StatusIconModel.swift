@@ -21,7 +21,8 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (glyph, words) = Self.picture(for: state.phase)
+        let quiet = state.shownQuietStop.map { (Glyph.error, $0.message + ".") }
+        let (glyph, words) = quiet ?? Self.picture(for: state.phase)
         let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,
