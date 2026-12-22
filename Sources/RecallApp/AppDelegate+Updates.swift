@@ -82,6 +82,7 @@ extension AppDelegate {
         return UpdateWait.app(
             callMode: state.control.callMode || meetings.status.inCall,
             onCall: UpdateCallCheck().onCall,
+            savingCall: meetings.savingCallEnd,
             backupRemoval: state.backupRemovalPending,
             libraryOpen: context != nil,
             libraryFailed: state.openFailure != nil,

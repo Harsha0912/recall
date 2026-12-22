@@ -62,6 +62,7 @@ final class MeetingController {
     private(set) var monitoring = false
     private(set) var incompleteReviews: Set<UUID> = []
     var configured: Bool { !enabled.isEmpty }
+    var savingCallEnd: Bool { savingEnd != nil }
     var onStatus: (MeetingStatus) -> Void = { _ in }
     private let eligible: () -> Bool
     private let micAvailable: () -> Bool
