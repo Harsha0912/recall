@@ -2,6 +2,7 @@ import Foundation
 
 @testable import RecallEmbeddings
 
+@available(macOS 15.0, *)
 enum PerfModel {
     static let queries = [
         "budget", "the doctor appointment", "where did I read about solar panels",
