@@ -25,6 +25,18 @@ final class Tally: @unchecked Sendable {
     }
 }
 
+final class SoundSink: NSObject, SCStreamOutput, @unchecked Sendable {
+    let tally: Tally
+    init(tally: Tally) { self.tally = tally }
+    func stream(
+        _ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType
+    ) {
+        guard type == .audio else { return tally.add("sound_pictures") }
+        tally.add("sound_buffers")
+        tally.add("sound_samples", Double(buffer.numSamples))
+    }
+}
+
 enum ProcessTimes {
     static func read() throws -> [String: Double] {
         let task = Process()
@@ -153,6 +165,36 @@ enum CaptureRuns {
                 )
             case "picture", "samefilter", "shots":
                 try await stream(part, context: context, tally: tally, finish: &finish)
+            case "raw16", "raw48", "rawquiet", "rawboth":
+                let content = try await SCShareableContent.everything()
+                guard let display = content.displays.first else { throw FrameSourceError.noDisplays }
+                let configuration = ScreenCaptureAudioSource.configuration
+                if part == "raw48" {
+                    configuration.sampleRate = 48_000
+                    configuration.channelCount = 2
+                }
+                let filter =
+                    part == "rawquiet"
+                    ? SCContentFilter(display: display, including: [], exceptingWindows: [])
+                    : SCContentFilter(
+                        display: display, excludingApplications: [], exceptingWindows: []
+                    )
+                let sink = SoundSink(tally: tally)
+                let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+                try stream.addStreamOutput(
+                    sink, type: .audio, sampleHandlerQueue: DispatchQueue(label: "sink")
+                )
+                if part == "rawboth" {
+                    try stream.addStreamOutput(
+                        sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "sink-screen")
+                    )
+                }
+                try await stream.startCapture()
+                nonisolated(unsafe) let held = stream
+                finish.append {
+                    try? await held.stopCapture()
+                    withExtendedLifetime(sink) {}
+                }
             case "sound", "soundrefresh":
                 let detection = BrowserDetection.shared
                 let memory = WindowRecords()
