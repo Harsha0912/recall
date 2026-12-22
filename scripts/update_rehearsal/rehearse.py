@@ -9,7 +9,6 @@ import plistlib
 import re
 import shutil
 import signal
-import ssl
 import struct
 import subprocess
 import sys
@@ -57,6 +56,7 @@ def build(work):
     path.write_text("import Foundation\n\n" + path.read_text())
     edit("Sources/RecallKit/SignedUpdateIdentity.swift", "        check(\n            bundle: bundle,\n            inspect: { try UpdateIdentity().inspect(bundle: $0) },\n            developerID: satisfiesDeveloperID\n        )",
          '        .eligible(team: "REHEARSAL0")')
+    edit("Sources/RecallApp/UpdateAvailability.swift", 'url.scheme?.lowercased() == "https"', 'url.scheme == "http"')
     edit("Sources/RecallCLI/RecallCommand.swift", "            VersionCommand.self,\n", "            VersionCommand.self,\n            RehearsalCommand.self,\n")
     shutil.copy(HERE / "Seed.swift", ROOT / "Sources/RecallCLI/RehearsalCommand.swift")
     git = ["git", "-C", ROOT, "-c", "user.name=Rehearsal", "-c", "user.email=rehearsal@recall.invalid"]
@@ -103,12 +103,6 @@ class Rig:
             found = run("security", "find-certificate", "-c", name, "-Z", self.keychain).stdout
             self.identities[name[-3:]] = re.search(r"SHA-1 hash: ([0-9A-F]{40})", found)[1]
         run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k", PASSWORD, self.keychain)
-        tls = self.work / "tls"
-        run("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=127.0.0.1",
-            "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "extendedKeyUsage=serverAuth",
-            "-keyout", f"{tls}.key", "-out", f"{tls}.pem")
-        run("sudo", "-n", "security", "authorizationdb", "write", "com.apple.trust-settings.admin", "allow")
-        run("sudo", "-n", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", f"{tls}.pem")
 
     def make(self, name, version, signer="One", program=None):
         app = self.work / name / "Recall.app"
@@ -116,10 +110,11 @@ class Rig:
         run("ditto", self.work / "base.app", app)
         plist = app / "Contents/Info.plist"
         info = plistlib.loads(plist.read_bytes())
-        info.update(CFBundleVersion=version, CFBundleShortVersionString=version, SUFeedURL=f"https://127.0.0.1:{PORT}/appcast.xml",
+        info.update(CFBundleVersion=version, CFBundleShortVersionString=version, SUFeedURL=f"http://127.0.0.1:{PORT}/appcast.xml",
                     SUPublicEDKey=self.public, SUVerifyUpdateBeforeExtraction=True, SURequireSignedFeed=True,
                     SUEnableAutomaticChecks=False, SUAutomaticallyUpdate=False, SUAllowsAutomaticUpdates=True,
-                    SUEnableSystemProfiling=False, SUScheduledCheckInterval=86400, SUSignedFeedFailureExpirationInterval=0)
+                    SUEnableSystemProfiling=False, SUScheduledCheckInterval=86400, SUSignedFeedFailureExpirationInterval=0,
+                    NSAppTransportSecurity={"NSAllowsLocalNetworking": True}, RecallRevision=version.replace(".", "") * 10 + "a" * 10)
         plist.write_bytes(plistlib.dumps(info))
         if program:
             source = self.work / f"{name}.c"
@@ -152,7 +147,7 @@ class Rig:
             '<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
             f"<channel><title>Recall</title><item><title>{version}</title><sparkle:version>{version}</sparkle:version>"
             f"<sparkle:shortVersionString>{version}</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"
-            f'<enclosure url="https://127.0.0.1:{PORT}/{archive.name}" length="{size}" type="application/octet-stream" sparkle:edSignature="{signature}"/>'
+            f'<enclosure url="http://127.0.0.1:{PORT}/{archive.name}" length="{size}" type="application/octet-stream" sparkle:edSignature="{signature}"/>'
             "</item></channel></rss>")
         self.node("feed", feed)
         if damage == "badfeed":
@@ -161,9 +156,6 @@ class Rig:
     def online(self):
         handler = functools.partial(Quiet, directory=str(self.serve))
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), handler)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(self.work / "tls.pem", self.work / "tls.key")
-        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def offline(self):
