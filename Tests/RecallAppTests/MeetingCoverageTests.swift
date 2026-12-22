@@ -168,6 +168,48 @@ struct MeetingCoverageTests {
         #expect(try await fixture.settles(false))
     }
 
+    enum MicrophoneLoss: CaseIterable, Sendable {
+        case before, during, afterTheEnd, afterTheReport
+    }
+
+    @Test(arguments: MicrophoneLoss.allCases)
+    func aLostMicrophoneClipMakesOnlyItsOwnCallIncomplete(_ loss: MicrophoneLoss) async throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        func lose(_ from: Double, _ to: Double) {
+            controller.microphoneLost(
+                fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
+            )
+        }
+        if loss == .before { lose(-30, 0) }
+        try inCall(fixture)
+        try fixture.see(.confirmed(teams))
+        if loss == .during { lose(0, 2) }
+        try fixture.see(.none)
+        if loss == .afterTheEnd { lose(2, 4) }
+        fixture.reports[0](true)
+        #expect(try await fixture.settles(loss == .during || loss == .afterTheEnd))
+        if loss == .afterTheReport { lose(2, 4) }
+        #expect(try fixture.incomplete() == (loss != .before))
+        controller.suspend(forget: true)
+        #expect(controller.incompleteReviews.isEmpty)
+    }
+
+    @Test func aLostMicrophoneClipMakesZoomNotesIncomplete() throws {
+        let fixture = Fixture([.zoom: .ask])
+        try fixture.see(.possible(zoom))
+        let offer = try #require(fixture.controller.status.offer)
+        fixture.controller.respond(to: offer, accept: true)
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        fixture.controller.microphoneLost(
+            fixture.start...fixture.start.addingTimeInterval(3)
+        )
+        try fixture.see(.none)
+        #expect(try fixture.incomplete())
+    }
+
     @Test func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {
         let fixture = try PanelSearchFixture()
         defer { fixture.clean() }
