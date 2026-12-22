@@ -418,6 +418,36 @@ struct MeetingEndTests {
         await call.close()
     }
 
+    enum NextCall: CaseIterable, Sendable {
+        case asWritten, afterTheCheckEnds, beforeTheCheckEnds
+    }
+
+    @Test(arguments: NextCall.allCases, 0..<100)
+    func aNextCallAfterAStalledCheck(_ order: NextCall, round: Int) async throws {
+        if order == .beforeTheCheckEnds, round > 2 { return }
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        call.deadline.setFiresAtOnce(true)
+        call.deadline.releaseAll()
+        #expect(await call.report() == false)
+        call.deadline.setFiresAtOnce(false)
+        if order != .beforeTheCheckEnds { call.survey.stopHanging() }
+        if order == .afterTheCheckEnds {
+            let input = call.input
+            try #require(
+                await eventually(within: 10) {
+                    input.lock.withLock { !input.surveyCalls.anyOverdue }
+                }
+            )
+        }
+        call.confirm(at: 20, continuing: false)
+        #expect(await call.startsRecording())
+        await call.close()
+    }
+
     @Test func aFailedWriteIsReportedAndLeavesNoFile() async throws {
         let base = try makeTestContext()
         let url = base.dataDirectory.appendingPathComponent("busy.db")
