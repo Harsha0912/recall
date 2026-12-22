@@ -29,10 +29,17 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
       - name: Build Recall.app
-        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+        run: |
+          mkdir -p apps/before apps/after
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+          ditto build/Recall.app apps/after/Recall.app
+          git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD -- Sources
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+          ditto build/Recall.app apps/before/Recall.app
 
       - name: Pack the app
-        run: ditto -c -k --keepParent build/Recall.app Recall-test-only.zip
+        run: ditto -c -k apps Recall-test-only.zip
 
       - uses: actions/upload-artifact@v7
         with:
@@ -43,7 +50,12 @@ jobs:
 
   try:
     needs: build
-    runs-on: macos-15
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.os }}
           path: pictures
           retention-days: 3

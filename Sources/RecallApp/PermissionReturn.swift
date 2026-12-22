@@ -1,4 +1,5 @@
 import AppKit
+import RecallCore
 import RecallKit
 
 enum PermissionReturn {
@@ -46,6 +47,21 @@ enum PermissionReturn {
             ).isEmpty,
             isLoginLaunch: isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
         )
+    }
+
+    static func isOpenedByPerson(
+        previous: AppStatus?,
+        build: AppBuildStamp?,
+        isLoginLaunch: Bool,
+        isUpdateLaunch: Bool,
+        version: String = RecallVersion.current,
+        now: Date = Date()
+    ) -> Bool {
+        guard !isLoginLaunch, !isUpdateLaunch else { return false }
+        guard let previous else { return true }
+        let age = now.timeIntervalSince(previous.writtenAt)
+        guard age >= -1, age <= patience else { return true }
+        return previous.version == version && previous.buildStamp == build
     }
 
     static func isLoginLaunch(_ event: NSAppleEventDescriptor?) -> Bool {

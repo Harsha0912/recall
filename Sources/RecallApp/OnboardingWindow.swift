@@ -41,7 +41,16 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             return false
         }
         NewInstall.prepare(controller, record: record)
-        show(returning: returns, moved: moved)
+        let opened = PermissionReturn.isOpenedByPerson(
+            previous: previous,
+            build: controller.state.buildStamp,
+            isLoginLaunch: PermissionReturn.isLoginLaunch(
+                NSAppleEventManager.shared().currentAppleEvent
+            ),
+            isUpdateLaunch: ProcessInfo.processInfo.environment[UpdateLaunchID.environmentKey]
+                != nil
+        )
+        show(returning: returns, moved: moved, inFront: returns || moved || opened)
         return true
     }
 
@@ -51,20 +60,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    private static func bringForward(_ window: NSWindow) {
+    private static func bringForward(_ window: NSWindow, inFront: Bool = true) {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        if inFront { window.orderFrontRegardless() }
     }
 
-    func show(returning: Bool = false, moved: Bool = false) {
+    func show(returning: Bool = false, moved: Bool = false, inFront: Bool = true) {
         if let window { return Self.bringForward(window) }
         let model = makeModel(returning: returning, moved: moved)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         Self.center(window)
         model.startPolling()
-        Self.bringForward(window)
+        Self.bringForward(window, inFront: inFront)
     }
 
     func makeModel(
