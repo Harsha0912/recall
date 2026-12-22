@@ -29,7 +29,7 @@ If lint complains, this fixes most problems for you:
 swift format format --in-place --recursive Sources Tests Package.swift
 ```
 
-Run all six before you push. [CI](.github/workflows/ci.yml) splits the work over two Macs. One runs the main and app tests. The other runs lint and the other quick checks first, then the tests that must run one at a time. Both restore the cached build folder and build before testing. The `build-lint-test` result is green only when every part passed.
+Run all six before you push. [CI](.github/workflows/ci.yml) splits the work over two Macs. One runs lint and the other quick checks first, then the App and Audio tests. The other runs every other test. Each builds only the tests it runs. Both restore the cached build folder and build before testing. The `build-lint-test` result is green only when every part passed.
 
 [scripts/ci.sh](scripts/ci.sh) holds the test groups and the checks, so you can run a part the way CI does: `scripts/ci.sh quick`, or `scripts/ci.sh build serial`. Add a test that can't share the Mac with others to the lists at the top of that file.
 
