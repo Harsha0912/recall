@@ -70,7 +70,7 @@ public struct EncryptedFileStore: Sendable {
             date: startedAt,
             fileExtension: fileExtension
         )
-        try write(data, at: relativePath)
+        try write(data, at: relativePath, holdingFor: relativePath)
         return relativePath
     }
 
@@ -88,8 +88,12 @@ public struct EncryptedFileStore: Sendable {
     }
 
     public func write(_ data: Data, at relativePath: String) throws {
+        try write(data, at: relativePath, holdingFor: nil)
+    }
+
+    func write(_ data: Data, at relativePath: String, holdingFor row: String?) throws {
         var offset = data.startIndex
-        try write(at: relativePath) {
+        try write(at: relativePath, holdingFor: row) {
             guard offset < data.endIndex else { return nil }
             let end = min(offset + chunkSize, data.endIndex)
             defer { offset = end }
@@ -108,16 +112,22 @@ public struct EncryptedFileStore: Sendable {
             date: startedAt,
             fileExtension: fileExtension
         )
-        try write(at: relativePath, nextPiece: nextPiece)
+        try write(at: relativePath, holdingFor: relativePath, nextPiece: nextPiece)
         return relativePath
     }
 
-    private func write(at relativePath: String, nextPiece: () throws -> Data?) throws {
+    private func write(
+        at relativePath: String,
+        holdingFor row: String?,
+        nextPiece: () throws -> Data?
+    ) throws {
         let finalURL = try folder.url(for: relativePath)
         try folder.createFolders(for: finalURL)
         let partialURL = finalURL.deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).partial")
-        let output = try Self.createPrivateFile(at: partialURL)
+        let output = try UnsavedMedia.createLocked(at: partialURL)
+        var lock: Int32 = -1
+        defer { if lock >= 0 { Darwin.close(lock) } }
         do {
             let header = EncryptedFileFormat.makeHeader(chunkSize: chunkSize)
             try output.write(contentsOf: header)
@@ -139,11 +149,16 @@ public struct EncryptedFileStore: Sendable {
                 index += 1
             }
             try output.synchronize()
+            lock = fcntl(output.fileDescriptor, F_DUPFD_CLOEXEC, 0)
             try output.close()
             guard renamex_np(partialURL.path, finalURL.path, UInt32(RENAME_EXCL)) == 0 else {
                 let code = errno
                 if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
                 throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            if let row, lock >= 0 {
+                UnsavedMedia.hold(row, descriptor: lock)
+                lock = -1
             }
         } catch {
             try? output.close()
