@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -169,6 +170,44 @@ struct FirstSearchCheckTests {
             #expect(starts == 1)
             #expect(controller.state.openFailure == nil)
         }
+    }
+
+    @MainActor @Test func aStartThatCanClearIsTriedAgainWithoutAClick() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-startup-retry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        let failed = Date(timeIntervalSince1970: 1_800_000_000)
+        let due = failed.addingTimeInterval(StartupRecovery.interval)
+        var recovery = StartupRecovery(dataDirectory: folder)
+        recovery.failed(StorageError.sqlite(code: 10, message: "disk I/O error"), at: failed)
+        let controller = makeController()
+        var starts = 0
+
+        controller.retryStartupIfDue(recovery, now: due) { starts += 1 }
+        #expect(starts == 0)
+        controller.update { $0.openFailure = "disk I/O error" }
+        controller.retryStartupIfDue(nil, now: due) { starts += 1 }
+        controller.retryStartupIfDue(recovery, now: failed) { starts += 1 }
+        #expect(starts == 0)
+        controller.retryStartupIfDue(recovery, now: due) { starts += 1 }
+        #expect(starts == 1)
+        #expect(controller.state.openFailure == "disk I/O error")
+
+        controller.retryStartup(after: recovery) { starts += 1 }
+        #expect(starts == 2)
+        let lost = makeController()
+        lost.update { $0.markDatabaseLost() }
+        lost.retryStartupIfDue(recovery, now: due) { starts += 1 }
+        lost.retryStartup(after: recovery) { starts += 1 }
+        #expect(starts == 2)
+
+        controller.update { $0.openFailure = "moved" }
+        try FileManager.default.removeItem(at: folder)
+        controller.retryStartup(after: recovery) { starts += 1 }
+        controller.retryStartup(after: nil) { starts += 1 }
+        #expect(starts == 2)
+        #expect(controller.state.canRetryStartup)
     }
 
     @Test func sessionVerificationStillRequiresCheckingAnAnswer() {

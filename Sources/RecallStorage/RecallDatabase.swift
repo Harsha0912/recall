@@ -20,9 +20,15 @@ public final class RecallDatabase: @unchecked Sendable {
     public init(
         databaseURL: URL,
         keyStore: KeyStore,
+        creates: Bool = true,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws {
-        database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore, upgrade: upgrade)
+        database = try Self.connect(
+            databaseURL: databaseURL,
+            keyStore: keyStore,
+            creates: creates,
+            upgrade: upgrade
+        )
         fileURL = databaseURL
         purgeMarker = URL(fileURLWithPath: databaseURL.path + "-purge-pending")
         moments = MomentStore(database: database)
@@ -64,6 +70,7 @@ public final class RecallDatabase: @unchecked Sendable {
     static func connect(
         databaseURL: URL,
         keyStore: KeyStore,
+        creates: Bool = true,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> Database {
         let key = try key(for: databaseURL, from: keyStore)
@@ -73,11 +80,11 @@ public final class RecallDatabase: @unchecked Sendable {
             timeout: .infinity,
             whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
         ) {
-            let found = try storedVersion(databaseURL: databaseURL, key: key)
+            let found = try storedVersion(databaseURL: databaseURL, key: key, creates: creates)
             if found > 0, found < Schema.latestVersion {
                 try upgrade.run(databaseURL: databaseURL, key: key)
             }
-            let database = try Database(url: databaseURL, key: key)
+            let database = try Database(url: databaseURL, key: key, creates: creates && found == 0)
             try database.execute("PRAGMA journal_mode = WAL")
             try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
             try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
@@ -90,8 +97,8 @@ public final class RecallDatabase: @unchecked Sendable {
         }
     }
 
-    private static func storedVersion(databaseURL: URL, key: Data) throws -> Int {
-        try Schema.version(of: try Database(url: databaseURL, key: key))
+    private static func storedVersion(databaseURL: URL, key: Data, creates: Bool) throws -> Int {
+        try Schema.version(of: try Database(url: databaseURL, key: key, creates: creates))
     }
 
     private static func key(for databaseURL: URL, from keyStore: KeyStore) throws -> Data {

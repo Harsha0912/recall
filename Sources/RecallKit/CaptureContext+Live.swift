@@ -8,12 +8,14 @@ extension CaptureContext {
     public static func live(
         config: RecallConfig,
         interactive: Bool = true,
+        reopening: StartupRecovery? = nil,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws -> CaptureContext {
         let keyStore = KeychainKeyStore(allowsInteraction: interactive)
-        let database = try RecallDatabase.open(
+        let database = try openDatabase(
             in: config.dataDirectory,
             keyStore: keyStore,
+            reopening: reopening,
             upgrade: upgrade
         )
         let mediaFiles = LazyMediaFiles(dataDirectory: config.dataDirectory, keyStore: keyStore)
@@ -29,5 +31,25 @@ extension CaptureContext {
             database: database,
             mediaFiles: mediaFiles
         )
+    }
+
+    static func openDatabase(
+        in directory: URL,
+        keyStore: KeyStore,
+        reopening: StartupRecovery?,
+        upgrade: DatabaseUpgrade = DatabaseUpgrade()
+    ) throws -> RecallDatabase {
+        guard let reopening else {
+            return try RecallDatabase.open(in: directory, keyStore: keyStore, upgrade: upgrade)
+        }
+        guard reopening.findsSameDatabase,
+            let database = try RecallDatabase.openExisting(
+                in: directory,
+                keyStore: keyStore,
+                upgrade: upgrade
+            )
+        else { throw StartupRecovery.DatabaseChanged() }
+        guard reopening.findsSameDatabase else { throw StartupRecovery.DatabaseChanged() }
+        return database
     }
 }

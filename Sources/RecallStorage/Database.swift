@@ -16,6 +16,7 @@ final class Database {
         url: URL,
         key: Data,
         exclusive: Bool = false,
+        creates: Bool = true,
         busyMilliseconds: Int32 = busyTimeoutMilliseconds
     ) throws {
         guard key.count == DatabaseKey.byteCount else {
@@ -26,7 +27,8 @@ final class Database {
             throw StorageError.sqlite(code: started, message: "SQLCipher did not start")
         }
         var connection: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let create = creates ? SQLITE_OPEN_CREATE : 0
+        let flags = SQLITE_OPEN_READWRITE | create | SQLITE_OPEN_FULLMUTEX
         let status = sqlite3_open_v2(url.path, &connection, flags, nil)
         guard status == SQLITE_OK, let connection else {
             let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
