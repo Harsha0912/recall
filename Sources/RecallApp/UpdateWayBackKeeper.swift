@@ -6,7 +6,7 @@ final class UpdateWayBackKeeper {
     private enum State: Equatable {
         case idle
         case saving
-        case kept(hadLibrary: Bool)
+        case kept(hadLibrary: Bool, code: Data)
         case failed(Date)
     }
 
@@ -18,12 +18,12 @@ final class UpdateWayBackKeeper {
 
     var changed: () -> Void = {}
     private let clock: () -> Date
-    private let save: @Sendable (Bool) throws -> Void
+    private let save: @Sendable (Bool) throws -> Data
     private var state = State.idle
 
     init(
         clock: @escaping () -> Date = Date.init,
-        save: @escaping @Sendable (Bool) throws -> Void
+        save: @escaping @Sendable (Bool) throws -> Data
     ) {
         self.clock = clock
         self.save = save
@@ -40,9 +40,14 @@ final class UpdateWayBackKeeper {
         }
     }
 
+    var code: Data? {
+        guard case .kept(_, let code) = state else { return nil }
+        return code
+    }
+
     func wait(hadLibrary: Bool) -> UpdateWait? {
         switch state {
-        case .kept(hadLibrary): return nil
+        case .kept(hadLibrary, _): return nil
         case .saving: return .savingWayBack
         case .failed(let at) where abs(clock().timeIntervalSince(at)) < Self.retryAfter:
             return .noWayBack
@@ -52,9 +57,9 @@ final class UpdateWayBackKeeper {
         let save = save
         Task {
             let kept = await Task.detached(priority: .userInitiated) {
-                (try? save(hadLibrary)) != nil
+                try? save(hadLibrary)
             }.value
-            state = kept ? .kept(hadLibrary: hadLibrary) : .failed(clock())
+            state = kept.map { .kept(hadLibrary: hadLibrary, code: $0) } ?? .failed(clock())
             changed()
         }
         return .savingWayBack

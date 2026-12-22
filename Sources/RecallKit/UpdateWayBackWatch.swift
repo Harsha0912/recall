@@ -27,8 +27,8 @@ struct UpdateWayBackWatch {
     static let steadyFor: TimeInterval = 30
     static let absentFor: TimeInterval = 20
     static let installFor: TimeInterval = 600
-    static let silentFor: TimeInterval = 120
-    static let noLibraryFor: TimeInterval = 60
+    static let silentFor: TimeInterval = 300
+    static let noLibraryFor: TimeInterval = 180
     static let startingFor: TimeInterval = 1_800
     static let ownerFor: TimeInterval = 3_600
 

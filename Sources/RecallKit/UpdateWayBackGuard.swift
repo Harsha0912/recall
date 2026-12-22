@@ -30,28 +30,60 @@ package struct UpdateWayBackGuard {
         self.platform = platform
     }
 
+    static let notRecording =
+        "Recall isn’t working after an update, so nothing is being recorded. Your history is still on this Mac. Open Recall to check it. If it doesn’t open, download Recall again and replace the copy in the same folder."
+
+    private enum Ending {
+        case dismissed
+        case working
+        case left(UpdateWayBackWatch.Sight)
+        case goBack(stopping: Int32?)
+    }
+
     @discardableResult
-    package func run() throws -> UpdateWayBack.Result? {
+    package func run(expecting code: Data) throws -> UpdateWayBack.Result? {
         let record = try store.record()
+        guard record.code == code else { throw UpdateWayBack.Failure.changed }
+        switch follow(record, while: { (try? store.record()) == record }) {
+        case .dismissed:
+            if (try? store.record()) == nil { try? store.forgetCopy() }
+            return nil
+        case .working:
+            try? store.forgetCopy()
+            return nil
+        case .left(let sight):
+            try? store.forgetCopy()
+            warn(sight)
+            return nil
+        case .goBack(let pid): return goBack(record, stopping: pid)
+        }
+    }
+
+    private func follow(
+        _ record: UpdateWayBack.Record,
+        while watching: () -> Bool
+    ) -> Ending {
         var watch = UpdateWayBackWatch(
             version: record.version,
             hadLibrary: record.hadLibrary,
             at: platform.uptime()
         )
-        while true {
-            guard (try? store.record()) == record else {
-                if (try? store.record()) == nil { try? store.forgetCopy() }
-                return nil
-            }
-            switch watch.next(sight(record), at: platform.uptime()) {
+        while watching() {
+            let sight = sight(record)
+            switch watch.next(sight, at: platform.uptime()) {
             case .wait: platform.pause()
             case .open: platform.open(record.app)
-            case .finished, .leave:
-                try? store.forgetCopy()
-                return nil
-            case .goBack(let pid): return goBack(record, stopping: pid)
+            case .finished: return .working
+            case .leave: return .left(sight)
+            case .goBack(let pid): return .goBack(stopping: pid)
             }
         }
+        return .dismissed
+    }
+
+    private func warn(_ sight: UpdateWayBackWatch.Sight) {
+        guard !sight.ownerAlive, sight.running == nil || sight.health != .starting else { return }
+        platform.tell(Self.notRecording)
     }
 
     func sight(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch.Sight {
@@ -81,12 +113,15 @@ package struct UpdateWayBackGuard {
         var outcome = UpdateWayBack.Result.Outcome.wentBack
         do {
             try store.mayGoBack(record)
+            try store.settingsAreReadable(record)
             if let pid, !platform.stop(pid, record.app) {
                 throw UpdateWayBack.Failure.unavailable
             }
             try store.goBack(record)
         } catch UpdateWayBack.Failure.historyChanged {
             outcome = .historyChanged
+        } catch UpdateWayBack.Failure.settingsChanged {
+            outcome = .settingsChanged
         } catch {
             outcome = .couldNotGoBack
         }
@@ -100,6 +135,7 @@ package struct UpdateWayBackGuard {
         if outcome == .wentBack {
             platform.open(record.app)
             try? store.forgetCopy()
+            if case .left(let sight) = follow(record, while: { true }) { warn(sight) }
         } else {
             platform.tell(result.line)
         }
@@ -177,7 +213,7 @@ extension UpdateWayBackGuard.Platform {
 }
 
 package enum UpdateGuardLaunch {
-    package static func start(command: URL) throws {
+    package static func start(command: URL, code: Data) throws {
         var attributes: posix_spawnattr_t?
         var actions: posix_spawn_file_actions_t?
         guard posix_spawnattr_init(&attributes) == 0 else {
@@ -195,7 +231,8 @@ package enum UpdateGuardLaunch {
         for descriptor in 0...2 as ClosedRange<Int32> {
             posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", O_RDWR, 0)
         }
-        let words = [command.path, "update-guard"].map { strdup($0) } + [nil]
+        let words =
+            [command.path, "update-guard", code.base64EncodedString()].map { strdup($0) } + [nil]
         defer { words.forEach { free($0) } }
         var pid: pid_t = 0
         guard posix_spawn(&pid, command.path, &actions, &attributes, words, environ) == 0 else {

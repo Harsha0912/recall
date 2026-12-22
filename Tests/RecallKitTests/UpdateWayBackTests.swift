@@ -315,7 +315,8 @@ private final class World {
     }
 
     private func run(_ rig: Rig, _ world: World) throws -> UpdateWayBack.Result? {
-        try UpdateWayBackGuard(store: rig.store, platform: world.platform).run()
+        try UpdateWayBackGuard(store: rig.store, platform: world.platform)
+            .run(expecting: rig.store.record().code)
     }
 
     @Test func aVersionThatStartsIsLeftAloneAndTheCopyIsRemoved() throws {
@@ -342,7 +343,8 @@ private final class World {
         #expect(result?.failed == "1.1.0")
         #expect(rig.program == "program 1.0.0")
         #expect(rig.history == "history")
-        #expect(world.opened.count == 2)
+        #expect(world.opened.count == 3)
+        #expect(world.told.count == 1)
         #expect(rig.store.result() == result)
         #expect(result?.line.contains("went back to 1.0.0") == true)
         #expect(rig.leftovers == ["result.json"])
@@ -373,6 +375,86 @@ private final class World {
         #expect(try run(rig, world)?.outcome == .wentBack)
         #expect(world.stopped == [20])
         #expect(rig.installed == "1.0.0")
+    }
+
+    @Test func goingBackIsCheckedAndQuietWhenItWorks() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        world.onOpen = { if rig.installed == "1.0.0" { world.start(30, open: true) } }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(world.opened.count == 2)
+        #expect(world.told.isEmpty)
+    }
+
+    @Test func aVersionWaitingForAKeychainAnswerIsNeverReplaced() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20, open: false, state: .paused) }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
+    @Test func aBusyMacGetsMinutesBeforeSilenceCounts() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20) }
+        world.at(280) { world.report(20, open: true) }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+    }
+
+    @Test(arguments: ["config.json", "control.json"])
+    func aSettingTheOldVersionCannotReadKeepsItFromComingBack(file: String) throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        let url = rig.data.appendingPathComponent(file)
+        world.at(6) { try? Data(#"{"newerKindOfHide":["com.example"]}"#.utf8).write(to: url) }
+
+        #expect(try run(rig, world)?.outcome == .settingsChanged)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.told.first?.contains("nothing is being recorded") == true)
+    }
+
+    @Test func choicesMadeSinceTheUpdateSurviveGoingBack() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        let files = [
+            "config.json":
+                #"{"claudeHiddenBundleIDs":["com.example"],"excludedHosts":["a.example"]}"#,
+            "control.json": #"{"paused":true}"#, "recall.db": "after a deletion",
+        ]
+        world.at(6) {
+            for (name, text) in files {
+                try? Data(text.utf8).write(to: rig.data.appendingPathComponent(name))
+            }
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        for (name, text) in files {
+            let url = rig.data.appendingPathComponent(name)
+            #expect(try String(contentsOf: url, encoding: .utf8) == text)
+        }
+    }
+
+    @Test func aRecordThatDoesNotMatchTheAppsOwnCheckIsRefused() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let guardian = UpdateWayBackGuard(store: rig.store, platform: World().platform)
+        #expect(throws: UpdateWayBack.Failure.changed) {
+            try guardian.run(expecting: Data("someone else".utf8))
+        }
     }
 
     @Test func aFrozenVersionThatWillNotStopIsNeverReplaced() throws {

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallCore
 import Security
 
 package struct UpdateWayBack: Sendable {
@@ -11,12 +12,14 @@ package struct UpdateWayBack: Sendable {
         package let owner: Int32
         package let hadLibrary: Bool
         package let savedAt: Date
+        package let settings: [String]
     }
 
     package struct Result: Codable, Equatable, Sendable {
         package enum Outcome: String, Codable, Sendable {
             case wentBack = "went-back"
             case historyChanged = "history-changed"
+            case settingsChanged = "settings-changed"
             case couldNotGoBack = "could-not-go-back"
         }
 
@@ -36,16 +39,18 @@ package struct UpdateWayBack: Sendable {
             switch outcome {
             case .wentBack:
                 "Recall \(failed) didn’t start, so Recall went back to \(version). Your history and settings are still here. Recall won’t install \(failed) by itself again."
+            case .settingsChanged:
+                "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because it can’t read a setting that \(failed) saved and might record or share something you chose to keep out. Your history is still on this Mac. Install the newest Recall when it’s available."
             case .historyChanged:
-                "Recall \(failed) didn’t start. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
+                "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
             case .couldNotGoBack:
-                "Recall \(failed) didn’t start, and Recall couldn’t put \(version) back. Your history is still on this Mac. Don’t delete Recall’s data. Download Recall again and replace the copy in the same folder."
+                "Recall \(failed) didn’t start, and Recall couldn’t put \(version) back. Nothing is being recorded. Your history is still on this Mac. Don’t delete Recall’s data. Download Recall again and replace the copy in the same folder."
             }
         }
     }
 
     package enum Failure: Error, Equatable {
-        case unavailable, invalidBundle, changed, historyChanged
+        case unavailable, invalidBundle, changed, historyChanged, settingsChanged
     }
 
     package static let folderName = "update-way-back"
@@ -75,14 +80,17 @@ package struct UpdateWayBack: Sendable {
 
     package var command: URL { copy.appendingPathComponent("Contents/MacOS/recall") }
 
-    package func prepare(bundle: URL, owner: Int32, hadLibrary: Bool, now: Date) throws {
+    @discardableResult
+    package func prepare(bundle: URL, owner: Int32, hadLibrary: Bool, now: Date) throws
+        -> Data
+    {
         try makeFolder()
         let facts = try Self.facts(of: bundle)
         let code = try seal(bundle)
         if let saved = try? record(), saved.app == bundle.path, saved.code == code,
             saved.owner == owner, saved.hadLibrary == hadLibrary, (try? seal(copy)) == code
         {
-            return
+            return code
         }
         try forgetCopy()
         let staging = folder.appendingPathComponent(".copy-\(UUID().uuidString)")
@@ -97,9 +105,11 @@ package struct UpdateWayBack: Sendable {
             code: code,
             owner: owner,
             hadLibrary: hadLibrary,
-            savedAt: now
+            savedAt: now,
+            settings: Self.settingNames(in: folder.deletingLastPathComponent())
         )
         try write(record, to: Self.recordName)
+        return code
     }
 
     package func record() throws -> Record {
@@ -141,8 +151,36 @@ package struct UpdateWayBack: Sendable {
         }
     }
 
+    package func settingsAreReadable(_ record: Record) throws {
+        let directory = folder.deletingLastPathComponent()
+        let config = Self.contents(of: UserSettings.fileName, in: directory)
+        let control = Self.contents(of: RecordingControl.fileName, in: directory)
+        do {
+            if let config { _ = try UserSettings.decode(from: config) }
+            if let control { _ = try JSONDecoder().decode(RecordingState.self, from: control) }
+        } catch {
+            throw Failure.settingsChanged
+        }
+        let known = Set(record.settings)
+        guard Self.settingNames(in: directory).allSatisfy(known.contains) else {
+            throw Failure.settingsChanged
+        }
+    }
+
+    static func settingNames(in directory: URL) -> [String] {
+        guard let data = contents(of: RecordingControl.fileName, in: directory),
+            let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return fields.keys.filter { !RecordingState.knows($0) }.sorted()
+    }
+
+    private static func contents(of file: String, in directory: URL) -> Data? {
+        FileManager.default.contents(atPath: directory.appendingPathComponent(file).path)
+    }
+
     package func goBack(_ record: Record) throws {
         try mayGoBack(record)
+        try settingsAreReadable(record)
         guard try seal(copy) == record.code else { throw Failure.changed }
         let app = URL(fileURLWithPath: record.app)
         let parent = app.deletingLastPathComponent()

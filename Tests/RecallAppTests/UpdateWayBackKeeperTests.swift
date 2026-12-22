@@ -11,13 +11,17 @@ private struct NoSpace: Error {}
 @Suite struct UpdateWayBackKeeperTests {
     @Test func waitsForTheCopyAndThenLetsTheUpdateGo() async {
         let saves = OSAllocatedUnfairLock(initialState: 0)
-        let keeper = UpdateWayBackKeeper { _ in saves.withLock { $0 += 1 } }
+        let keeper = UpdateWayBackKeeper { _ in
+            saves.withLock { $0 += 1 }
+            return Data([1])
+        }
         await withCheckedContinuation { done in
             keeper.changed = { done.resume() }
             #expect(keeper.wait(hadLibrary: true) == .savingWayBack)
             #expect(keeper.wait(hadLibrary: true) == .savingWayBack)
         }
         #expect(keeper.wait(hadLibrary: true) == nil)
+        #expect(keeper.code == Data([1]))
         #expect(saves.withLock { $0 } == 1)
     }
 
@@ -26,6 +30,7 @@ private struct NoSpace: Error {}
         let full = OSAllocatedUnfairLock(initialState: true)
         let keeper = UpdateWayBackKeeper(clock: { now }) { _ in
             if full.withLock({ $0 }) { throw NoSpace() }
+            return Data([1])
         }
         await withCheckedContinuation { done in
             keeper.changed = { done.resume() }

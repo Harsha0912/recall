@@ -94,7 +94,8 @@ extension AppDelegate {
         updater.wayBack = { [unowned self] in keeper.wait(hadLibrary: context != nil) }
         updater.watchRelaunch = { [logger] in
             do {
-                try UpdateGuardLaunch.start(command: store.command)
+                guard let code = keeper.code else { throw UpdateWayBack.Failure.unavailable }
+                try UpdateGuardLaunch.start(command: store.command, code: code)
             } catch {
                 logger.error("the update guard did not start")
             }
