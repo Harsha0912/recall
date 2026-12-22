@@ -1,9 +1,9 @@
 import Foundation
 import RecallCore
-import RecallScreen
 import Testing
 
 @testable import RecallKit
+@testable import RecallScreen
 @testable import RecallStorage
 
 private final class Switch: @unchecked Sendable {
@@ -336,6 +336,88 @@ private struct Rig {
     #expect(try rig.copies().count == count)
 }
 
+private final class SlowDrawing: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asks = 0
+    private var finished = false
+    private var frames: [ScreenFrame] = []
+
+    var asked: Int { lock.withLock { asks } }
+    var kept: [ScreenFrame] { lock.withLock { frames } }
+
+    func finish() { lock.withLock { finished = true } }
+    func keep(_ frame: ScreenFrame) { lock.withLock { frames.append(frame) } }
+
+    func take() async -> OwnWindowPicture? {
+        lock.withLock { asks += 1 }
+        guard let buffer = PixelBuffers.make(width: 64, height: 36) else { return nil }
+        let picture = OwnWindowPicture(pixelBuffer: buffer, displayID: 1)
+        while !Task.isCancelled, !lock.withLock({ finished }) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return picture
+    }
+}
+
+private func reached(_ condition: () -> Bool) async throws {
+    while !condition() { try await Task.sleep(for: .milliseconds(5)) }
+}
+
+@Test(.timeLimit(.minutes(5)), arguments: ["pause", "lock", "delete", "hide rule"])
+func aSlowDrawingIsThrownAwayEvenWhenWhatEndedItIsOverAgain(_ ended: String) async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let drawing = SlowDrawing()
+    let away = rig.away
+    let camera = OwnWindowCamera(
+        windows: rig.windows,
+        isBlocked: { away.isOn },
+        take: { _, _ in await drawing.take() },
+        deliver: { drawing.keep($0) }
+    )
+    rig.windows.onChange { camera.look() }
+    defer {
+        camera.stop()
+        drawing.finish()
+    }
+    try await rig.start(.always)
+    let page = try rig.view([rig.original()])
+    rig.recorder.show(page)
+    try await reached { drawing.asked >= 1 }
+    let first = try #require(rig.windows.approved())
+
+    switch ended {
+    case "pause":
+        try rig.control.update { $0.paused = true }
+        await rig.record(.always, paused: true)
+        #expect(!rig.isRecording)
+        try rig.control.update { $0.paused = false }
+        await rig.record(.always)
+    case "delete":
+        await rig.recorder.discardBuffered()
+        #expect(!rig.isRecording)
+        rig.recorder.show(page)
+    case "lock":
+        away.set(true)
+        try await reached { !rig.isRecording }
+        away.set(false)
+        try rig.recorder.show(rig.view(title: "Timeline"))
+    default:
+        try rig.write(["claudeHiddenBundleIDs": ["com.apple.Notes"]])
+        try await reached { !rig.isRecording }
+        try rig.write([:])
+        try rig.recorder.show(rig.view(title: "Timeline"))
+    }
+    try await reached { rig.windows.approved() != nil }
+    let second = try #require(rig.windows.approved())
+    #expect(second.token != first.token)
+    #expect(drawing.kept.isEmpty)
+    drawing.finish()
+    try await reached { !drawing.kept.isEmpty }
+    #expect(drawing.kept.map(\.ownWindow) == [second.token])
+    await rig.recorder.stop()
+}
+
 @Test func contentThatChangesWaitsForItsOwnCheck() async throws {
     let rig = try Rig(config: ["claudeHiddenBundleIDs": ["com.example.Vault"]])
     defer { rig.remove() }
@@ -350,6 +432,72 @@ private struct Rig {
     try await Task.sleep(for: .milliseconds(150))
     #expect(!rig.isRecording)
     #expect(try rig.copies().count == 1)
+}
+
+@Test(.timeLimit(.minutes(5)))
+func typingWithoutAPauseIsStillSavedAboutOnceASecond() async throws {
+    let rig = try Rig(settle: 0.25, tick: 2, clock: { Date() })
+    defer { rig.remove() }
+    try await rig.start(.always)
+    let start = ContinuousClock.now
+    var typed = 0
+    while try rig.copies().count < 3, typed < 300 {
+        typed += 1
+        rig.recorder.hold()
+        try rig.recorder.show(rig.view(title: "typed \(typed)"))
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    let took = ContinuousClock.now - start
+    let copies = try rig.copies()
+    #expect(copies.count >= 3, "\(copies.count) of \(typed) in \(took)")
+    #expect(copies.count <= Int(took / .milliseconds(250)) + 1, "\(copies.count) in \(took)")
+    while try !rig.copies().contains(where: { $0.windowTitle == "typed \(typed)" }) {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+@Test func thePageAfterARefusedOneWaitsAsLongAsAnyOther() async throws {
+    let rig = try Rig(
+        config: ["claudeHiddenBundleIDs": ["com.example.Vault"]],
+        settle: 0.3,
+        clock: { Date() }
+    )
+    defer { rig.remove() }
+    let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 600)
+    try await rig.start(.always)
+    try rig.recorder.show(rig.view([secret]))
+    try await Task.sleep(for: .milliseconds(1_200))
+    #expect(!rig.isRecording)
+    let changed = ContinuousClock.now
+    rig.recorder.hold()
+    try rig.recorder.show(rig.view(title: "allowed"))
+    #expect(try await rig.becomes(true))
+    #expect(ContinuousClock.now - changed >= .milliseconds(290))
+}
+
+@Test func aRefusedPageBetweenLettersIsNeverSavedOrApproved() async throws {
+    let rig = try Rig(
+        config: ["claudeHiddenBundleIDs": ["com.example.Vault"]],
+        settle: 0.05,
+        tick: 2,
+        clock: { Date() }
+    )
+    defer { rig.remove() }
+    let secret = try rig.original(app: "Vault", bundleID: "com.example.Vault", at: 600)
+    try await rig.start(.always)
+    for turn in 1...12 {
+        rig.recorder.hold()
+        try rig.recorder.show(rig.view([secret], title: "secret \(turn)"))
+        for _ in 0..<12 {
+            #expect(!rig.isRecording)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        rig.recorder.hold()
+        try rig.recorder.show(rig.view(title: "typed \(turn)"))
+        try await Task.sleep(for: .milliseconds(90))
+    }
+    #expect(try rig.copies().allSatisfy { $0.windowTitle.hasPrefix("typed") })
+    #expect(try !rig.copies().isEmpty)
 }
 
 @Test func aWindowWithUnchangedContentCarriesOnAfterAHold() async throws {

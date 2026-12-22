@@ -67,6 +67,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var quickStarts = 0
     private let detection: BrowserDetection
     private var windowEvents: BrowserWindowEvents?
+    private var ownWindowCamera: OwnWindowCamera?
 
     public init(detection: BrowserDetection = .shared) {
         self.init(detection: detection, deadline: CaptureDeadline())
@@ -177,6 +178,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             guard opening == token else { throw CancellationError() }
             quickStarts = 0
             watchForChanges(flow: flow, onStop: stopped)
+            photographOwnWindows(for: flow, showsCursor: settings.trial.steadySampling)
         } catch {
             if opening == token { await stop() }
             throw error
@@ -230,6 +232,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         reportStop = nil
         for stream in closing { stream.retire() }
         if previous != nil { OwnWindows.shared.onChange(nil) }
+        ownWindowCamera?.stop()
+        ownWindowCamera = nil
         refreshTask?.cancel()
         refreshTask = nil
         retryTask?.cancel()
@@ -319,7 +323,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let denied = streams.map { $0.takeTicketDenial() }.contains(true)
         let due = surveyPace.due(
             resting: resting,
-            heldFrames: flow.held.count,
+            heldFrames: flow.held.count + flow.ownPictures.count,
             sinceLast: ContinuousClock.now - lastSurveyAt,
             ticketDenied: denied
         )
@@ -511,6 +515,20 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
     }
 
+    private func photographOwnWindows(for flow: FrameFlow, showsCursor: Bool) {
+        let arrival = arrival
+        let camera = OwnWindowCamera(
+            windows: .shared,
+            isBlocked: { arrival.isBlocked() },
+            isIdle: { UserInput.isResting() },
+            take: OwnWindowDrawing.drawn(showsCursor: showsCursor),
+            deliver: { flow.pictured($0) }
+        )
+        ownWindowCamera = camera
+        OwnWindows.shared.onChange { camera.look() }
+        camera.look()
+    }
+
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
         refresher = makeRefresher(for: flow) { source, watch in
             try await source.survey(watch: watch)
@@ -520,9 +538,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         windowEvents = events
         events.start { [weak self] in
             flow.windowAppeared(at: ContinuousClock.now)
-            Task { await self?.refresh(for: flow) }
-        }
-        OwnWindows.shared.onChange { [weak self] in
             Task { await self?.refresh(for: flow) }
         }
         observers.append(

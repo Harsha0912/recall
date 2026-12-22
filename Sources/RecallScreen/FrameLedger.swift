@@ -4,6 +4,7 @@ import RecallCore
 
 public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case filterChanging = "filter changing"
+    case ownWindowUnchecked = "Recall window not checked"
     case unjudgedWindow = "window not judged yet"
     case windowAppeared = "window appeared"
     case settle = "filter settling"
