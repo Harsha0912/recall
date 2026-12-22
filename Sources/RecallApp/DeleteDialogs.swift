@@ -27,12 +27,30 @@ enum DeleteDialogs {
     }
 
     static func showResult(_ text: String, failed: Bool) {
+        show(resultAlert(text, failed: failed))
+    }
+
+    static func resultAlert(_ text: String, failed: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = failed ? .critical : .informational
         alert.messageText = failed ? "Recall could not delete everything" : "Deletion result"
         alert.informativeText = text
         alert.addButton(withTitle: "OK")
-        show(alert)
+        return alert
+    }
+
+    static func showControlProblem(_ error: any Error) {
+        show(controlProblemAlert(error))
+    }
+
+    static func controlProblemAlert(_ error: any Error) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Recall could not save that change"
+        alert.informativeText =
+            "Try again. The Recall menu shows whether Recall is recording.\n\n\(error)"
+        alert.addButton(withTitle: "OK")
+        return alert
     }
 
     @discardableResult
