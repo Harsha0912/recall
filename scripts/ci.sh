@@ -67,6 +67,7 @@ quick() {
   swift format lint --strict --recursive Sources Tests Package.swift
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
+  /usr/bin/python3 -IB scripts/test_ci_tested.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
   xcrun swiftc -swift-version 6 -j 6 -parse-as-library scripts/visual_loop/Pattern.swift -o "$RUNNER_TEMP/pattern"

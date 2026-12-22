@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 35
     outputs:
       tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +28,16 @@ jobs:
         id: files
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
+
       - name: Restore the build folder
+        if: steps.tested.outputs.run == ''
         uses: actions/cache/restore@v6
         with:
           path: .build
@@ -36,18 +46,22 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
       - name: Build
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 20
         run: scripts/ci.sh build
 
       - name: Main tests
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 8
         run: scripts/ci.sh main
 
       - name: App tests
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 8
         run: scripts/ci.sh app
 
       - name: Test MCP over stdio
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 2
         run: scripts/ci.sh mcp
 
@@ -56,6 +70,7 @@ jobs:
     timeout-minutes: 35
     outputs:
       tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,6 +80,14 @@ jobs:
         id: files
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
+
       - name: Show tool versions
         run: |
           xcodebuild -version
@@ -72,10 +95,12 @@ jobs:
           swift format --version
 
       - name: Quick checks
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 5
         run: scripts/ci.sh quick
 
       - name: Restore the build folder
+        if: steps.tested.outputs.run == ''
         uses: actions/cache/restore@v6
         with:
           path: .build
@@ -84,14 +109,17 @@ jobs:
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}-
 
       - name: Build
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 20
         run: scripts/ci.sh build
 
       - name: One-at-a-time tests
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 10
         run: scripts/ci.sh serial
 
       - name: Legacy frame tests
+        if: steps.tested.outputs.run == ''
         timeout-minutes: 3
         run: scripts/ci.sh legacy
 
@@ -142,6 +170,9 @@ jobs:
           PACKAGE: ${{ needs.package.result }}
           FIRST_TREE: ${{ needs.main-and-app.outputs.tree }}
           SECOND_TREE: ${{ needs.quick-and-serial.outputs.tree }}
+          FIRST_REUSED: ${{ needs.main-and-app.outputs.reused }}
+          SECOND_REUSED: ${{ needs.quick-and-serial.outputs.reused }}
+          RUNS: ${{ github.server_url }}/${{ github.repository }}/actions/runs
         run: |
           echo "main-and-app: $MAIN_AND_APP, quick-and-serial: $QUICK_AND_SERIAL, package: $PACKAGE"
           wanted=success
@@ -156,3 +187,25 @@ jobs:
             echo "::error::The parts didn't test the same files."
             exit 1
           fi
+          echo "$FIRST_TREE" > tested.txt
+          report() {
+            if [[ -n "$2" ]]; then
+              echo "::notice title=$1 skipped::These exact files already passed in $RUNS/$2"
+              echo "- $1: skipped, these exact files already passed in $RUNS/$2" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- $1: ran here and passed" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          report main-and-app "$FIRST_REUSED"
+          report quick-and-serial "$SECOND_REUSED"
+
+      - name: Record the tested files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ needs.main-and-app.outputs.tree }}
+          path: tested.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
