@@ -89,7 +89,8 @@ private struct SaveRig {
                 }
                 onRetry.withLock { $0 }(save)
             },
-            savedControl: savedControl
+            savedControl: savedControl,
+            now: { clock.instant }
         )
     }
 
@@ -306,10 +307,15 @@ struct PauseDuringSaveTests {
         let rig = try SaveRig(.system)
         defer { rig.remove() }
         try await rig.begin()
+        rig.source.push(TestAudio.syllables(seconds: 10), startingAt: rig.clock.now)
+        rig.clock.set(rig.clock.now + 12)
+        let missed = rig.clock.now
         rig.recorder.saveGate.discardSaves()
         await rig.recorder.apply(rig.state())
+        #expect(rig.system.heldSeconds == 0)
         await rig.speak(seconds: 31)
         #expect(await eventually { rig.handler.chunks.count == 1 })
+        #expect(rig.handler.chunks.allSatisfy { $0.startedAt >= missed })
         await rig.recorder.stop()
     }
 
