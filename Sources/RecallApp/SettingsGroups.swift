@@ -87,6 +87,7 @@ extension SettingsSection {
         case .recording: .red
         case .sound: .orange
         case .aiApps: .purple
+        case .cloudApps: .cyan
         case .hiddenApps: .indigo
         case .permissions: .blue
         case .diagnostics: .green
@@ -102,10 +103,10 @@ extension SettingsSection {
             case .recording: Self.recording(entries)
             case .sound: Self.split(entries) { $0 == .browserAudioSettings }
             case .aiApps:
-                Self.split(entries) { $0 == .toggleScreenImages || $0 == .remoteMCP }
+                Self.split(entries) { $0 == .toggleScreenImages }
             case .shortcuts: Self.shortcuts(entries)
             case .diagnostics: Self.diagnostics(entries)
-            case .hiddenApps: []
+            case .hiddenApps, .cloudApps: []
             case .storage:
                 [
                     SettingsGroup(
