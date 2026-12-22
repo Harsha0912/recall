@@ -370,7 +370,8 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
         #expect(app.jump?.days == 5)
     }
     #expect(try history.left() == before)
-    let ran = try app.timer(clock: history.at(6) + 60, after: hour + 60)
+    try app.timer(clock: history.at(6), after: hour)
+    let ran = try app.timer(clock: history.at(6) + 600, after: 600)
 
     #expect(ran)
     #expect(app.jump == nil)
@@ -414,42 +415,75 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     }
 }
 
-@Test func aMacUsedOnceAWeekStillCleansUpAndAsksNothing() throws {
+@Test(arguments: [(7, 2.6, 3.9), (7, 2.6, 6.9), (14, 3.0, 7.9), (14, 6.9, 7.9)])
+func aWrongDateAfterARealGapAsks(limit: Int, off: Double, wrong: Double) throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    let policy = RetentionPolicy(videoDays: limit, audioDays: 30, textDays: 90)
+    var app = history.app(policy)
+    try app.timer(clock: history.truth)
+    let opened = history.at(off)
+    app = try history.restartedApp(policy)
+    for minute in 0...30 {
+        try app.timer(clock: opened + Double(minute) * 60, after: 60)
+    }
+    #expect(app.jump?.wait == .aDay)
+    let kept = try history.left()
+    #expect(kept == before)
+
+    app = try history.restartedApp(policy)
+    let start = opened + 1_800 + wrong * clockDay
+    for minute in 0...120 {
+        let ran = try app.timer(clock: start + Double(minute) * 60, after: 60)
+        #expect(!ran)
+        #expect(app.jump?.asks == true)
+    }
+    #expect(try history.left() == before)
+}
+
+@Test func aMacUsedOnceAWeekIsAskedEveryOtherWeek() throws {
     let history = try ClockHistory()
     defer { history.remove() }
     var app = history.app()
     try app.timer(clock: history.truth)
-    for minute in 1...120 { try app.timer(clock: history.truth + Double(minute) * 60, after: 60) }
-    var cleanups = 0
-    for (week, late) in [1.0, 0.5, 1, 0, 1, 1].enumerated() {
+    var asked: [Int] = []
+    for week in 1...6 {
         app = try history.restartedApp()
-        let start = history.at(Double(week + 1) * 7) + late * hour
-        for minute in 0...120 {
+        let start = history.at(Double(week) * 7 - 0.1)
+        for minute in 0...60 {
             let clock = start + Double(minute) * 60
-            if try app.timer(clock: clock, after: 60) { cleanups += 1 }
-            #expect(app.jump?.asks != true)
+            let ran = try app.timer(clock: clock, after: 60)
+            #expect(!ran)
         }
+        guard let jump = app.jump, jump.asks else { continue }
+        asked.append(week)
+        let answered = start + 3_605
+        let accepted = app.answer(jump, clock: answered)
+        let ran = try app.timer(clock: answered + 5)
+        #expect(accepted && ran)
     }
 
-    #expect(cleanups == 3)
+    #expect(asked == [2, 4, 6])
     #expect(try history.left().sound == 0)
 }
 
-@Test func shortWeeklySessionsAskNothing() throws {
+@Test func aWaitSpentAsleepLeavesTimeForTheClockToBePutRight() throws {
     let history = try ClockHistory()
     defer { history.remove() }
-    var cleanups = 0
-    for week in 0...6 {
-        var app = try history.restartedApp()
-        let start = history.at(Double(week) * 7) + Double(week) * 300
-        for minute in 0...30 {
-            let clock = start + Double(minute) * 60
-            if try app.timer(clock: clock, after: 60) { cleanups += 1 }
-            #expect(app.jump?.asks != true)
-        }
-    }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    try app.timer(clock: history.at(5))
+    let awake = history.at(6.5)
+    let ranAtOnce = try app.timer(clock: awake, after: 1.5 * clockDay)
+    let ranSoon = try app.timer(clock: awake + 540, after: 540)
+    #expect(!ranAtOnce && !ranSoon)
+    #expect(app.jump?.wait == .aDay)
+    #expect(try history.left() == before)
 
-    #expect(cleanups == 4)
+    let ran = try app.timer(clock: awake + 600, after: 60)
+    #expect(ran)
 }
 
 @Test func afterARestartRecallAsksAgainAndDeletesNothing() throws {
@@ -493,7 +527,8 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     #expect(try history.left() == before)
 
     let ranAfterHours = try app.timer(clock: corrected + 23 * hour, after: 23 * hour - 60)
-    let ranAfterADay = try app.timer(clock: corrected + 25 * hour, after: 2 * hour)
+    try app.timer(clock: corrected + 25 * hour, after: 2 * hour)
+    let ranAfterADay = try app.timer(clock: corrected + 25 * hour + 600, after: 600)
     #expect(!ranAfterHours && ranAfterADay)
 }
 
@@ -519,7 +554,8 @@ func aQuestionLeftOpenDuringALongSleepStillWaitsADay(restarts: Bool) throws {
     #expect(app.jump?.wait == .aDay)
     #expect(try history.left() == before)
 
-    let ranAfterADay = try app.timer(clock: awake + 25 * hour, after: 25 * hour - 900)
+    try app.timer(clock: awake + 25 * hour, after: 25 * hour - 900)
+    let ranAfterADay = try app.timer(clock: awake + 25 * hour + 600, after: 600)
     #expect(ranAfterADay)
 }
 

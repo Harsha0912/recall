@@ -77,7 +77,8 @@ public final class CleanupDates: @unchecked Sendable {
             let passed = max(0, (instant - steady) / .seconds(1))
             let moved = now.timeIntervalSince(shown.addingTimeInterval(passed))
             expected.addTimeInterval(passed)
-            waited += passed
+            let rested = CleanupDates.wait - CleanupDates.settling
+            waited = waited < rested ? min(waited + passed, rested) : waited + passed
             if passed > CleanupDates.allowed {
                 slept = (passed, instant + .seconds(CleanupDates.settling))
             }
@@ -126,7 +127,6 @@ public final class CleanupDates: @unchecked Sendable {
                     Self.read(file),
                     now: start.now,
                     steady: start.steady,
-                    asksAfter: asksAfter,
                     newestRecording: newestRecording
                 )
             let asked = next.ahead > asksAfter
@@ -165,7 +165,6 @@ public final class CleanupDates: @unchecked Sendable {
         _ saved: Saved?,
         now: Date,
         steady: Steady,
-        asksAfter: TimeInterval,
         newestRecording: (_ notAfter: Date) throws -> Date?
     ) throws -> Seen {
         var saved = saved
@@ -179,8 +178,7 @@ public final class CleanupDates: @unchecked Sendable {
         var expected = saved?.expected ?? now
         if let shown = saved?.shown {
             let off = now.timeIntervalSince(shown)
-            let isWait = shown.timeIntervalSince(expected) > allowed
-            if off >= 0, off <= (isWait ? asksAfter + wait : allowed) {
+            if off >= 0, off <= allowed {
                 expected.addTimeInterval(off)
                 return Seen(
                     expected: expected,
