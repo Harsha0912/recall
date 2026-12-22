@@ -150,10 +150,8 @@ enum Stage {
         let now = ContinuousClock.now
         let gap = (now - lastBeat) / .milliseconds(1)
         lastBeat = now
-        if gap > 33 {
-            late += gap - 10
-            longest = max(longest, gap)
-        }
+        longest = max(longest, gap - 4)
+        if gap > 33 { late += gap - 4 }
     }
 
     static func run(_ scene: String, _ action: String, log: String, turn: Int) {
@@ -172,7 +170,7 @@ enum Stage {
         let work = Timer(timeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated { act(scene, action) }
         }
-        let pulse = Timer(timeInterval: 0.01, repeats: true) { _ in
+        let pulse = Timer(timeInterval: 0.004, repeats: true) { _ in
             MainActor.assumeIsolated { beat() }
         }
         let report = Timer(timeInterval: 1, repeats: true) { _ in

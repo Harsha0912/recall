@@ -16,6 +16,20 @@ case "anatomy":
     _ = NSApplication.shared
     try await Task.sleep(for: .seconds(1))
     try Reads.anatomy(words[1])
+case "parts":
+    for kind in Parts.kinds { try Parts.run(kind) }
+case "loop":
+    try Parts.loop(words[1], seconds: 40)
+case "rush":
+    _ = NSApplication.shared
+    try await Task.sleep(for: .seconds(1))
+    try await Rush.run(words[1], seconds: 40)
+case "ways":
+    _ = NSApplication.shared
+    try await Task.sleep(for: .seconds(1))
+    WebWays.pressEnd()
+    try await Task.sleep(for: .seconds(2))
+    try WebWays.run(words[1])
 case "proof":
     _ = NSApplication.shared
     try await Task.sleep(for: .seconds(1))

@@ -79,14 +79,14 @@ enum Reads {
     static func stutter(_ log: String, from: Double, to: Double) -> String {
         guard let text = try? String(contentsOfFile: log, encoding: .utf8) else { return "unknown" }
         var late = 0.0
-        var longest = 0.0
+        var each: [Double] = []
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ").compactMap { Double($0) }
             guard parts.count == 3, parts[0] > from, parts[0] <= to else { continue }
             late += parts[1]
-            longest = max(longest, parts[2])
+            each.append(parts[2])
         }
-        return "\(f(late * 60 / (to - from), 0)) longest_ms \(f(longest, 0))"
+        return "\(f(late * 60 / (to - from), 0)) longest_each_second_ms \(spread(each, 0))"
     }
 
     static func front() -> AXElementNode? {
