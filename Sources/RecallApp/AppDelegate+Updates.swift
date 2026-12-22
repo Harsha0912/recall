@@ -108,11 +108,22 @@ extension AppDelegate {
     func updateRelaunchWait() -> UpdateWait? {
         let state = controller.state
         if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
+<<<<<<< 4b30ef535ce307d45754ea1ba3a5ac4d05aad390
         if state.control.callMode || meetings.status.inCall { return .inCall }
         if state.backupRemovalPending { return .backupRemoval }
         if isStarting { return .busy }
         if state.openFailure != nil, context == nil { return .startupFailed }
         guard context != nil else { return .busy }
         return updateWorkIdle() ? nil : .busy
+=======
+        return UpdateWait.app(
+            callMode: state.control.callMode || meetings.status.inCall,
+            onCall: UpdateCallCheck().onCall,
+            backupRemoval: state.backupRemovalPending,
+            libraryOpen: context != nil,
+            libraryFailed: state.openFailure != nil,
+            workIdle: updateWorkIdle()
+        )
+>>>>>>> 8e76fdf63d53067c8e2cc508789fd448ab59b759
     }
 }
