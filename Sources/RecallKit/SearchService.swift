@@ -32,7 +32,9 @@ public struct SearchService: Sendable {
         }
         var lists = ResultLists()
         let meaningEngine = mode == .keyword ? nil : engine
-        let together = database.embeddings.canScanDirectly(request.vectorFilter)
+        let together =
+            try meaningEngine != nil && database.embeddings.canScanDirectly(request.vectorFilter)
+            && MeaningSearch.partCount(for: database.embeddings) > 1
         async let nearest = meaningMatches(for: request, engine: together ? meaningEngine : nil)
         if mode != .meaning {
             try addKeywordResults(for: request, to: &lists)

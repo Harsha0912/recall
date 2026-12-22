@@ -21,6 +21,11 @@ extension EmbeddingStore {
         }
     }
 
+    package func rowSpan() throws -> Int64 {
+        let all = try rowParts(of: "moment_embeddings", parts: 1, smallestPart: 1)
+        return all.first.map { $0.upperBound - $0.lowerBound + 1 } ?? 0
+    }
+
     package func sharedVectorRows(parts: Int, smallestPart: Int) throws -> [ClosedRange<Int64>] {
         try rowParts(of: "embedding_vectors", parts: parts, smallestPart: smallestPart)
     }

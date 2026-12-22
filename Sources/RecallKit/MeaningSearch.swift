@@ -12,6 +12,7 @@ struct MeaningSearch {
     let store: EmbeddingStore
     let model: String
     var smallestPart = EmbeddingStore.smallestPart
+    var parts: Int?
 
     static func weakMatchFloor(model: String) -> Float? {
         switch model {
@@ -22,6 +23,11 @@ struct MeaningSearch {
     }
 
     static let parts = 3
+    static let rowsWorthSplitting = 400_000
+
+    static func partCount(for store: EmbeddingStore) throws -> Int {
+        try store.rowSpan() > rowsWorthSplitting ? parts : 1
+    }
 
     func nearestMoments(to query: [Float], filter: VectorFilter, limit: Int) throws -> [Match] {
         try nearest(.moment, to: query, filter: filter, limit: limit)
@@ -62,9 +68,10 @@ struct MeaningSearch {
     ) throws -> [Match]? {
         guard store.canScanDirectly(filter) else { return nil }
         let deletions = try store.deletions()
-        let rows = try store.vectorRows(kind, parts: Self.parts, smallestPart: smallestPart)
-        guard rows.count > 1 else { return nil }
-        let shared = kind == .moment ? try sharedScores(against: query) : SharedScores()
+        let count = try self.parts ?? Self.partCount(for: store)
+        let rows = try store.vectorRows(kind, parts: count, smallestPart: smallestPart)
+        let shared =
+            kind == .moment ? try sharedScores(against: query, parts: count) : SharedScores()
         let parts = try inParts(rows) { rows, stopped in
             var matches = TopMatches(limit: limit)
             try store.forEachChunk(kind, model: model, rows: rows) { stored in
@@ -84,9 +91,9 @@ struct MeaningSearch {
         return merged.top()
     }
 
-    private func sharedScores(against query: [Float]) throws -> SharedScores {
-        let rows = try store.sharedVectorRows(parts: Self.parts, smallestPart: smallestPart)
-        let parts = try inParts(rows) { rows, stopped in
+    private func sharedScores(against query: [Float], parts: Int) throws -> SharedScores {
+        let rows = try store.sharedVectorRows(parts: parts, smallestPart: smallestPart)
+        let found = try inParts(rows) { rows, stopped in
             var scores = [Float](repeating: .nan, count: Int(rows.upperBound - rows.lowerBound) + 1)
             try store.forEachSharedVector(rows: rows) { id, vector in
                 if stopped() { throw CancellationError() }
@@ -94,7 +101,7 @@ struct MeaningSearch {
             }
             return scores
         }
-        return SharedScores(first: rows.first?.lowerBound ?? 0, scores: Array(parts.joined()))
+        return SharedScores(first: rows.first?.lowerBound ?? 0, scores: Array(found.joined()))
     }
 
     private static func similarity(_ vector: [Float], _ query: [Float]) -> Float {

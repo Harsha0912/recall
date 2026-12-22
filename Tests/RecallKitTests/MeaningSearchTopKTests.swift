@@ -15,7 +15,8 @@ struct MeaningSearchTopKTests {
         let search = MeaningSearch(
             store: fixture.database.embeddings,
             model: model,
-            smallestPart: smallestPart
+            smallestPart: smallestPart,
+            parts: 3
         )
         let owners = try (0..<97).map { index in
             let record = try fixture.addTranscript("row \(index)", speaker: index < 2 ? "A" : "B")
@@ -95,7 +96,7 @@ struct MeaningSearchTopKTests {
         let fixture = try MeaningFixture()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let store = fixture.database.embeddings
-        let search = MeaningSearch(store: store, model: model, smallestPart: smallestPart)
+        let search = MeaningSearch(store: store, model: model, smallestPart: smallestPart, parts: 3)
         try fixture.addMoment("before", minutes: -1)
         try fixture.addMoment("winner")
         try fixture.addMoment("invalid")
@@ -154,7 +155,8 @@ struct MeaningSearchTopKTests {
         let search = MeaningSearch(
             store: fixture.database.embeddings,
             model: model,
-            smallestPart: 1
+            smallestPart: 1,
+            parts: 3
         )
 
         let task = Task {
