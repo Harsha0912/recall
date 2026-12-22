@@ -78,9 +78,10 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .screenVideo, .privateWindows, .ownWindows, .steadySampling, .unreadAddress:
             .recording
         case .systemAudio, .meetingNotes, .browserAudio: .sound
-        case .connectApps, .claudeCode, .copyContext, .screenImages, .remoteMCP, .firstAnswer,
+        case .connectApps, .claudeCode, .copyContext, .screenImages, .firstAnswer,
             .agentInstructions:
             .aiApps
+        case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
         case .storageSizes, .dataFolder, .googleDrive, .driveSignIn: .storage
@@ -164,7 +165,6 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .connectClaude: self = .claudeCode
         case .copyContext: self = .copyContext
         case .toggleScreenImages: self = .screenImages
-        case .remoteMCP: self = .remoteMCP
         case .openDataFolder: self = .dataFolder
         case .toggleGoogleDrive: self = .googleDrive
         case .signInToGoogleDrive: self = .driveSignIn

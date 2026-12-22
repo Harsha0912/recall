@@ -95,6 +95,7 @@ struct SettingsSearchTests {
 
     @Test func grokFindsOnlyRemoteMCPAndNonsenseFindsNothing() {
         let model = model()
+        model.remote = RemoteAccess(directory: FileManager.default.temporaryDirectory)
         model.query = "grok"
         #expect(model.matches == [.remoteMCP])
         model.query = "zzz"

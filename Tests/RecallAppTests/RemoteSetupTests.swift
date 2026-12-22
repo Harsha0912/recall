@@ -111,6 +111,15 @@ struct SetupPanel {
         return try Self(controller: controller, settings: settings, window: window, frame: frame)
     }
 
+    func showing(_ window: NSWindow, _ frame: String) async throws -> Self {
+        window.setContentSize(NSSize(width: 720, height: 900))
+        for _ in 0..<10 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try Self(controller: controller, settings: settings, window: window, frame: frame)
+    }
+
     func leave() { #expect(controller.handle(53)) }
 
     private init(
