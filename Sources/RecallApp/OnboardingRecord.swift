@@ -5,6 +5,7 @@ struct OnboardingRecord: Codable, Equatable {
     static let fileName = "onboarding.json"
 
     var skipped: [Permission]
+    var isRelease: Bool?
 
     static func shouldShow(
         record: OnboardingRecord?,

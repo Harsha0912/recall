@@ -1,6 +1,7 @@
 import AppKit
 import RecallKit
 import SwiftUI
+import os
 
 @MainActor
 final class PermissionGuide {
@@ -16,8 +17,8 @@ final class PermissionGuide {
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var bundle = Bundle.main.bundleURL
     var isTemporary: (URL) -> Bool = { PermissionGuideModel.isTemporary($0) }
-    var clearOldEntry: @Sendable (Permission) -> PermissionEntry.Outcome = {
-        PermissionEntry.live.clear($0)
+    var clearOldEntry: @Sendable (Permission, @Sendable () -> Bool) -> PermissionEntry.Outcome = {
+        PermissionEntry.live.clear($0, isStillWanted: $1)
     }
     var schedules = true
     var displays = true
@@ -25,7 +26,7 @@ final class PermissionGuide {
     private(set) var model: PermissionGuideModel?
     private(set) var panel: PermissionGuidePanel?
     private(set) var placement: PermissionGuidePlacement?
-    private var clearing: Permission?
+    private var clearing: OSAllocatedUnfairLock<Bool>?
     private(set) var isShown = false
     private var timer: Timer?
     private var lastSettings: CGRect?
@@ -62,15 +63,20 @@ final class PermissionGuide {
 
     func begin(_ permission: Permission) async {
         guard Self.guided.contains(permission), !isGranted(permission), !isTemporary(bundle),
-            model?.permission != permission
+            model?.permission != permission || model?.hasTriedClearing == false
         else { return open(permission) }
         guard clearing == nil else { return }
-        clearing = permission
+        let wanted = OSAllocatedUnfairLock(initialState: true)
+        clearing = wanted
         let clear = clearOldEntry
-        let outcome = await Task.detached { clear(permission) }.value
-        guard clearing == permission else { return }
+        let outcome = await Task.detached {
+            clear(permission) { wanted.withLock { $0 } }
+        }.value
         clearing = nil
+        guard wanted.withLock({ $0 }) else { return }
+        if model?.permission == permission, !isGranted(permission) { close() }
         open(permission)
+        model?.hasTriedClearing = true
         switch outcome {
         case .cleared: break
         case .alreadyAllowed: model?.askToReopen()
@@ -79,7 +85,7 @@ final class PermissionGuide {
     }
 
     func close() {
-        clearing = nil
+        clearing?.withLock { $0 = false }
         timer?.invalidate()
         timer = nil
         hide()

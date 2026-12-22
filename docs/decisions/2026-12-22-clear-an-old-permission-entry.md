@@ -13,7 +13,10 @@ After a click on **Allow**, Recall now:
 If clearing fails, the panel says to remove the old entry with **−** first. If macOS already allows it, the panel says to quit and reopen Recall.
 
 - It never clears anything by itself, at launch, or from a temporary copy.
+- Only a copy with a Developer ID signature clears. A test or source build has the same bundle identifier, so it could otherwise remove the entry that works for the installed copy.
+- It clears only when macOS opened Recall itself. Started from a terminal or a script, macOS may answer for that tool instead.
+- It doesn't clear while another copy of Recall is running, or after the panel or setup was closed.
 - The microphone isn't cleared. macOS asks for it again on its own.
 - Accessibility and Screen Recording are shared by all accounts on the Mac. If another account still runs a copy with the old signer, clearing ends its access too.
 
-A window called **Allow access once more** explains the move. It shows when access worked in the previous copy, doesn't now, and only the new copy has a Developer ID signature. The status file records that signature from now on.
+A window called **Allow access once more** explains the move. It shows when setup was finished in a copy without a Developer ID signature, this copy has one, and a permission that wasn't skipped is missing. The setup record notes the signature once that's settled. **Later** doesn't count as skipping, so the window comes back the next time Recall opens.

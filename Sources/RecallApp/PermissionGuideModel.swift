@@ -13,7 +13,9 @@ final class PermissionGuideModel {
     let name: String
     let bundle: URL
     var side = PermissionGuidePlacement.Side.below
+    var hasTriedClearing = false
     private(set) var stage: Stage
+    private var start = Stage.drag
 
     init(permission: Permission, bundle: URL, name: String, isTemporary: Bool) {
         self.permission = permission
@@ -54,7 +56,7 @@ final class PermissionGuideModel {
     func dragEnded(accepted: Bool, overSettings: Bool) {
         guard stage == .dragging else { return }
         guard overSettings else {
-            stage = .drag
+            stage = start
             return
         }
         stage = accepted ? .dropped : .steps
@@ -67,12 +69,13 @@ final class PermissionGuideModel {
 
     func showDrag() {
         guard stage != .moveFirst else { return }
-        stage = .drag
+        stage = start
     }
 
     func askToRemove() {
         guard stage == .drag else { return }
-        stage = .removeFirst
+        start = .removeFirst
+        stage = start
     }
 
     func askToReopen() {

@@ -15,10 +15,16 @@ private func entry(
     _ calls: Calls,
     fresh: Bool?,
     resets: Bool = true,
-    identifier: String? = "com.example.recall"
+    identifier: String? = "com.example.recall",
+    isRelease: Bool = true,
+    ownsItsRequests: Bool = true,
+    isAlone: Bool = true
 ) -> PermissionEntry {
     PermissionEntry(
         identifier: identifier,
+        isRelease: { isRelease },
+        ownsItsRequests: { ownsItsRequests },
+        isAlone: { isAlone },
         freshCheck: {
             calls.add("check \($0.rawValue)")
             return fresh
@@ -61,6 +67,39 @@ func aPermissionThatWorksInAFreshProcessIsNeverCleared(_ permission: Permission)
     #expect(entry(calls, fresh: false, identifier: nil).clear(.accessibility) == .failed)
     #expect(entry(calls, fresh: false, identifier: "").clear(.accessibility) == .failed)
     #expect(calls.all.isEmpty)
+}
+
+@Test func aTestCopyACopyOpenedByAToolOrASecondCopyClearsNothing() {
+    let calls = Calls()
+    #expect(entry(calls, fresh: false, isRelease: false).clear(.accessibility) == .failed)
+    #expect(entry(calls, fresh: false, ownsItsRequests: false).clear(.accessibility) == .failed)
+    #expect(entry(calls, fresh: false, isAlone: false).clear(.accessibility) == .failed)
+    #expect(calls.all.isEmpty)
+    #expect(PermissionEntry.live.clear(.accessibility) == .failed)
+}
+
+@Test func onlyACopyThatMacOSOpenedAnswersForItself() {
+    let id = "com.example.recall"
+    func opened(_ service: String?, parent: pid_t = 1, id: String? = id) -> Bool {
+        PermissionEntry.openedByMacOS(
+            id,
+            parent: parent,
+            environment: service.map { ["XPC_SERVICE_NAME": $0] } ?? [:]
+        )
+    }
+    #expect(opened("application.com.example.recall.12.34"))
+    #expect(!opened("application.com.example.recall.12.34", parent: 400))
+    #expect(!opened("application.com.apple.Terminal.12.34"))
+    #expect(!opened("application.com.example.recaller.12.34"))
+    #expect(!opened("0"))
+    #expect(!opened(nil))
+    #expect(!opened("application.com.example.recall.12.34", id: nil))
+}
+
+@Test func aClearThatIsNoLongerWantedStopsBeforeTheReset() {
+    let calls = Calls()
+    #expect(entry(calls, fresh: false).clear(.accessibility) { false } == .failed)
+    #expect(calls.all == ["check accessibility"])
 }
 
 @Test func aFailedClearIsReported() {
@@ -106,8 +145,8 @@ private func guide(
     guide.isTemporary = { _ in temporary }
     guide.isGranted = { _ in granted }
     guide.openSettings = { _ in calls.add("settings") }
-    guide.clearOldEntry = {
-        calls.add("clear \($0.rawValue)")
+    guide.clearOldEntry = { permission, _ in
+        calls.add("clear \(permission.rawValue)")
         return outcome
     }
     return guide
@@ -125,6 +164,17 @@ private func guide(
 }
 
 @MainActor
+@Test func allowStillClearsWhenThePanelWasOpenedAnotherWay() async {
+    let calls = Calls()
+    let guide = guide(.cleared, calls: calls)
+    guide.open(.accessibility)
+    await guide.begin(.accessibility)
+    #expect(calls.all == ["settings", "clear accessibility", "settings"])
+    #expect(guide.model?.stage == .drag)
+    #expect(guide.model?.hasTriedClearing == true)
+}
+
+@MainActor
 @Test func ifClearingFailsThePanelSaysToRemoveTheOldEntryFirst() async {
     let guide = guide(.failed, calls: Calls())
     await guide.begin(.screenRecording)
@@ -132,6 +182,12 @@ private func guide(
     #expect(guide.model?.title == "Remove the old Recall first")
     #expect(guide.model?.detail.contains("click −") == true)
     #expect(guide.model?.showsTile == true)
+    guide.model?.dragBegan()
+    guide.model?.dragEnded(accepted: false, overSettings: false)
+    #expect(guide.model?.stage == .removeFirst)
+    guide.model?.showSteps()
+    guide.model?.showDrag()
+    #expect(guide.model?.stage == .removeFirst)
     guide.model?.dragBegan()
     guide.model?.dragEnded(accepted: true, overSettings: true)
     #expect(guide.model?.stage == .dropped)
@@ -148,21 +204,25 @@ private func guide(
 }
 
 @MainActor
-@Test func endingSetupWhileClearingOpensNothing() async {
+@Test func endingSetupWhileClearingStopsTheResetAndOpensNothing() async {
     let calls = Calls()
-    let started = OSAllocatedUnfairLock(initialState: false)
+    let step = OSAllocatedUnfairLock(initialState: 0)
     let guide = guide(.cleared, calls: calls)
-    guide.clearOldEntry = { _ in
-        started.withLock { $0 = true }
-        Thread.sleep(forTimeInterval: 0.2)
+    guide.clearOldEntry = { _, isStillWanted in
+        step.withLock { $0 = 1 }
+        let end = Date() + 5
+        while step.withLock({ $0 }) < 2, Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+        calls.add(isStillWanted() ? "reset" : "stopped")
         return .cleared
     }
     let begun = Task { await guide.begin(.accessibility) }
-    while !started.withLock({ $0 }) { await Task.yield() }
+    while step.withLock({ $0 }) < 1 { await Task.yield() }
     guide.close()
+    await guide.begin(.accessibility)
+    step.withLock { $0 = 2 }
     await begun.value
     #expect(guide.model == nil)
-    #expect(calls.all.isEmpty)
+    #expect(calls.all == ["stopped"])
 }
 
 @MainActor
@@ -175,25 +235,7 @@ private func guide(
     #expect(calls.all == ["settings", "settings", "settings", "settings"])
 }
 
-private func status(
-    accessibility: Bool,
-    screen: PermissionState,
-    release: Bool? = nil
-) -> AppStatus {
-    var status = AppStatus(
-        pid: 1,
-        version: "1.0.0",
-        accessibilityTrusted: accessibility,
-        state: .recording,
-        writtenAt: Date(),
-        screenRecording: screen
-    )
-    status.isRelease = release
-    return status
-}
-
-@Test func theMoveIsNoticedOnlyWhenAccessWorkedBeforeInAnotherKindOfCopy() {
-    let record = OnboardingRecord(skipped: [])
+@Test func theMoveIsNoticedOnlyWhenAPermissionThatWasNotSkippedIsMissing() {
     let none = PermissionReport(
         accessibility: .denied,
         screenRecording: .denied,
@@ -205,31 +247,24 @@ private func status(
         microphone: .granted
     )
     func moved(
-        _ previous: AppStatus?,
-        record: OnboardingRecord? = record,
+        _ record: OnboardingRecord?,
         report: PermissionReport = none,
         isRelease: Bool = true
     ) -> Bool {
-        PermissionReturn.hasMoved(
-            previous: previous,
-            record: record,
-            report: report,
-            isRelease: isRelease
-        )
+        PermissionReturn.hasMoved(record: record, report: report, isRelease: isRelease)
     }
-    #expect(moved(status(accessibility: true, screen: .denied)))
-    #expect(moved(status(accessibility: false, screen: .granted)))
-    #expect(!moved(status(accessibility: false, screen: .denied)))
-    #expect(!moved(status(accessibility: true, screen: .granted), report: all))
-    #expect(!moved(status(accessibility: true, screen: .granted, release: true)))
-    #expect(!moved(status(accessibility: true, screen: .granted), isRelease: false))
-    #expect(!moved(status(accessibility: true, screen: .granted), record: nil))
+    #expect(moved(OnboardingRecord(skipped: [])))
+    #expect(moved(OnboardingRecord(skipped: [.accessibility, .microphone])))
+    #expect(!moved(OnboardingRecord(skipped: [.accessibility, .screenRecording])))
+    #expect(!moved(OnboardingRecord(skipped: []), report: all))
+    #expect(!moved(OnboardingRecord(skipped: [], isRelease: true)))
+    #expect(!moved(OnboardingRecord(skipped: []), isRelease: false))
     #expect(!moved(nil))
 }
 
-@Test func anOlderStatusFileStillReads() throws {
-    let encoder = JSONEncoder()
-    let old = try encoder.encode(status(accessibility: true, screen: .granted))
-    #expect(!String(decoding: old, as: UTF8.self).contains("isRelease"))
-    #expect(try JSONDecoder().decode(AppStatus.self, from: old).isRelease == nil)
+@Test func aSetupRecordFromBeforeTheMoveStillReads() throws {
+    let old = Data(#"{"skipped":["microphone"]}"#.utf8)
+    let record = try JSONDecoder().decode(OnboardingRecord.self, from: old)
+    #expect(record == OnboardingRecord(skipped: [.microphone]))
+    #expect(record.isRelease == nil)
 }

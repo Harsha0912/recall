@@ -91,7 +91,6 @@ final class AppStatusWriter {
         )
         status.buildStamp = state.buildStamp
         status.launchID = UpdateLaunchID.current
-        status.isRelease = SignedUpdateIdentity.isRelease ? true : nil
         status.updateReady = updateReady?()
         status.appUpdate = state.updateView?.report(at: now)
         status.databaseSchema = databaseSchema?() ?? nil
