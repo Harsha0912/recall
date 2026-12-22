@@ -83,6 +83,14 @@ final class FakeSurvey: @unchecked Sendable {
         resumed.forEach { $0.resume() }
     }
 
+    func finishOneAndHoldTheNext() {
+        let resumed = lock.withLock {
+            defer { waiting = [] }
+            return waiting
+        }
+        resumed.forEach { $0.resume() }
+    }
+
     private var beforeAnswer: (@Sendable () -> Void)?
 
     func onNextAnswer(_ action: @escaping @Sendable () -> Void) {

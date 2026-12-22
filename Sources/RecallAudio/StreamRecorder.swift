@@ -45,6 +45,7 @@ actor StreamRecorder {
     private var busy = false
     private var starting = false
     private var askedInputAt: ContinuousClock.Instant?
+    private var closing = false
     private var session = 0
     private var runningSince: ContinuousClock.Instant?
     private var discardedUntil: ContinuousClock.Instant?
@@ -221,7 +222,9 @@ actor StreamRecorder {
         if askedInputAt != nil, !wanted { return "still closing" }
         let text: String
         switch phase {
+        case _ where closing && stream == .system: text = "stopping"
         case .off: text = "off"
+        case .recording where !running && stream == .system: text = "off"
         case .recording:
             let note = input.statusNote()
             if let reason = input.savingNothing() {
@@ -361,7 +364,9 @@ actor StreamRecorder {
         askedInputAt = nil
         guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
             askedInputAt = now()
+            closing = true
             await input.stop()
+            closing = false
             continuation.finish()
             if wanted, inputGeneration == input.bufferedGeneration {
                 scheduleRetry(after: timing.afterInterruption)
@@ -385,7 +390,9 @@ actor StreamRecorder {
     private func stopInput(keepingOpenChunk keep: Bool) async {
         guard running, !busy else { return }
         busy = true
+        closing = true
         defer {
+            closing = false
             input.endBuffering(generation: inputGeneration)
             input.closeMeetingEnd(generation: inputGeneration)
             endClips = []
