@@ -15,8 +15,15 @@ final class LossScreen: ScreenSnapshotProvider, @unchecked Sendable {
     private let name: String
     private var last = Date()
     private var longest = 0.0
+    private var slowestLook = 0.0
 
     init(_ name: String) { self.name = name }
+
+    func looked() {
+        lock.withLock { slowestLook = max(slowestLook, Date().timeIntervalSince(last)) }
+    }
+
+    var longestLook: Double { lock.withLock { slowestLook } }
 
     var shown: Int { Int(Date().timeIntervalSince(start) / Self.each) + 1 }
 
@@ -172,7 +179,8 @@ enum Loss {
                 exclusions: ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: [])
             ),
             interval: 2,
-            isTrusted: { true }
+            isTrusted: { true },
+            onReport: { _ in screen.looked() }
         )
         let sound = LossSound()
         let recorder = StreamRecorder(
@@ -203,6 +211,7 @@ enum Loss {
         let peak = ServePeak()
         let threads = FloodThreads()
         let speed = PerfSpeed()
+        let gauges = PerfGauges(folder: serve.folder, database: serve.database)
         var asked = ""
         let loaded = ContinuousClock.now
         let waits = LossWaits()
@@ -246,6 +255,7 @@ enum Loss {
         let worst = beat.stop()
         let most = threads.finish()
         let machine = speed.finish()
+        let slow = gauges.finish()
         await source.stop()
         await recorder.turnOff(keepingOpenChunk: true)
         await pictures.stop()
@@ -267,16 +277,18 @@ enum Loss {
         print(
             String(
                 format:
-                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f\tthreads %d to %d\tsame work ms %@",
+                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f\tthreads %d to %d\tsame work ms %@\tlongest look %.2f s, %@",
                 name as NSString, busy, (flood == nil ? waits.line : asked) as NSString, shown, titles.count, gap, sound.seconds, kept,
                 frames.sent, images, worst,
-                before, highest, threads.before, most, machine as NSString
+                before, highest, threads.before, most, machine as NSString,
+                screen.longestLook, slow as NSString
             )
         )
     }
 
     static func run(_ folder: URL, crowded: Bool? = nil) async throws {
         let serve = try await Serve(folder)
+        try PerfGauges.prepare(folder)
         var environment = ProcessInfo.processInfo.environment
         if let crowded { environment["PERF_REMOTE"] = crowded ? "1" : "0" }
         var socket = serve.socket
@@ -326,6 +338,19 @@ enum Loss {
                 )
             )
             try await scene("after", serve, socket, calls: [], clients: 0, atLeast: 6)
+            remote?.stop()
+            serve.server.stop()
+            return
+        }
+        if environment["PERF_SCENES"] == "slow" {
+            for _ in 0..<4 {
+                for clients in [4, 8] {
+                    try await scene(
+                        "\(link) ordinary x\(clients)", serve, socket, calls: ordinary,
+                        clients: clients, atLeast: 12, keepAsking: true
+                    )
+                }
+            }
             remote?.stop()
             serve.server.stop()
             return
