@@ -15,7 +15,8 @@ public enum StorageNotes {
         if waiting > 0 {
             lines.append(
                 "Media waiting: \(recordings(waiting)) saved to disk but not yet in the database. "
-                    + "Recall adds them at its next start or retention run."
+                    + "Recall tries again at its next start or retention run, and keeps any "
+                    + "it cannot read yet."
             )
         }
         let discarded = discardedVideos(in: dataDirectory)

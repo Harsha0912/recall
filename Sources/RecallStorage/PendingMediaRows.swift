@@ -34,11 +34,13 @@ public enum MediaRow: Codable, Equatable, Sendable {
 public struct MediaRecoveryReport: Equatable, Sendable {
     public var recovered = 0
     public var lost = 0
+    public var unread = 0
     public var errors: [String] = []
 
-    public init(recovered: Int = 0, lost: Int = 0, errors: [String] = []) {
+    public init(recovered: Int = 0, lost: Int = 0, unread: Int = 0, errors: [String] = []) {
         self.recovered = recovered
         self.lost = lost
+        self.unread = unread
         self.errors = errors
     }
 }
@@ -248,12 +250,28 @@ public enum PendingMediaRows {
         busyRetry: BusyRetry,
         _ report: inout MediaRecoveryReport
     ) {
-        guard let row = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar)),
-            sidecarPath(for: row.file) == sidecar, let identity = intactIdentity(of: row, in: files)
-        else {
-            report.lost += 1
-            try? files.delete(sidecar)
-            return
+        let row: MediaRow
+        do {
+            row = try note(at: sidecar, in: files)
+        } catch {
+            guard !isAbsent(sidecar, in: files.folder) else { return }
+            guard let media = mediaPath(forSidecar: sidecar),
+                isGone(media, in: files, keyIsRight: false)
+            else {
+                report.unread += 1
+                return
+            }
+            return giveUp(sidecar, in: files, &report)
+        }
+        let identity: FileIdentity
+        do {
+            identity = try intactIdentity(of: row, in: files)
+        } catch {
+            guard isGone(error, keyIsRight: true) else {
+                report.unread += 1
+                return
+            }
+            return giveUp(sidecar, in: files, &report)
         }
         do {
             let saved = try busyRetry.run {
@@ -264,7 +282,10 @@ public enum PendingMediaRows {
                     return true
                 }
             }
-            guard saved else { return }
+            guard saved else {
+                if !isAbsent(sidecar, in: files.folder) { report.unread += 1 }
+                return
+            }
             try files.delete(sidecar)
             report.recovered += 1
         } catch {
@@ -272,13 +293,70 @@ public enum PendingMediaRows {
         }
     }
 
-    private static func intactIdentity(of row: MediaRow, in files: EncryptedFileStore)
-        -> FileIdentity?
+    private static func note(at sidecar: String, in files: EncryptedFileStore) throws -> MediaRow {
+        let row = try JSONDecoder().decode(MediaRow.self, from: files.read(sidecar))
+        guard sidecarPath(for: row.file) == sidecar else {
+            throw EncryptedFileError.invalidPath(row.file)
+        }
+        return row
+    }
+
+    private static func giveUp(
+        _ sidecar: String,
+        in files: EncryptedFileStore,
+        _ report: inout MediaRecoveryReport
+    ) {
+        do {
+            if try unlinkPending(files.folder.url(for: sidecar)) { report.lost += 1 }
+        } catch {
+            report.errors.append("\(sidecar): \(error)")
+        }
+    }
+
+    private static func isGone(
+        _ media: String,
+        in files: EncryptedFileStore,
+        keyIsRight: Bool
+    ) -> Bool {
+        do {
+            try files.forEachChunk(of: media) { _ in }
+            return false
+        } catch {
+            return isGone(error, keyIsRight: keyIsRight)
+        }
+    }
+
+    private static func isGone(_ error: any Error, keyIsRight: Bool) -> Bool {
+        switch error {
+        case EncryptedFileError.notEncryptedFile, EncryptedFileError.truncated: true
+        case EncryptedFileError.damaged: keyIsRight
+        case CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile, POSIXError.ENOENT: true
+        default: false
+        }
+    }
+
+    static func isAbsent(_ path: String, in folder: MediaFolder) -> Bool {
+        guard let url = try? folder.url(for: path) else { return false }
+        var entry = stat()
+        return lstat(url.path, &entry) != 0 && errno == ENOENT
+    }
+
+    static func mediaPath(forSidecar path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, isSidecar(path), let kind = MediaKind(rawValue: parts[1]) else {
+            return nil
+        }
+        let plain = kind == .audio ? "m4a" : "mp4"
+        let name = mediaName(forSidecar: path) + "\(plain).\(EncryptedFileFormat.fileExtension)"
+        return (parts.dropLast() + [name]).joined(separator: "/")
+    }
+
+    private static func intactIdentity(of row: MediaRow, in files: EncryptedFileStore) throws
+        -> FileIdentity
     {
-        guard let identity = FileIdentity(of: row.file, in: files.folder),
-            identity.bytes == row.bytes,
-            (try? files.forEachChunk(of: row.file) { _ in }) != nil
-        else { return nil }
+        let identity = try FileIdentity(of: row.file, in: files.folder)
+        guard identity.bytes == row.bytes else { throw EncryptedFileError.truncated }
+        try files.forEachChunk(of: row.file) { _ in }
         return identity
     }
 
@@ -290,7 +368,7 @@ public enum PendingMediaRows {
     ) -> Bool {
         guard let kept = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar))
         else { return false }
-        return kept == row && FileIdentity(of: row.file, in: files.folder) == identity
+        return kept == row && (try? FileIdentity(of: row.file, in: files.folder)) == identity
     }
 }
 
@@ -299,13 +377,13 @@ private struct FileIdentity: Equatable {
     let bytes: Int
     let modified: Date
 
-    init?(of relativePath: String, in folder: MediaFolder) {
-        guard let url = try? folder.url(for: relativePath),
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-            let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+    init(of relativePath: String, in folder: MediaFolder) throws {
+        let url = try folder.url(for: relativePath)
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let number = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
             let bytes = (attributes[.size] as? NSNumber)?.intValue,
             let modified = attributes[.modificationDate] as? Date
-        else { return nil }
+        else { throw CocoaError(.fileReadUnknown) }
         self.number = number
         self.bytes = bytes
         self.modified = modified
