@@ -39,15 +39,17 @@ package struct NewerFirst {
             .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }
             .map { (offset: $0.offset, item: $0.element.0) }
         guard keepsTiedPagesFirst else { return sorted.map(\.item) }
-        let pages = Dictionary(
-            grouping: sorted.filter { $0.item.score > 0 && Self.isPage($0.item) },
-            by: \.item.score
-        )
+        let pages = sorted.filter { $0.item.score > 0 && Self.isPage($0.item) }
+        let tied = Dictionary(grouping: pages, by: \.item.score)
+        var waiting = pages.sorted { $0.item.score > $1.item.score }[...]
         var placed: Set<Int> = []
         var result: [SearchItem] = []
         for match in sorted {
-            if !Self.isPage(match.item) {
-                for page in pages[match.item.score] ?? []
+            while let page = waiting.first, placed.contains(page.offset) { waiting.removeFirst() }
+            if !Self.isPage(match.item), let best = waiting.first?.item.score,
+                best <= match.item.score
+            {
+                for page in tied[match.item.score] ?? []
                 where page.offset < match.offset && placed.insert(page.offset).inserted {
                     result.append(page.item)
                 }

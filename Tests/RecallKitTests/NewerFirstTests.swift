@@ -595,6 +595,29 @@ func anOldPageStaysBeforeANewerSpokenLineThatMatchesJustAsWell(strength: Double)
     )
 }
 
+@Test func aTiedPageNeverPassesAPageThatMatchesBetter() {
+    let items = [
+        match("best page", daysAgo: 1, score: 2.0 / 11),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+    ]
+
+    #expect(ordered(items) == ["a line said today", "best page", "old page"])
+}
+
+@Test func aTiedPageMovesUpOnceTheBetterPageHasItsPlace() {
+    let items = [
+        match("best page", daysAgo: 0.01, score: 2.0 / 11),
+        match("old page", daysAgo: 20, score: 2.0 / 12),
+        match("a line said today", spoken: true, daysAgo: 0.02, score: 2.0 / 12),
+        match("weaker page", daysAgo: 0.02, score: 2.0 / 13),
+    ]
+
+    #expect(
+        ordered(items) == ["best page", "old page", "a line said today", "weaker page"]
+    )
+}
+
 @Test func forOneNameTheNewerSpokenLineComesFirst() {
     let items = [
         match("page", daysAgo: 20),
