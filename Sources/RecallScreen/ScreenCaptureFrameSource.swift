@@ -28,11 +28,6 @@ private final class DisplayReference: @unchecked Sendable {
     }
 }
 
-private struct SurveyedScreen: @unchecked Sendable {
-    let content: SCShareableContent
-    let plan: CaptureFilterPlan
-}
-
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
@@ -61,6 +56,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var deliver: (@Sendable (ScreenFrame) -> Void)?
     private var reportStop: (@Sendable (String) -> Void)?
     private let deadline: CaptureDeadline
+    private let system: CaptureSystem
     private var session: UUID?
     private var isInterrupted = false
     private var quickStarts = 0
@@ -71,9 +67,14 @@ public actor ScreenCaptureFrameSource: FrameSource {
         self.init(detection: detection, deadline: CaptureDeadline())
     }
 
-    init(detection: BrowserDetection = .shared, deadline: CaptureDeadline) {
+    init(
+        detection: BrowserDetection = .shared,
+        deadline: CaptureDeadline,
+        system: CaptureSystem = .live
+    ) {
         self.detection = detection
         self.deadline = deadline
+        self.system = system
     }
 
     public func leftOutNote() async -> String? {
@@ -97,7 +98,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        guard CGPreflightScreenCaptureAccess() else {
+        guard system.isAllowed() else {
             throw FrameSourceError.permissionMissing
         }
         guard opening == nil, shutdown == nil, flow == nil, streams.isEmpty else {
@@ -111,10 +112,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
         recordingEvidence = settings.trial != .off
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
-        let surveyed: SurveyedScreen
+        let screen: any SurveyedScreen
         do {
-            surveyed = try await deadline.run(within: startLimit) {
-                try await self.surveyScreen()
+            screen = try await deadline.run(within: startLimit) {
+                try await self.survey()
             }
         } catch {
             if opening == token {
@@ -123,10 +124,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
             }
             throw error
         }
-        let (content, plan) = (surveyed.content, surveyed.plan)
+        let (displays, plan) = (screen.displays, screen.plan)
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
-        guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        guard !displays.isEmpty else { throw FrameSourceError.noDisplays }
         let stopped: @Sendable (String) -> Void = { reason in
             Task {
                 if reason != Self.displaysChanged { await self.interrupted(token) }
@@ -138,28 +139,27 @@ public actor ScreenCaptureFrameSource: FrameSource {
         session = token
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
-            displays: content.displays.count,
+            displays: displays.count,
             exclusions: exclusions,
-            ledger: settings.ledger
+            ledger: settings.ledger,
+            listWindows: system.listWindows
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
             flow,
             plan: plan,
-            displays: content.displays.map(\.displayID),
+            displays: displays.map(\.id),
             startedAt: startedAt
         )
         Self.log(plan)
         do {
-            for display in content.displays {
+            for display in displays {
                 try Task.checkCancellation()
                 guard opening == token else { throw CancellationError() }
-                let filter = content.filter(for: display, plan: plan)
                 settings.ledger.countSurvey { $0.startupFilters += 1 }
                 let displayFrame = display.frame
-                let stream = try DisplayStream(
-                    display: display,
-                    filter: filter,
+                let stream = try screen.stream(
+                    for: display.id,
                     settings: settings,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
                     onFrame: gated(flow: flow, displayFrame: displayFrame),
@@ -282,11 +282,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func surveyScreen() async throws -> SurveyedScreen {
-        let (content, plan) = try await survey()
-        return SurveyedScreen(content: content, plan: plan)
-    }
-
     func reportStops(to handler: @escaping @Sendable (String) -> Void) {
         reportStop = handler
     }
@@ -349,10 +344,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
     }
 
-    private func survey(
-        watch: SurveyWatch? = nil
-    ) async throws -> (SCShareableContent, CaptureFilterPlan) {
-        try await captureSurvey().take { watch?.phase($0) }
+    private func survey(watch: SurveyWatch? = nil) async throws -> any SurveyedScreen {
+        try await system.survey(captureSurvey()) { watch?.phase($0) }
     }
 
     func captureSurvey() -> CaptureSurvey {
@@ -386,7 +379,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     typealias Survey =
         @Sendable (isolated ScreenCaptureFrameSource, SurveyWatch) async throws ->
-        (SCShareableContent, CaptureFilterPlan)
+        any SurveyedScreen
 
     func makeRefresher(for flow: FrameFlow, survey: @escaping Survey) -> CoalescingRefresh {
         CoalescingRefresh { [weak self] in
@@ -412,23 +405,17 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let surveyResult = await repeatSurvey(for: flow) { source in
             try await survey(source, watch)
         }
-        guard let (content, plan) = surveyResult, !streams.isEmpty, self.flow === flow else {
+        guard let screen = surveyResult, !streams.isEmpty, self.flow === flow else {
             return
         }
         watch.phase("filter update")
-        nonisolated(unsafe) let snapshot = content
         let targets = streams.map(DisplayReference.init)
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
-            plan: plan,
+            plan: screen.plan,
             displays: streams.map(\.displayID),
-            makeFilter: { id in
-                guard let display = snapshot.displays.first(where: { $0.displayID == id }) else {
-                    return nil
-                }
-                return snapshot.filter(for: display, plan: plan)
-            },
+            makeFilter: { screen.filter(for: $0) },
             update: { id, filter in
                 guard !Task.isCancelled,
                     let stream = targets.first(where: { $0.display?.displayID == id })?.display
@@ -440,7 +427,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
         guard self.flow === flow else { return }
         if result.filterChanged {
-            Self.log(plan)
+            Self.log(screen.plan)
         }
         if let delay = result.retryIn {
             retryTask?.cancel()
@@ -493,7 +480,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refresher = makeRefresher(for: flow) { source, watch in
             try await source.survey(watch: watch)
         }
-        let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
+        let host = system.watchHost(detection, exclusions)
         let events = BrowserWindowEvents(host: host)
         windowEvents = events
         events.start { [weak self] in
