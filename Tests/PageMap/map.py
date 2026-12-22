@@ -127,6 +127,11 @@ def launch(*words):
         subprocess.run(["/usr/bin/open", "-a", "Safari", words[-1]], check=True)
         time.sleep(1)
         return int(subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split()[0])
+    if browser == "firefox":
+        profile.mkdir(exist_ok=True)
+        process = subprocess.Popen([binary, "-profile", str(profile), *[w for w in words if not w.startswith("--app")]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        running.append(process)
+        return running[0].pid
     process = subprocess.Popen([binary, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", *words], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     running.append(process)
     return process.pid
@@ -168,6 +173,16 @@ try:
         launch(web + "/paper.pdf")
         time.sleep(4)
         typing("paper")
+        tool("key", 13, "c")
+        time.sleep(1)
+        for path in ("paper.pdf", "story"):
+            tool("front")
+            tool("key", 17, "c")
+            time.sleep(1.5)
+            tool("write", web.replace("http://", "") + "/" + path)
+            tool("key", 36)
+            for wait in range(4):
+                field(f"{path} opened, look {wait}")
         raise RuntimeError("only typing")
     for step, seconds in [("nothing asked", 12), ("AXManualAccessibility", 10), ("AXEnhancedUserInterface", 10)]:
         if step.startswith("AX"):
