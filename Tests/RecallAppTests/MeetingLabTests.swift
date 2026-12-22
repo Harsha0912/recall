@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import Testing
 
@@ -23,24 +24,16 @@ struct MeetingLabTests {
     }
 
     private func grade(_ observations: Data) async throws -> String {
-        try await offTheTestThreads {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            process.currentDirectoryURL = ScriptSandbox.repoRoot
-            process.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty"]
-            process.arguments = ["-IB", "scripts/meeting_lab_controls.py"]
-            let input = Pipe()
-            let output = Pipe()
-            process.standardInput = input
-            process.standardOutput = output
-            try process.run()
-            try input.fileHandleForWriting.write(contentsOf: observations)
-            try input.fileHandleForWriting.close()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            try #require(process.terminationStatus == 0 && !data.isEmpty)
-            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
-        }
+        let result = try await runProcess(
+            URL(fileURLWithPath: "/usr/bin/python3"),
+            ["-IB", "scripts/meeting_lab_controls.py"],
+            environment: ["PATH": "/usr/bin:/bin", "HOME": "/var/empty"],
+            folder: ScriptSandbox.repoRoot,
+            input: observations,
+            mergingErrors: false
+        )
+        try #require(result.status == 0 && !result.output.isEmpty)
+        return result.output.trimmingCharacters(in: .newlines)
     }
 
     private func run(_ script: MeetingLabScript, in fixture: PanelSearchFixture) async throws

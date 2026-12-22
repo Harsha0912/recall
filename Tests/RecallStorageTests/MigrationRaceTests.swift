@@ -16,7 +16,7 @@ extension ProcessRaceTests {
         try makeDatabase(atVersion: 2, in: data, key: key)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await race.run("open-database", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
@@ -31,7 +31,7 @@ extension ProcessRaceTests {
         let keys = try makeKeysFolder(in: root)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await race.run("open-database", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
