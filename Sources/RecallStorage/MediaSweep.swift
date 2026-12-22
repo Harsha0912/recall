@@ -61,12 +61,15 @@ public struct MediaSweep: Sendable {
         let all = Set(paths)
         let settled = paths.filter { !isPending($0, among: all) }
         let known = try database.mediaFilePaths()
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
         try beforeRemoving()
         for path in settled {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
-            remove(mediaFolder.root.appendingPathComponent(path), olderThan: cutoff, &report) {
+            let url = mediaFolder.root.appendingPathComponent(path)
+            guard !earlier.holds(url, path: path) else { continue }
+            remove(url, olderThan: cutoff, &report) {
                 guard !isPartial else { return true }
                 let note = PendingMediaRows.sidecarPath(for: relative)
                 guard PendingMediaRows.isAbsent(note, in: mediaFolder) else { return false }
@@ -83,6 +86,7 @@ public struct MediaSweep: Sendable {
             .reap(
                 keeping: known,
                 olderThan: now.addingTimeInterval(-CoverageFiles.inFlightAllowance),
+                isEarlier: earlier.holds,
                 isSaved: database.isMediaSaved
             )
         report.removed += coverage.removed
@@ -207,10 +211,14 @@ extension RecallDatabase {
         }
     }
 
-    package func hasLostItsMedia(in directory: URL) throws -> Bool {
+    package func hasLostItsMedia(in directory: URL, since began: Date) throws -> Bool {
         guard try mediaFilePaths().isEmpty else { return false }
-        return MediaFolder(dataDirectory: directory).hasFiles()
-            || CoverageFiles(dataDirectory: directory).folder.hasFiles()
+        let folder = MediaFolder(dataDirectory: directory)
+        let earlier = EarlierHistory(database: self, folder: folder)
+        if let startedAt = earlier.startedAt, startedAt < began {
+            return earlier.hasUnlistedFilesOfItsOwn()
+        }
+        return folder.hasFiles() || CoverageFiles(dataDirectory: directory).folder.hasFiles()
     }
 
     func mediaFilePaths() throws -> Set<String> {

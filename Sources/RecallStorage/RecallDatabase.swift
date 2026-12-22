@@ -95,6 +95,11 @@ public final class RecallDatabase: @unchecked Sendable {
                 try upgrade.run(databaseURL: databaseURL, key: key)
             }
             let database = try Database(url: databaseURL, key: key, creates: creates && found == 0)
+            if found == 0 {
+                try HistoryStart.begin(databaseURL, in: directory)
+            } else {
+                try requireHistory(in: database, at: databaseURL)
+            }
             try database.execute("PRAGMA journal_mode = WAL")
             try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
             try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
@@ -104,6 +109,12 @@ public final class RecallDatabase: @unchecked Sendable {
                 try Schema.markFreePagesScrubbed(database)
             }
             return database
+        }
+    }
+
+    static func requireHistory(in database: Database, at url: URL) throws {
+        guard try Schema.version(of: database) > 0 else {
+            throw StorageError.historyMissing(path: url.path)
         }
     }
 

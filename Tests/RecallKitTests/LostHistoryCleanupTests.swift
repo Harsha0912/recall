@@ -99,14 +99,42 @@ private struct SavedHistory {
         case .start:
             _ = try MediaSweep(database: database, mediaFolder: mediaFolder, mediaFiles: media)
                 .run(now: time)
-        case .retention:
-            _ = try RetentionJob(
-                database: database,
-                mediaFolder: mediaFolder,
-                policy: RetentionPolicy(videoDays: 14, audioDays: 30, textDays: nil),
-                mediaFiles: media
-            ).run(now: time)
+        case .retention: _ = try retain(database, at: time)
         }
+    }
+
+    @discardableResult
+    func retain(
+        _ database: RecallDatabase,
+        _ policy: RetentionPolicy = RetentionPolicy(videoDays: 14, audioDays: 30),
+        at time: Date
+    ) throws -> RetentionReport {
+        try RetentionJob(
+            database: database,
+            mediaFolder: mediaFolder,
+            policy: policy,
+            mediaFiles: media
+        ).run(now: time)
+    }
+
+    func loose(_ path: String, age: TimeInterval) throws -> URL {
+        let url = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(repeating: 1, count: 4_000).write(to: url)
+        try FileManager.default.setAttributes(
+            [.creationDate: now - age, .modificationDate: now - age],
+            ofItemAtPath: url.path
+        )
+        return url
+    }
+
+    func created(_ url: URL) throws -> Date {
+        try #require(
+            try FileManager.default.attributesOfItem(atPath: url.path)[.creationDate] as? Date
+        )
     }
 
     func left(_ paths: [String]) -> Int {
@@ -149,4 +177,244 @@ func leftoversGoAfterEverythingWasDeletedOnPurpose(cleanup: CleanupRun) throws {
     try history.cleanUp(database, cleanup, at: history.now + 60)
 
     #expect(history.left(paths) == 0)
+}
+
+@Test(arguments: HistoryLoss.allCases)
+func onlyTheNewHistorysOwnLeftoversGo(loss: HistoryLoss) throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(loss)
+    let database = try history.open()
+    let today = history.mediaFolder.newRelativePath(
+        kind: .audio,
+        date: Date(),
+        fileExtension: "m4a"
+    )
+    let leftover = history.folder.appendingPathComponent(today)
+    try FileManager.default.createDirectory(
+        at: leftover.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try Data("cut short".utf8).write(to: leftover)
+
+    try history.cleanUp(database, .start, at: history.now + 20 * 60)
+
+    #expect(!FileManager.default.fileExists(atPath: leftover.path))
+    #expect(history.left(paths) == 6)
+}
+
+@Test func openingAnOldHistoryAgainKeepsItsAgeAndANewOneStartsNow() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    for _ in 0..<2 { _ = try history.open() }
+    #expect(abs(try history.created(history.file).timeIntervalSince(history.now - 30 * day)) < 1)
+
+    try history.loseDatabase(.emptied)
+    #expect(try history.created(history.file) < history.now - 29 * day)
+    _ = try history.open()
+    #expect(try history.created(history.file) >= history.now - 1)
+}
+
+@Test func videoKeptOnlyOnThisMacSurvivesALostHistoryToo() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    let name = UUID().uuidString
+    let local = try history.loose("coverage/media/local/2020-05-05/\(name).mp4.enc", age: 5 * day)
+    let page = try history.loose("coverage/media/page/2020-05-05/\(name).cov.enc", age: 5 * day)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+
+    try history.cleanUp(database, .start, at: history.now + day)
+
+    #expect(FileManager.default.fileExists(atPath: local.path))
+    #expect(FileManager.default.fileExists(atPath: page.path))
+    #expect(
+        EarlierRecordingsNote.find(in: database, dataDirectory: history.folder)?.count == 7
+    )
+}
+
+@Test func deleteRecentAlsoRemovesUnlistedRecordingsFromThatTime() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+
+    let report = try RecentDeleter(database: database, mediaFolder: history.mediaFolder)
+        .delete(from: history.now - 6 * day, to: .distantFuture)
+
+    #expect(report.filesDeleted == 4)
+    #expect(report.summary.contains("Also deleted 4 recordings from an earlier history."))
+    #expect(report.fileErrors.isEmpty)
+    #expect(history.left(Array(paths.prefix(2))) == 2)
+    #expect(history.left(paths) == 2)
+}
+
+@Test func deleteRecentGoesByTheTimeOfAnUnlistedRecordingNotItsFolder() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    let yesterday = history.mediaFolder.newRelativePath(
+        kind: .video,
+        date: history.now - day,
+        fileExtension: "mp4"
+    )
+    let name = UUID().uuidString
+    let crossing = try history.loose(yesterday, age: 60)
+    let copied = try history.loose("media/video/2020-05-05/\(name).mp4.enc", age: 60)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+
+    try RecentDeleter(database: database, mediaFolder: history.mediaFolder)
+        .delete(from: history.now - 5 * 60, to: .distantFuture)
+
+    #expect(!FileManager.default.fileExists(atPath: crossing.path))
+    #expect(FileManager.default.fileExists(atPath: copied.path))
+}
+
+@Test func deleteRecentAlsoRemovesUnlistedRecordingsFromGoogleDrive() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    try GoogleDriveSwitch.set(true, in: history.folder)
+
+    let report = try RecentDeleter(database: database, mediaFolder: history.mediaFolder)
+        .delete(from: history.now - 6 * day, to: .distantFuture)
+
+    #expect(DriveForgetList.pending(in: history.folder) == Set(paths.suffix(4)))
+    #expect(report.summary.contains("copies on Google Drive is pending"))
+    let note = EarlierRecordingsNote.find(in: database, dataDirectory: history.folder)
+    #expect(note?.advice.hasPrefix("While Google Drive is on, they stay on this Mac. ") == true)
+}
+
+@Test func aClockThatWasSetBackDoesNotCostTheRecordings() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    let ahead = history.now + 2 * 60 * 60
+    let path = history.mediaFolder.newRelativePath(
+        kind: .audio,
+        date: ahead,
+        fileExtension: "m4a"
+    )
+    let recording = try history.loose(path, age: -2 * 60 * 60)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    #expect(try history.created(history.file) > ahead)
+
+    try history.cleanUp(database, .start, at: ahead + 60 * 60)
+
+    #expect(FileManager.default.fileExists(atPath: recording.path))
+}
+
+@Test func unlistedRecordingsDoNotKeepRecallFromStartingAgain() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(.missing)
+    _ = try history.open()
+
+    let recovery = StartupRecovery(dataDirectory: history.folder)
+    let database = try CaptureContext.openDatabase(
+        in: history.folder,
+        keyStore: history.keys,
+        reopening: recovery
+    )
+
+    #expect(try database.moments.count() == 0)
+    #expect(history.left(paths) == 6)
+}
+
+@Test func databaseCopiesFromBeforeALostHistoryGoAfterThirtyDays() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    let copy = "recall.db-backup-20200101-080000"
+    let file = try history.loose(copy, age: 100 * day)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    let job = RetentionJob(
+        database: database,
+        mediaFolder: history.mediaFolder,
+        policy: RetentionPolicy(videoDays: 14, audioDays: 30)
+    )
+    let line = StorageNotes.lines(in: history.folder, purgePending: false, database: database)
+        .first { $0.hasPrefix("Backup:") }
+    #expect(line?.contains("Recall keeps them for 30 days after this history began") == true)
+
+    #expect(try job.run(now: history.now + 29 * day, keepsMedia: true).backups.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(try job.run(now: history.now + 31 * day, keepsMedia: true).backups == [copy])
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(history.left(paths) == 6)
+}
+
+@Test func unlistedRecordingsStillFollowTheTimeLimits() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(.replaced)
+    let database = try history.open()
+    let policy = RetentionPolicy(videoDays: 3, audioDays: 7)
+
+    let kept = try RetentionJob(
+        database: database,
+        mediaFolder: history.mediaFolder,
+        policy: policy
+    ).run(now: history.now, keepsMedia: true)
+    #expect(kept.earlierExpired == 0)
+    #expect(history.left(paths) == 6)
+
+    let report = try history.retain(database, policy, at: history.now)
+    #expect(report.earlierExpired == 3)
+    #expect(report.earlierRecordings == 3)
+    #expect(report.summary.contains("Deleted 3 recordings from an earlier history"))
+    #expect(report.summary.contains("Kept 3 recordings from an earlier history"))
+    #expect(history.left(paths) == 3)
+}
+
+@Test func unlistedRecordingsNeverPushOutNewOnesOrTheLastDatabaseCopies() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    let backup = try history.loose("recall.db-backup-20200101-080000", age: 100 * day)
+    try Data(repeating: 1, count: 1_000_000).write(to: backup)
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    let new = try history.record(2 * day, in: database)
+    let used = try StorageUsage.measure(dataDirectory: history.folder, database: database).sizes
+    let policy = RetentionPolicy(videoDays: 30, audioDays: 30, budgetBytes: used.total - 500_000)
+
+    let report = try history.retain(database, policy, at: history.now)
+
+    #expect(report.budget?.isOver == false)
+    #expect(report.backups.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: backup.path))
+    #expect(history.left(paths) == 6)
+    #expect(history.left([new]) == 1)
+}
+
+@Test func theNoteSaysHowManyRecordingsAreNotListed() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    _ = try history.fill()
+    func note(_ database: RecallDatabase) -> EarlierRecordingsNote? {
+        EarlierRecordingsNote.find(in: database, dataDirectory: history.folder)
+    }
+    #expect(note(try history.open()) == nil)
+    try history.loseDatabase(.replaced)
+    let database = try history.open()
+    let found = try #require(note(database))
+    #expect(found.count == 6)
+    #expect(found.text.hasPrefix("6 recordings from before "))
+    #expect(found.showsInMenu(at: found.since + 6 * day))
+    #expect(!found.showsInMenu(at: found.since + 8 * day))
+    #expect(EarlierRecordingsNote(count: 1, since: found.since).text.contains(" isn’t in this "))
+    let lines = StorageNotes.lines(in: history.folder, purgePending: false, database: database)
+    #expect(lines.contains { $0.hasPrefix("Not listed:    6 recordings") })
 }

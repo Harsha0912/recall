@@ -83,7 +83,11 @@ struct StatusCommand: ParsableCommand {
         for line in usage.lines(budget: budget, plan: plan) {
             print(line)
         }
-        for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
+        for line in StorageNotes.lines(
+            in: directory,
+            purgePending: purgePending,
+            database: database
+        ) {
             print(line)
         }
 

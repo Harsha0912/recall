@@ -36,6 +36,7 @@ struct MenuState: Equatable {
     var isDatabaseOpen = false
     var backupRemovalPending = false
     var deletionsRunning = 0
+    var earlierRecordings: EarlierRecordingsNote?
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?

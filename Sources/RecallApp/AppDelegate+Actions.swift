@@ -267,6 +267,7 @@ extension AppDelegate {
                 controller.update { $0.deletionsRunning -= 1 }
                 guard let report = result else { return }
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
+                findEarlierRecordings()
                 await localServer?.clearFrameCache()
                 guard isCurrent() else { return }
                 searchPanel.dismiss()
@@ -278,6 +279,22 @@ extension AppDelegate {
                 guard isCurrent() else { return }
                 DeleteDialogs.showProblem(error)
             }
+        }
+    }
+
+    func findEarlierRecordings() {
+        guard let context else { return }
+        Task {
+            let note = await Task.detached(priority: .utility) {
+                EarlierRecordingsNote.find(
+                    in: context.database,
+                    dataDirectory: context.dataDirectory
+                )
+            }.value
+            guard self.context?.database === context.database,
+                controller.state.earlierRecordings != note
+            else { return }
+            controller.update { $0.earlierRecordings = note }
         }
     }
 
@@ -304,6 +321,7 @@ extension AppDelegate {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 statusWriter.retention = report.summary
+                findEarlierRecordings()
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
                 statusWriter.retention = "failed: \(error)"
