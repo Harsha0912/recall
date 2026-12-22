@@ -20,7 +20,18 @@ struct MomentSpan {
     }
 }
 
+struct KnownApps {
+    var names: NewestNames
+    var version: Int64
+    var deletions: Int64
+}
+
 extension Database {
+    func deletions() throws -> Int64 {
+        let statement = try prepare("SELECT generation FROM embedding_queue")
+        return try statement.step() ? statement.int64(at: 0) : 0
+    }
+
     func otherConnectionsVersion() throws -> Int64 {
         let statement = try prepare("PRAGMA data_version")
         guard try statement.step() else { return -1 }

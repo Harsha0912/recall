@@ -58,9 +58,9 @@ private func expectSameAnswers(
     let database = try temp.openDatabase()
     try fill(database, count: 120, longest: 1_500)
     _ = try database.moments.appNames(limit: 10)
+    let plain = try temp.openDatabase()
     let version = try database.database.otherConnectionsVersion()
     #expect(database.database.momentSpan.longest(version: version) == 1_500)
-    let plain = try temp.openDatabase()
     #expect(plain.database.momentSpan.longest(version: 0) == nil)
     try expectSameAnswers(database, as: plain, count: 120)
 }
@@ -145,4 +145,36 @@ func appNamesReadInPagesComeNewestFirst(rowsPerPage: Int) throws {
     }
     #expect(try database.transcripts.speakerNames(limit: 10) == ["Cy", "Ana", "Ben"])
     #expect(try database.transcripts.speakerNames(limit: 1) == ["Cy"])
+}
+
+@Test func openingTheListAgainReadsOnlyWhatIsNew() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try fill(database, count: 60, longest: 40)
+    func names(expecting pages: Int) throws -> [String] {
+        var pauses = 0
+        let names = try database.moments.appNames(limit: 100, rowsPerPage: 10) { pauses += 1 }
+        #expect(pauses == pages)
+        #expect(try names == temp.openDatabase().moments.appNames(limit: 100))
+        return names
+    }
+    let first = try names(expecting: 6)
+    #expect(try names(expecting: 0) == first)
+    try database.moments.insert(moment(905, app: "New", at: 90_000, lasting: nil))
+    #expect(try names(expecting: 1) == ["New"] + first)
+    try temp.openDatabase().moments.insert(moment(906, app: "Outside", at: 91_000, lasting: nil))
+    #expect(try names(expecting: 7) == ["Outside", "New"] + first)
+}
+
+@Test func aDeletedAppLeavesTheListEvenWhenItsRowNumberIsUsedAgain() throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    try fill(database, count: 20, longest: 40)
+    try database.moments.insert(moment(907, app: "Secret", at: 90_000, lasting: nil))
+    #expect(try database.moments.appNames(limit: 1) == ["Secret"])
+    _ = try database.moments.deleteMoments(since: Date(timeIntervalSince1970: start + 89_000))
+    try database.moments.insert(moment(908, app: "Later", at: 95_000, lasting: nil))
+    let names = try database.moments.appNames(limit: 100)
+    #expect(names.first == "Later")
+    #expect(!names.contains("Secret"))
 }

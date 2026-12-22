@@ -91,18 +91,31 @@ extension MomentStore {
         rowsPerPage: Int,
         betweenPages: () throws -> Void
     ) throws -> [String] {
-        let version = try database.locked { try database.otherConnectionsVersion() }
+        let (shown, version, deletions, known) = try database.locked {
+            let version = try database.otherConnectionsVersion()
+            let deletions = try database.deletions()
+            let known = hidden.isEmpty ? database.knownApps : nil
+            let current = known?.version == version && known?.deletions == deletions
+            return (try shownSQL(""), version, deletions, current ? known : nil)
+        }
         let found = try NewestNames.read(
             from: database,
             rows: """
                 SELECT app_name AS name, timestamp AS time, updated_at - timestamp AS span,
-                       rowid AS row_number, (\(try database.locked { try shownSQL("") })) AS visible
+                       rowid AS row_number, (\(shown)) AS visible
                 FROM moments WHERE rowid > ?1 ORDER BY rowid LIMIT ?2
                 """,
+            continuing: known?.names ?? NewestNames(),
             rowsPerPage: rowsPerPage,
             betweenPages: betweenPages
         )
-        database.locked { database.momentSpan.count(longest: found.longest, version: version) }
+        try database.locked {
+            database.momentSpan.count(longest: found.longest, version: version)
+            guard hidden.isEmpty else { return }
+            let unchanged = try database.deletions() == deletions
+            database.knownApps =
+                unchanged ? KnownApps(names: found, version: version, deletions: deletions) : nil
+        }
         return found.names(limit: limit)
     }
 }
