@@ -208,6 +208,23 @@ func load(_ history: URL, into folder: URL, model: String, models: URL) async th
 }
 
 @available(macOS 15.0, *)
+func index(_ folder: URL, model: String, models: URL) async throws {
+    let clock = ContinuousClock.now
+    let database = try RecallDatabase.open(in: folder, keyStore: ContestKeys())
+    let statement = try database.database.prepare("SELECT max(updated_at) FROM moments")
+    _ = try statement.step()
+    let settled = statement.date(at: 0).addingTimeInterval(7 * 86_400)
+    let made = try await EmbeddingIndexer(
+        database: database,
+        engine: try await sized(model, models: models),
+        battery: .never
+    ).indexAll(now: { settled })
+    let counts = try database.embeddings.counts(model: meaningModel(model).id)
+    print("UPDATED ms", milliseconds(since: clock), "rows", made)
+    print("INDEXED", counts.indexedMoments, counts.indexedTranscripts)
+}
+
+@available(macOS 15.0, *)
 func ask(
     _ way: String,
     in folder: URL,
@@ -375,10 +392,13 @@ if #available(macOS 15.0, *) {
             model: words[6],
             models: path(7)
         )
+    case "index":
+        try await index(path(2), model: words[3], models: path(4))
     case "safety":
         try await safety(in: path(2))
     default:
         print("usage: SearchContest load HISTORY FOLDER MODEL MODELS")
+        print("       SearchContest index FOLDER MODEL MODELS")
         print("       SearchContest ask WAY FOLDER QUESTIONS OUTPUT MODEL MODELS")
         exit(2)
     }
