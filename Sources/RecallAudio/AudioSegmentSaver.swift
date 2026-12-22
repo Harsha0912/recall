@@ -63,12 +63,8 @@ struct AudioSegmentSaver: Sendable {
             )
             if !permission.automatic { pending = .audio(segment) }
             saved = try busyRetry.run {
-                try permission.check()
                 return try database.inTransaction {
-                    try permission.check()
-                    let inserted = try database.audioSegments.insert(segment)
-                    try permission.check()
-                    return inserted
+                    try database.audioSegments.insert(segment)
                 }
             }
         } catch {
@@ -87,10 +83,6 @@ struct AudioSegmentSaver: Sendable {
                 try? store.delete(file)
             }
             throw error
-        }
-        guard permission.allows() else {
-            if let identity = saved.identity { delete(segments: [identity]) }
-            throw CancellationError()
         }
         if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
         return saved
