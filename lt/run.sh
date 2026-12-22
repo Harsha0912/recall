@@ -159,6 +159,18 @@ PY
         echo "WINDOWS $w"; PERF_NOWATCH=1 PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff
       done; done
       echo WATCHED; for w in 4 1; do echo "WINDOWS $w"; PERF_WINDOWS=$w r call 3 1 "$p"/v*.aiff; done;;
+    backlog)
+      voices
+      labels=a059cb54dce1aa8f8e451d1b3a1d5ad4545cd5c4
+      cp -R .build/release/PerfHunt "$p/old-PerfHunt"
+      git fetch -q https://github.com/Harsha0912/recall.git "$labels" && git checkout -q "$labels" -- Sources/RecallAudio/Engines/FluidDiarizer.swift
+      swift build --disable-keychain --cache-path "$p/cache" -c release -Xswiftc -enable-testing --product PerfHunt < /dev/null > "$p/build.log" 2>&1 || { fail "build labels"; grep error: "$p/build.log" | head -5 | cut -c1-300; }
+      cp -R .build/release/PerfHunt "$p/new-PerfHunt"
+      if [ $rc -eq 0 ]; then
+        for n in 1 2 3; do for w in old new; do
+          cp -R "$p/$w-PerfHunt" "$b"; for at in 4 1; do echo "LABELS $w WINDOWS $at"; PERF_WINDOWS=$at r backlog 120 "$p"/v*.aiff; done
+        done; done
+      fi;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff

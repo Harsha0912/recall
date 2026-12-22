@@ -483,6 +483,50 @@ enum LightRuns {
         say("grow \(how) gap \(f(gap)) MB/in_use after clips \(line.joined(separator: " ")) cpu_s \(f(cpu, 2)) digest \(digest(all))")
     }
 
+    static func backlog(count: Int, files: [String]) async throws {
+        let folder = try scratch("backlog")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try VideoRuns.context(folder, tier: .light)
+        let clips = clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
+        let saver = AudioSegmentSaver(
+            database: context.database, mediaFiles: context.mediaFiles, workFolder: folder.appendingPathComponent("work")
+        )
+        let start = Date().addingTimeInterval(-86_400)
+        for index in 0..<count {
+            let clip = clips[index % clips.count]
+            _ = try saver.save(
+                AudioChunk(stream: index % 2 == 0 ? .mic : .system, startedAt: start.addingTimeInterval(Double(index) * 40), samples: clip.samples)
+            )
+        }
+        let before = Usage.of()
+        let pipeline = TranscribingChunkHandler(context: context).pipeline
+        let watch = Task.detached { () -> [Double] in
+            var seen: [Double] = []
+            while !Task.isCancelled {
+                seen.append(Usage.of().footprint)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            return seen
+        }
+        let began = Date()
+        await pipeline.catchUp()
+        await pipeline.waitUntilIdle()
+        let took = Date().timeIntervalSince(began)
+        let held = inUse()
+        let done = Usage.of()
+        watch.cancel()
+        let seen = await watch.value
+        try await Task.sleep(for: .seconds(30))
+        let rows = try context.database.transcripts.segments(from: .distantPast, to: .distantFuture)
+        let all = rows.sorted { ($0.startedAt, $0.text) < ($1.startedAt, $1.text) }
+            .map { "\($0.text)|\($0.speaker ?? "")|\($0.startedAt.timeIntervalSince(start))" }.joined(separator: "\n")
+        let steps = stride(from: 0, to: seen.count, by: max(1, seen.count / 10)).map { f(seen[$0], 0) }
+        say(
+            "backlog clips \(count): before_MB \(f(before.footprint)) highest_MB \(f(seen.max() ?? 0)) held_at_end_MB \(f(held)) rest30_MB \(f(Usage.of().footprint)) "
+                + "over_time \(steps) took_s \(f(took)) cpu_s \(f(done.cpu - before.cpu, 1)) rows \(rows.count) digest \(digest(all)) | \(await pipeline.statusLine())"
+        )
+    }
+
     static func run(_ words: [String]) async throws {
         let files = words.filter { $0.hasSuffix(".aiff") }
         func value(_ index: Int, _ fallback: Double) -> Double {
@@ -498,6 +542,7 @@ enum LightRuns {
         case "grow": try await grow(words[1], count: Int(value(2, 40)), gap: value(3, 0), files: files)
         case "ocronce": try await ocrOnce(reads: Int(value(1, 1)), width: Int(value(2, 1_470)), height: Int(value(3, 956)))
         case "ocridle": try await ocrIdle()
+        case "backlog": try await backlog(count: Int(value(1, 40)), files: files)
         case "hog": hog(Int(value(1, 6_000)))
         case "call": try await call(minutes: value(1, 6), speed: value(2, 1), files: files)
         default: throw CocoaError(.featureUnsupported)
