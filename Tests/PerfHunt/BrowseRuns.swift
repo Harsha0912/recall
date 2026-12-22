@@ -44,33 +44,90 @@ enum BrowsePlan {
     }
 }
 
-enum Marker {
+struct Marker: Sendable {
     static let enough = 20
+    static let reach = 10
+    static let made = Marker(blue: 214, red: 230)
+    static let controlSize = CGSize(width: 300, height: 220)
 
-    static func count(in buffer: CVPixelBuffer) -> Int? {
-        guard CVPixelBufferGetPixelFormatType(buffer) == PixelFormat.screen else { return nil }
+    var blue: Int
+    var red: Int
+
+    var isVivid: Bool { blue >= 165 && red >= 165 }
+
+    static func scan(_ buffer: CVPixelBuffer, _ visit: (Int, Int, Marker) -> Void)
+        -> (width: Int, height: Int)?
+    {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) else { return nil }
+        if format == kCVPixelFormatType_32BGRA {
+            guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+            let width = CVPixelBufferGetWidth(buffer) / 2
+            let height = CVPixelBufferGetHeight(buffer) / 2
+            let stride = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<height {
+                let row = (base + 2 * y * stride).assumingMemoryBound(to: UInt8.self)
+                for x in 0..<width {
+                    let blue = Double(row[8 * x]) / 255
+                    let green = Double(row[8 * x + 1]) / 255
+                    let red = Double(row[8 * x + 2]) / 255
+                    let light = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                    let found = Marker(
+                        blue: Int(128 + 224 * (blue - light) / 1.8556),
+                        red: Int(128 + 224 * (red - light) / 1.5748)
+                    )
+                    visit(x, y, found)
+                }
+            }
+            return (width, height)
+        }
+        guard
+            format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+            let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)
+        else { return nil }
         let width = CVPixelBufferGetWidthOfPlane(buffer, 1)
         let height = CVPixelBufferGetHeightOfPlane(buffer, 1)
         let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
-        var found = 0
         for y in 0..<height {
             let row = (base + y * stride).assumingMemoryBound(to: UInt8.self)
-            for x in 0..<width where row[2 * x] > 175 && row[2 * x + 1] > 195 { found += 1 }
+            for x in 0..<width {
+                visit(x, y, Marker(blue: Int(row[2 * x]), red: Int(row[2 * x + 1])))
+            }
+        }
+        return (width, height)
+    }
+
+    func count(in buffer: CVPixelBuffer) -> Int? {
+        var found = 0
+        let size = Self.scan(buffer) { _, _, sample in
+            if abs(sample.blue - blue) <= Self.reach, abs(sample.red - red) <= Self.reach {
+                found += 1
+            }
+        }
+        return size == nil ? nil : found
+    }
+
+    static func read(_ buffer: CVPixelBuffer, at place: CGPoint) -> Marker? {
+        let wide = CVPixelBufferGetWidth(buffer) / 2
+        let high = CVPixelBufferGetHeight(buffer) / 2
+        let wanted = (Int(place.x * Double(wide)), Int(place.y * Double(high)))
+        var found: Marker?
+        _ = scan(buffer) { x, y, sample in
+            if x == wanted.0, y == wanted.1 { found = sample }
         }
         return found
     }
 
     static func sample(marked: Bool) -> CVPixelBuffer? {
-        var made: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 640, 400, PixelFormat.screen, nil, &made)
-        guard let made else { return nil }
-        CVPixelBufferLockBaseAddress(made, [])
-        defer { CVPixelBufferUnlockBaseAddress(made, []) }
-        guard let base = CVPixelBufferGetBaseAddressOfPlane(made, 1) else { return nil }
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(made, 1)
+        var created: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 640, 400, PixelFormat.screen, nil, &created)
+        guard let created else { return nil }
+        CVPixelBufferLockBaseAddress(created, [])
+        defer { CVPixelBufferUnlockBaseAddress(created, []) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(created, 1) else { return nil }
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(created, 1)
         for y in 0..<200 {
             let row = (base + y * stride).assumingMemoryBound(to: UInt8.self)
             for x in 0..<320 {
@@ -79,8 +136,14 @@ enum Marker {
                 row[2 * x + 1] = inside ? 230 : 128
             }
         }
-        return made
+        return created
     }
+}
+
+struct Look: Sendable {
+    var count: Int?
+    var centre: Marker?
+    var note = ""
 }
 
 final class SlowFilter: @unchecked Sendable {
@@ -140,6 +203,7 @@ final class SlowFilter: @unchecked Sendable {
 
 final class PopUpWatch: @unchecked Sendable {
     private let lock = NSLock()
+    private let marker: Marker
     private let popUps: [PopUp]
     private let start: Date
     private var pictures = 0
@@ -148,7 +212,8 @@ final class PopUpWatch: @unchecked Sendable {
     private var marked: [(at: Double, samples: Int)] = []
     private var faint = 0
 
-    init(popUps: [PopUp], start: Date) {
+    init(marker: Marker, popUps: [PopUp], start: Date) {
+        self.marker = marker
         self.popUps = popUps
         self.start = start
     }
@@ -172,7 +237,7 @@ final class PopUpWatch: @unchecked Sendable {
     }
 
     func look(_ frame: ScreenFrame) {
-        let found = Marker.count(in: frame.pixelBuffer)
+        let found = marker.count(in: frame.pixelBuffer)
         let at = frame.capturedAt.timeIntervalSince(start)
         lock.withLock {
             pictures += 1
@@ -237,8 +302,8 @@ enum BrowseRuns {
             let fits = popUps.allSatisfy { $0.life >= 0.3 && $0.life <= 15 }
             if !fits || brief * 2 <= popUps.count || abs(perMinute - 6) > 0.5 { good = false }
         }
-        let with = Marker.sample(marked: true).flatMap(Marker.count)
-        let without = Marker.sample(marked: false).flatMap(Marker.count)
+        let with = Marker.sample(marked: true).flatMap { Marker.made.count(in: $0) }
+        let without = Marker.sample(marked: false).flatMap { Marker.made.count(in: $0) }
         if with != 100 || without != 0 { good = false }
         say(
             "browsecheck marker: made picture with it \(with ?? -1), without \(without ?? -1), "
@@ -247,7 +312,9 @@ enum BrowseRuns {
         return good
     }
 
-    static func unfiltered(_ display: SCDisplay) async -> Int? {
+    static func unfiltered(
+        _ display: SCDisplay, marker: Marker?, centre: CGPoint? = nil
+    ) async -> Look {
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let configuration = SCStreamConfiguration()
         configuration.width = display.width / 4 * 2
@@ -257,24 +324,63 @@ enum BrowseRuns {
         return await withCheckedContinuation { reply in
             SCScreenshotManager.captureSampleBuffer(
                 contentFilter: filter, configuration: configuration
-            ) { buffer, _ in
-                reply.resume(
-                    returning: buffer.flatMap(CMSampleBufferGetImageBuffer)
-                        .flatMap(Marker.count)
-                )
+            ) { buffer, error in
+                var look = Look()
+                if let image = buffer.flatMap(CMSampleBufferGetImageBuffer) {
+                    look.count = marker.flatMap { $0.count(in: image) }
+                    look.centre = centre.flatMap { Marker.read(image, at: $0) }
+                    look.note = "format \(CVPixelBufferGetPixelFormatType(image))"
+                } else {
+                    let problem = error as NSError?
+                    look.note = "no picture, \(problem?.domain ?? "") \(problem?.code ?? 0)"
+                }
+                reply.resume(returning: look)
             }
         }
     }
 
-    static func wait(for wanted: Bool, on display: SCDisplay) async throws -> Int? {
+    static func windows(of processID: Int32) -> [CGRect] {
+        let all =
+            CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+            ?? []
+        return all.compactMap { window in
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID,
+                let bounds = window[kCGWindowBounds as String] as? NSDictionary
+            else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
+    }
+
+    static func learn(_ processID: Int32, on display: SCDisplay) async throws -> Marker? {
+        var last = "no pop-up window listed"
         for _ in 0..<40 {
-            if let found = await unfiltered(display),
-                wanted ? found >= Marker.enough : found == 0
-            {
-                return found
+            let place = windows(of: processID).first { $0.size == Marker.controlSize }
+            if let place {
+                let centre = CGPoint(
+                    x: (place.midX - display.frame.minX) / display.frame.width,
+                    y: (place.midY - display.frame.minY) / display.frame.height
+                )
+                let look = await unfiltered(display, marker: nil, centre: centre)
+                if let found = look.centre, found.isVivid {
+                    say("browse control: colour \(found.blue),\(found.red), \(look.note)")
+                    return found
+                }
+                last = "\(look.note) colour \(look.centre?.blue ?? -1),\(look.centre?.red ?? -1)"
             }
             try await Task.sleep(for: .milliseconds(500))
         }
+        say("browse control: \(last), windows front to back \(windows(of: processID))")
+        return nil
+    }
+
+    static func gone(_ marker: Marker, from display: SCDisplay) async throws -> Int? {
+        var last = Look()
+        for _ in 0..<40 {
+            last = await unfiltered(display, marker: marker)
+            if let found = last.count, found < Marker.enough { return found }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        say("browse control: still \(last.count ?? -1) samples, \(last.note)")
         return nil
     }
 
@@ -304,7 +410,9 @@ enum BrowseRuns {
         }
         let content = try await SCShareableContent.everything()
         guard let display = content.displays.first else { throw FrameSourceError.noDisplays }
-        guard let shown = try await wait(for: true, on: display) else {
+        guard let marker = try await learn(browser.processIdentifier, on: display),
+            let shown = await unfiltered(display, marker: marker).count, shown >= Marker.enough
+        else {
             say("browse \(label): THE SEARCH DID NOT FIND THE OPEN POP-UP")
             return false
         }
@@ -312,7 +420,7 @@ enum BrowseRuns {
         try "\(start.timeIntervalSince1970)".write(
             toFile: go, atomically: true, encoding: .utf8
         )
-        guard let hidden = try await wait(for: false, on: display) else {
+        guard let hidden = try await gone(marker, from: display) else {
             say("browse \(label): THE SEARCH FOUND A POP-UP WHEN NONE WAS OPEN")
             return false
         }
@@ -324,7 +432,7 @@ enum BrowseRuns {
         defer { try? FileManager.default.removeItem(at: folder) }
         let context = try VideoRuns.context(folder, tier: .heavy)
         let popUps = BrowsePlan.popUps(seconds: seconds)
-        let watch = PopUpWatch(popUps: popUps, start: start)
+        let watch = PopUpWatch(marker: marker, popUps: popUps, start: start)
         let detection = BrowserDetection(config: context.config)
         let frames = FrameRecorder(
             context: context,
@@ -346,7 +454,7 @@ enum BrowseRuns {
             guard at >= next else { continue }
             next += 10
             let settled = popUps.contains { at >= $0.at + 0.5 && at + 0.5 <= $0.at + $0.life }
-            let found = await unfiltered(display)
+            let found = await unfiltered(display, marker: marker).count
             if found == nil { failedShots += 1 }
             if settled { openShots += 1 }
             if (found ?? 0) >= Marker.enough {
@@ -375,7 +483,8 @@ enum BrowseRuns {
                 + "seconds each \(spread(slow.total)) of which macOS \(spread(slow.system))"
         )
         say(
-            "browse \(label) search control: open pop-up \(shown) samples, none open \(hidden); "
+            "browse \(label) search control: colour \(marker.blue),\(marker.red), "
+                + "open pop-up \(shown) samples, none open \(hidden); "
                 + "during the run found in \(foundOpen) of \(openShots) unfiltered pictures "
                 + "with one open, "
                 + "\(foundClosed) at other times, \(failedShots) failed"
@@ -426,7 +535,6 @@ final class BrowseStage {
         page.contentView?.addSubview(text)
         visit()
         page.makeKeyAndOrderFront(nil)
-        control = popUp(small: false, index: 2)
     }
 
     static func run(seconds: Int, go: String) {
@@ -434,6 +542,7 @@ final class BrowseStage {
         app.setActivationPolicy(.regular)
         let stage = BrowseStage(seconds: seconds, go: go)
         app.activate(ignoringOtherApps: true)
+        stage.control = stage.popUp(small: false, index: 2)
         let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated { stage.tick() }
         }
@@ -489,6 +598,7 @@ final class BrowseStage {
             text.stringValue = body.joined(separator: "\n")
         }
         guard let began else {
+            if step % 10 == 0 { control?.orderFrontRegardless() }
             guard let written = try? String(contentsOfFile: go, encoding: .utf8) else { return }
             began = Double(written)
             control?.close()
