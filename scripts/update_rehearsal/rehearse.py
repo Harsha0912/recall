@@ -303,7 +303,21 @@ def way_back():
         return None
 
 
+def crashes():
+    folder = HOME / "Library/Logs/DiagnosticReports"
+    return {f.name for f in folder.glob("*.ips") if f.name.startswith(("recall-", "RecallApp-"))}
+
+
+def guard_log(began):
+    since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began))
+    out = run("log", "show", "--start", since, "--style", "compact", "--predicate",
+              'process == "recall" AND category == "update-guard"', check=False).stdout
+    return [l.split("] ", 1)[-1][:200] for l in out.splitlines() if "update guard" in l]
+
+
 def outcome(name, before, began, old_pid, said="", **extra):
+    if (DATA / "update-way-back").exists():
+        until(lambda: any("is done" in l or "stopped" in l for l in guard_log(began)), 60)
     s = status()
     after = keep()
     facts = dict(
@@ -312,7 +326,8 @@ def outcome(name, before, began, old_pid, said="", **extra):
         lost=sorted(k for k in before if before[k] != after.get(k)), history=after["history"],
         whole=run("codesign", "--verify", "--deep", "--strict", APP, check=False).returncode == 0,
         seconds=round(time.time() - began), said=said[-900:], wayBack=sorted(os.listdir(DATA / "update-way-back")) if (DATA / "update-way-back").exists() else None,
-        result=way_back(), windows=windows(), **extra)
+        result=way_back(), windows=windows(), guardLog=guard_log(began),
+        crashReports=sorted(n for n in crashes() if (HOME / "Library/Logs/DiagnosticReports" / n).stat().st_mtime >= began), **extra)
     say("case", **facts)
     return facts
 
@@ -414,6 +429,19 @@ def case(rig, apps, name):
         guarded = (DATA / "update-way-back").exists()
         until(lambda: (DATA / "update-way-back/result.json").exists() and (name == "schema" or ready(skip=pid)), 420 if guarded and name != "signer" else 240 if guarded else 15)
         return outcome(name, before, began, pid, said, reports=len(glob.glob(str(HOME / "Library/Logs/DiagnosticReports/RecallApp*"))))
+    if name == "dies":
+        said = click(60)
+        killed = []
+        end = time.time() + 300
+        while time.time() < end and not way_back():
+            s = status()
+            if installed() == NEW and s.get("databaseOpen") and s.get("pid") not in (None, pid, *killed) and alive(s["pid"]):
+                time.sleep(2)
+                os.kill(s["pid"], signal.SIGKILL)
+                killed.append(s["pid"])
+            time.sleep(0.2)
+        until(lambda: installed() == OLD and ready(skip=pid), 60)
+        return outcome(name, before, began, pid, said, killed=len(killed))
     if name == "unsaved":
         said = click(60)
         until(lambda: "Recall" in windows(), 240)
