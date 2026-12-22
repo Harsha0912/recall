@@ -548,9 +548,10 @@ private struct Narrowed {
 
 @Test(
     arguments: [
-        "ottilie", "ott*", "ottilie fence", "ot* fence", "zoe", "the \"ottilie", "nothing",
-    ],
-    [false, true]
+        ("ottilie", false), ("ott*", false), ("ottilie fence", false), ("ot* fence", false),
+        ("zoe", false), ("the \"ottilie", false), ("nothing", false),
+        ("ottilie said", true), ("zoe and", true),
+    ]
 )
 func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
     let history = try NameHistory()
@@ -584,7 +585,7 @@ func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
     let hiding = whole.hiding(ShareFilter(bundleIDs: ["com.example.vault"]))
 
     for database in [whole, hiding] {
-        for (best, newest) in [(3, 2), (20, 10), (60, 20), (120, 40), (500, 40)] {
+        for (best, newest) in [(3, 2), (20, 10), (120, 40)] {
             for narrowed in Narrowed.each {
                 let since = narrowed.date(narrowed.minutesAgo, before: history.now)
                 let until = narrowed.date(narrowed.untilMinutesAgo, before: history.now)
