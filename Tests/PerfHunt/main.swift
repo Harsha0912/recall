@@ -33,6 +33,10 @@ case "paced":
         width: Int(number(1, 2_056)), height: Int(number(2, 1_328)), frames: Int(number(3, 900)),
         gap: number(4, 0.03), step: number(5, 1)
     )
+case "writes":
+    try WriteRuns.all()
+case "reload":
+    try await WriteRuns.reload()
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
