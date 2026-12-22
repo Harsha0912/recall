@@ -63,9 +63,6 @@ public final class MomentStore: @unchecked Sendable {
             let reindex =
                 textChanged || old.moment.windowTitle != moment.windowTitle
                 || old.moment.url != moment.url
-            if reindex {
-                try index(rowID: old.rowID, moment: old.moment, command: "delete")
-            }
             if textChanged {
                 try rewriteBlocks(of: moment.text, rowID: old.rowID)
             }
@@ -82,13 +79,14 @@ public final class MomentStore: @unchecked Sendable {
             try statement.bind(old.rowID, at: 4)
             try statement.bind(textChanged ? 1 : 0, at: 5)
             _ = try statement.step()
+            if textChanged {
+                try forgetVectors(rowID: old.rowID)
+            }
             if reindex {
+                try index(rowID: old.rowID, moment: old.moment, command: "delete")
                 var indexed = moment
                 indexed.appName = old.moment.appName
                 try index(rowID: old.rowID, moment: indexed, command: nil)
-            }
-            if textChanged {
-                try forgetVectors(rowID: old.rowID)
             }
             return true
         }
