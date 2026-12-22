@@ -8,6 +8,9 @@ final class HTTPConnection: @unchecked Sendable {
     private let activity: RequestActivity
     private let queue = DispatchQueue(label: "io.github.harsha0912.recall.server.connection")
     private var buffer = Data()
+    var trace: ServerTrace?
+    private var number = 0
+    private func mark(_ text: String) { trace?.mark("server c\(number) " + text) }
     private var finished = false
     private var deadline: DispatchWorkItem?
     private var hold: RequestActivity.Hold?
@@ -25,6 +28,11 @@ final class HTTPConnection: @unchecked Sendable {
     }
 
     func start() {
+        number = trace?.nextConnection() ?? 0
+        mark("connection accepted")
+        if trace != nil {
+            connection.stateUpdateHandler = { [weak self] state in self?.mark("connection \(state)") }
+        }
         connection.start(queue: queue)
         startDeadline(after: timeouts.read) { connection in
             connection.respond(
@@ -44,6 +52,7 @@ final class HTTPConnection: @unchecked Sendable {
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
                 hold = activity.begin()
+                mark("request read \(request.method) \(request.path)")
                 startDeadline(after: timeouts.handler) { connection in
                     connection.respond(
                         .error(
@@ -56,7 +65,9 @@ final class HTTPConnection: @unchecked Sendable {
                     )
                 }
                 Task { [self] in
+                    mark("thread started, running")
                     let response = await handler(request)
+                    mark("ran")
                     queue.async { self.respond(response) }
                 }
             case .invalid(let status, let reason):
@@ -94,11 +105,13 @@ final class HTTPConnection: @unchecked Sendable {
             close()
             return
         }
+        mark("answering \(response.status)")
         finished = true
         startDeadline(after: timeouts.send) { $0.connection.forceCancel() }
         connection.send(
             content: response.serialized(),
             completion: .contentProcessed { [self] error in
+                mark("answer sent \(String(describing: error))")
                 deadline?.cancel()
                 response.delivery?.finish(error == nil ? .whole : .partial)
                 connection.cancel()
@@ -108,6 +121,7 @@ final class HTTPConnection: @unchecked Sendable {
     }
 
     private func close() {
+        mark("closing without an answer")
         finished = true
         deadline?.cancel()
         connection.cancel()

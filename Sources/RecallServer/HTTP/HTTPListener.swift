@@ -36,18 +36,22 @@ final class HTTPListener: @unchecked Sendable {
         port: UInt16,
         onFailure: @escaping @Sendable (ServerStartError) -> Void = { _ in }
     ) async throws -> UInt16 {
+        let trace = ServerTrace.current
         let listener = try NWListener(using: Self.parameters(port: port))
-        listener.newConnectionHandler = { [handler, timeouts, activity] connection in
-            HTTPConnection(
+        listener.newConnectionHandler = { [handler, timeouts, activity, trace] connection in
+            let made = HTTPConnection(
                 connection: connection,
                 timeouts: timeouts,
                 activity: activity,
                 handler: handler
-            ).start()
+            )
+            made.trace = trace
+            made.start()
         }
         return try await withCheckedThrowingContinuation { continuation in
             let reply = OnceReply(continuation)
             listener.stateUpdateHandler = { state in
+                trace?.mark("server listener \(state)")
                 switch state {
                 case .ready:
                     reply.resume(returning: listener.port?.rawValue ?? port)
