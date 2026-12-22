@@ -96,7 +96,11 @@ func hour(_ mode: String, ticks: Int, pace: Double) async throws {
     let block = ticks / 10
     var maker = ScreenMaker(.document)
     let began = Date()
+    var late: [Double] = []
     for tick in 0..<ticks {
+        if pace > 0 {
+            late.append(-began.addingTimeInterval(Double(tick) * pace).timeIntervalSinceNow)
+        }
         if tick % block == 0 {
             let order: [Scene] = [
                 .document, .chat, .code, .document, .scroll, .terminal, .document, .chat, .scroll,
@@ -178,7 +182,8 @@ func hour(_ mode: String, ticks: Int, pace: Double) async throws {
         "\(pace > 0 ? "paced" : "fast") \(mode) hours \(f(Double(ticks) / 1_800, 2)): "
             + "disk_MB \(f(after.diskWrites - before.diskWrites)) logical_MB \(f(after.logicalWrites - before.logicalWrites)) "
             + "cpu_s \(f(after.cpu - before.cpu, 2)) saves \(saves.count) save_ms \(spread(saves)) "
-            + "| other_ms \(spread(other)) | searches \(found.count) search_ms \(spread(found))"
+            + "| other_ms \(spread(other)) | searches \(found.count) search_ms \(spread(found)) "
+            + "| late_s \(spread(late)) over_1s \(late.filter { $0 > 1 }.count)"
     )
 }
 

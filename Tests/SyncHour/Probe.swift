@@ -76,6 +76,7 @@ func spread(_ values: [Double], _ places: Int = 2) -> String {
     let high = sorted[min(sorted.count - 1, sorted.count * 95 / 100)]
     let mean = values.reduce(0, +) / Double(values.count)
     return "mean \(f(mean, places)) median \(f(middle, places)) p95 \(f(high, places)) "
+        + "p99 \(f(sorted[min(sorted.count - 1, sorted.count * 99 / 100)], places)) "
         + "max \(f(sorted.last ?? 0, places))"
 }
 
