@@ -91,6 +91,19 @@ case "key":
         usleep(40_000)
     }
     print(true)
+case "press":
+    var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
+    var index = 0
+    while index < queue.count, index < 3000 {
+        let item = queue[index]
+        if words(item, "AXRole") == "AXButton", words(item, "AXTitle") == args[3] || words(item, "AXDescription") == args[3] {
+            print(AXUIElementPerformAction(item, "AXPress" as CFString) == .success)
+            exit(0)
+        }
+        queue += attribute(item, "AXChildren") as? [AXUIElement] ?? []
+        index += 1
+    }
+    print(false)
 case "map", "small":
     var result: [String: Any] = ["front": front()]
     if let focused = attribute(app, "AXFocusedWindow") {
