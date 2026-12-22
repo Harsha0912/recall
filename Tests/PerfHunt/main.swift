@@ -89,6 +89,8 @@ case "stage":
         shown: Int(number(1, 10)), hidden: Int(number(2, 0)), changing: words[3] == "changing",
         active: words[4] == "active"
     )
+case "light":
+    try await LightRuns.run(Array(words.dropFirst()))
 case "wake":
     try await WakeRuns.run(words[1], seconds: number(2, 60))
 default:

@@ -1,0 +1,115 @@
+#!/bin/bash
+set -u -o pipefail
+shard=$1
+[ "$(uname -sm)" = 'Darwin arm64' ] || { echo "NOT_A_MAC"; exit 19; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+p=$(mktemp -d /private/tmp/recalljob.XXXXXXXX)
+rc=0
+fail() { echo "FAIL $1"; rc=1; }
+echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824)) MACHINE $(ioreg -rd1 -c IOPlatformExpertDevice | grep IOPlatformUUID | shasum -a 256 | cut -c1-12) MACOS $(sw_vers -productVersion)"
+git clone -q "$here" "$p/src" && cd "$p/src" || exit 20
+git checkout -q --detach "$(git -C "$here" rev-parse HEAD)"
+echo "HEAD $(git rev-parse HEAD)"
+export PERF_DIR="$p/data" RECALL_MODELS_DIR="$p/models"
+mkdir -p "$PERF_DIR" "$RECALL_MODELS_DIR"
+fluid="$HOME/Library/Application Support/FluidAudio"
+[ -e "$fluid" ] && had=1 || had=0
+s=$(date +%s)
+for product in PerfHunt recall; do
+  swift build --disable-keychain --cache-path "$p/cache" -c release -Xswiftc -enable-testing --product $product < /dev/null > "$p/build.log" 2>&1
+  code=$?
+  echo "BUILD $product EXIT $code SECONDS $(($(date +%s) - s))"
+  [ $code -eq 0 ] || { grep -E 'error:|fatal' "$p/build.log" | cut -c1-400 | sort -u | head -30; fail build; break; }
+done
+b="$p/src/.build/release/PerfHunt"
+cat > "$p/others.py" <<'PY'
+import collections, sys
+def read(path):
+    found = {}
+    for line in open(path, errors="replace"):
+        part = line.split(None, 2)
+        if len(part) < 3 or ":" not in part[1]: continue
+        seconds = 0.0
+        for piece in part[1].replace("-", ":").split(":"): seconds = seconds * 60 + float(piece)
+        found[part[0]] = (seconds, part[2].strip().rsplit("/", 1)[-1])
+    return found
+before, after = read(sys.argv[1]), read(sys.argv[2])
+total = collections.Counter()
+for pid, (seconds, name) in after.items():
+    old = before.get(pid)
+    total[name] += seconds - (old[0] if old and old[1] == name else 0)
+print("OTHER", " ".join(f"{n.replace(' ', '_')}={v:.2f}" for n, v in total.most_common(9) if v >= 0.05))
+PY
+r() {
+  ps -axo pid,time,comm > "$p/a.txt"
+  "$b" light "$@" < /dev/null > "$p/run.log" 2>&1 &
+  local pid=$! code; ( sleep 900; kill -9 $pid 2>/dev/null ) & local guard=$!
+  wait $pid; code=$?
+  kill $guard 2>/dev/null
+  ps -axo pid,time,comm > "$p/b.txt"
+  grep -E '^PERF' "$p/run.log" | grep -v 'PERF sum' | cut -c6-900
+  /usr/bin/python3 -I "$p/others.py" "$p/a.txt" "$p/b.txt"
+  [ "$code" -eq 0 ] || { echo "RUN $* EXIT $code"; tail -5 "$p/run.log" | cut -c1-300; fail run; }
+}
+voices() {
+  /usr/bin/python3 -I - "$p" <<'PY'
+import random, sys
+r = random.Random(4)
+who = ["Priya", "Tom", "the vendor", "our designer", "the client", "Lena", "the finance team", "support"]
+did = ["reviewed", "sent back", "approved", "questioned", "rewrote", "postponed", "explained", "forgot"]
+what = ["the quarterly budget", "the launch plan", "the late invoice", "the new contract", "the search page", "the travel schedule", "the hiring notes", "the customer survey"]
+why = ["because the numbers did not match", "after a long call on Thursday", "before the end of the week", "so we can decide in the spring", "while everyone else was travelling", "and asked for more detail", "but nobody wrote it down", "since the deadline moved again"]
+for i in range(1, 37):
+    lines = [f"{r.choice(who)} {r.choice(did)} {r.choice(what)} {r.choice(why)}." for _ in range(r.randint(2, 6))]
+    open(f"{sys.argv[1]}/t{i:02d}.txt", "w").write(" ".join(lines))
+PY
+  local i=0 v n
+  for v in Samantha Daniel Karen Fred Samantha Karen Daniel Fred Karen Samantha Fred Daniel Samantha Daniel Karen Fred Samantha Karen Daniel Fred Karen Samantha Fred Daniel Samantha Daniel Karen Fred Samantha Karen Daniel Fred Karen Samantha Fred Daniel; do
+    i=$((i + 1)); n=$(printf %02d $i)
+    /usr/bin/say -v $v -f "$p/t$n.txt" -o "$p/v$n.aiff" < /dev/null 2>&1 | head -2
+  done
+  echo "VOICES $(ls "$p"/v*.aiff | wc -l) BYTES $(cat "$p"/v*.aiff | wc -c)"
+}
+hogs=()
+burn() { for _ in $(seq 1 "$1"); do yes > /dev/null & hogs+=($!); done; }
+fill() { "$b" light hog "$1" > "$p/hog.log" 2>&1 & hogs+=($!); for _ in $(seq 1 60); do grep -q holds "$p/hog.log" && break; sleep 2; done; sysctl vm.swapusage | cut -c1-120; }
+calm() { [ ${#hogs[@]} -gt 0 ] && { kill "${hogs[@]}" 2>/dev/null; wait "${hogs[@]}" 2>/dev/null; }; hogs=(); }
+trap calm EXIT
+if [ $rc -eq 0 ]; then
+  r devices
+  case "$shard" in
+    parts)
+      voices
+      echo WARM; r engine "$p"/v*.aiff; r speakers one "$p"/v*.aiff; r check "$p"/v*.aiff
+      for n in 1 2 3; do
+        echo "ROUND $n"
+        r engine "$p"/v*.aiff
+        for at in 4 2 1; do r words $at 30 20 "$p"/v*.aiff; done
+        r words 1 27.7 20 "$p"/v*.aiff
+        r words 1 14.8 10 "$p"/v*.aiff
+        r check "$p"/v*.aiff
+        for how in one two shared; do r speakers $how "$p"/v*.aiff; done
+      done;;
+    ocr)
+      echo WARM; r ocr shipped 3
+      for n in 1 2 3; do
+        echo "ROUND $n"
+        for how in shipped pool english minimum fast; do r ocr $how 20; done
+        r ocr shipped 60
+        r ocr shipped 20 735 478
+      done;;
+    call)
+      voices
+      echo WARM; r call 1 2 "$p"/v*.aiff
+      echo QUIET; r call 6 1 "$p"/v*.aiff
+      echo BUSY; burn 12; r call 6 1 "$p"/v*.aiff
+      echo BUSY_AND_FULL; fill 8000; r call 6 1 "$p"/v*.aiff; sysctl vm.swapusage | cut -c1-120; calm
+      echo FAST; r call 12 6 "$p"/v*.aiff;;
+  esac
+fi
+calm
+[ "$had" -eq 1 ] || rm -rf "$fluid"
+cd /
+case "$p" in /private/tmp/recalljob.????????) rm -rf "$p";; esac
+echo "END $(date +%s) CHECK_EXIT=$rc"
+exit $rc
