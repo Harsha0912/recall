@@ -6,7 +6,7 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 
 **Already using Recall?** Keep your existing copy. Never replace a certificate-signed app with the ad hoc preview. See [Upgrade an existing copy](#upgrade-an-existing-copy).
 
-1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#install). If the disk image isn’t listed, the preview download isn’t available there yet.
+1. Look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The automatic **Source code** archives are for [building with Xcode](../README.md#build-from-source). If the disk image isn’t listed, the preview download isn’t available there yet.
 2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
 4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
