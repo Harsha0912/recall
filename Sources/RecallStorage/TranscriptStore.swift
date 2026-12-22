@@ -148,10 +148,14 @@ public final class TranscriptStore: @unchecked Sendable {
         until: Date? = nil,
         speaker: String? = nil,
         phrase: Bool,
-        snippets: Bool = true
+        snippets: Bool = true,
+        newestFirst: Bool = false
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         let excerpt = snippets ? "snippet(transcripts_fts, 0, ?1, ?2, '…', 12)" : "''"
+        let order =
+            newestFirst
+            ? "transcripts_fts.rowid DESC" : "bm25(transcripts_fts), t.started_at DESC"
         return try database.whileWanted {
             let statement = try database.prepare(
                 """
@@ -164,7 +168,7 @@ public final class TranscriptStore: @unchecked Sendable {
                   AND (?4 IS NULL OR t.started_at >= ?4)
                   AND (?5 IS NULL OR t.started_at < ?5)
                   AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
-                ORDER BY bm25(transcripts_fts), t.started_at DESC
+                ORDER BY \(order)
                 LIMIT ?7
                 """
             )

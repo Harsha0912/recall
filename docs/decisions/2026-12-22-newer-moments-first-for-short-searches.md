@@ -1,0 +1,12 @@
+# Newer moments first for short searches
+
+Searching for one name showed tiny spoken lines from days ago before the pages and chats used half an hour earlier. A line that is only the name is the shortest match and also the closest in meaning, so it won twice, and age never counted. Search also only looked at the best 120 matches of each kind, so a recent page could be missing.
+
+- **Newer counts more when words can't decide.** The pull grows with the number of matches, from none at five to full at a hundred. It halves after a day and is an eighth after a week. It falls with the square of the number of words, so a two-word search gets a quarter.
+- **The newest matches are always looked at,** besides the best ones, when there are too many to rank them all.
+- **A spoken line that says fewer than three other words counts half.**
+- **Near copies of a page,** with at least 70% of the same lines in the same window, come after the other results. None are hidden.
+- Only moments with every word are reordered. Half-remembered searches stay as they were.
+- AI apps get a quarter of the pull. `ask` has its own ranking and doesn't change.
+
+A stronger pull put recent pages first just as often, but two-word searches and words shared by many moments lost more.

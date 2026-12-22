@@ -6,6 +6,7 @@ public enum Diversify {
     public static let nearDistance = 3
     static let speechStartDifference: TimeInterval = 1
     static let fewestSpeechWords = 4
+    static let sameLines = 0.7
 
     public static func apply(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
@@ -44,6 +45,7 @@ public enum Diversify {
             windows[[moment.appName, moment.windowTitle], default: 0] += 1
         }
         var seen: Set<[String]> = []
+        var pages: [[String]: [Set<UInt64>]] = [:]
         var first: [SearchItem] = []
         var repeats: [SearchItem] = []
         for item in items {
@@ -55,14 +57,29 @@ public enum Diversify {
                 continue
             }
             let lines = TextBytes.lines(in: moment.text, containing: words)
-            let evidence = [moment.appName, moment.windowTitle] + lines.sorted()
-            if lines.isEmpty || seen.insert(evidence).inserted {
-                first.append(item)
-            } else {
+            let window = [moment.appName, moment.windowTitle]
+            if !lines.isEmpty, !seen.insert(window + lines.sorted()).inserted {
                 repeats.append(item)
+                continue
             }
+            let page = TextBytes.lineHashes(in: moment.text)
+            if pages[window, default: []].contains(where: { nearlySame($0, page) }) {
+                repeats.append(item)
+                continue
+            }
+            pages[window, default: []].append(page)
+            first.append(item)
         }
         return Array((first + repeats).prefix(limit))
+    }
+
+    private static func nearlySame(_ first: Set<UInt64>, _ second: Set<UInt64>) -> Bool {
+        let (small, large) = first.count < second.count ? (first, second) : (second, first)
+        guard !small.isEmpty, Double(small.count) >= sameLines * Double(large.count) else {
+            return false
+        }
+        let shared = small.count(where: large.contains)
+        return Double(shared) >= sameLines * Double(first.count + second.count - shared)
     }
 
     static func groupSpeech(_ items: [SearchItem]) -> [SearchItem] {

@@ -56,7 +56,9 @@ public struct SearchService: Sendable {
         let items = lists.fused(
             limit: request.limit,
             groupingSpeech: request.groupsRepeatedSpeech,
-            query: request.query
+            query: request.query,
+            newerFirst: request.newerFirst,
+            now: request.askedAt ?? Date()
         )
         if note == nil, lists.onlyWeakMatches(items) {
             note = Self.weakMatchNote
@@ -83,6 +85,19 @@ public struct SearchService: Sendable {
                 foundBy: .keyword,
                 query: request.phrase ? "" : request.query
             )
+            if request.newerFirst > 0, hits.count == candidates {
+                let newest = try database.moments.search(
+                    keywords,
+                    limit: candidates,
+                    app: request.app,
+                    since: request.since,
+                    until: request.until,
+                    mentioning: request.titleOrURLContains,
+                    phrase: request.phrase,
+                    newestFirst: true
+                )
+                lists.addUnranked(newest.map { (.screen($0.moment), $0.snippet) })
+            }
         }
         try Task.checkCancellation()
         if request.searchesAudio {
@@ -99,6 +114,18 @@ public struct SearchService: Sendable {
                 foundBy: .keyword,
                 query: request.phrase ? "" : request.query
             )
+            if request.newerFirst > 0, hits.count == candidates {
+                let newest = try database.transcripts.search(
+                    keywords,
+                    limit: candidates,
+                    since: request.since,
+                    until: request.until,
+                    speaker: request.speaker,
+                    phrase: request.phrase,
+                    newestFirst: true
+                )
+                lists.addUnranked(newest.map { (.audio($0.record), $0.snippet) })
+            }
         }
     }
 

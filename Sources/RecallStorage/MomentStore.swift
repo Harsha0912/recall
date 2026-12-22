@@ -137,7 +137,8 @@ public final class MomentStore: @unchecked Sendable {
         until: Date? = nil,
         mentioning words: [String] = [],
         phrase: Bool,
-        snippets: Bool = true
+        snippets: Bool = true,
+        newestFirst: Bool = false
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
         return try database.whileWanted {
@@ -149,7 +150,8 @@ public final class MomentStore: @unchecked Sendable {
                 since: since,
                 until: until,
                 words: words,
-                snippets: snippets
+                snippets: snippets,
+                newestFirst: newestFirst
             )
         }
     }
@@ -162,7 +164,8 @@ public final class MomentStore: @unchecked Sendable {
         since: Date?,
         until: Date?,
         words: [String],
-        snippets: Bool
+        snippets: Bool,
+        newestFirst: Bool
     ) throws -> [SearchHit] {
         let shown = try shownSQL("m.")
         let excerpt = snippets ? "snippet(moments_fts, -1, ?1, ?2, '…', 12)" : "''"
@@ -177,8 +180,12 @@ public final class MomentStore: @unchecked Sendable {
               AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
               AND \(shown)
             """
+        let order =
+            newestFirst ? "moments_fts.rowid DESC" : "bm25(moments_fts), m.timestamp DESC"
         let sql: String
-        if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {
+        if !newestFirst, ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil,
+            words.isEmpty
+        {
             sql = """
                 WITH ranked AS MATERIALIZED (
                     SELECT m.rowid AS hit, bm25(moments_fts) AS score
@@ -201,7 +208,7 @@ public final class MomentStore: @unchecked Sendable {
                        m.url, \(Self.text), m.source, m.updated_at,
                        \(excerpt)
                 \(matches)
-                ORDER BY bm25(moments_fts), m.timestamp DESC
+                ORDER BY \(order)
                 LIMIT ?7
                 """
         }
