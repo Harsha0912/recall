@@ -74,7 +74,7 @@ public struct AppWindowDoubts: Hashable, Sendable {
     public var app: String
     public var windows: [WindowDoubt]
 
-    public var line: String {
+    public func line(silencesEverything: Bool) -> String {
         var kinds: [[String]] = []
         var counts: [[String]: Int] = [:]
         for window in windows {
@@ -98,9 +98,12 @@ public struct AppWindowDoubts: Hashable, Sendable {
             elsewhere == windows.count
             ? (elsewhere == 1 ? "It is" : "They are")
             : "\(elsewhere) \(elsewhere == 1 ? "is" : "are")"
+        let effect =
+            silencesEverything
+            ? "all system audio is silenced, even while \(app) is quiet"
+            : "system audio is silenced whenever \(app) plays sound"
         return line
-            + ". \(which) probably on another Space, where Recall cannot read a window, "
-            + "so system audio is silenced whenever \(app) plays sound"
+            + ". \(which) probably on another Space, where Recall cannot read a window, so \(effect)"
     }
 }
 
