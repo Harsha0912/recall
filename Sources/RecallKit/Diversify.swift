@@ -7,6 +7,7 @@ public enum Diversify {
     static let speechStartDifference: TimeInterval = 1
     static let fewestSpeechWords = 4
     static let sameLines = 0.7
+    static let sameLinesByMeaning = 0.9
 
     public static func apply(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
@@ -47,7 +48,8 @@ public enum Diversify {
         _ items: [SearchItem],
         query: String,
         limit: Int,
-        nearCopies: Bool = false
+        nearCopies: Bool = false,
+        joiningSimilar: Bool = false
     ) -> [SearchItem] {
         let words = SearchQuery.tellingWords(
             query.lowercased().split { !$0.isLetter && !$0.isNumber }
@@ -62,6 +64,8 @@ public enum Diversify {
         var seen: Set<[String]> = []
         var pages: [[String]: Shown] = [:]
         var copies: [SearchItem] = []
+        var similar: [[String]: [Similar]] = [:]
+        var older: [SearchItem] = []
         var first: [SearchItem] = []
         var repeats: [SearchItem] = []
         for item in items {
@@ -85,13 +89,39 @@ public enum Diversify {
                     ? lines : TextBytes.lines(in: fold(moment.text), containing: folded)
             }
             guard !matching.isEmpty else {
-                first.append(item)
+                guard joiningSimilar, !item.foundBy.contains(.keyword) else {
+                    first.append(item)
+                    continue
+                }
+                let page = TextBytes.lineHashes(in: moment.text)
+                let shown = similar[window] ?? []
+                guard
+                    let index = shown.firstIndex(where: {
+                        nearlySame($0.page, page, lines: sameLinesByMeaning)
+                    })
+                else {
+                    similar[window, default: []].append(
+                        Similar(page: page, matching: lines, place: first.count)
+                    )
+                    first.append(item)
+                    continue
+                }
+                let place = shown[index].place
+                if shown[index].matching.isSubset(of: lines),
+                    NewerFirst.lastSeen(item) > NewerFirst.lastSeen(first[place])
+                {
+                    older.append(first[place])
+                    first[place] = item
+                    similar[window]?[index].matching = lines
+                } else {
+                    older.append(item)
+                }
                 continue
             }
             let page = TextBytes.lineHashes(in: moment.text)
             let shown = pages[window] ?? Shown()
             if matching.isSubset(of: shown.matching),
-                shown.pages.contains(where: { nearlySame($0, page) })
+                shown.pages.contains(where: { nearlySame($0, page, lines: sameLines) })
             {
                 copies.append(item)
                 continue
@@ -102,7 +132,7 @@ public enum Diversify {
         }
         let end = first.firstIndex { !$0.foundBy.contains(.keyword) } ?? first.endIndex
         first.insert(contentsOf: copies, at: end)
-        return Array((first + repeats).prefix(limit))
+        return Array((first + older + repeats).prefix(limit))
     }
 
     private static func fold(_ text: String) -> String {
@@ -114,7 +144,17 @@ public enum Diversify {
         var matching: Set<String> = []
     }
 
-    private static func nearlySame(_ first: Set<UInt64>, _ second: Set<UInt64>) -> Bool {
+    private struct Similar {
+        let page: Set<UInt64>
+        var matching: Set<String>
+        let place: Int
+    }
+
+    private static func nearlySame(
+        _ first: Set<UInt64>,
+        _ second: Set<UInt64>,
+        lines sameLines: Double
+    ) -> Bool {
         let (small, large) = first.count < second.count ? (first, second) : (second, first)
         guard !small.isEmpty, Double(small.count) >= sameLines * Double(large.count) else {
             return false

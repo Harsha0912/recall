@@ -20,6 +20,7 @@ package struct NewerFirst {
     private let namesOneThing: Bool
     private let keepsTiedPagesFirst: Bool
     private let unfinished: String?
+    private let wholeWordsFirst: Bool
 
     init(
         query: String,
@@ -27,7 +28,8 @@ package struct NewerFirst {
         strength: Double,
         now: Date,
         lists: Int = 2,
-        lastWordUnfinished: Bool = false
+        lastWordUnfinished: Bool = false,
+        wholeWordsFirst: Bool = false
     ) {
         best = Double(lists) / (RankFusion.k + 1)
         words = Set(Self.words(in: query))
@@ -39,11 +41,13 @@ package struct NewerFirst {
         namesOneThing = strength > 0 && words.count == 1
         pull = strength * min(1, max(0, crowd)) / Double(content * content)
         keepsTiedPagesFirst = pull > 0 && content > 1
-        unfinished = lastWordUnfinished && pull > 0 ? Self.words(in: query).last : nil
+        self.wholeWordsFirst = wholeWordsFirst
+        unfinished =
+            lastWordUnfinished && (pull > 0 || wholeWordsFirst) ? Self.lastWord(of: query) : nil
     }
 
     func ordered(_ matches: [SearchItem]) -> [SearchItem] {
-        let whole = unfinished.map { word in matches.map { Self.has(word, in: $0) } }
+        let whole = unfinished.map { word in matches.map { Self.has(word, in: $0.source) } }
         let someWhole = whole?.contains(true) == true
         let totals = matches.indices.map { index in
             score(
@@ -56,10 +60,15 @@ package struct NewerFirst {
             (totals[right], left) < (totals[left], right)
         }
         let order = matches.indices.sorted(by: isBefore)
-        guard keepsTiedPagesFirst else { return order.map { matches[$0] } }
+        let arranged = { (indices: [Int]) in
+            guard wholeWordsFirst, someWhole, let whole else { return indices.map { matches[$0] } }
+            return (indices.filter { whole[$0] } + indices.filter { !whole[$0] })
+                .map { matches[$0] }
+        }
+        guard keepsTiedPagesFirst else { return arranged(order) }
         var waiting = matches.indices
         var placed: Set<Int> = []
-        var result: [SearchItem] = []
+        var result: [Int] = []
         for index in order {
             var tied: [Int] = []
             while let next = waiting.first {
@@ -73,10 +82,10 @@ package struct NewerFirst {
             }
             for place in tied.sorted(by: isBefore) + [index]
             where placed.insert(place).inserted {
-                result.append(matches[place])
+                result.append(place)
             }
         }
-        return result
+        return arranged(result)
     }
 
     private static func isTied(_ page: SearchItem, with line: SearchItem) -> Bool {
@@ -84,9 +93,11 @@ package struct NewerFirst {
         return page.score > 0 && page.score == line.score
     }
 
-    private static func has(_ word: String, in item: SearchItem) -> Bool {
+    static func lastWord(of query: String) -> String? { words(in: query).last }
+
+    static func has(_ word: String, in source: SearchItem.Source) -> Bool {
         let texts =
-            switch item.source {
+            switch source {
             case .screen(let moment):
                 [moment.windowTitle, moment.appName, moment.url ?? "", moment.text]
             case .audio(let record): [record.text, record.speaker ?? ""]
@@ -117,7 +128,7 @@ package struct NewerFirst {
         }
     }
 
-    private static func lastSeen(_ item: SearchItem) -> Date {
+    static func lastSeen(_ item: SearchItem) -> Date {
         switch item.source {
         case .screen(let moment): max(moment.timestamp, moment.updatedAt ?? moment.timestamp)
         case .audio(let record): record.startedAt
