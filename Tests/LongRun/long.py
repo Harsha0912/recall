@@ -1,0 +1,598 @@
+import collections, ctypes, datetime, http.server, json, os, pathlib, random, re, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
+from measure_resources import RUSAGE_INFO_V6, RusageInfoV6, libproc
+
+work = pathlib.Path(sys.argv[2])
+NOUNS = "lantern harbor copper orchard bicycle blanket window mountain pencil kitchen tiger garden violin hammer curtain island pepper wagon mirror engine ladder pillow river basket candle dragon feather guitar helmet jacket kettle lemon magnet needle onion parrot quilt rocket saddle tunnel umbrella valley whistle yogurt zebra anchor button castle diamond elbow falcon giraffe hotel insect jungle koala lobster monkey".split()
+WORDS = "the plan for garden budget needs another look before spring because our supplier moved every delivery and nobody told the team about new prices so we should compare both offers then decide which one fits a smaller office while keeping some money for travel training and repairs".split()
+SHAPES = ["We put the {} next to the {} before lunch.", "Somebody left a {} and a {} in the office.", "The {} arrived today, but the {} is still missing.", "Please draw a {} beside the {} on the second page.", "Nobody wanted the {} until we painted the {}.", "The invoice says one {} and one {}."]
+SYSTEM = {"replayd", "WindowServer", "coreaudiod", "tccd", "launchservicesd", "VTEncoderXPCService", "ControlCenter", "systemstatusd", "aned", "audiomxd", "runningboardd", "lsd"}
+READ = {"TextEdit", "Safari", "com.apple.WebKit.WebContent", "com.apple.WebKit.GPU", "com.apple.WebKit.Networking", "Terminal"}
+CYCLE = [("write", 12), ("web", 12), ("terminal", 8), ("switch", 8), ("still", 5), ("call", 10), ("break", 5)]
+BREAKS = ["idle", "display", "lock", "sleep"]
+MOVING = {"write", "web", "terminal", "switch", "call"}
+
+
+def say(*parts):
+    print(*parts, flush=True)
+
+
+def voices():
+    folder = work / "voices"
+    folder.mkdir()
+    for number in range(24):
+        pick = random.Random(number)
+        nouns = pick.sample(NOUNS, 20)
+        lines = [pick.choice(SHAPES).format(nouns[i], nouns[i + 1]) for i in range(0, 20, 2)]
+        (folder / f"v{number:02d}.txt").write_text(" ".join(lines))
+
+
+if sys.argv[1] == "voices":
+    voices()
+    raise SystemExit(0)
+
+app, arm, hours = pathlib.Path(sys.argv[3]), sys.argv[4], float(sys.argv[5])
+HANDS, FLAG, CALL = str(work / "hands"), str(work / "print-now"), str(work / "Call.app")
+data = work / "data"
+PORT = 48731
+cycles = max(4, round(hours))
+scale = hours / cycles
+env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"longtest.{os.getpid()}", RECALL_TEST_HOOKS="1")
+marks, spans, calls, problems = {}, [], [], collections.Counter()
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        found = re.search(r"\?(zqp[a-z]{8})$", self.path)
+        number = re.match(r"/page(\d+)\.html", self.path)
+        if not number:
+            return self.send_error(404)
+        if found:
+            marks.setdefault(found.group(1), (time.time(), "web"))
+        body = PAGES[int(number.group(1)) % len(PAGES)].encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def make_pages():
+    r = random.Random(5)
+    text = lambda n: " ".join(r.choice(WORDS) for _ in range(n)).capitalize() + "."
+    made = []
+    for _ in range(12):
+        parts = []
+        for part in range(14):
+            parts.append(f"<h2>{text(5)}</h2>" + "".join(f"<p>{text(45)}</p>" for _ in range(3)))
+            if part % 3 == 0:
+                parts.append(f"<svg width=640 height=220><rect width=640 height=220 fill='hsl({r.randrange(360)} 60% 55%)'/><circle cx={r.randrange(600)} cy=110 r=80 fill=white /></svg>")
+        made.append("<!doctype html><meta charset=utf-8><title>Page</title><style>body{font:16px/1.5 system-ui;max-width:760px;margin:2em auto}</style><h1 id=m></h1><script>const m=location.search.slice(1)||'start';document.title='Page '+m;document.getElementById('m').textContent='Page '+m</script>" + "".join(parts))
+    return made
+
+
+PAGES = make_pages()
+
+
+def seconds(text):
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + (int(days) * 86400 if days else 0)
+
+
+def group(path):
+    if path.removeprefix("/private").startswith(str(app).removeprefix("/private")):
+        return "Recall:" + path.rsplit("/", 1)[-1]
+    return path.rsplit("/", 1)[-1].strip("()")
+
+
+def ps():
+    found = {}
+    for line in subprocess.run(["/bin/ps", "-Axo", "pid=,time=,comm="], capture_output=True, text=True).stdout.splitlines():
+        pid, used, path = line.split(None, 2)
+        found[int(pid)] = (group(path), seconds(used))
+    return found
+
+
+def usage(pid):
+    info = RusageInfoV6()
+    return info if libproc.proc_pid_rusage(pid, RUSAGE_INFO_V6, ctypes.byref(info)) == 0 else None
+
+
+class Tally:
+    def __init__(self):
+        self.cpu, self.peak, self.memory = collections.Counter(), collections.Counter(), {}
+        self.began, self.active, self.off, self.written = time.time(), 0.0, 0.0, 0
+
+    def rates(self):
+        length = max(1, time.time() - self.began)
+        table = collections.Counter()
+        for name, used in self.cpu.items():
+            if name.startswith("Recall:"):
+                table["recall"] += used
+            elif name in SYSTEM:
+                table[name] += used
+            elif name in READ:
+                table["apps read"] += used
+        return {name: round(used / length * 100, 2) for name, used in table.items() if used / length >= 0.0005}
+
+
+class Watch(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.last, self.use = ps(), {}
+        self.ten, self.block = Tally(), Tally()
+        self.recall, self.present, self.count, self.ended = None, False, 0, False
+        self.states, self.lines = collections.Counter(), []
+
+    def status(self):
+        try:
+            return json.loads((data / "app-status.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def recording(self):
+        state = self.status()
+        return state.get("state") == "recording" and not (state.get("lifecycle") or {}).get("away")
+
+    def tick(self, span):
+        now = ps()
+        with self.lock:
+            for pid, (name, used) in now.items():
+                before = self.last.get(pid)
+                spent = max(0, used - before[1]) if before and before[0] == name else (used if pid not in self.last else 0)
+                for tally in (self.ten, self.block):
+                    tally.cpu[name] += spent
+            self.last = now
+            held = 0.0
+            for pid, (name, _) in now.items():
+                if not name.startswith("Recall:"):
+                    continue
+                info = usage(pid)
+                if info is None:
+                    continue
+                size = info.ri_phys_footprint / 1048576
+                held += size
+                before = self.use.get(pid, 0)
+                self.use[pid] = info.ri_diskio_byteswritten
+                for tally in (self.ten, self.block):
+                    tally.memory[name] = size
+                    tally.peak[name] = max(tally.peak[name], size, getattr(info, "ri_interval_max_phys_footprint", 0) / 1048576 if tally is self.ten else 0)
+                    tally.written += max(0, info.ri_diskio_byteswritten - before)
+            for tally in (self.ten, self.block):
+                tally.peak["all"] = max(tally.peak["all"], held)
+            if self.recall and self.present:
+                good = self.recording()
+                for tally in (self.ten, self.block):
+                    tally.active += span
+                    tally.off += 0 if good else span
+                if not good:
+                    state = self.status()
+                    self.states[f"{state.get('state')} away {(state.get('lifecycle') or {}).get('away')}"] += round(span)
+
+    def run(self):
+        last = time.time()
+        while not self.ended:
+            time.sleep(5)
+            now = time.time()
+            self.tick(now - last)
+            last = now
+            recall = self.recall
+            if recall and now - self.ten.began >= 600:
+                self.row(recall.pid)
+
+    def fresh_block(self):
+        self.tick(0)
+        with self.lock:
+            done, self.block = self.block, Tally()
+        return done
+
+    def row(self, pid):
+        with self.lock:
+            done, self.ten = self.ten, Tally()
+        self.count += 1
+        for each, (name, _) in list(self.last.items()):
+            if name.startswith("Recall:") and hasattr(libproc, "proc_reset_footprint_interval"):
+                libproc.proc_reset_footprint_interval(each)
+        files = [f for f in data.rglob("*") if f.is_file()]
+        size = 0
+        database = 0
+        for file in files:
+            try:
+                bytes_ = file.stat().st_size
+            except OSError:
+                continue
+            size += bytes_
+            database += bytes_ if ".db" in file.name else 0
+        opened = subprocess.run(["/usr/sbin/lsof", "-p", str(pid)], capture_output=True, text=True).stdout.count("\n")
+        threads = subprocess.run(["/bin/ps", "-M", str(pid)], capture_output=True, text=True).stdout.count("\n") - 1
+        say("TEN", json.dumps({
+            "n": self.count, "at": int(time.time()), "s": round(time.time() - done.began), "cpu": done.rates(),
+            "mem": {k: round(v, 1) for k, v in done.memory.items()}, "peak": {k: round(v, 1) for k, v in done.peak.items()},
+            "wrote_mb": round(done.written / 1048576, 1), "data_mb": round(size / 1048576, 1), "db_mb": round(database / 1048576, 1), "files": len(files),
+            "open": opened, "threads": threads, "present_s": round(done.active), "off_s": round(done.off),
+            "free_gb": round(os.statvfs(work).f_bavail * os.statvfs(work).f_frsize / 1e9, 1),
+        }, separators=(",", ":")))
+        lines = [line.replace("\n", " ")[:230] for line in self.status().get("sources") or []]
+        for line in lines:
+            if line.lstrip().split(":")[0] not in {old.lstrip().split(":")[0] for old in self.lines} or self.count % 6 == 1 or re.search("fail|not answering|saving nothing|retry|stuck|error", line):
+                say("  LINE", line)
+        self.lines = lines
+        if self.count % 6 == 0:
+            text = subprocess.run(["/usr/bin/vmmap", "-summary", str(pid)], capture_output=True, text=True).stdout
+            say("  REGIONS", " | ".join(re.sub(r"\s+", " ", line)[:90] for line in text.splitlines() if re.match(r"(MALLOC|IOSurface|VM_ALLOCATE|Stack |CoreMedia|CG |IOAccel|TOTAL)", line))[:1500])
+
+
+def command(*parts, limit=60):
+    try:
+        done = subprocess.run([str(app / "Contents/MacOS/recall"), *parts], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
+        return (done.stdout + done.stderr).strip().replace("\n", " | ")[:400]
+    except subprocess.TimeoutExpired:
+        problems["command timed out: " + " ".join(parts)] += 1
+        return "TIMED OUT " + " ".join(parts)
+
+
+def press(pid, *titles):
+    for title in titles:
+        say(" ", subprocess.run([HANDS, "press", str(pid), title], capture_output=True, text=True).stdout.strip())
+        time.sleep(3)
+
+
+def start_recall(first):
+    log = open(work / "app.log", "a")
+    process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    threading.Thread(target=process.wait, daemon=True).start()
+    time.sleep(10)
+    if first:
+        press(process.pid, "Start recording", "Done")
+    began = time.time()
+    while time.time() - began < 90 and not watch.recording():
+        time.sleep(1)
+    say("RECALL pid", process.pid, "recording", watch.recording(), "after", round(time.time() - began, 1), "s, wrote", watch.status().get("state"), str(watch.status().get("message"))[:200])
+    return process
+
+
+def merge(name, changes):
+    file = data / name
+    try:
+        state = json.loads(file.read_text())
+    except (OSError, ValueError):
+        state = {}
+    state.update(changes)
+    part = file.with_suffix(".part")
+    part.write_text(json.dumps(state))
+    part.chmod(0o600)
+    part.replace(file)
+
+
+def open_apps():
+    subprocess.run(["/usr/bin/open", "-a", "Terminal", str(script)])
+    subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
+    subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(work / "note.txt")])
+    time.sleep(10)
+
+
+def drive(kind, length):
+    began = time.time()
+    try:
+        out = subprocess.run([HANDS, "drive", kind, str(length), base, FLAG, CALL], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=length + 120).stdout
+    except subprocess.TimeoutExpired:
+        problems["hands got stuck: " + kind] += 1
+        return
+    for line in out.splitlines():
+        parts = line.split()
+        if parts[:1] == ["SHOWN"]:
+            marks[parts[2]] = (float(parts[1]), kind)
+        elif parts[:1] == ["NOTSHOWN"]:
+            problems["typed but not on screen"] += 1
+        else:
+            say(" ", line)
+    if kind == "terminal" and (work / "terminal.marks").exists():
+        for line in (work / "terminal.marks").read_text().splitlines():
+            at, mark = line.split()
+            marks[mark] = (float(at), "terminal")
+    spans.append((began, time.time(), kind))
+
+
+def rest(kind, length):
+    watch.present = False
+    if kind == "idle":
+        time.sleep(length)
+    else:
+        go, back = {"display": ("display-sleep", "display-wake"), "lock": ("lock", "unlock"), "sleep": ("sleep", "wake")}[kind]
+        began = time.time()
+        say("  AWAY", kind, command("debug", "simulate", go))
+        time.sleep(max(0, length - (time.time() - began) - 30))
+        say("  STATE", watch.status().get("state"), "away", (watch.status().get("lifecycle") or {}).get("away"))
+        back_at = time.time()
+        say("  BACK", kind, command("debug", "simulate", back))
+        watch.present = True
+        while time.time() - back_at < 90 and not watch.recording():
+            time.sleep(0.5)
+        took = time.time() - back_at
+        say("  RECORDING AGAIN", watch.recording(), "after", round(took, 1), "s")
+        if not watch.recording():
+            problems[f"not recording 90 s after {kind}"] += 1
+    watch.present = True
+
+
+def block(kind, length, cycle):
+    before = watch.fresh_block()
+    if kind == "break":
+        rest(BREAKS[cycle % 4], length)
+    elif kind == "call":
+        with_safari = cycle % 2 == 0
+        if not with_safari:
+            subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+            time.sleep(2)
+        if arm == "default" and watch.recall:
+            say("  CALL MODE", command("call-mode", "on"))
+        began = time.time()
+        drive("call", length)
+        calls.append({"from": began, "to": time.time(), "safari": with_safari, "measured": bool(watch.recall)})
+        if arm == "default" and watch.recall:
+            say("  CALL MODE", command("call-mode", "off"))
+        if not with_safari:
+            subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
+            time.sleep(5)
+    else:
+        drive(kind, length)
+    done = watch.fresh_block()
+    name = BREAKS[cycle % 4] if kind == "break" else kind
+    say("BLOCK" if watch.recall else "BASE", json.dumps({"kind": kind, "name": name, "cycle": cycle, "s": round(time.time() - done.began), "cpu": done.rates(), "off_s": round(done.off)}, separators=(",", ":")))
+    (rows if watch.recall else bases).append((kind, time.time() - done.began, done.rates()))
+
+
+def ask(path, **parameters):
+    request = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}?" + urllib.parse.urlencode(parameters))
+    request.add_header("Authorization", "Bearer " + (data / "server-token").read_text().strip())
+    with urllib.request.urlopen(request, timeout=60) as reply:
+        return reply.read()
+
+
+def stamp(moment):
+    return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def when(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def texts(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("text"), str) and value.get("startedAt"):
+            yield when(value["startedAt"]), value["text"]
+        else:
+            for part in value.values():
+                yield from texts(part)
+    elif isinstance(value, list):
+        for part in value:
+            yield from texts(part)
+
+
+def find_marks():
+    kinds, lost, broken = collections.defaultdict(lambda: [0, 0]), [], 0
+    for mark, (at, kind) in sorted(marks.items(), key=lambda item: item[1][0]):
+        if at < started:
+            continue
+        kinds[kind][0] += 1
+        try:
+            answer = ask("/v1/search", q=mark, mode="keyword", limit=5).decode(errors="replace").replace("*", "").lower()
+            seen = [r for r in json.loads(answer).get("results", []) if mark in json.dumps(r)]
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            broken += 1
+            problems[f"search failed: {str(error)[:60]}"] += 1
+            continue
+        if seen:
+            kinds[kind][1] += 1
+            found.append(at)
+        else:
+            lost.append((at, kind, mark))
+    for kind, (shown, kept) in kinds.items():
+        say("SHOWN", kind, "shown", shown, "found", kept, "percent", round(100 * kept / max(1, shown), 1))
+    say("LOST", len(lost), "searches that failed", broken)
+    for at, kind, mark in lost[:60]:
+        say("  MISSING", kind, mark, "at minute", round((at - started) / 60, 1))
+
+
+def open_pictures(until):
+    frames, at = {}, started - 5
+    while at < until:
+        page = json.loads(ask("/v1/frames", since=stamp(at), until=stamp(min(until, at + 300)), limit=1000))
+        for frame in page.get("frames", []):
+            frames[frame["id"]] = when(frame["capturedAt"])
+        if page.get("hasMore"):
+            problems["more than 1000 pictures in 5 minutes"] += 1
+        at += 300
+    order = sorted(frames)
+    random.Random(3).shuffle(order)
+    good, bad, began = 0, collections.Counter(), time.time()
+    for number in order:
+        if time.time() - began > 900:
+            break
+        try:
+            image = ask("/v1/frame", id=number)
+            if image[:2] == b"\xff\xd8" and len(image) > 2000:
+                good += 1
+            else:
+                bad["odd picture"] += 1
+        except (OSError, urllib.error.URLError) as error:
+            bad[str(error)[:80]] += 1
+    say("PICTURES listed", len(frames), "opened", good, "failed", dict(bad), "seconds", round(time.time() - began))
+    return sorted(frames.values())
+
+
+def gaps(times):
+    total, worst, by_kind = 0.0, [], collections.Counter()
+    for began, ended, kind in spans:
+        if kind not in MOVING or began < started:
+            continue
+        inside = [began] + [t for t in times if began <= t <= ended] + [ended]
+        for before, after in zip(inside, inside[1:]):
+            extra = after - before - 60
+            if extra > 0:
+                total += extra
+                by_kind[kind] += extra
+                worst.append((round(after - before), kind, round((before - started) / 60, 1)))
+    moving = sum(e - b for b, e, k in spans if k in MOVING and b >= started)
+    say("NOTHING KEPT seconds", round(total), "of", round(moving), "by kind", {k: round(v) for k, v in by_kind.items()}, "longest", sorted(worst, reverse=True)[:8])
+
+
+def hear():
+    played = []
+    try:
+        for line in (work / "meeting.log").read_text().splitlines():
+            at, name, ok, length = line.split()
+            played.append((float(at), name, ok == "true", float(length)))
+    except OSError:
+        return say("SPEECH nothing was played")
+    for number, one in enumerate(call for call in calls if call["measured"]):
+        entries = list(texts(json.loads(ask("/v1/transcript", since=stamp(one["from"] - 30), until=stamp(one["to"] + 60), limit=2000))))
+        scores = []
+        for at, name, ok, length in played:
+            if not ok or not one["from"] <= at or at + length > one["to"]:
+                continue
+            said = set(re.findall("[a-z]+", (work / "voices" / f"{name}.txt").read_text().lower())) & set(NOUNS)
+            heard = " ".join(text for start, text in entries if at - 25 <= start <= at + length + 10).lower()
+            scores.append(sum(word in heard for word in said) / max(1, len(said)))
+        say("SPEECH call", number, "Safari open", one["safari"], "pieces said", len(scores), "well heard", sum(s >= 0.7 for s in scores), "not heard", sum(s < 0.2 for s in scores), "average", round(sum(scores) / max(1, len(scores)), 2), "clips with words", len(entries))
+
+
+def compare():
+    base_by = {kind: rates for kind, _, rates in bases}
+    total, parts, lasted = 0.0, collections.Counter(), 0.0
+    for kind, length, rates in rows:
+        before = base_by.get(kind)
+        if before is None:
+            continue
+        lasted += length
+        for name in set(rates) | set(before):
+            parts[name] += (rates.get(name, 0) - before.get(name, 0)) * length
+    say("ADDED CPU, percent of one core", {name: round(value / max(1, lasted), 2) for name, value in parts.most_common()}, "total", round(sum(parts.values()) / max(1, lasted), 2), "without WindowServer", round(sum(v for k, v in parts.items() if k != "WindowServer") / max(1, lasted), 2))
+
+
+bases, rows, found = [], [], []
+data.mkdir(mode=0o700)
+(work / "note.txt").write_text("Planning notes\n\n")
+script = work / "build.command"
+script.write_text(f"""#!/bin/bash
+n=0
+while true; do
+  if [ -e '{FLAG}' ]; then
+    n=$((n + 1))
+    echo "[$n] Compiling Module$((n * 7 % 90)) Source$((RANDOM % 400)).swift took $((RANDOM % 900)) ms"
+    if [ $((n % 40)) = 0 ]; then
+      at=$(date +%s)
+      mark=zqb$(echo $at | tr 0-9 a-j)
+      echo "warning: value $mark was never used"
+      echo "$at $mark" >> '{work}/terminal.marks'
+    fi
+    sleep 0.4
+  else
+    sleep 2
+  fi
+done
+""")
+script.chmod(0o755)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_address[1]}"
+crashes = pathlib.Path.home() / "Library/Logs/DiagnosticReports"
+old_crashes = set(crashes.glob("*Recall*")) | set(crashes.glob("*recall*"))
+watch = Watch()
+started = time.time() + 10 ** 9
+restarts = 0
+try:
+    say("PLAN", arm, "hours", hours, "cycles", cycles, "scale", round(scale, 3), subprocess.run([HANDS, "access"], capture_output=True, text=True).stdout.strip())
+    open_apps()
+    watch.start()
+    for kind, minutes in CYCLE:
+        if kind != "break":
+            block(kind, max(25, min(240, minutes * 60 * scale)), 0)
+    began = time.time()
+    voice = work / "voice.wav"
+    subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(work / "Call.app/Contents/Resources/v00.aiff"), str(voice)])
+    say("TRANSCRIBE", command("transcribe", str(voice), limit=900)[-300:], "seconds", round(time.time() - began))
+    if arm == "steady":
+        for name in ("database-key", "media-key"):
+            made = subprocess.run(["/usr/bin/security", "add-generic-password", "-A", "-s", env["RECALL_KEYCHAIN_SERVICE"], "-a", name, "-l", "Generated test key", "-X", os.urandom(32).hex()], capture_output=True, text=True)
+            say("KEY", name, made.returncode, made.stderr.strip()[:200])
+        merge("config.json", {"server": {"enabled": True, "port": PORT}, "claudeHiddenBundleIDs": ["com.apple.Notes"], "claudeHiddenHosts": ["mail.example.test"]})
+        made = subprocess.run([str(work / "seed"), str(data), "76000" if hours >= 1 else "5000"], env=env, capture_output=True, text=True, timeout=3600)
+        say("SEED", made.returncode, (made.stdout + made.stderr).strip()[-300:])
+    recall = start_recall(True)
+    if arm == "steady":
+        merge("control.json", {"visualTrial": {"steadySampling": True, "keepUnreadAddressLocally": False}, "callMode": True})
+        time.sleep(8)
+    if not watch.recording():
+        for line in watch.status().get("sources") or []:
+            say("  ", line[:260])
+        raise SystemExit("NOT RECORDING")
+    started = time.time()
+    watch.fresh_block()
+    with watch.lock:
+        watch.ten = Tally()
+    watch.recall, watch.present = recall, True
+    for cycle in range(cycles):
+        for kind, minutes in CYCLE:
+            if watch.recall.poll() is not None:
+                problems["Recall ended by itself"] += 1
+                say("RECALL ENDED", watch.recall.returncode, "at minute", round((time.time() - started) / 60, 1))
+                restarts += 1
+                if restarts > 5:
+                    raise SystemExit("RECALL KEEPS ENDING")
+                watch.recall = start_recall(False)
+            block(kind, minutes * 60 * scale, cycle)
+    ended = time.time()
+    watch.present = False
+    time.sleep(90)
+    watch.row(watch.recall.pid)
+    say("NOT RECORDING while present", dict(watch.states))
+    began = time.time()
+    say("QUIT", command("quit"))
+    try:
+        watch.recall.wait(60)
+    except subprocess.TimeoutExpired:
+        problems["did not quit in 60 s"] += 1
+        watch.recall.kill()
+    say("QUIT took", round(time.time() - began, 1), "s, exit", watch.recall.poll())
+    watch.recall = None
+    merge("config.json", {"server": {"enabled": True, "port": PORT}})
+    again = start_recall(False)
+    for _ in range(60):
+        try:
+            ask("/v1/health")
+            break
+        except (OSError, urllib.error.URLError):
+            time.sleep(1)
+    find_marks()
+    times = open_pictures(ended)
+    gaps(sorted(times + found))
+    hear()
+    compare()
+    if arm == "steady":
+        say("ROWS", command("debug", "rows", "--from", stamp(started), "--to", stamp(ended)))
+    for line in watch.status().get("sources") or []:
+        say("  LAST", line.replace("\n", " ")[:260])
+    command("quit")
+    time.sleep(5)
+    if again.poll() is None:
+        again.kill()
+finally:
+    watch.ended = True
+    new = (set(crashes.glob("*Recall*")) | set(crashes.glob("*recall*"))) - old_crashes
+    say("CRASH REPORTS", len(new), sorted(f.name for f in new)[:10])
+    text = (work / "app.log").read_text(errors="replace").strip() if (work / "app.log").exists() else ""
+    if text:
+        say("APPLOG", text[-600:].replace("\n", " | "))
+    say("PROBLEMS", dict(problems))
+    server.shutdown()
+say("LONG DONE")

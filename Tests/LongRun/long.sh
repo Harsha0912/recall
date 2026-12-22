@@ -1,0 +1,53 @@
+#!/bin/bash
+set -u -o pipefail
+[ $# = 4 ] || { echo "Usage: Tests/LongRun/long.sh COMMIT default|steady HOURS WORK_FOLDER"; exit 2; }
+[ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
+commit=$1 arm=$2 hours=$3 work=$4
+here=$(cd "$(dirname "$0")" && pwd)
+finish() { echo "LONG FINISHED $1 AT $(date +%s)"; exit "$1"; }
+case "$arm" in default | steady) ;; *) finish 2 ;; esac
+mkdir -p "$work/models"
+echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsize) / 1073741824)) FREE_GB $(df -g "$work" | awk 'NR==2{print $4}') MACOS $(sw_vers -productVersion)"
+git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" && cd "$work/app" || finish 20
+git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
+git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
+echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD) ARM $arm HOURS $hours"
+began=$(date +%s)
+RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
+cp -R build/Recall.app "$work/Recall.app" || finish 23
+app="$work/Recall.app"
+/usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-long "$app/Contents/Info.plist"
+/usr/bin/codesign --force --sign - --identifier test.example.recall-long --preserve-metadata=entitlements,flags,runtime "$app" 2>&1 | tail -1
+/usr/bin/codesign --verify --deep --strict "$app" || finish 24
+echo "BUILD SECONDS $(($(date +%s) - began))"
+if [ "$arm" = steady ]; then
+    mkdir -p Tests/LongSeed && cp "$here/seed.swift" Tests/LongSeed/main.swift
+    /usr/bin/python3 -I - Package.swift <<'PATCH' || finish 26
+import sys
+text = open(sys.argv[1]).read()
+at = text.index("        .testTarget(")
+target = '        .executableTarget(name: "LongSeed", dependencies: ["RecallCore", "RecallStorage", "RecallKeychain"], path: "Tests/LongSeed"),\n\n'
+open(sys.argv[1], "w").write(text[:at] + target + text[at:])
+PATCH
+    swift build --disable-keychain -c release --product LongSeed > "$work/seed.log" 2>&1 || { grep error: "$work/seed.log" | head; tail -3 "$work/seed.log"; finish 26; }
+    cp "$(swift build --disable-keychain -c release --show-bin-path)/LongSeed" "$work/seed" || finish 26
+fi
+xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o "$work/hands" 2>&1 | grep error: && finish 25
+bundle="$work/Call.app/Contents"
+mkdir -p "$bundle/MacOS" "$bundle/Resources"
+cp "$work/hands" "$bundle/MacOS/Call"
+/usr/bin/plutil -create xml1 "$bundle/Info.plist"
+for pair in "CFBundleIdentifier test.example.longcall" "CFBundleName Call" "CFBundleExecutable Call" "CFBundlePackageType APPL"; do
+    /usr/bin/plutil -insert "${pair% *}" -string "${pair#* }" "$bundle/Info.plist"
+done
+/usr/bin/python3 -B "$here/long.py" voices "$work" || finish 27
+n=0
+for text in "$work"/voices/*.txt; do
+    n=$((n + 1))
+    voice=$(echo Samantha Daniel Karen | cut -d' ' -f$((n % 3 + 1)))
+    out="$bundle/Resources/$(basename "$text" .txt).aiff"
+    /usr/bin/say -v "$voice" -f "$text" -o "$out" 2>/dev/null || /usr/bin/say -f "$text" -o "$out"
+done
+echo "VOICES $(ls "$bundle/Resources" | wc -l | tr -d ' ') BYTES $(cat "$bundle"/Resources/*.aiff | wc -c | tr -d ' ')"
+/usr/bin/python3 -B "$here/long.py" run "$work" "$app" "$arm" "$hours" 2>&1
+finish $?
