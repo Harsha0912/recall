@@ -31,7 +31,9 @@ final class ReadAhead: @unchecked Sendable {
     }
 
     static func fits(_ bytes: Int64, memory: UInt64) -> Bool {
-        bytes > 0 && UInt64(bytes) <= memory / memoryShare
+        bytes > 0
+            && (ProcessInfo.processInfo.environment["PERF_ANY_SIZE"] == "1"
+                || UInt64(bytes) <= memory / memoryShare)
     }
 
     @discardableResult
