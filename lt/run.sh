@@ -14,6 +14,7 @@ newest=new:81a93cdfbaf1f898e8f467f5ec601ed0f82a03b8; newestparent=parent:84a8427
 seconds=120; order="parent old new"
 case "$mode" in
   turnsnewest*) versions="$newestparent $newest"; order="parent new"; mode=turns;;
+  serverboth*) versions="$newestparent $newest";;
   servernewest*) versions="$newest";;
   servermain*) versions="$newestparent";;
   turns) versions="$parent $old $new";; serverparent) versions="$parent";; *) versions="$new";;
@@ -54,6 +55,19 @@ if [ $rc -eq 0 ] && [ "$mode" = turns ]; then
     (cd "$p/$n" && RECALL_STRESS_SECONDS=120 RECALL_WRITE_GAP_MS=$gap swift test $o --skip-build --no-parallel --filter contextAnswersWhileManyAppsAsk) > "$p/run.log" 2>&1 < /dev/null || rc=2
     grep -E '^CONTEXT|✘|Fatal' "$p/run.log" | cut -c1-600
   done; done
+elif [ $rc -eq 0 ] && [ "${mode#serverboth}" != "$mode" ]; then
+  good_parent=0; bad_parent=0; good_new=0; bad_new=0; end=$(($(date +%s) + 2340)); i=0
+  while [ $i -lt 60 ] && [ "$(date +%s)" -lt $end ]; do
+    i=$((i + 1)); pair="parent new"; [ $((i % 2)) -eq 0 ] && pair="new parent"
+    for n in $pair; do
+      if (cd "$p/$n" && swift test $o --skip-build --filter '^RecallServerTests\.') > "$p/run.log" 2>&1 < /dev/null; then eval "good_$n=\$((good_$n + 1))"
+      else eval "bad_$n=\$((bad_$n + 1))"; echo "FAILED $n round $i"; grep -E '✘ Test [a-zA-Z]+\(|recorded an issue' "$p/run.log" | cut -c1-260 | head -4; grep -E '^STEP' "$p/run.log"; fi
+      grep -E '^STEP' "$p/run.log" | head -1 | sed "s/^STEP/FIRST $n/" >> "$p/first.txt"
+    done
+    [ $((i % 10)) -eq 0 ] && echo "SO_FAR $i parent $good_parent/$bad_parent new $good_new/$bad_new"
+  done
+  echo "SERVER BOTH parent passed $good_parent failed $bad_parent, new passed $good_new failed $bad_new"
+  for n in parent new; do echo "FIRST_REQUEST_SECONDS $n $(grep "^FIRST $n" "$p/first.txt" | grep -oE '(took|after) [0-9.e-]+' | awk '{print $2}' | sort -g | awk '{a[NR]=$1} END {print "n",NR,"middle",a[int((NR+1)/2)],"p90",a[int(NR*0.9)],"max",a[NR]}')"; done
 elif [ $rc -eq 0 ]; then
   bad=0; good=0; end=$(($(date +%s) + 1200))
   while [ $((good + bad)) -lt 60 ] && [ "$(date +%s)" -lt $end ]; do
