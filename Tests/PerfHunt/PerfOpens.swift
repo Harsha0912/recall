@@ -36,6 +36,32 @@ struct Opens {
         return took.sorted()[times / 2]
     }
 
+    func scans() async throws {
+        let list = try ops.list()
+        let name = "meaning only"
+        let scan = list.first { $0.0 == name }!.1
+        func look(_ label: String) async throws {
+            _ = try await open(label, scan)
+            try await ops.sample(
+                name,
+                into: ops.folder.appendingPathComponent("\(label).txt").path
+            )
+        }
+        try await look("reader")
+        for (_, connection) in connections {
+            for setting in ["cache_size", "mmap_size", "synchronous", "locking_mode", "read_uncommitted"] {
+                let statement = try connection.prepare("PRAGMA \(setting)")
+                if try statement.step() {
+                    print("SETTING\t\(setting)\t\(statement.string(at: 0))")
+                }
+            }
+        }
+        PerfReaders.drop(database)
+        try await look("writer")
+        let again = try ops.list().first { $0.0 == name }!.1
+        _ = try await open("writer again", again)
+    }
+
     func run() async throws {
         let list = try ops.list()
         func body(_ name: String) -> Ops.Body { list.first { $0.0 == name }!.1 }
