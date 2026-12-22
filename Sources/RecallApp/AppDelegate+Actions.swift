@@ -86,6 +86,10 @@ extension AppDelegate {
             toggleGoogleDrive()
         case .signInToGoogleDrive:
             signInToGoogleDriveAgain()
+        case .removeGoogleSignIn:
+            removeGoogleSignIn()
+        case .copyGoogleDriveDetails:
+            if let text = controller.state.googleDrive?.copyText { ProblemAlert.copy(text) }
         case .connectClaude:
             showClaudeSetup()
         case .checkLocalUpdate:

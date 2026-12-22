@@ -91,7 +91,7 @@ public enum ConfigFile {
         replacing approved: ActiveAppHide? = nil
     ) throws -> Date? {
         guard !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(key: "The app ID", needed: "filled in")
         }
         return try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)

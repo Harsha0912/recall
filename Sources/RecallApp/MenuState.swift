@@ -214,7 +214,50 @@ struct MenuState: Equatable {
 struct GoogleDriveStatus: Equatable {
     var isOn: Bool
     var needsSignIn = false
+    var asksToSignIn = false
+    var hasLeftoverSignIn = false
     var note: String?
+    var details: String?
+
+    static let signInAgain =
+        "Sign in to Google Drive again. Old recordings stay on this Mac until you do."
+    static let signInRejected = "Sign in to Google Drive again."
+    static let leftoverSignIn =
+        "Google Drive is off, but Recall’s Google sign-in is still saved on this Mac."
+    static let unreadSignIn =
+        "Google Drive is off, but Recall couldn’t check whether its Google sign-in is still "
+        + "saved on this Mac."
+
+    static func leftover(isSignedIn: Bool?) -> String {
+        isSignedIn == true ? leftoverSignIn : unreadSignIn
+    }
+
+    static func current(
+        isOn: Bool,
+        isSignedIn: Bool?,
+        asksToSignIn: Bool = false,
+        removalFailed: Bool = false,
+        note: String? = nil,
+        details: String? = nil
+    ) -> GoogleDriveStatus {
+        let needsSignIn = isOn && (isSignedIn != true || asksToSignIn)
+        let hasLeftoverSignIn = !isOn && (isSignedIn != false || removalFailed)
+        let ask = isSignedIn == true ? Self.signInRejected : Self.signInAgain
+        let usual =
+            needsSignIn ? ask : hasLeftoverSignIn ? Self.leftover(isSignedIn: isSignedIn) : nil
+        return GoogleDriveStatus(
+            isOn: isOn,
+            needsSignIn: needsSignIn,
+            asksToSignIn: isOn && asksToSignIn,
+            hasLeftoverSignIn: hasLeftoverSignIn,
+            note: note ?? usual,
+            details: details
+        )
+    }
+
+    var copyText: String? {
+        details.map { [note, $0].compactMap { $0 }.joined(separator: "\n\n") }
+    }
 }
 
 struct AppUpdateMenuState: Equatable {

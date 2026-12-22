@@ -2,7 +2,7 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
     case notJSON
     case notAnObject
     case unknownKeys([String], allowed: [String])
-    case wrongType
+    case wrongType(key: String, needed: String)
     case intervalTooShort(Double)
     case outOfRange(key: String, value: String, allowed: String)
     case invalidHotKey(key: String, value: String)
@@ -16,14 +16,8 @@ public enum UserSettingsError: Error, Equatable, CustomStringConvertible {
         case .unknownKeys(let keys, let allowed):
             return "Unknown keys: \(keys.joined(separator: ", ")). "
                 + "Allowed: \(allowed.joined(separator: ", "))."
-        case .wrongType:
-            return
-                "excludedBundleIDs, excludedHosts, alwaysBrowserBundleIDs and neverBrowserBundleIDs "
-                + "must be lists of strings, "
-                + "captureIntervalSeconds a number, transcriptionTier one of auto, light "
-                + "or heavy, visualRecord and audio objects of numbers and true or false, "
-                + "server an object with enabled (true or false), port (a number) and "
-                + "allowedOrigins (a list of strings), and hotKeys an object of strings."
+        case .wrongType(let key, let needed):
+            return "\(key) must be \(needed)."
         case .intervalTooShort(let seconds):
             return "captureIntervalSeconds is \(seconds); it must be at least "
                 + "\(UserSettings.minimumCaptureInterval)."

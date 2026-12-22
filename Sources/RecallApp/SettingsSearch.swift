@@ -51,6 +51,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case dataFolder = "Open Data Folder"
     case googleDrive = "Keep old video and audio on Google Drive"
     case driveSignIn = "Sign in to Google Drive again"
+    case driveSignOut = "Remove Google Sign-In"
     case login = "Open at Login"
     case version = "Version"
     case updates = "Updates"
@@ -84,7 +85,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
-        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn: .storage
+        case .storageSizes, .dataFolder, .googleDrive, .driveSignIn, .driveSignOut: .storage
         case .login, .version, .updates, .updateNow, .cancelUpdate, .checkUpdates, .localUpdates:
             .general
         case .accessibility, .screenRecording, .microphone, .recheckPermissions,
@@ -123,6 +124,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
             "delete erase remove clear reset everything all history files location finder"
         case .googleDrive: "backup archive cloud old"
         case .driveSignIn: "backup account"
+        case .driveSignOut: "sign out drive backup account"
         case .login: "startup start launch automatically boot"
         case .version: "about build number update new release"
         case .updates: "automatic automatically upgrade new release install"
@@ -168,6 +170,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .openDataFolder: self = .dataFolder
         case .toggleGoogleDrive: self = .googleDrive
         case .signInToGoogleDrive: self = .driveSignIn
+        case .removeGoogleSignIn: self = .driveSignOut
         case .setUpdateConsent: self = .updates
         case .updateNow, .updateAppNow: self = .updateNow
         case .cancelAppUpdate: self = .cancelUpdate

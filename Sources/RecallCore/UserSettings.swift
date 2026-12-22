@@ -86,7 +86,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         aiHiddenIntervals =
             try container.decodeIfPresent([AppHideInterval].self, forKey: .aiHiddenIntervals) ?? []
         guard aiHiddenIntervals.allSatisfy({ !$0.bundleID.isEmpty && $0.start < $0.end }) else {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(at: [CodingKeys.aiHiddenIntervals])
         }
         claudeHiddenHosts =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenHosts) ?? []
@@ -130,8 +130,10 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
+        } catch let error as UserSettingsError {
+            throw error
         } catch {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(at: (error as? DecodingError)?.codingPath ?? [])
         }
     }
 

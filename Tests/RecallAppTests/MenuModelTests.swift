@@ -470,6 +470,25 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(!buttons(settings).contains { $0.action == .signInToGoogleDrive })
 }
 
+@Test func driveDetailsCanBeCopiedOnlyWhenThereAreSome() {
+    var state = MenuState()
+    state.googleDrive = GoogleDriveStatus(isOn: true, note: "Plain words.")
+    #expect(state.googleDrive?.copyText == nil)
+    #expect(
+        !buttons(SettingsSection.storage.entries(for: state)).contains {
+            $0.action == .copyGoogleDriveDetails
+        }
+    )
+    state.googleDrive?.details = "Code=-1009"
+    let settings = SettingsSection.storage.entries(for: state)
+    #expect(buttons(settings).last?.title == "Copy Details")
+    #expect(buttons(settings).last?.action == .copyGoogleDriveDetails)
+    #expect(infoLines(settings) == ["Plain words."])
+    #expect(state.googleDrive?.copyText == "Plain words.\n\nCode=-1009")
+    let status = SettingsSection.diagnostics.entries(for: state)
+    #expect(buttons(status).contains { $0.action == .copyGoogleDriveDetails })
+}
+
 @Test func anExpiredGoogleSignInOffersToSignInAgain() throws {
     var state = MenuState()
     state.googleDrive = GoogleDriveStatus(isOn: true, needsSignIn: true)

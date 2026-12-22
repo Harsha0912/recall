@@ -28,8 +28,12 @@ enum ProblemAlert {
     ) {
         let alert = make(title, message: message)
         guard run(alert) == .alertSecondButtonReturn else { return }
+        copy([title, message, details].joined(separator: "\n\n"), to: pasteboard)
+    }
+
+    static func copy(_ text: String, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
-        pasteboard.setString([title, message, details].joined(separator: "\n\n"), forType: .string)
+        pasteboard.setString(text, forType: .string)
     }
 
     nonisolated static func advice(for error: any Error) -> String {
