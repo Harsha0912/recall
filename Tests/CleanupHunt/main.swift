@@ -384,7 +384,7 @@ func full(_ days: Int, _ only: String) throws {
         }
     }
 }
-func low(_ days: Int, _ only: Int) throws {
+func low(_ days: Int, _ only: Int, _ variants: [String]?) throws {
     try prepare(days, topUp: 3_400)
     for held in [only] {
         let p = Process(), pipe = Pipe()
@@ -396,7 +396,8 @@ func low(_ days: Int, _ only: Int) throws {
             _ = pipe.fileHandleForReading.availableData
         }
         for n in 1...2 {
-            for variant in n == 1 ? ["old", "new"] : ["new", "old"] {
+            for variant in variants ?? (n == 1 ? ["old", "new"] : ["new", "old"]) {
+                print("starting \(variant) at \(Date()), swap \(swapUsed()) MB")
                 let root = try fresh("low"), probe = Probe(), done = DispatchSemaphore(value: 0)
                 Thread.detachNewThread {
                     while !probe.stop { probe.note("start") { try tool("/usr/bin/true", []) }; usleep(300_000) }
@@ -423,6 +424,6 @@ case "series": try series(Int(args[3])!, Int(args[4])!, args.count > 5 ? Int(arg
 case "audits": try audits(args[3], Int(args[4])!)
 case "kills": try kills(args[3], Int(args[4])!, args[5], Int(args[6])!)
 case "full": try full(Int(args[3])!, args[4])
-case "low": try low(Int(args[3])!, Int(args[4])!)
+case "low": try low(Int(args[3])!, Int(args[4])!, args.count > 5 ? [args[5]] : nil)
 default: fatalError()
 }
