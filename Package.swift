@@ -114,7 +114,7 @@ let package = Package(
         .executableTarget(
             name: "CleanupHunt",
             path: "Tests/CleanupHunt",
-            exclude: ["run.sh", "loss.py"],
+            exclude: ["run.sh", "loss.py", "status.py"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
 
