@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import CoreML
 import Foundation
 import VideoToolbox
@@ -39,9 +40,15 @@ enum Pictures {
         return image
     }
 
+    nonisolated(unsafe) static let sequence = VNSequenceRequestHandler()
+
+    static func words(_ request: VNRecognizeTextRequest) -> String {
+        (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.sorted().joined(separator: "\n")
+    }
+
     static func plain(_ image: CGImage, _ request: VNRecognizeTextRequest) throws -> String {
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.sorted().joined(separator: "\n")
+        return words(request)
     }
 
     static func request() -> VNRecognizeTextRequest {
@@ -65,6 +72,47 @@ enum Pictures {
                 return try plain(image, request)
             }
         case "none": return ""
+        case "software":
+            return try autoreleasepool {
+                let request = request()
+                let context = CIContext(options: [.useSoftwareRenderer: true])
+                try VNImageRequestHandler(cgImage: image, options: [.ciContext: context]).perform([request])
+                return words(request)
+            }
+        case "sequence":
+            return try autoreleasepool {
+                let request = request()
+                try sequence.perform([request], on: image)
+                return words(request)
+            }
+        case "rev2":
+            return try autoreleasepool {
+                let request = request()
+                request.revision = VNRecognizeTextRequestRevision2
+                return try plain(image, request)
+            }
+        case "gray":
+            return try autoreleasepool {
+                guard let context = CGContext(
+                    data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+                ) else { throw CocoaError(.featureUnsupported) }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                guard let flat = context.makeImage() else { throw CocoaError(.featureUnsupported) }
+                return try plain(flat, request())
+            }
+        case "fast":
+            return try autoreleasepool {
+                let request = request()
+                request.recognitionLevel = .fast
+                return try plain(image, request)
+            }
+        case "find":
+            return try autoreleasepool {
+                let request = VNDetectTextRectanglesRequest()
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                return "\(request.results?.count ?? 0)"
+            }
         default: return try OCRTextReader.text(in: image)
         }
     }
