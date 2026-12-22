@@ -181,6 +181,7 @@ public struct RetentionJob: Sendable {
                 mediaFiles: mediaFiles
             ).run()
             report.sweptFiles = sweep.removed
+            report.unreadRecordings = sweep.unread
             report.fileErrors += sweep.errors
         } catch {
             report.fileErrors.append("sweep: \(error)")

@@ -4,9 +4,17 @@ public struct MediaSweepReport: Equatable, Sendable {
     public var removed = 0
     public var recovered = 0
     public var lost = 0
+    public var unread = 0
     public var errors: [String] = []
 
-    public init(removed: Int = 0, recovered: Int = 0, lost: Int = 0, errors: [String] = []) {
+    public init(
+        removed: Int = 0,
+        recovered: Int = 0,
+        lost: Int = 0,
+        unread: Int = 0,
+        errors: [String] = []
+    ) {
+        self.unread = unread
         self.removed = removed
         self.recovered = recovered
         self.lost = lost
@@ -45,10 +53,11 @@ public struct MediaSweep: Sendable {
         report.errors += discarded.errors
         recoverPendingRows(now: now, into: &report)
         discardCutShortRows(now: now, into: &report)
-        let known = try database.mediaFilePaths()
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)
-        for path in paths where !isPending(path, among: all) {
+        let settled = paths.filter { !isPending($0, among: all) }
+        let known = try database.mediaFilePaths()
+        for path in settled {
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
@@ -77,8 +86,10 @@ public struct MediaSweep: Sendable {
             let recovery = PendingMediaRows.recover(into: database, files: files, now: now)
             report.recovered = recovery.recovered
             report.lost = recovery.lost
+            report.unread = recovery.unread
             report.errors += recovery.errors
         } catch {
+            report.unread = PendingMediaRows.count(in: mediaFolder)
             report.errors.append("pending rows: \(error)")
         }
     }
@@ -124,17 +135,24 @@ public struct MediaSweep: Sendable {
         return size < expected
     }
 
-    private func isPending(_ path: String, among all: Set<String>) -> Bool {
+    func isPending(_ path: String, among all: Set<String>) -> Bool {
         let folder = (path as NSString).deletingLastPathComponent
         let prefix = folder.isEmpty ? "" : folder + "/"
         if PendingMediaRows.isSidecar(path) {
             let media = prefix + PendingMediaRows.mediaName(forSidecar: path)
-            return all.contains { $0.hasPrefix(media) && !PendingMediaRows.isSidecar($0) }
+            if all.contains(where: { $0.hasPrefix(media) && !PendingMediaRows.isSidecar($0) }) {
+                return true
+            }
+            let expected = PendingMediaRows.mediaPath(
+                forSidecar: "\(MediaFolder.folderName)/\(path)"
+            )
+            return expected.map { !PendingMediaRows.isAbsent($0, in: mediaFolder) } ?? false
         }
         guard !(path as NSString).lastPathComponent.hasPrefix(".") else { return false }
         let relative = "\(MediaFolder.folderName)/\(path)"
         let sidecar = PendingMediaRows.sidecarPath(for: relative)
         return all.contains(String(sidecar.dropFirst(MediaFolder.folderName.count + 1)))
+            || !PendingMediaRows.isAbsent(sidecar, in: mediaFolder)
     }
 
     private func remove(_ url: URL, olderThan cutoff: Date, _ report: inout MediaSweepReport) {
