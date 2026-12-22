@@ -22,6 +22,18 @@ if shipping_build && [[ -z "$SOURCE_REVISION" ]]; then
     exit 1
 fi
 
+google_client=1
+if [[ "${RECALL_VERIFICATION_ONLY-0}" != 1 ]]; then
+    if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
+        eval "$(tr -d '\r' <google-oauth.env)"
+    fi
+    google_client=0
+    adds_google_client || google_client=$?
+    if [[ $google_client == 2 ]]; then
+        exit 1
+    fi
+fi
+
 echo "==> Building release binaries"
 swift build -c release --product recall
 swift build -c release --product RecallApp
@@ -118,19 +130,9 @@ esac
 if [[ "${RECALL_VERIFICATION_ONLY-0}" == 1 ]]; then
     echo "==> Skipping Drive configuration in the verification build"
 else
-    if [[ -z "${RECALL_GOOGLE_CLIENT_ID:-}" && -f google-oauth.env ]]; then
-        eval "$(tr -d '\r' <google-oauth.env)"
-    fi
-    google_client=0
-    adds_google_client || google_client=$?
-    if [[ $google_client == 2 ]]; then
-        exit 1
-    elif [[ $google_client == 0 ]]; then
+    if [[ $google_client == 0 ]]; then
         echo "==> Adding the Google Drive sign-in client"
-        /usr/libexec/PlistBuddy \
-            -c "Add :RecallGoogleClientID string $RECALL_GOOGLE_CLIENT_ID" \
-            -c "Add :RecallGoogleClientSecret string $RECALL_GOOGLE_CLIENT_SECRET" \
-            "$CONTENTS/Info.plist"
+        write_google_client "$CONTENTS/Info.plist"
     else
         echo "==> No Google client set: this build cannot sign in to Google Drive"
     fi
