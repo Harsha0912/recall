@@ -29,7 +29,8 @@ private struct NameHistory {
     func ordinaryWeeks() throws {
         for number in 0..<130 {
             try fixture.addMoment(
-                "Ottilie: note \(number)\nsee you soon",
+                (["Ottilie: note \(number)"] + (0..<12).map { "line \($0) about the fence" })
+                    .joined(separator: "\n"),
                 app: "Chat",
                 title: "Group \(number)",
                 minutes: -(2 + Double(number) / 6) * Self.day
@@ -40,6 +41,12 @@ private struct NameHistory {
         {
             try fixture.addTranscript(line, minutes: -(4 + Double(number) / 10) * Self.day)
         }
+    }
+
+    func pagesFromJustNow() throws {
+        let about = ["About Ottilie", "Write to Ottilie", "Ottilie at work"]
+        try page(["Ottilie designs gardens"] + about, title: "Garden studio", minutesAgo: 31)
+        try page(["Ottilie on the podcast"] + about, title: "Garden podcast", minutesAgo: 36)
     }
 
     func search(
@@ -68,14 +75,15 @@ private func title(_ item: SearchItem) -> String? {
 @Test func aNameUsedJustNowComesBeforeTinyOldSpokenLines() async throws {
     let history = try NameHistory()
     try history.ordinaryWeeks()
-    try history.page(["Ottilie designs gardens"], title: "Garden studio", minutesAgo: 31)
-    try history.page(["Ottilie on the podcast"], title: "Garden podcast", minutesAgo: 36)
+    try history.pagesFromJustNow()
 
     let answer = try await history.search("ottilie")
     let before = try await history.search("ottilie", strength: 0)
+    let tiny = { (item: SearchItem) in title(item) == nil }
 
     #expect(Set(answer.items.prefix(2).map(title)) == ["Garden studio", "Garden podcast"])
-    #expect(!before.items.prefix(5).contains { title($0)?.hasPrefix("Garden") == true })
+    #expect(!answer.items.prefix(5).contains(where: tiny))
+    #expect(before.items.prefix(5).contains(where: tiny))
 }
 
 @Test func whenOnlyAFewMomentsMatchTheirAgeChangesNothing() async throws {
@@ -221,8 +229,7 @@ private func title(_ item: SearchItem) -> String? {
 @Test func theFirstResultsStayPutWhileTheNameIsTyped() async throws {
     let history = try NameHistory()
     try history.ordinaryWeeks()
-    try history.page(["Ottilie designs gardens"], title: "Garden studio", minutesAgo: 31)
-    try history.page(["Ottilie on the podcast"], title: "Garden podcast", minutesAgo: 36)
+    try history.pagesFromJustNow()
     try await history.fixture.indexEverything()
     var shown: [[String?]] = []
 

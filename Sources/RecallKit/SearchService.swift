@@ -88,7 +88,7 @@ public struct SearchService: Sendable {
             if request.newerFirst > 0, hits.count == candidates {
                 let newest = try database.moments.search(
                     keywords,
-                    limit: candidates,
+                    limit: request.limit,
                     app: request.app,
                     since: request.since,
                     until: request.until,
@@ -117,7 +117,7 @@ public struct SearchService: Sendable {
             if request.newerFirst > 0, hits.count == candidates {
                 let newest = try database.transcripts.search(
                     keywords,
-                    limit: candidates,
+                    limit: request.limit,
                     since: request.since,
                     until: request.until,
                     speaker: request.speaker,

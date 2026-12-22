@@ -3,7 +3,7 @@
 Searching for one name showed tiny spoken lines from days ago before the pages and chats used half an hour earlier. A line that is only the name is the shortest match and also the closest in meaning, so it won twice, and age never counted. Search also only looked at the best 120 matches of each kind, so a recent page could be missing.
 
 - **Newer counts more when words can't decide.** The pull grows with the number of matches, from none at five to full at a hundred. It is half after 12 hours, a third after a day and a fifteenth after a week. It falls with the square of the number of words, so a two-word search gets a quarter.
-- **The newest matches are always looked at,** besides the best ones, when there are too many to rank them all.
+- **The newest matches are always looked at,** as many as the search asked for, when there are too many to rank them all.
 - **When the whole search is one word, a spoken line that says fewer than three other words counts half.** Lines in languages without spaces are left alone, because their words can't be counted this way.
 - **Near copies of a page** come after the other moments with every word, but before results without them. A copy is the same window with at least 70% of the same lines, where every line with a searched word was already shown for that window. A page with a new line about the word keeps its place.
 - All of this only reorders moments with every word. Half-remembered searches stay as they were.
