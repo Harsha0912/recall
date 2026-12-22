@@ -158,6 +158,45 @@ enum WorkStage {
             )?.post(tap: .cghidEventTap)
         }
     }
+    static func even(_ kind: String) {
+        tick += 1
+        let page = pages[0].1
+        switch kind {
+        case "typing":
+            let letters = Array("abcdefghij")
+            page.textStorage?.replaceCharacters(
+                in: NSRange(location: 40 + tick % 30, length: 1),
+                with: String(letters[tick % letters.count])
+            )
+        case "scrolling":
+            page.scroll(NSPoint(x: 0, y: (tick * 23) % 1_400))
+        case "switching":
+            if tick % 4 == 0 { pages[tick / 4 % pages.count].0.makeKeyAndOrderFront(nil) }
+        case "pointer":
+            if CGPreflightPostEventAccess() {
+                CGEvent(
+                    mouseEventSource: nil, mouseType: .mouseMoved,
+                    mouseCursorPosition: CGPoint(x: 500 + (tick * 7) % 90, y: 400), mouseButton: .left
+                )?.post(tap: .cghidEventTap)
+            }
+        default: break
+        }
+    }
+
+    static func runEven(_ kind: String) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        for index in 0..<8 { pages.append(open(index, shown: true)) }
+        app.activate(ignoringOtherApps: true)
+        pages[0].0.makeKeyAndOrderFront(nil)
+        let timer = Timer(timeInterval: 0.25, repeats: true) { _ in
+            MainActor.assumeIsolated { even(kind) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        say("even stage \(kind) may_post \(CGPreflightPostEventAccess())")
+        app.run()
+    }
+
     static func run(work: Int, quiet: Int, hidden: Int) {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
