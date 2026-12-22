@@ -238,6 +238,7 @@ struct SettingsView: View {
                     DateJumpNote(
                         jump: jump,
                         isKept: !model.state.asksAboutDate,
+                        movesToDrive: model.state.googleDrive?.isOn == true,
                         measure: model.oldRecordings,
                         handle: model.handle
                     )

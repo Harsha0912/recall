@@ -151,7 +151,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
-        "page", "remote", "pageChanged", "endGuide",
+        "page", "remote", "pageChanged", "endGuide", "oldRecordings",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {

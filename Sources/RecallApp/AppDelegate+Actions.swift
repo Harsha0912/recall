@@ -280,30 +280,25 @@ extension AppDelegate {
             mediaFolder: MediaFolder(dataDirectory: context.dataDirectory),
             policy: context.retention,
             mediaFiles: context.mediaFiles,
-            lastCleanup: retention.mark
+            lastCleanup: retention.cleanups.mark
         )
     }
 
     func confirmDate(_ jump: DateJump) {
         let dates = cleanupDates
         Task {
-            if await Task.detached(operation: { dates.confirm(jump) }).value {
-                controller.update { $0.dateJump = nil }
-                retention.runSoon()
-            } else {
-                dateCheck.runSoon()
-            }
+            let accepted = await Task.detached { dates.confirm(jump) }.value
+            retention.answered(accepted)
+            if accepted { controller.update { $0.dateJump = nil } }
             runRetentionIfDue()
         }
     }
 
     func runRetentionIfDue(now: Date = Date()) {
-        let isDue = retention.isDue(now: now)
-        guard let context, googleDriveWork.canStartRetentionOrBackUp,
-            isDue || controller.state.dateJump != nil && dateCheck.isDue(now: now)
-        else { return }
-        if isDue { retention.markRun(at: now) }
-        dateCheck.markRun(at: now)
+        guard let context, googleDriveWork.canStartRetentionOrBackUp else { return }
+        let steady = CleanupDates.Steady.now
+        let turn = retention.start(now: now)
+        guard turn.starts else { return }
         isRetentionRunning = true
         let job = retentionJob(context)
         let media = MediaFolder(dataDirectory: context.dataDirectory)
@@ -313,19 +308,18 @@ extension AppDelegate {
             defer { isRetentionRunning = false }
             do {
                 let jump = try await Task.detached {
-                    try job.dateJump(by: dates, now: now, tidies: isDue)
+                    try job.dateJump(by: dates, now: now, steady: steady, tidies: turn.tidies)
                 }.value
                 if jump != controller.state.dateJump {
                     controller.update { $0.dateJump = jump }
                 }
-                if let jump {
-                    guard statusWriter.retention != jump.line else { return }
+                guard retention.mayClean(after: jump, now: now) else {
+                    guard let jump, statusWriter.retention != jump.line else { return }
                     logger.log("retention: \(jump.line, privacy: .public)")
                     statusWriter.retention = jump.line
                     statusWriter.write(controller.state)
                     return
                 }
-                retention.markRun(at: now)
                 let report = try await runRetention(job, now: now, drive: drive, media: media)
                 await localServer?.clearFrameCache()
                 logger.log("retention: \(report.summary, privacy: .public)")
@@ -334,7 +328,7 @@ extension AppDelegate {
                 }
                 statusWriter.retention = report.summary
                 retention.finished(report, startedAt: now)
-                let note = retention.limitNote
+                let note = retention.cleanups.limitNote
                 if note != controller.state.storageLimitNote {
                     controller.update { $0.storageLimitNote = note }
                 }

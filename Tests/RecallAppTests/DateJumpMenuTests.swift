@@ -56,9 +56,9 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
     #expect(reason.hasPrefix("It says December 28, 2027. That’s 365 days later than Recall"))
     let old = OldRecordings(videos: 412, sounds: 1_204, texts: 90_210, pins: 3)
     #expect(
-        DateJumpNote.choice(old, locale: locale).hasSuffix(
-            "past your limits: 412 videos, 1,204 sound recordings, 90,210 texts and 3 pins."
-        )
+        DateJumpNote.choice(old, locale: locale)
+            == "If the date is right, Recall can delete what’s past your limits: 412 videos, "
+            + "1,204 sound recordings, 90,210 texts and 3 pins."
     )
     #expect(DateJumpNote.choice(OldRecordings()).hasSuffix("nothing is past your limits yet."))
     #expect(!DateJumpNote.choice(nil).contains(":"))

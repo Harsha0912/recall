@@ -59,9 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let sessionWatcher = SessionWatcher()
     var context: CaptureContext?
     var sources: LiveSources? { lifecycleCoordinator.sources }
-    var retention = RetentionSchedule()
+    var retention = CleanupTimer()
     lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
-    var dateCheck = RetentionSchedule(interval: CleanupDates.checkInterval)
     var databaseWatch: DatabaseFileWatch?
     var isRetentionRunning = false
     var isFreePageScrubDue = true
@@ -163,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func start() {
         let directory = dataDirectory
+        cleanupDates.launched()
         Task {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)

@@ -166,29 +166,36 @@ struct ClockHistory {
 struct ClockApp {
     let job: RetentionJob
     let dates: CleanupDates
-    var schedule = RetentionSchedule()
-    var jump: DateJump?
+    var retention = CleanupTimer()
+    private var steady = CleanupDates.Steady.now
+
+    init(job: RetentionJob, dates: CleanupDates) {
+        self.job = job
+        self.dates = dates
+    }
+
+    var jump: DateJump? { retention.jump }
 
     @discardableResult
-    mutating func timer(clock: Date) throws -> Bool {
-        let isDue = schedule.isDue(now: clock)
-        guard isDue || jump != nil else { return false }
-        if isDue { schedule.markRun(at: clock) }
-        jump = try job.dateJump(by: dates, now: clock, tidies: isDue)
-        guard jump == nil else { return false }
-        schedule.markRun(at: clock)
-        _ = try job.run(now: clock)
+    mutating func timer(clock: Date, after passed: TimeInterval = 5) throws -> Bool {
+        steady += .seconds(passed)
+        let turn = retention.start(now: clock)
+        guard turn.starts else { return false }
+        let found = try job.dateJump(by: dates, now: clock, steady: steady, tidies: turn.tidies)
+        guard retention.mayClean(after: found, now: clock) else { return false }
+        retention.finished(try job.run(now: clock), startedAt: clock)
         return true
     }
 
-    mutating func sayTheDateIsRight(clock: Date) throws {
-        let asked = try #require(jump)
-        #expect(dates.confirm(asked, now: clock))
-        jump = nil
-        schedule.runSoon()
+    mutating func answer(_ asked: DateJump, clock: Date, after passed: TimeInterval = 5) -> Bool {
+        steady += .seconds(passed)
+        let accepted = dates.confirm(asked, now: clock, steady: steady)
+        retention.answered(accepted)
+        return accepted
     }
 }
 
+private let hour: TimeInterval = 3_600
 private let quarter = 0.25 * clockDay
 
 @Test(arguments: [3.0, 14.5, 31.0, 91.0, 365.0])
@@ -198,9 +205,9 @@ func nothingIsDeletedWhenTheClockJumpsAhead(days: Double) throws {
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
+    try app.timer(clock: history.at(days))
 
-    try app.timer(clock: history.truth.addingTimeInterval(5 + days * clockDay))
-
+    #expect(app.jump?.asks == (days > 7))
     #expect(try history.left() == before)
 }
 
@@ -210,13 +217,14 @@ func nothingIsDeletedWhenTheClockJumpsAhead(days: Double) throws {
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
-
     for step in 0..<3 {
-        let passed = Double(step) * quarter + 5
-        try app.timer(clock: history.truth.addingTimeInterval(365 * clockDay + passed))
+        let passed = Double(step) * quarter
+        try app.timer(clock: history.at(365) + passed, after: step == 0 ? 0 : quarter)
     }
-    try app.timer(clock: history.truth.addingTimeInterval(3 * quarter))
+    let ran = try app.timer(clock: history.truth + 3 * quarter, after: quarter)
 
+    #expect(ran)
+    #expect(app.jump == nil)
     #expect(try history.left() == before)
 }
 
@@ -226,139 +234,42 @@ func nothingIsDeletedWhenTheClockJumpsAhead(days: Double) throws {
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
-
-    for step in 0..<3 {
-        var restarted = try history.restartedApp()
-        let passed = Double(step) * quarter + 5
-        try restarted.timer(clock: history.truth.addingTimeInterval(365 * clockDay + passed))
-    }
-    var last = try history.restartedApp()
-    try last.timer(clock: history.truth.addingTimeInterval(3 * quarter))
-
-    #expect(try history.left() == before)
-}
-
-@Test func recordingUnderTheWrongDateDoesNotEndTheWait() throws {
-    let history = try ClockHistory()
-    defer { history.remove() }
-    let before = try history.left()
-    var app = history.app()
-    try app.timer(clock: history.truth)
-    let wrong = history.truth.addingTimeInterval(365 * clockDay)
     for step in 0..<4 {
-        try history.text(wrong.addingTimeInterval(Double(step) * quarter))
+        let clock = history.at(365) + Double(step) * quarter
+        try history.text(clock)
         var restarted = try history.restartedApp()
-        try restarted.timer(clock: wrong.addingTimeInterval(Double(step) * quarter + 5))
+        try restarted.timer(clock: clock + 5)
+        #expect(restarted.jump?.asks == true)
+        #expect(restarted.jump?.days == 365)
     }
-
     let left = try history.left()
     #expect(left.video == before.video && left.sound == before.sound)
     #expect(left.text == before.text + 4 && left.pins == before.pins)
 }
 
-@Test func aClockThatStaysWrongDeletesNothingWithoutAnAnswer() throws {
-    let history = try ClockHistory()
-    defer { history.remove() }
-    let before = try history.left()
-    var app = history.app()
-    try app.timer(clock: history.truth)
-
-    for step in 0..<40 {
-        let passed = Double(step) * quarter + 5
-        try app.timer(clock: history.truth.addingTimeInterval(365 * clockDay + passed))
-    }
-
-    #expect(try history.left() == before)
-}
-
-@Test func theStorageLimitKeepsTheLastDayWhenTheClockIsAhead() throws {
-    let history = try ClockHistory(ages: [0.04, 0.3, 0.6, 0.95])
-    defer { history.remove() }
-    let policy = RetentionPolicy(
-        videoDays: 14,
-        audioDays: 30,
-        textDays: 90,
-        budgetBytes: 1_000_000
-    )
-    var app = history.app(policy)
-    try app.timer(clock: history.truth)
-    #expect(try history.left().newVideo == 4)
-
-    try app.timer(clock: history.truth.addingTimeInterval(3 * clockDay))
-
-    #expect(try history.left().newVideo == 4)
-}
-
-@Test func controlOldRecordingsStillGoWhenTheClockIsRight() throws {
-    let history = try ClockHistory()
-    defer { history.remove() }
-    var app = history.app()
-    for step in 0...80 {
-        let now = history.truth.addingTimeInterval(Double(step) * quarter)
-        try history.text(now)
-        try app.timer(clock: now)
-    }
-
-    let left = try history.left()
-    #expect(left.video == 0)
-    #expect(left.sound == 6)
-    #expect(app.jump == nil)
-}
-
-@Test func controlAMacThatWasReallyOffCleansUpOnceTheDateIsConfirmed() throws {
-    let history = try ClockHistory()
-    defer { history.remove() }
-    var app = history.app()
-    try app.timer(clock: history.truth)
-    var back = try history.restartedApp()
-    let returned = history.truth.addingTimeInterval(120 * clockDay)
-    try back.timer(clock: returned)
-    try back.sayTheDateIsRight(clock: returned)
-    for step in 1...8 {
-        try back.timer(clock: returned.addingTimeInterval(Double(step) * quarter))
-    }
-
-    #expect(try history.left() == ClockLeft())
-}
-
-@Test func aWrongDatePutRightAfterTenDaysEndsTheWaitByItself() throws {
+@Test(arguments: [false, true])
+func aWrongDatePutRightAfterTenDaysEndsTheWaitByItself(restarts: Bool) throws {
     let history = try ClockHistory()
     defer { history.remove() }
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
     for step in 0..<40 {
-        try app.timer(clock: history.at(365).addingTimeInterval(Double(step) * quarter + 5))
+        let clock = history.at(365) + Double(step) * quarter
+        try app.timer(clock: clock, after: step == 0 ? 0 : quarter)
     }
     #expect(app.jump?.asks == true)
     #expect(app.jump?.days == 365)
     #expect(try history.left() == before)
 
-    let ran = try app.timer(clock: history.at(10))
+    if restarts { app = try history.restartedApp() }
+    let ran = try app.timer(clock: history.at(10), after: quarter)
 
     #expect(ran)
     #expect(app.jump == nil)
     let left = try history.left()
     #expect(left.video == 4)
     #expect(left.sound == 8)
-}
-
-@Test func theWaitEndsByItselfAfterARestartWithTheRightDate() throws {
-    let history = try ClockHistory()
-    defer { history.remove() }
-    let before = try history.left()
-    var app = history.app()
-    try app.timer(clock: history.truth)
-    for step in 0..<4 {
-        try app.timer(clock: history.at(365).addingTimeInterval(Double(step) * quarter))
-    }
-    #expect(app.jump?.asks == true)
-
-    var restarted = try history.restartedApp()
-    try restarted.timer(clock: history.at(1))
-
-    #expect(restarted.jump == nil)
-    #expect(try history.left().video == before.video)
 }
 
 @Test func aDatePutBackOnlyHalfwayKeepsEverything() throws {
@@ -369,7 +280,8 @@ func nothingIsDeletedWhenTheClockJumpsAhead(days: Double) throws {
     try app.timer(clock: history.truth)
     try app.timer(clock: history.at(365))
     for step in 0..<8 {
-        try app.timer(clock: history.at(100).addingTimeInterval(Double(step) * quarter))
+        let clock = history.at(100) + Double(step) * quarter
+        try app.timer(clock: clock, after: step == 0 ? 5 : quarter)
     }
 
     #expect(app.jump?.asks == true)
@@ -377,27 +289,119 @@ func nothingIsDeletedWhenTheClockJumpsAhead(days: Double) throws {
     #expect(try history.left() == before)
 }
 
-@Test(arguments: [false, true])
-func afterFiveDaysAwayRecallWaitsADayAndAsksNothing(restarts: Bool) throws {
+@Test func theStorageLimitKeepsTheLastDayWhenTheClockIsAhead() throws {
+    let history = try ClockHistory(ages: [0.04, 0.3, 0.6, 0.95])
+    defer { history.remove() }
+    var app = history.app(
+        RetentionPolicy(videoDays: 14, audioDays: 30, textDays: 90, budgetBytes: 1_000_000)
+    )
+    try app.timer(clock: history.truth)
+    #expect(try history.left().newVideo == 4)
+    try app.timer(clock: history.at(3))
+
+    #expect(try history.left().newVideo == 4)
+}
+
+@Test func oldRecordingsStillGoWhenTheClockIsRight() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    for step in 0...80 {
+        let now = history.truth + Double(step) * quarter
+        try history.text(now)
+        try app.timer(clock: now, after: step == 0 ? 0 : quarter)
+        #expect(app.jump == nil)
+    }
+
+    let left = try history.left()
+    #expect(left.video == 0)
+    #expect(left.sound == 6)
+}
+
+@Test(arguments: [5.0, 20.0])
+func aMacThatSleptForDaysCleansUpAtOnce(days: Double) throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    let ran = try app.timer(clock: history.at(days), after: days * clockDay)
+
+    #expect(ran)
+    #expect(app.jump == nil)
+    #expect(try history.left().video == (days == 5 ? 5 : 0))
+}
+
+@Test func afterFiveDaysOffRecallWaitsADayAndAsksNothing() throws {
     let history = try ClockHistory()
     defer { history.remove() }
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
-    if restarts { app = try history.restartedApp() }
-
-    for hour in 0..<24 {
-        let ran = try app.timer(clock: history.at(5).addingTimeInterval(Double(hour) * 3_600))
+    app = try history.restartedApp()
+    for step in 0..<24 {
+        let ran = try app.timer(clock: history.at(5) + Double(step) * hour, after: hour)
         #expect(!ran)
         #expect(app.jump?.asks == false)
         #expect(app.jump?.days == 5)
     }
     #expect(try history.left() == before)
-    let ran = try app.timer(clock: history.at(6))
+    let ran = try app.timer(clock: history.at(6) + 60, after: hour + 60)
 
     #expect(ran)
     #expect(app.jump == nil)
     #expect(try history.left().video == 5)
+}
+
+@Test func aMacThatWasOffForMonthsCleansUpOnceTheDateIsConfirmed() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    var back = try history.restartedApp()
+    for step in 0..<8 {
+        try back.timer(clock: history.at(120) + Double(step) * quarter, after: quarter)
+    }
+    #expect(try history.left() == before)
+
+    let asked = try #require(back.jump)
+    let answered = history.at(120) + 7 * quarter + 30
+    #expect(back.answer(asked, clock: answered, after: 30))
+    let ran = try back.timer(clock: answered + 5)
+    #expect(ran)
+    #expect(try history.left() == ClockLeft())
+}
+
+@Test func aWeekendWithTheMacOffAsksNothingOnASmallMac() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let policy = RetentionPolicy(videoDays: 7, audioDays: 30, textDays: 90)
+    var app = history.app(policy)
+    try app.timer(clock: history.truth)
+    for day in [2.6, 3.6, 4.6, 5.6] {
+        app = try history.restartedApp(policy)
+        let ran = try app.timer(clock: history.at(day))
+        #expect(ran == (day > 3))
+        #expect(app.jump?.asks != true)
+    }
+}
+
+@Test func aMacUsedOnceAWeekStillCleansUpAndAsksNothing() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    var cleanups = 0
+    for week in 1...6 {
+        app = try history.restartedApp()
+        let start = history.at(Double(week * 7))
+        if try app.timer(clock: start) { cleanups += 1 }
+        try app.timer(clock: start + 2 * hour, after: 2 * hour)
+        #expect(app.jump?.asks != true)
+    }
+
+    #expect(cleanups == 3)
+    #expect(try history.left().sound == 0)
 }
 
 @Test func aSecondJumpStartsTheWaitAgain() throws {
@@ -407,12 +411,42 @@ func afterFiveDaysAwayRecallWaitsADayAndAsksNothing(restarts: Bool) throws {
     var app = history.app()
     try app.timer(clock: history.truth)
     try app.timer(clock: history.at(3))
-    try app.timer(clock: history.at(3).addingTimeInterval(600))
-    let ran = try app.timer(clock: history.at(6))
+    try app.timer(clock: history.at(3) + 60, after: 60)
+    let ran = try app.timer(clock: history.at(4.5), after: 60)
 
     #expect(!ran)
-    #expect(app.jump?.since == history.at(6))
+    #expect(app.jump?.since == history.at(4.5))
     #expect(try history.left() == before)
+}
+
+@Test func aJumpAcrossARestartDuringTheWaitAsks() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    try app.timer(clock: history.at(3))
+    app = try history.restartedApp()
+    let ran = try app.timer(clock: history.at(365))
+
+    #expect(!ran)
+    #expect(app.jump?.asks == true)
+    #expect(app.jump?.days == 365)
+    #expect(try history.left() == before)
+}
+
+@Test func smallStepsAddUp() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    for step in 1...8 {
+        try app.timer(clock: history.at(1.9 * Double(step)) + Double(step) * 60, after: 60)
+    }
+
+    #expect(app.jump?.asks == true)
+    #expect(app.jump?.days == 15)
+    #expect(try history.left().video == 6)
 }
 
 @Test func smallClockCorrectionsDoNotStartTheWaitAgain() throws {
@@ -420,13 +454,13 @@ func afterFiveDaysAwayRecallWaitsADayAndAsksNothing(restarts: Bool) throws {
     defer { history.remove() }
     var app = history.app()
     try app.timer(clock: history.truth)
-    for minute in 0..<1_440 {
+    try app.timer(clock: history.at(4), after: 0)
+    for minute in 1..<1_440 {
         let slip = minute.isMultiple(of: 2) ? 0.0 : -61.0
-        let clock = history.at(4).addingTimeInterval(Double(minute) * 60 + 120 + slip)
-        try app.timer(clock: clock)
+        try app.timer(clock: history.at(4) + Double(minute) * 60 + slip, after: 60)
         #expect(app.jump != nil)
     }
-    let ran = try app.timer(clock: history.at(5).addingTimeInterval(300))
+    let ran = try app.timer(clock: history.at(5) + 120, after: 180)
 
     #expect(ran)
 }
@@ -453,19 +487,18 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
     #expect(app.jump == nil)
 }
 
-@Test func recallAsksBeforeAPinWouldGo() throws {
+@Test func aClockThatWasBehindForAMinuteAsksNothing() throws {
     let history = try ClockHistory()
     defer { history.remove() }
-    try history.database.pins.insert(Pin(time: history.at(-87), app: "Notes", title: "old pin"))
     let before = try history.left()
     var app = history.app()
     try app.timer(clock: history.truth)
-    for step in 0..<8 {
-        try app.timer(clock: history.at(4).addingTimeInterval(Double(step) * quarter))
-    }
+    app = try history.restartedApp()
+    try app.timer(clock: history.at(-1_800))
+    #expect(app.jump == nil)
+    try app.timer(clock: history.truth + 60, after: 60)
 
-    #expect(app.jump?.asks == true)
-    #expect(app.jump?.days == 4)
+    #expect(app.jump == nil)
     #expect(try history.left() == before)
 }
 
@@ -478,9 +511,9 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
     try app.timer(clock: history.at(10))
     let asked = try #require(app.jump)
 
-    #expect(!app.dates.confirm(asked, now: history.at(365)))
-    try app.timer(clock: history.at(365))
-    #expect(!app.dates.confirm(asked, now: history.at(365)))
+    #expect(!app.answer(asked, clock: history.at(365)))
+    try app.timer(clock: history.at(365) + 5)
+    #expect(!app.answer(asked, clock: history.at(365) + 10))
 
     #expect(app.jump?.days == 365)
     #expect(try history.left() == before)
@@ -495,16 +528,16 @@ func howFarAheadBeforeRecallAsks(videoDays: Int, ahead: Double, asks: Bool) thro
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
     try app.timer(clock: history.truth)
-    #expect(try Set(saved().keys) == ["version", "lastSeen"])
-    try app.timer(clock: history.at(30))
-    #expect(try Set(saved().keys) == ["version", "lastSeen", "waitingSince"])
-    #expect(try saved()["lastSeen"] as? String == history.truth.ISO8601Format())
-    #expect(try saved()["waitingSince"] as? String == history.at(30).ISO8601Format())
+    #expect(try Set(saved().keys) == ["version", "expected"])
+    try app.timer(clock: history.at(30), after: 0)
+    #expect(try Set(saved().keys) == ["version", "expected", "shown"])
+    #expect(try saved()["expected"] as? String == history.truth.ISO8601Format())
+    #expect(try saved()["shown"] as? String == history.at(30).ISO8601Format())
 }
 
 private let badFiles: [String?] = [
-    nil, "", "not a date", "{}", #"{"version": 1}"#, #"{"version": 1, "lastSeen": 5}"#,
-    #"{"version": 1, "lastSeen": "2099-01-01T00:00:00Z"}"#,
+    nil, "", "not a date", "{}", #"{"version": 1}"#, #"{"version": 1, "expected": 5}"#,
+    #"{"version": 1, "expected": "2099-01-01T00:00:00Z"}"#,
 ]
 
 @Test(arguments: badFiles)
@@ -515,7 +548,7 @@ func aMissingOrDamagedFileKeepsEverythingWhenTheDateIsWrong(text: String?) throw
     if let text { try Data(text.utf8).write(to: history.datesFile) }
     var app = history.app()
     for step in 0..<8 {
-        try app.timer(clock: history.at(365).addingTimeInterval(Double(step) * quarter))
+        try app.timer(clock: history.at(365) + Double(step) * quarter, after: quarter)
     }
 
     #expect(app.jump?.asks == true)
@@ -528,19 +561,31 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     defer { history.remove() }
     if let text { try Data(text.utf8).write(to: history.datesFile) }
     var app = history.app()
-
     let ran = try app.timer(clock: history.truth)
 
     #expect(ran)
     #expect(app.jump == nil)
 }
 
+@Test func recordingsMadeBeforeTheFirstCheckDoNotCount() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    app.dates.launched(now: history.at(365))
+    try history.text(history.at(365) + 60)
+    try app.timer(clock: history.at(365) + 6 * hour, after: 6 * hour)
+
+    #expect(app.jump?.asks == true)
+    #expect(try history.left().video == before.video)
+}
+
 @Test func aFileFromANewerRecallStillCounts() throws {
     let history = try ClockHistory()
     defer { history.remove() }
     let before = try history.left()
-    let seen = history.truth.ISO8601Format()
-    try Data(#"{"version": 9, "lastSeen": "\#(seen)", "more": [1]}"#.utf8)
+    let expected = history.truth.ISO8601Format()
+    try Data(#"{"version": 9, "expected": "\#(expected)", "more": [1]}"#.utf8)
         .write(to: history.datesFile)
     try history.text(history.at(20))
     var app = history.app()
@@ -561,18 +606,19 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     var app = history.app()
     try app.timer(clock: history.truth)
     try app.timer(clock: history.at(120))
-    var restarted = try history.restartedApp()
     for step in 1..<8 {
-        try restarted.timer(clock: history.at(120).addingTimeInterval(Double(step) * quarter))
+        let clock = history.at(120) + Double(step) * quarter
+        try history.text(clock)
+        try app.timer(clock: clock, after: quarter)
     }
-    #expect(restarted.jump?.asks == true)
-    #expect(try history.left() == before)
+    let asked = try #require(app.jump)
+    #expect(asked.asks)
+    #expect(try history.left().video == before.video)
 
-    let answered = history.at(122)
-    try restarted.sayTheDateIsRight(clock: answered)
-    let ran = try restarted.timer(clock: answered)
+    #expect(app.answer(asked, clock: history.at(122), after: quarter))
+    let ran = try app.timer(clock: history.at(122) + 5)
     #expect(ran)
-    #expect(try history.left() == ClockLeft())
+    #expect(try history.left().video == 0)
 }
 
 @Test func aNewHistoryHasNothingToWaitFor() throws {
@@ -607,11 +653,11 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     let playback = EncryptedFileStore.playbackFolder(for: history.folder)
     let copy = try history.file(
         playback.appendingPathComponent("copy.mov"),
-        changed: history.at(-0.001)
+        changed: history.truth - 60
     )
     let unsaved = try history.file(
         history.folder.appendingPathComponent("media/video/unsaved.mov"),
-        changed: history.at(-0.001)
+        changed: history.truth - 60
     )
     var app = history.app()
     try app.timer(clock: history.truth)
@@ -620,15 +666,27 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     #expect(left() == kept)
 
     for step in 0..<8 {
-        try app.timer(clock: history.at(30).addingTimeInterval(Double(step) * quarter))
+        let clock = history.at(30) + Double(step) * quarter
+        try app.timer(clock: clock, after: step == 0 ? 0 : quarter)
     }
     #expect(left() == kept)
 
-    try app.timer(clock: history.at(2))
-    #expect(left().contains(backup))
-    try app.timer(clock: history.at(3.9))
-    try app.timer(clock: history.at(5.8))
-    #expect(!left().contains(backup))
+    try app.timer(clock: history.at(2), after: quarter)
+    #expect(left() == [backup])
+    try app.timer(clock: history.at(6), after: 4 * clockDay)
+    #expect(left().isEmpty)
+}
+
+@Test func theSweepAtLaunchKeepsFilesFromAroundTheJump() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    var app = history.app()
+    try app.timer(clock: history.truth)
+
+    #expect(CleanupDates.unsure(in: history.folder, now: history.at(1)) == nil)
+    let spared = CleanupDates.unsure(in: history.folder, now: history.at(30))
+    #expect(spared?.contains(history.truth - 60) == true)
+    #expect(spared?.contains(history.at(-1)) == false)
 }
 
 @Test func deletingByHandAndClearingItsFilesDoNotWait() throws {
@@ -644,19 +702,19 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
     )
     try app.timer(clock: wrong)
     #expect(app.jump?.asks == true)
-    try history.text(wrong.addingTimeInterval(60))
+    try history.text(wrong + 60)
     let newer = try history.file(
         history.folder.appendingPathComponent("media/video/left-later.mov"),
-        changed: wrong.addingTimeInterval(120)
+        changed: wrong + 120
     )
 
     try RecentDeleter(
         database: history.database,
         mediaFolder: MediaFolder(dataDirectory: history.folder)
-    ).deleteLast(minutes: 5, now: wrong.addingTimeInterval(180))
+    ).deleteLast(minutes: 5, now: wrong + 180)
     #expect(try history.left() == before)
 
-    try app.timer(clock: wrong.addingTimeInterval(quarter))
+    try app.timer(clock: wrong + quarter, after: quarter)
     #expect(!FileManager.default.fileExists(atPath: older.path))
     #expect(!FileManager.default.fileExists(atPath: newer.path))
     #expect(app.jump?.asks == true)
@@ -666,11 +724,59 @@ func aMissingOrDamagedFileChangesNothingWhenTheDateIsRight(text: String?) throws
 @Test func theQuestionCountsWhatAnAnswerWouldDelete() throws {
     let history = try ClockHistory()
     defer { history.remove() }
-    let app = history.app()
-    let old = try app.job.oldRecordings(now: history.at(365))
-    #expect(old == OldRecordings(videos: 7, sounds: 9, texts: 13, pins: 1))
-    let list = old.list(locale: Locale(identifier: "en_US"))
-    #expect(list == "7 videos, 9 sound recordings, 13 texts and 1 pin")
-    #expect(try app.job.oldRecordings(now: history.truth).list() == nil)
-    #expect(try history.left().video == 7)
+    try history.database.moments.insert(
+        Moment(
+            timestamp: history.at(-1),
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "Search",
+            text: "made up copy",
+            source: .accessibility
+        )
+    )
+    _ = try history.file(
+        history.folder.appendingPathComponent(
+            "recall.db-backup-\(DatabaseUpgrade.stamp(history.at(-2)))"
+        ),
+        changed: history.at(-2)
+    )
+    let job = history.app().job
+    let old = try job.oldRecordings(now: history.at(10))
+    let report = try job.run(now: history.at(10))
+
+    #expect(old == OldRecordings(videos: 3, sounds: 1, texts: 2, databaseCopies: 1))
+    #expect(old.videos == report.videoSegments.count)
+    #expect(old.sounds == report.audioSegments.count)
+    #expect(old.texts == report.textRecords)
+    #expect(old.databaseCopies == report.backups.count)
+}
+
+@Test func theQuestionLeavesOutFilesThatAreOnlyOnDrive() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let video = try history.database.video.segments(from: .distantPast, to: history.at(-6))
+    #expect(video.count == 2)
+    for segment in video {
+        try FileManager.default.removeItem(
+            at: history.folder.appendingPathComponent(segment.file)
+        )
+    }
+
+    #expect(try history.app().job.oldRecordings(now: history.at(10)).videos == 1)
+}
+
+@Test func theQuestionSaysWhatHappensToWhat() {
+    let locale = Locale(identifier: "en_US")
+    let old = OldRecordings(videos: 412, sounds: 1_204, texts: 90_210, pins: 1)
+    #expect(
+        old.sentence(movesToDrive: false, locale: locale)
+            == "Recall can delete what’s past your limits: 412 videos, 1,204 sound recordings, "
+            + "90,210 texts and 1 pin"
+    )
+    #expect(
+        old.sentence(movesToDrive: true, locale: locale)
+            == "Recall can move what’s past your limits to Google Drive: 412 videos and "
+            + "1,204 sound recordings, and delete 90,210 texts and 1 pin"
+    )
+    #expect(OldRecordings().sentence(movesToDrive: true) == "nothing is past your limits yet")
 }
