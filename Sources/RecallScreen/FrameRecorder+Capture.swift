@@ -104,7 +104,7 @@ extension FrameRecorder {
         capturing = true
         capturingSince = restartTiming.clock()
         trialInEffect = trial
-        session = trial == .off ? nil : CaptureSessionID()
+        session = trial.recordsEvidence ? CaptureSessionID() : nil
         self.inbox = inbox
         consumer = Task {
             for await frame in inbox.frames {

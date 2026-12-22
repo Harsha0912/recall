@@ -77,3 +77,26 @@ private func decoded(_ text: String) throws -> RecordingState {
     #expect(state.recordsScreen == before.1)
     #expect(state.recordsScreenPixels == before.2)
 }
+
+@Test func namingOnlyCheckedBrowserWindowsIsOffUnlessTheFileSaysTrue() throws {
+    #expect(!VisualTrial.off.checkedBrowserWindows)
+    for value in ["false", "1", #""true""#, "null", "[]", "{}"] {
+        let state = try decoded(#"{"visualTrial": {"checkedBrowserWindows": \#(value)}}"#)
+        #expect(state == RecordingState(), "\(value)")
+    }
+    let on = try decoded(#"{"visualTrial": {"checkedBrowserWindows": true}}"#)
+    #expect(on.visualTrial == VisualTrial(checkedBrowserWindows: true))
+    #expect(on != RecordingState())
+    #expect(try decoded(String(decoding: JSONEncoder().encode(on), as: UTF8.self)) == on)
+}
+
+@Test func namingOnlyCheckedBrowserWindowsIsNoCaptureTrial() throws {
+    #expect(!VisualTrial.off.recordsEvidence)
+    #expect(!VisualTrial(checkedBrowserWindows: true).recordsEvidence)
+    #expect(VisualTrial(steadySampling: true).recordsEvidence)
+    #expect(VisualTrial(keepUnreadAddressLocally: true).recordsEvidence)
+    var steady = RecordingState()
+    steady.visualTrial.steadySampling = true
+    let written = try #require(try encoded(steady)["visualTrial"] as? [String: Bool])
+    #expect(written == ["steadySampling": true, "keepUnreadAddressLocally": false])
+}
