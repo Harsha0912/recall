@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RecallCore
+import RecallStorage
 import Security
 
 package struct UpdateWayBack: Sendable {
@@ -98,10 +99,6 @@ package struct UpdateWayBack: Sendable {
 
     package func holds(_ code: Data) -> Bool { (try? seal(copy)) == code }
 
-    package static func quitEndsWatch(openFailure: String?, keychainBlocked: Bool) -> Bool {
-        openFailure == nil || keychainBlocked
-    }
-
     @discardableResult
     package func prepare(bundle: URL, owner: Int32, hadLibrary: Bool, now: Date) throws
         -> Data
@@ -165,6 +162,19 @@ package struct UpdateWayBack: Sendable {
         for name in try manager.contentsOfDirectory(atPath: folder.path)
         where name == Self.copyName || name.hasPrefix(".copy-") {
             try manager.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    package func clearLeftover() {
+        guard Self.exists(folder) else { return }
+        try? ProcessLock.updateGuard.held(in: folder.deletingLastPathComponent(), timeout: 0) {
+            if let saved = try? record(),
+                let start = UpdateProcessProbe.inspect(saved.owner).start,
+                saved.ownerStart == nil || saved.ownerStart == start
+            {
+                return
+            }
+            try forgetCopy()
         }
     }
 

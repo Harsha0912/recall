@@ -47,23 +47,14 @@ final class UpdateWayBackKeeper {
     static func endWatchOnQuit(
         _ store: UpdateWayBack,
         center: NotificationCenter = .default,
-        pid: Int32 = getpid(),
-        state: @escaping @MainActor () -> MenuState?
+        pid: Int32 = getpid()
     ) -> NSObjectProtocol {
         center.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
             queue: nil
         ) { _ in
-            MainActor.assumeIsolated {
-                guard let state = state(),
-                    UpdateWayBack.quitEndsWatch(
-                        openFailure: state.openFailure,
-                        keychainBlocked: state.keychainBlocked
-                    )
-                else { return }
-                store.dismiss(pid: pid)
-            }
+            store.dismiss(pid: pid)
         }
     }
 

@@ -109,6 +109,7 @@ extension SparkleUpdateEngine: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         owner?.log("update stopped: \(error.localizedDescription)")
+        owner?.relaunchFailed()
     }
 
     func updater(

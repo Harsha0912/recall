@@ -318,10 +318,31 @@ private final class Rig: @unchecked Sendable {
         #expect(rig.installed == "1.2.0")
     }
 
-    @Test func quittingEndsTheWatchUnlessTheLibraryFailed() {
-        #expect(UpdateWayBack.quitEndsWatch(openFailure: nil, keychainBlocked: false))
-        #expect(UpdateWayBack.quitEndsWatch(openFailure: "Keychain error", keychainBlocked: true))
-        #expect(!UpdateWayBack.quitEndsWatch(openFailure: "SQLite error", keychainBlocked: false))
+    @Test func aCopyNobodyWatchesIsRemovedAtTheNextStart() throws {
+        let rig = try Rig()
+        _ = try rig.prepare(owner: 99_999_998)
+        try ProcessLock.updateGuard.held(in: rig.data) {
+            rig.store.clearLeftover()
+            #expect(rig.leftovers == ["Previous", "record.json"])
+        }
+        rig.store.clearLeftover()
+        #expect(rig.leftovers.isEmpty)
+
+        _ = try rig.prepare(owner: getpid())
+        rig.store.clearLeftover()
+        #expect(rig.leftovers == ["Previous", "record.json"])
+    }
+
+    @Test func theGuardOnlyUsesThePersonsOwnDataFolder() throws {
+        let home = try #require(getpwuid(getuid())?.pointee.pw_dir)
+        let folder = try #require(UpdateWayBackGuard.dataDirectory(environment: [:]))
+        #expect(folder.path.hasPrefix(String(cString: home) + "/"))
+        #expect(
+            UpdateWayBackGuard.dataDirectory(environment: ["HOME": "/tmp/x"])?.path == folder.path
+        )
+        #expect(
+            UpdateWayBackGuard.dataDirectory(environment: ["RECALL_DATA_DIR": "/tmp/x"]) == nil
+        )
     }
 
     @Test func recognizesSparklesInstallerBeforeAndAfterTheSwap() {
@@ -450,6 +471,7 @@ private final class World {
     var elsewhere = false
     var unsavedPause = false
     var own = Data()
+    var ownBundle: URL?
     var events: [(TimeInterval, () -> Void)] = []
     var onOpen: () -> Void = {}
 
@@ -495,6 +517,7 @@ private final class World {
                 self.events.removeAll { $0.0 <= self.uptime }
                 due.forEach { $0.1() }
             },
+            ownBundle: { self.ownBundle },
             ownCode: { self.own },
             alive: { _, _ in self.owner },
             running: { _ in
@@ -531,6 +554,7 @@ private final class World {
     private func run(_ rig: Rig, _ world: World) throws -> UpdateWayBack.Result? {
         let code = try rig.store.record().code
         world.own = code
+        world.ownBundle = rig.store.copy
         return try UpdateWayBackGuard(store: rig.store, platform: world.platform)
             .run(expecting: code)
     }
@@ -668,6 +692,7 @@ private final class World {
         let rig = try Rig()
         _ = try rig.prepare()
         let world = World()
+        world.ownBundle = rig.store.copy
         let guardian = UpdateWayBackGuard(store: rig.store, platform: world.platform)
         #expect(throws: UpdateWayBack.Failure.changed) {
             try guardian.run(expecting: Data("someone else".utf8))
@@ -728,6 +753,7 @@ private final class World {
             return platform.running(app)
         }
         world.own = record.code
+        world.ownBundle = rig.store.copy
         let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
             .run(expecting: record.code)
 
@@ -860,6 +886,43 @@ private final class World {
         #expect(world.opened.isEmpty)
         #expect(rig.installed == "1.1.0")
         #expect(rig.leftovers.isEmpty)
+    }
+
+    @Test func quittingAfterAnUpdateThatFellThroughIsRespected() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        world.process = 10
+        world.at(20) { try? rig.store.forgetCopy() }
+        world.at(1_200) {
+            world.owner = false
+            world.process = nil
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(world.uptime < 30)
+        #expect(world.opened.isEmpty)
+        #expect(world.told.isEmpty)
+        #expect(rig.installed == "1.0.0")
+        #expect(rig.leftovers.isEmpty)
+    }
+
+    @Test func aGuardThatIsNotTheKeptCopyDoesNothing() throws {
+        let rig = try Rig()
+        let code = try rig.prepare().code
+        try rig.install(version: "1.1.0")
+        let world = World()
+        world.owner = false
+        world.own = code
+        for place in [nil, rig.app, rig.root.appendingPathComponent("Previous")] as [URL?] {
+            world.ownBundle = place
+            #expect(throws: UpdateWayBack.Failure.changed) {
+                try UpdateWayBackGuard(store: rig.store, platform: world.platform)
+                    .run(expecting: code)
+            }
+        }
+        #expect(world.opened.isEmpty && world.stopped.isEmpty)
+        #expect(rig.installed == "1.1.0")
     }
 
     @Test func aFailedInstallBringsTheOldVersionBackUp() throws {
@@ -1260,6 +1323,7 @@ private final class World {
         }
         let code = try rig.store.record().code
         world.own = code
+        world.ownBundle = rig.store.copy
         let result = try UpdateWayBackGuard(store: rig.store, platform: platform)
             .run(expecting: code)
 
@@ -1298,6 +1362,7 @@ private final class World {
             return platform.running(app)
         }
         world.own = record.code
+        world.ownBundle = rig.store.copy
         let result = try UpdateWayBackGuard(store: rig.store, platform: checked)
             .run(expecting: record.code)
 

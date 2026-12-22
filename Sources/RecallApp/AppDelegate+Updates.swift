@@ -82,6 +82,7 @@ extension AppDelegate {
             return
         }
         let store = UpdateWayBack(dataDirectory: dataDirectory)
+        store.clearLeftover()
         if let result = store.result() {
             if result.version == UpdateWayBackKeeper.runningVersion {
                 updater.returned(result)
@@ -102,7 +103,8 @@ extension AppDelegate {
                 logger.error("the update guard did not start")
             }
         }
-        UpdateWayBackKeeper.endWatchOnQuit(store) { [weak self] in self?.controller.state }
+        updater.endWatch = { try? store.forgetCopy() }
+        UpdateWayBackKeeper.endWatchOnQuit(store)
     }
 
     func updateRelaunchWait() -> UpdateWait? {

@@ -63,6 +63,7 @@ final class AppUpdater: UpdateNowOwner {
     @ObservationIgnored var freeBytes: () -> Int64? = { nil }
     @ObservationIgnored var wayBack: () -> UpdateWait? = { nil }
     @ObservationIgnored var watchRelaunch: () -> Void = {}
+    @ObservationIgnored var endWatch: () -> Void = {}
     @ObservationIgnored var libraryUnavailable: () -> Bool = { false }
     @ObservationIgnored var after:
         (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = {
@@ -85,6 +86,7 @@ final class AppUpdater: UpdateNowOwner {
     @ObservationIgnored private var retryRelaunch: (() -> Void)?
     @ObservationIgnored private var waitsForQuit: String?
     @ObservationIgnored private var failedVersion: String?
+    @ObservationIgnored private var isWatched = false
     @ObservationIgnored private var session = 0
 
     init(
@@ -374,6 +376,7 @@ final class AppUpdater: UpdateNowOwner {
 
     func updateNowFailed(_ reason: String) {
         log("update now stopped while installing: \(reason)")
+        relaunchFailed()
         waitsForQuit = nil
         relaunch = nil
         retryRelaunch = nil
@@ -515,7 +518,14 @@ final class AppUpdater: UpdateNowOwner {
         failedVersion == version
     }
 
+    func relaunchFailed() {
+        guard isWatched else { return }
+        isWatched = false
+        endWatch()
+    }
+
     func relaunching() {
+        isWatched = true
         watchRelaunch()
         log("relaunching to finish the update")
         NotificationCenter.default.post(name: Self.willRelaunch, object: self)

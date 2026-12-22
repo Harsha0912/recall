@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallCore
 
 struct UpdateReportedStatus {
     var pid: Int32?
@@ -43,6 +44,7 @@ package struct UpdateWayBackGuard {
     struct Platform {
         var uptime: () -> TimeInterval
         var pause: () -> Void
+        var ownBundle: () -> URL?
         var ownCode: () throws -> Data
         var alive: (Int32, Date?) -> Bool
         var running: (String) -> (pid: Int32, start: Date)?
@@ -87,10 +89,23 @@ package struct UpdateWayBackGuard {
         case goBack(stopping: Int32?)
     }
 
+    package static func dataDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        guard environment[DataDirectory.environmentKey] == nil,
+            let home = getpwuid(getuid())?.pointee.pw_dir
+        else { return nil }
+        return RecallConfig.defaultDataDirectory(
+            home: URL(fileURLWithPath: String(cString: home), isDirectory: true)
+        )
+    }
+
     @discardableResult
     package func run(expecting code: Data) throws -> UpdateWayBack.Result? {
         let record = try store.record()
-        guard record.code == code, try platform.ownCode() == code else {
+        guard platform.ownBundle()?.path == store.copy.path, record.code == code,
+            try platform.ownCode() == code
+        else {
             throw UpdateWayBack.Failure.changed
         }
         var watch = watch(record)
@@ -288,12 +303,9 @@ extension UpdateWayBackGuard.Platform {
         return Self(
             uptime: { TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000 },
             pause: { Thread.sleep(forTimeInterval: 1) },
+            ownBundle: ownBundle,
             ownCode: {
-                guard let path = path(of: getpid()) else {
-                    throw UpdateWayBack.Failure.unavailable
-                }
-                let bundle = URL(fileURLWithPath: path).deletingLastPathComponent()
-                    .deletingLastPathComponent().deletingLastPathComponent()
+                guard let bundle = ownBundle() else { throw UpdateWayBack.Failure.unavailable }
                 return try UpdateWayBack.codeHash(of: bundle)
             },
             alive: { pid, began in
@@ -353,6 +365,13 @@ extension UpdateWayBackGuard.Platform {
             },
             now: Date.init
         )
+    }
+
+    private static func ownBundle() -> URL? {
+        path(of: getpid()).map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent()
+        }
     }
 
     private static func path(of pid: Int32) -> String? {

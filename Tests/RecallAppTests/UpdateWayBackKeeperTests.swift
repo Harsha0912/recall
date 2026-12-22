@@ -212,38 +212,27 @@ private struct NoSpace: Error {}
         }
     }
 
-    @Test func quittingEndsTheWatchOnlyWhenTheVersionDidNotFail() throws {
-        for (failure, ends) in [
-            (nil, true),
-            ("\(StorageError.keychain(status: -128))", true),
-            ("\(StorageError.wrongKey)", false),
-        ] as [(String?, Bool)] {
-            let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: folder) }
-            let bundle = folder.appendingPathComponent("Recall.app")
-            let contents = bundle.appendingPathComponent("Contents")
-            try FileManager.default.createDirectory(
-                at: contents,
-                withIntermediateDirectories: true
-            )
-            try PropertyListSerialization.data(
-                fromPropertyList: ["CFBundleVersion": "1.0.0", "RecallSchemaVersion": 10],
-                format: .xml,
-                options: 0
-            ).write(to: contents.appendingPathComponent("Info.plist"))
-            let store = UpdateWayBack(
-                dataDirectory: folder,
-                seal: { _ in Data("seal".utf8) },
-                clone: { try FileManager.default.copyItem(at: $0, to: $1) }
-            )
-            try store.prepare(bundle: bundle, owner: 10, hadLibrary: true, now: Date())
+    @Test func quittingOnPurposeEndsTheWatchButNotForTheOldVersion() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bundle = folder.appendingPathComponent("Recall.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleVersion": "1.0.0", "RecallSchemaVersion": 10],
+            format: .xml,
+            options: 0
+        ).write(to: contents.appendingPathComponent("Info.plist"))
+        let store = UpdateWayBack(
+            dataDirectory: folder,
+            seal: { _ in Data("seal".utf8) },
+            clone: { try FileManager.default.copyItem(at: $0, to: $1) }
+        )
+        try store.prepare(bundle: bundle, owner: 10, hadLibrary: true, now: Date())
+        for (pid, ends) in [(10, false), (11, true)] as [(Int32, Bool)] {
             let center = NotificationCenter()
-            var state = MenuState()
-            state.openFailure = failure
-            let watch = UpdateWayBackKeeper.endWatchOnQuit(store, center: center, pid: 11) {
-                state
-            }
+            let watch = UpdateWayBackKeeper.endWatchOnQuit(store, center: center, pid: pid)
             defer { center.removeObserver(watch) }
             #expect((try? store.record()) != nil)
             center.post(name: NSApplication.willTerminateNotification, object: nil)
