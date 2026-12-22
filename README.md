@@ -535,6 +535,7 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 
 - `recall.db`, with `recall.db-wal` and `recall.db-shm` next to it, is a SQLCipher database with the screen text, transcripts, the meaning search vectors, and the list of audio and video files. Every page of the file is encrypted with a random 256-bit key. Recall merges `recall.db-wal` into `recall.db` about every megabyte of writes and trims it back to 1 MB, so it stays around that size.
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
+- `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
 - `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.

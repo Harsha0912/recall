@@ -224,17 +224,9 @@ extension FrameRecorder {
                 holdAfterSave(hold)
             }
             if retractable, bufferDiscards != discards,
-                let retract = Self.retraction(of: result, deferred: deferred, context: context)
+                let file = Self.discardedFile(of: result, deferred: deferred)
             {
-                let removed = await withCheckedContinuation { continuation in
-                    queue.async {
-                        continuation.resume(returning: (try? retract()) != nil)
-                    }
-                }
-                if !removed {
-                    counts.savesLeftAfterDelete += 1
-                    lastFailure = "could not remove video saved during a delete"
-                }
+                await remove(discarded: file)
                 return
             }
             finishSave(result)
