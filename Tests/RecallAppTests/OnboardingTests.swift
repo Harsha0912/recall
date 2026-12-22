@@ -320,6 +320,105 @@ func startingSaysSoWhenItCannotSaveAndWorksOnRetry(blocked: String) throws {
 }
 
 @MainActor
+@Test(arguments: ["Done", "close button", "finishing"], [nil, 3_600.0])
+func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    var paused = RecordingState(paused: true)
+    paused.pausedUntil = length.map { Date(timeIntervalSince1970: 2_000_000_000 + $0) }
+    try control.write(paused)
+    try OnboardingRecord(skipped: [.microphone]).save(in: directory)
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let model = owner.makeModel(
+        returning: true,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .denied) }
+    )
+    #expect(model.keepsRecording)
+    #expect(model.pauseNote?.hasPrefix("Recall is paused.") == true)
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) {} }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    switch way {
+    case "Done": setup.rootView.onSkip()
+    case "finishing": setup.rootView.onFinish()
+    default: #expect(!owner.windowShouldClose(window))
+    }
+    #expect(try control.read() == paused)
+    #expect(window.contentViewController === setup)
+    #expect(!window.isVisible)
+    #expect(OnboardingRecord.load(from: directory)?.skipped == [.microphone])
+}
+
+@MainActor
+@Test func theReopenedWindowKnowsWhetherSetupIsDoneAndRecallIsPaused() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let control = RecordingControl(dataDirectory: directory)
+    func model(returning: Bool = true) -> OnboardingModel {
+        owner.makeModel(
+            returning: returning,
+            moved: false,
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { report(.granted, .granted, .granted) }
+        )
+    }
+    try control.write(RecordingState(paused: true))
+    #expect(!model().keepsRecording && model().pauseNote == nil)
+    try OnboardingRecord(skipped: []).save(in: directory)
+    #expect(model().keepsRecording && model().pauseNote != nil)
+    #expect(!model(returning: false).keepsRecording)
+    try control.write(RecordingState(paused: false))
+    #expect(model().keepsRecording && model().pauseNote == nil)
+    try Data("damaged".utf8).write(to: control.fileURL)
+    #expect(model().keepsRecording && model().pauseNote != nil)
+}
+
+@MainActor
+@Test func onlyAFinishedSetupThatIsPausedSaysSo() {
+    var paused = true
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) },
+        endGuide: {},
+        isPaused: { paused }
+    )
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+    model.isReturning = true
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+    model.wasSetUp = true
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    paused = false
+    model.refresh()
+    #expect(model.keepsRecording && model.pauseNote == nil)
+    model.isReturning = false
+    #expect(!model.keepsRecording)
+}
+
+@Test func theStepsNameTheFolderRecallIsIn() {
+    func notes(_ path: String) -> [String] {
+        OnboardingStep.steps(
+            for: report(.denied, .denied, .denied),
+            bundle: URL(fileURLWithPath: path)
+        ).compactMap(\.note)
+    }
+    for (path, folder) in [
+        ("/Applications/Recall.app", "Applications"),
+        (NSHomeDirectory() + "/Applications/Recall.app", "~/Applications"),
+        ("/private/var/folders/a/b/T/AppTranslocation/C/d/Recall.app", "Applications"),
+    ] {
+        let found = notes(path)
+        #expect(found.count == 2)
+        #expect(found.allSatisfy { $0.contains("choose Recall in \(folder).") }, "\(found)")
+    }
+}
+
+@MainActor
 @Test func theWindowSaysSoWhenAnotherChangeRefusesTheStart() throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
