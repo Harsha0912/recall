@@ -561,6 +561,7 @@ func timelineZoomReachesSecondsOnLongDaysAndStopsOnShortMoments() async throws {
         #expect(fit.x(offset: offset) == layout.x(offset: offset))
     }
     #expect(fit.ticks().isEmpty)
+    #expect(fit.ticks(fitted: true).allSatisfy { $0.x >= 0 && $0.end <= 526 })
     #expect(fit.panning(by: 300) == .fit)
     #expect(fit.revealing(9) == .fit)
 

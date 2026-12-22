@@ -165,7 +165,7 @@ struct SettingsView: View {
 
     private var pane: some View {
         Form {
-            if model.section == .general { Section { login } }
+            if model.section == .general, model.groups.isEmpty { Section { login } }
             if model.section == .advanced, let shortcut = model.quickSearchShortcut {
                 Section { QuickSearchShortcutRow(shortcut: shortcut) }
             }
@@ -181,7 +181,7 @@ struct SettingsView: View {
             }
             if model.section == .storage { StorageSummary(measure: model.storage) }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
-                section(group)
+                section(group, first: index == 0)
                 if index == 0, model.section == .recording, let meetings = model.meetings {
                     MeetingSettings(
                         controller: meetings,
@@ -195,12 +195,14 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 0, for: .scrollContent)
+        .padding(.top, -PanelMetrics.lift)
         .id(model.section)
         .id(model.presentation)
     }
 
-    private func section(_ group: SettingsGroup) -> some View {
+    private func section(_ group: SettingsGroup, first: Bool) -> some View {
         Section {
+            if first, model.section == .general { login }
             ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
                 switch row {
                 case .entry(.info(let text)):
@@ -346,7 +348,7 @@ struct SettingsNote: View {
     var body: some View {
         Text(verbatim: text)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.72))
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -375,11 +377,12 @@ private struct SettingsBackButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 20)
                 Text("Search")
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .frame(height: PanelMetrics.control)
             .background(
                 .primary.opacity(hovered ? 0.07 : 0),

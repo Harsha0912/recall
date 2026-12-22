@@ -22,7 +22,7 @@ final class SearchPictures {
 
     typealias Load = @Sendable (SearchItem) async -> CGImage?
 
-    static let size = CGSize(width: 72, height: 45)
+    nonisolated static let size = CGSize(width: 72, height: 45)
     static let limit = 80
     static let retryAfter: TimeInterval = 20
 

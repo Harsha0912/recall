@@ -49,7 +49,7 @@ private func stops(_ query: String, in text: String) -> [String] {
     let text = "One **two** 👩‍👩‍👧 three\n\nTwo e\u{301}nd"
     let matches = SearchMatches(of: SearchRequest(query: "two"), in: text)
     let view = MatchedText(text: text, matches: matches, current: 0)
-    #expect(String(view.marked(through: text.endIndex).characters) == text)
+    #expect(String(view.marked().characters) == text)
     #expect(matches.words.count == 2)
 }
 

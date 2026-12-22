@@ -71,9 +71,8 @@ extension FrontApp {
         + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
 
     static let hiddenAppsNote =
-        "AI apps can’t see screens from these apps, starting with their next request. That includes recall search, recall context and the full-token API. "
-        + "Recall still records the screens. Quick Search and all audio transcripts stay available.\n\n"
-        + "Screens hidden for a set time stay hidden for good. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
+        "Always hides old and new screens from AI apps. A set time hides only screens recorded from then on, and those stay hidden for good. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
+        + "Recall still records these screens. Quick Search and all audio transcripts stay available. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
 
     func hideDetail(_ duration: AppHideDuration?) -> String {
         let scope =

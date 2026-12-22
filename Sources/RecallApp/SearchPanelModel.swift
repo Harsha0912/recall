@@ -55,13 +55,13 @@ final class SearchPanelModel: ObservableObject {
         focus += 1
     }
 
-    private struct Waiting: Equatable {
+    struct Waiting: Equatable {
         let request: SearchRequest
         let timeline: Bool
     }
 
     var access: @MainActor () -> Bool = { true }
-    private var openWhenReady: Waiting?
+    var openWhenReady: Waiting?
     private var queuedMoves = 0
     @Published private(set) var attempt = 0
     @Published private(set) var copied: String?
@@ -625,6 +625,10 @@ final class SearchPanelModel: ObservableObject {
         guard settings == nil, timeline == nil, access() else { return false }
         let chosen: [SearchItem]
         if let detail {
+            guard detailPlayer?.message == nil else {
+                announce("This moment is no longer available")
+                return false
+            }
             chosen = [detail]
         } else {
             guard !loading else { return false }
@@ -675,9 +679,7 @@ final class SearchPanelModel: ObservableObject {
             return
                 "timeline \(ObjectIdentifier(timeline).hashValue) \(timeline.player.sound == .asking)"
         }
-        if let detail {
-            return "detail \(detail.rowKey) \(detailPlayer?.sound == .asking)"
-        }
+        if detail != nil { return "detail \(detailPlayer?.sound == .asking)" }
         return "list"
     }
 

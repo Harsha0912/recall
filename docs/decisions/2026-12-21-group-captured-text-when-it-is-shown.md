@@ -1,0 +1,20 @@
+# Group captured text when it is shown
+
+Recall saves screen text as lines in window order. Menus, buttons and sidebars usually come first, so an opened moment began with words nobody was reading.
+
+An opened moment now shows the sentences first, with likely headings in bold. Runs of short lines before or after them follow under **Also on screen**, in smaller, quieter type. Every line is still on the page, in order within its part, without a click.
+
+**Rules**
+
+- This only changes how text is drawn. Saved text, search, exports and AI answers are unchanged, and Copy and Command-C still copy the text exactly as it was saved.
+- If there are no sentences, or the text is indented or spaced like code, it is shown as it was.
+- Runs with clock times keep their lines, because they are often conversations.
+- A long list between two sentences stays in its place.
+- It is all one piece of text, so a selection can still cross every part.
+- Marked words and Go to match work in the quiet part too.
+
+Guessing from line shape can be wrong. A wrong guess moves a short line lower or makes it smaller. It never removes one.
+
+Timeline rows use the same grouping to choose their few lines.
+
+See CapturedTextTests.

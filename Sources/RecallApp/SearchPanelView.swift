@@ -211,10 +211,21 @@ struct SearchPanelView: View {
             PanelGrip(moved: moved)
                 .frame(maxWidth: .infinity)
                 .frame(height: PanelMetrics.grip)
-            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
+            HStack(spacing: PanelMetrics.tight) {
+                if keepOpen.on, model.settings != nil {
+                    Button(action: dismiss) { Image(systemName: "xmark") }
+                        .buttonStyle(PanelIconButton())
+                        .help("Close Quick Search (⌘W)")
+                        .accessibilityLabel("Close Quick Search")
+                }
+                KeepOpenToggle(
+                    keepOpen: keepOpen,
+                    flip: toggleKeepOpen ?? { keepOpen.on.toggle() }
+                )
                 .frame(width: PanelMetrics.control, height: PanelMetrics.control)
-                .padding(.top, (PanelMetrics.header - PanelMetrics.control) / 2)
-                .padding(.trailing, PanelMetrics.edge)
+            }
+            .padding(.top, (PanelMetrics.header - PanelMetrics.control) / 2)
+            .padding(.trailing, PanelMetrics.edge)
         }
         .frame(height: PanelMetrics.header, alignment: .top)
     }
@@ -517,7 +528,10 @@ struct SearchPanelView: View {
 
     private func hints(extend: Bool) -> some View {
         HStack(spacing: PanelMetrics.gap) {
-            if extend { hint("⇧ ↑ ↓", "Select") }
+            if extend {
+                hint("↑ ↓", "Select")
+                hint("⇧ ↑ ↓", "Extend")
+            }
             command("⌘C", model.copied == nil ? "Copy" : "Copied", "Copy text") {
                 model.copyText()
             }

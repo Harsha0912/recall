@@ -107,7 +107,7 @@ struct MomentDetail: View {
             .buttonStyle(PanelIconButton())
             .accessibilityLabel("Back to search results")
             .help("Back to search results")
-            if model.canShowDetails {
+            if model.message == nil, canAccess() {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).lineLimit(1).help(title)
                     HStack(spacing: 6) {
@@ -128,10 +128,12 @@ struct MomentDetail: View {
                 if model.canShowMatch { matchButton }
                 if let onTimeline {
                     Button(action: onTimeline) {
-                        Label("Show in Timeline", systemImage: "timeline.selection")
+                        Label("Timeline", systemImage: "timeline.selection")
                     }
                     .fixedSize()
+                    .tint(.secondary)
                     .help("Show what happened around this moment (⌘R)")
+                    .accessibilityLabel("Show in Timeline")
                     .accessibilityIdentifier("recall.search.detail.timeline")
                 }
                 HStack(spacing: 0) {
@@ -159,6 +161,7 @@ struct MomentDetail: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .accessibilityLabel("Encrypted recording")
+                    .frame(width: PanelMetrics.control)
             } else {
                 Text("Moment").font(.headline)
                 Spacer(minLength: 0)
@@ -400,7 +403,8 @@ struct MomentDetail: View {
             MatchedText(
                 text: text.isEmpty ? "No text was captured for this moment." : text,
                 matches: text.isEmpty ? SearchMatches() : model.matches,
-                current: model.match
+                current: model.match,
+                layout: text.isEmpty ? nil : model.captured
             )
             .equatable()
         }

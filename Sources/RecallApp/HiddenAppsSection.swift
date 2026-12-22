@@ -80,7 +80,6 @@ struct HiddenAppsSection: View {
                 choosing = true
             }
         }
-        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityIdentifier("recall.settings.hidden.add")
         if let problem {

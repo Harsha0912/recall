@@ -14,6 +14,20 @@ struct SearchPanelRow: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
     private static let icons = NSCache<NSString, NSImage>()
+    private static let excerpts = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private var excerpt: String {
+        guard case .screen(let moment) = item.source else { return item.snippet }
+        let key = "\(moment.id)\n\(moment.text.utf8.count)\n\(item.snippet)" as NSString
+        if let known = Self.excerpts.object(forKey: key) { return known as String }
+        let tidy = CapturedText.snippet(item.snippet, in: moment.text)
+        Self.excerpts.setObject(tidy as NSString, forKey: key)
+        return tidy
+    }
 
     private var name: String {
         switch item.source {
@@ -111,7 +125,7 @@ struct SearchPanelRow: View {
     var summary: String {
         let snippet =
             item.foundBy.isEmpty
-            ? item.snippet.replacingOccurrences(of: "**", with: "")
+            ? excerpt.replacingOccurrences(of: "**", with: "")
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
             : String(highlighted.characters)
         let similar = item.similar > 0 ? "\(item.similar) similar moments" : ""
@@ -217,7 +231,7 @@ struct SearchPanelRow: View {
     }
 
     var highlighted: AttributedString {
-        let raw = item.snippet.isEmpty ? name : String(item.snippet.prefix(400))
+        let raw = excerpt.isEmpty ? name : String(excerpt.prefix(400))
         let flat = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard item.foundBy.contains(.keyword), !query.isEmpty else {
             return AttributedString(flat)

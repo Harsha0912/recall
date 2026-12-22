@@ -102,7 +102,7 @@ All of these work with the local server off, except the search page.
 
 | Way | Start it | Good for |
 | --- | --- | --- |
-| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment |
+| Search panel | **Search Recall…** or Option-F by default. Choose your shortcut in **Settings… > Advanced** | Typing words you saw or heard, then opening the moment, copying its text (Command-C) or showing it in its Timeline (Command-R) |
 | Replay | **Replay Last 30 Seconds** or Option-Command-R inside Search | The last 30 seconds, 5 minutes or hour |
 | Terminal | `recall search` | Filters, scripts and JSON |
 | Still image | `recall frame --at "<time>" --out frame.png` | The screen at a search hit's time |
@@ -147,7 +147,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 
 - `recall connect` also adds a Claude Code SessionStart hook. The prompt hook is **opt-in** with `--prompt-hook`.
 - **Settings… > AI Apps > Copy Context for Claude** copies a short context note for any chat, with no MCP needed.
-- **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues.
+- **Hide [app] from AI** in the menu keeps an app's screen records out of every AI answer for a time you pick, or always. Recording continues. **Settings → Hidden Apps → Add App…** does the same for any other app.
 - Screen images are **opt-in**. Use a signed build of Recall and a supported signed launcher. Ad hoc builds cannot share images. Start with the [visual setup](../README.md#request-a-still-or-close-up-from-codex). Existing setups keep per-request review without a pairing code.
 - **Allow Full Access** lets every session with that setup and signed launcher request up to three eligible stills or a close-up without a popup. Raw pixels may include secrets. Other launchers cannot use the same setup while that grant is active. **Ask Before Sharing** returns to per-request review and keeps the setup. **Turn Off Images** removes the setup and its grant, so images need a new setup. Ending one session leaves other sessions and the saved grant alone.
 - An app with full access can ask to check Recall image access. It gets a generated test card with no recording on it and confirms the digits it reads. The row shows the result. The status itself is checked on the Mac and sends nothing.

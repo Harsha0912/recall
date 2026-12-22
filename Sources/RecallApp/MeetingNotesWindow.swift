@@ -62,8 +62,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         window.title = "Recall meeting notes"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentView = NSHostingView(rootView: MeetingNotesView(model: model))
-        window.contentMinSize = NSSize(width: 580, height: 480)
+        let host = NSHostingView(rootView: MeetingNotesView(model: model))
+        host.sizingOptions = []
+        window.contentView = host
+        window.contentMinSize = NSSize(width: 580, height: 620)
+        window.setContentSize(NSSize(width: 760, height: 720))
         self.model = model
         self.window = window
         model.accessLost = { [weak self] in self?.close() }
@@ -408,7 +411,7 @@ struct MeetingNotesView: View {
                 .font(.body)
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 1)
                 .padding(.vertical, 8)
                 .background(Color(nsColor: .textBackgroundColor), in: field)
                 .overlay(field.strokeBorder(Color(nsColor: .separatorColor)))
@@ -442,7 +445,7 @@ struct MeetingNotesView: View {
                     lines
                 }
             }
-            .frame(minHeight: 100, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 100, maxHeight: .infinity)
         }
     }
 
@@ -455,7 +458,8 @@ struct MeetingNotesView: View {
                             Text(MeetingNotesRange.clock(line.time))
                                 .font(.callout.monospacedDigit())
                                 .foregroundStyle(.secondary)
-                                .frame(width: 84, alignment: .trailing)
+                                .frame(width: 72, alignment: .leading)
+                                .textSelection(.enabled)
                             let track =
                                 line.stream == TimelineTrack.microphone.name
                                 ? TimelineTrack.microphone : .system
@@ -480,11 +484,8 @@ struct MeetingNotesView: View {
     private var actions: some View {
         HStack(alignment: .center, spacing: PanelMetrics.gap) {
             VStack(alignment: .leading, spacing: 2) {
-                if model.feedback.isEmpty {
-                    Text("Not saved. Locking your Mac or changing hidden apps clears these notes.")
-                } else {
-                    Text(model.feedback)
-                }
+                Text("Not saved. Locking your Mac or changing hidden apps clears these notes.")
+                if !model.feedback.isEmpty { Text(model.feedback) }
                 note(
                     "Copy Meeting Context copies only the time range, names and instructions. Nothing is sent."
                 )

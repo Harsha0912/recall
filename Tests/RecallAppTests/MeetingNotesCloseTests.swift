@@ -87,6 +87,15 @@ struct MeetingNotesCloseTests {
         #expect(stage.notes.window == nil)
     }
 
+    @Test func notesOpenAtAReadableSizeAndKeepIt() async throws {
+        let stage = try NotesStage()
+        defer { stage.clean() }
+        let (window, model) = try stage.open()
+        try await stage.wait("the transcript to load") { !model.loading }
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.contentView?.frame.size == NSSize(width: 760, height: 720))
+    }
+
     @Test(arguments: ["title", "names", "notes"])
     func closingAsksBeforeLosingTypedText(field: String) async throws {
         let stage = try NotesStage()

@@ -178,7 +178,7 @@ func updateSettingsDrawOffscreenForGeneratedStates() async throws {
             case .info(let line): "info    \(line)"
             case .button(let button):
                 "button  \(button.title)\(button.isEnabled ? "" : " (disabled)")"
-            case .separator, .submenu: nil
+            case .separator, .submenu, .header: nil
             }
         }
         let label = "menu bar label: \(update.activityLabel ?? "none")"

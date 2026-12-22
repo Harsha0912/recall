@@ -797,7 +797,10 @@ final class SearchRowMenuItem: NSMenuItem {
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError() }
 
-    @objc private func chosen() { run() }
+    @objc private func chosen() {
+        let run = run
+        MainActor.assumeIsolated { run() }
+    }
 }
 
 final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {

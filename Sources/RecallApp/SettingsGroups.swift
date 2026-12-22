@@ -98,7 +98,8 @@ extension SettingsSection {
                     SettingsGroup(
                         rows: SettingsRow.group(entries),
                         footer: [
-                            entries.contains { $0.isDriveSwitch } ? driveNote : nil, removalNote,
+                            entries.contains { $0.isDriveSwitch } ? Self.driveNote : nil,
+                            Self.removalNote,
                         ].compactMap { $0 }.joined(separator: "\n\n")
                     )
                 ]

@@ -15,7 +15,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: PanelMetrics.edge) {
             VStack(alignment: .leading, spacing: PanelMetrics.tight) {
                 Text("Welcome to Recall").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Choose what to record. You can change this later in Settings.")
+                Text("Choose what to record. Local search works without an AI app.")
                     .foregroundStyle(.secondary)
             }
 
@@ -57,7 +57,7 @@ struct OnboardingView: View {
 
             HStack(spacing: PanelMetrics.gap) {
                 SettingsNote(
-                    "Skipping leaves recording as it is. To start later, choose Resume Recording in the Recall menu."
+                    "Skipping leaves recording as it is. If it’s paused, choose Resume Recording in the Recall menu when you’re ready."
                 )
                 Button("Skip for Now", action: onSkip).fixedSize()
                 Button("Start Recording", action: onFinish)
@@ -78,8 +78,8 @@ struct OnboardingView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)")
-                SettingsNote(
-                    "Claude Code can send results to its model provider. Connecting replaces your user-level Recall entry if you have one."
+                Text(
+                    "Claude Code can send results to its model provider. Connecting replaces your user-level Recall entry, so skip this if you already have one."
                 )
                 if connected == false {
                     Text(
@@ -124,8 +124,10 @@ struct OnboardingView: View {
                     + "set up separately can store copies elsewhere."
             )
             Text(
-                "Pause or delete recent history from the Recall menu. "
-                    + "Settings → Storage explains how to remove all of it."
+                "Pause or delete recent history from the Recall menu. To remove all of it, "
+                    + "choose Settings → Storage → Open Data Folder. Close connected apps and "
+                    + "stop other Recall commands. Choose Quit & Close AI Connections. Once "
+                    + "Recall quits, move the folder to the Trash. Other copies may remain."
             )
         }
         .fixedSize(horizontal: false, vertical: true)

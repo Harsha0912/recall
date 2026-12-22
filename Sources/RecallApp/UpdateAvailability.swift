@@ -47,7 +47,7 @@ enum UpdateAvailability: Equatable, Sendable {
         var nextStep: String? {
             switch self {
             case .notConfigured, .unsafeConfiguration:
-                "When a new version is ready, follow the steps in its release notes. After that, updates take one click."
+                "When a new version is ready, follow the steps in its release notes. Release copies then update in one click."
             case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
                 .failedToStart:
                 nil
