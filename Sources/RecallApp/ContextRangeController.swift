@@ -15,11 +15,18 @@ final class ContextRangeController {
     private(set) var state = ContextRangeState()
     private var readiness = ContextRangeAvailability.sessionUnavailable
     private(set) var result: String?
+    private(set) var waiting: Date?
+    private(set) var notice: String?
+    static let longestResume: TimeInterval = 12 * 3_600
     var onChange: (ContextRangeMenu) -> Void = { _ in }
     var onCopied: () -> Void = {}
     var requestFrames: ((ClosedRange<Date>, @escaping @MainActor () -> Bool) -> Void)?
     private let input: any ContextRangeInput
     private let saveMode: (String) -> Void
+    private let saveMark: (Date?) -> Void
+    private let wasDeleted: (Date) -> Bool
+    @ObservationIgnored private var savedMark: Date?
+    @ObservationIgnored private var closed = false
     private let availability: () -> ContextRangeAvailability
     private let now: () -> Date
     private let uptime: () -> TimeInterval
@@ -33,6 +40,9 @@ final class ContextRangeController {
         input: any ContextRangeInput,
         savedMode: String? = nil,
         saveMode: @escaping (String) -> Void = { _ in },
+        savedMark: Date? = nil,
+        saveMark: @escaping (Date?) -> Void = { _ in },
+        wasDeleted: @escaping (Date) -> Bool = { _ in false },
         availability: @escaping () -> ContextRangeAvailability,
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -40,6 +50,9 @@ final class ContextRangeController {
     ) {
         self.input = input
         self.saveMode = saveMode
+        self.saveMark = saveMark
+        self.wasDeleted = wasDeleted
+        self.savedMark = savedMark
         self.availability = availability
         self.now = now
         self.uptime = uptime
@@ -47,6 +60,39 @@ final class ContextRangeController {
         if let savedMode, let mode = ContextRangeGesture.Mode(rawValue: savedMode) {
             state.mode = mode
         }
+        guard let savedMark else { return }
+        if let problem = problem(with: savedMark) {
+            drop(because: problem)
+        } else {
+            waiting = savedMark
+            state.setEnabled(true)
+        }
+    }
+
+    private static let deleted = "recordings were deleted after it began"
+
+    private func problem(with start: Date) -> String? {
+        let age = now().timeIntervalSince(start)
+        let time = start.formatted(date: .abbreviated, time: .shortened)
+        if age < 0 { return "its start time, \(time), is in the future" }
+        if age > Self.longestResume { return "it began more than 12 hours ago, at \(time)" }
+        if wasDeleted(start) { return Self.deleted }
+        return nil
+    }
+
+    private func drop(because problem: String) {
+        waiting = nil
+        savedMark = nil
+        state.setEnabled(false)
+        notice = "Marking is off, because \(problem)."
+        saveMark(nil)
+    }
+
+    private func record(evenIfClosed: Bool = false) {
+        let start = state.markedSince ?? waiting
+        guard start != savedMark, !closed || evenIfClosed else { return }
+        savedMark = start
+        saveMark(start)
     }
 
     var enabled: Bool { state.phase != .disabled }
@@ -101,6 +147,9 @@ final class ContextRangeController {
     }
 
     func setEnabled(_ enabled: Bool) {
+        closed = false
+        waiting = nil
+        notice = nil
         suspend()
         state.setEnabled(enabled)
         refreshAvailability()
@@ -108,6 +157,10 @@ final class ContextRangeController {
 
     func refreshAvailability() {
         guard enabled else { return }
+        if let waiting, let problem = problem(with: waiting) {
+            drop(because: problem)
+            return
+        }
         let next = availability()
         guard next == .ready else {
             if available { suspend() }
@@ -116,6 +169,11 @@ final class ContextRangeController {
         }
         guard !available else { return }
         readiness = .ready
+        if let start = waiting {
+            waiting = nil
+            state.resume(from: start)
+            saveMark(start)
+        }
         startListening()
         onChange(menu)
     }
@@ -165,7 +223,8 @@ final class ContextRangeController {
         stopListening()
         heldKeys = 0
         readiness = .sessionUnavailable
-        cancel()
+        saveEpoch = UUID()
+        endMark()
     }
 
     func receive(_ event: ContextRangeGesture.Input) {
@@ -210,7 +269,9 @@ final class ContextRangeController {
     func toggle() {
         let boundary = now()
         rejectEarlierTaps()
+        let resumes = waiting != nil
         refreshAvailability()
+        if resumes, waiting == nil { return }
         finish(state.toggle(at: boundary, available: available))
     }
 
@@ -220,22 +281,39 @@ final class ContextRangeController {
 
     func cancel() {
         saveEpoch = UUID()
-        cancelMarking()
+        if waiting != nil { drop(because: Self.deleted) }
+        endMark()
+        record(evenIfClosed: true)
     }
 
     func cancelMarking() {
+        waiting = nil
+        endMark()
+    }
+
+    private func endMark() {
         rejectEarlierTaps()
         state.cancel()
         result = nil
+        record()
         onChange(menu)
     }
 
-    func shutdown() { setEnabled(false) }
+    func shutdown() {
+        closed = true
+        waiting = nil
+        suspend()
+        state.setEnabled(false)
+    }
 
     private func finish(_ range: ContextRangeState.MarkedRange?) {
         let token = saveEpoch
+        record()
         onChange(menu)
-        if active { result = nil }
+        if active {
+            result = nil
+            notice = nil
+        }
         guard let range, saveEpoch == token else { return }
         let copied = copy(range.command)
         guard saveEpoch == token else { return }
@@ -328,19 +406,29 @@ struct ContextRangeSettings: View {
             .pickerStyle(.segmented)
             .disabled(controller.active)
             Text(
-                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. Recall remembers only your gesture choice."
+                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. Recall remembers your gesture choice, and when an unfinished mark began, so it can go on after Recall restarts."
             )
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+            if let notice = controller.notice {
+                Text(notice)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if controller.enabled {
                 Text(controller.result ?? controller.guidance)
                     .fixedSize(horizontal: false, vertical: true)
+                if let start = controller.waiting {
+                    Text(
+                        "Marking since \(start.formatted(date: .abbreviated, time: .shortened)) goes on when marking is available."
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Button(controller.active ? "Stop and Copy" : "Start Marking") {
                         controller.toggle()
                     }
                     .disabled(!controller.available)
-                    if controller.active {
+                    if controller.active || controller.waiting != nil {
                         Button("Cancel", role: .cancel) { controller.cancelMarking() }
                     } else if controller.canRetry {
                         Button(controller.retryTitle) { controller.retryMonitoring() }

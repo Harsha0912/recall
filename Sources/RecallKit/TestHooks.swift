@@ -31,7 +31,7 @@ public enum TestHooks {
         return nil
     }
 
-    static func sameFolder(_ first: URL, _ second: URL) -> Bool {
+    package static func sameFolder(_ first: URL, _ second: URL) -> Bool {
         let one = canonical(first)
         let other = canonical(second)
         if one == other || sameItem(first, second) {
