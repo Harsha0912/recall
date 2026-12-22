@@ -329,11 +329,11 @@ func audits(_ shim: String, _ days: Int) throws {
         drop(root)
     }
 }
-func kills(_ shim: String, _ days: Int) throws {
+func kills(_ shim: String, _ days: Int, _ only: String, _ part: Int) throws {
     try prepare(days)
     let whole = Double(bytes(base.path + "/recall.db"))
     for (variant, points) in [("old", stride(from: 0.1, to: 2.0, by: 0.3)), ("new", stride(from: 0.1, to: 3.0, by: 0.2))] {
-        for point in points {
+        for (index, point) in points.enumerated() where variant == only && index % 2 == part {
             let root = try fresh("kill"), name = "\(variant) stopped after \(String(format: "%.1f", point))x written"
             print("\(name): \(try child(["run", root.path, variant], ["DYLD_INSERT_LIBRARIES": shim, "HUNT_ROOT": root.lastPathComponent + "/", "HUNT_KILL": "\(Int(point * whole))"]))")
             print("  after: \(try child(["check", root.path]))")
@@ -343,11 +343,11 @@ func kills(_ shim: String, _ days: Int) throws {
         }
     }
 }
-func full(_ days: Int) throws {
+func full(_ days: Int, _ only: String) throws {
     try prepare(days)
     let whole = bytes(base.path + "/recall.db"), image = dir.appendingPathComponent("small.dmg").path
     let mount = dir.appendingPathComponent("disk-recall-hunt-data").path
-    for variant in ["old", "new"] {
+    for variant in [only] {
         for room in [0.05, 0.5, 0.9, 1.3, 1.7, 1.95] {
             try? FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
             try tool("/usr/bin/hdiutil", ["create", "-size", "\(whole * 45 / 10_000_000 + 200)m", "-fs", "APFS", "-volname", "rhunt", "-ov", image])
@@ -368,9 +368,9 @@ func full(_ days: Int) throws {
         }
     }
 }
-func low(_ days: Int) throws {
+func low(_ days: Int, _ only: Int) throws {
     try prepare(days)
-    for held in [0, 5, 7] {
+    for held in [only] {
         let p = Process(), pipe = Pipe()
         if held > 0 {
             p.executableURL = Bundle.main.executableURL
@@ -405,8 +405,8 @@ case "control": try control()
 case "hog": hog(Double(args[3])!)
 case "series": try series(Int(args[3])!, Int(args[4])!)
 case "audits": try audits(args[3], Int(args[4])!)
-case "kills": try kills(args[3], Int(args[4])!)
-case "full": try full(Int(args[3])!)
-case "low": try low(Int(args[3])!)
+case "kills": try kills(args[3], Int(args[4])!, args[5], Int(args[6])!)
+case "full": try full(Int(args[3])!, args[4])
+case "low": try low(Int(args[3])!, Int(args[4])!)
 default: fatalError()
 }

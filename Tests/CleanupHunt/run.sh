@@ -5,10 +5,12 @@ go() { /usr/bin/perl -e 'alarm shift; exec @ARGV' 12000 "$b" "$@" 2>&1 | cut -c1
 echo "== $(date +%H:%M) $job" >> "$p/night.log"
 case "$job" in
   big*) go series "$d" 1700 5;;
-  small) go series "$d" 200 5; go series "$d" 800 5;;
-  kills) go audits "$d" "$p/audit.dylib" 200; go kills "$d" "$p/audit.dylib" 100;;
-  full) go full "$d" 100;;
-  low) go low "$d" 1700;;
+  s200) go series "$d" 200 5;;
+  s800) go series "$d" 800 5;;
+  audits) go audits "$d" "$p/audit.dylib" 200;;
+  kills-*) IFS=- read -r _ variant part <<< "$job"; go kills "$d" "$p/audit.dylib" 100 "$variant" "$part";;
+  full-*) go full "$d" 100 "${job#full-}";;
+  low*) go low "$d" 1700 "${job#low}";;
 esac
 rm -rf "$d"
 touch "$p/done"
