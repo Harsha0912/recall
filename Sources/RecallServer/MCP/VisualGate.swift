@@ -522,12 +522,18 @@ package final class VisualGate: Sendable {
         return reservation
     }
 
-    func noCandidates(for reservation: VisualReservation, issue: VisualLookupIssue) {
+    func mayLookUp(for reservation: VisualReservation) -> Bool {
+        guard reservation.permission == .review else { return true }
+        return update { state, _ in !state.isReviewing(besides: reservation.connection.id) }
+    }
+
+    @discardableResult
+    func noCandidates(for reservation: VisualReservation, issue: VisualLookupIssue) -> Bool {
         let connection = reservation.connection
         let recipient = connection.recipient
         guard !locked(), standing(recipient),
             trust.permission(for: recipient) == reservation.permission
-        else { return }
+        else { return false }
         let changed = update { state, _ in
             guard state.reservations[connection.id] == reservation.id,
                 state.connections[connection.id] == recipient
@@ -537,6 +543,7 @@ package final class VisualGate: Sendable {
             return true
         }
         if changed { sessionsChanged() }
+        return changed
     }
 
     func request(
@@ -559,11 +566,7 @@ package final class VisualGate: Sendable {
                 region == nil || (limits.regions && ask.instant != nil && display != nil),
                 let recipient = state.connections[connection.id],
                 recipient == connection.recipient,
-                permission != .review
-                    || !state.attempts.values.contains(where: {
-                        $0.permission == .review && $0.connection != connection.id
-                            && $0.status == .awaiting
-                    })
+                permission != .review || !state.isReviewing(besides: connection.id)
             else { return nil }
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
@@ -895,6 +898,12 @@ package final class VisualGate: Sendable {
         var submissions: [UUID: Use] = [:]
         var events: [VisualEvent] = []
         var wall = Date.distantPast
+
+        func isReviewing(besides connection: UUID) -> Bool {
+            attempts.values.contains {
+                $0.permission == .review && $0.connection != connection && $0.status == .awaiting
+            }
+        }
 
         mutating func end(_ id: UUID, _ status: VisualAttemptStatus, now: ContinuousClock.Instant) {
             switch attempts[id]?.phase {

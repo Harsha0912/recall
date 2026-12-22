@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallStorage
 
 extension FrameRecorder {
     func followState() async {
@@ -70,6 +71,11 @@ extension FrameRecorder {
         settings.missed = missed
         ledger.watching()
         do {
+            try PrivateWindowNote(dataDirectory: context.dataDirectory).recordingStarts(
+                privateWindows: context.config.exclusions.recordsPrivateWindows,
+                at: now(),
+                in: context.database
+            )
             try await source.start(
                 settings: settings,
                 onFrame: { frame in

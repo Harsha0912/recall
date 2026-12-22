@@ -155,6 +155,7 @@ struct RegionBoard {
     let asked: VisualLocks<[VisualPending]>
     let gate: VisualGate
     let connection: VisualConnection
+    let now: VisualLocks<ContinuousClock.Instant>
 
     static func draw(_ index: Int, in context: CGContext, width: Int, height: Int) {
         func fill(left: Int, top: Int, width: Int, height tall: Int) {
@@ -189,6 +190,11 @@ struct RegionBoard {
         let folder = temporaryFolder("recall-region")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
         let mediaKey = DatabaseKey.random()
+        try PrivateWindowNote(dataDirectory: folder).recordingStarts(
+            privateWindows: false,
+            at: .distantPast,
+            in: database
+        )
         let start = Date(
             timeIntervalSince1970: (Date().timeIntervalSince1970 - 300).rounded(.down)
         )
@@ -265,7 +271,8 @@ struct RegionBoard {
             gate: gate,
             connection: try gate.attest(
                 VisualFixture.evidence(registration: registration, observedAt: now.value)
-            ).get()
+            ).get(),
+            now: now
         )
     }
 

@@ -21,7 +21,7 @@ Access to screen text is not access to pixels. A still is shared only when the p
 - Candidates come only from frames that pass every check below at request time, read under one copy of the settings. An interval samples up to 3 of them, first, middle and last, so a frame hidden by any rule never takes a place or shifts the others. For `at`, the newest frame at or before that time is the only candidate, and only if it passes; an older frame is never offered instead.
 - A reply carries only what the person saw: each still's bytes, capture time, its offset from the requested time and its display. It carries no app name, speaker, speech, transcript time or count of other frames. Spoken and written text stays behind the text tools and their own rules.
 - For `at`, the still is the newest frame on its display at or before that time, at most 5 seconds old, with the same app still seen at that time and the same video file still recording. A later frame is never used. Times are compared to the millisecond.
-- Every refusal of a well-formed request gives the same reply, "unavailable" with no pixels, so a refusal does not reveal whether a hidden app or a deleted frame was there. The one exception is older than this change: when the settings file cannot be read, every tool call gets a JSON-RPC error before the tool runs.
+- Every refusal of a well-formed request that was looked up gives the same reply, "unavailable" with no pixels. Since December 22, 2026 a refusal decided before the lookup, a finished request and a choice between displays have their own replies, see `2026-12-22-match-a-remark-to-its-own-screen.md`. So a refusal does not reveal whether a hidden app or a deleted frame was there. The one exception is older than this change: when the settings file cannot be read, every tool call gets a JSON-RPC error before the tool runs.
 - The tool says it is not read-only, because a fetch spends an approval.
 
 ## What is checked
@@ -30,7 +30,7 @@ Access to screen text is not access to pixels. A still is shared only when the p
 
 - A witness of the apps visible in that frame, from the capture record through a `VisualOrigin`. A frame with no witness, an empty list or a blank app is refused. Every witnessed app is checked against excluded apps and hide-from-AI rules. Any browser window, or any browser app in the list, is refused while hidden sites exist. The only origin in this change proves nothing, so every frame is refused until a capture record backs it.
 - The frame row, its video file row and that no other frame shares its instant.
-- No other display recorded anything within an hour before or after, and no frame from another display within 2 seconds.
+- One display per request. Until December 22, 2026 a second display recorded within an hour refused every picture. See `2026-12-22-match-a-remark-to-its-own-screen.md`.
 - No away stretch within 2 seconds.
 - A linked moment, and a known app in front that was seen both at or before the frame and at or after it, with the same app in every moment within 2 seconds.
 - Excluded apps, blocked sites, private-window titles and hide-from-AI rules, against every one of those moments across its whole seen span. A browser in front with no known address is refused.
@@ -44,7 +44,7 @@ Decoding reads the encrypted file into memory (`VisualMovie`), so no plain copy 
 - Pixels are not masked. The preview before approval is the only protection for a secret that is visible in the image.
 - The witness lists apps, not sites or private windows. A site blocked after capture, or a private browser window, behind the front app is caught only when hidden sites exist, or by the person in the preview.
 - A moment's span is read as one unbroken sighting. A hidden app with no title and no text that was in front for a moment between two sightings of the same app leaves no trace in the moments.
-- Anything unclear is refused: two displays, an app change within 2 seconds, a frame with no linked moment, a frame whose pixels changed while the text did not.
+- Anything unclear is refused: an app change within 2 seconds, a frame with no linked moment, a frame whose pixels changed while the text did not.
 - Sharing depends on the decode and the JPEG encoder giving the same bytes twice. If they ever differ, the reply is "unavailable".
 - One encrypted video file at a time is read into memory to decode a frame, up to 256 MB.
 - An expired review or fetch window is noticed on the next call to the gate, so the approval window should count down from the deadline it was given.

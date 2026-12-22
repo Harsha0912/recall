@@ -50,6 +50,55 @@ private func recorder(
 
 private func name(_ source: any CaptureSource) -> String { source.name }
 
+@Test func startingNotesSinceWhenPrivateWindowsAreOff() async throws {
+    let test = try VisualTestFolder()
+    let note = PrivateWindowNote(dataDirectory: test.folder)
+    func run(recordingPrivateWindows: Bool, at seconds: TimeInterval) async throws {
+        var context = test.context
+        context.config.exclusions.recordsPrivateWindows = recordingPrivateWindows
+        let frames = FrameRecorder(
+            context: context,
+            source: FakeFrameSource(),
+            frontWindow: FakeFrontWindow(),
+            now: { moment(seconds) }
+        )
+        try await frames.start()
+        await frames.stop()
+    }
+
+    #expect(note.offSince == nil)
+    try await run(recordingPrivateWindows: false, at: 100)
+    #expect(note.offSince == moment(100))
+    try await run(recordingPrivateWindows: false, at: 200)
+    #expect(note.offSince == moment(100))
+    try await run(recordingPrivateWindows: true, at: 300)
+    #expect(note.offSince == nil)
+    try await run(recordingPrivateWindows: false, at: 400)
+    #expect(note.offSince == moment(400))
+}
+
+@Test func aNoteThatCannotBeClearedKeepsPrivateWindowsUnrecorded() async throws {
+    let test = try VisualTestFolder()
+    let source = FakeFrameSource()
+    let note = test.folder.appendingPathComponent(PrivateWindowNote.fileName)
+    try Data("damaged".utf8).write(to: note)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: note.path)
+    defer {
+        try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: note.path)
+    }
+    var context = test.context
+    context.config.exclusions.recordsPrivateWindows = true
+    let frames = FrameRecorder(
+        context: context,
+        source: source,
+        frontWindow: FakeFrontWindow(),
+        now: { moment(100) }
+    )
+    try await frames.start()
+    #expect(await source.startCount == 0)
+    await frames.stop()
+}
+
 @Test func framesFromTheSourceAreSavedEncryptedAtStop() async throws {
     let test = try VisualTestFolder()
     let source = FakeFrameSource()

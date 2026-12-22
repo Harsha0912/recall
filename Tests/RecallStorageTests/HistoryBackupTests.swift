@@ -224,11 +224,40 @@ private let day = backupDay
         try expectSame(try new.open(), as: old.database)
     }
 
+    @Test func aNoteThatCannotBeRemovedStopsARestoreBeforeItReplacesAnything() async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let new = old.newMac()
+        try FileManager.default.createDirectory(at: new.folder, withIntermediateDirectories: true)
+        let file = new.folder.appendingPathComponent(PrivateWindowNote.fileName)
+        try PrivateWindowNote.data(for: PrivateWindowNote.earliest).write(to: file)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+        }
+        await #expect(throws: CocoaError.self) {
+            _ = try await new.restore(from: old.store).run(code: old.code)
+        }
+        for name in ["recall.db", "config.json"] {
+            let path = new.folder.appendingPathComponent(name).path
+            #expect(!FileManager.default.fileExists(atPath: path), "\(name)")
+        }
+        #expect(try new.keys.readKey(named: .database) == nil)
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+        _ = try await new.restore(from: old.store).run(code: old.code)
+        try expectSame(try new.open(), as: old.database)
+    }
+
     @Test(arguments: HistoryRestore.Step.allCases)
     func aRestoreStoppedAtAnyStepFinishesOnTheNextTry(step: HistoryRestore.Step) async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)
         let new = old.newMac()
+        try FileManager.default.createDirectory(at: new.folder, withIntermediateDirectories: true)
+        try PrivateWindowNote.data(for: PrivateWindowNote.earliest).write(
+            to: new.folder.appendingPathComponent(PrivateWindowNote.fileName)
+        )
+        let note = PrivateWindowNote(dataDirectory: new.folder)
         var stopping = new.restore(from: old.store)
         stopping.reached = { if $0 == step { throw BackupStop.now } }
         await #expect(throws: BackupStop.self) { _ = try await stopping.run(code: old.code) }
@@ -238,9 +267,11 @@ private let day = backupDay
 
         switch step {
         case .downloaded, .checked, .settingsSaved:
+            #expect((note.offSince == nil) == (step == .settingsSaved))
             #expect(try new.keys.readKey(named: .database) == nil)
             #expect(try new.keys.readKey(named: .media) == nil)
         case .databasePlaced, .mediaKeySaved:
+            #expect(note.offSince == nil)
             let path = new.folder.appendingPathComponent("recall.db").path
             #expect(throws: StorageError.keyMissingForExistingDatabase(path: path)) {
                 try RecallDatabase.open(in: new.folder, keyStore: new.keys)
@@ -259,6 +290,7 @@ private let day = backupDay
             _ = try await new.restore(from: old.store).run(code: old.code)
         }
 
+        #expect(note.offSince == nil)
         try expectSame(try new.open(), as: old.database)
         let kept = try Data(contentsOf: new.folder.appendingPathComponent("config.json"))
         #expect(kept == backupSettings)

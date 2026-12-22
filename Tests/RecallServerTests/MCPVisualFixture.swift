@@ -270,6 +270,11 @@ struct VisualFixture {
         let folder = temporaryFolder("recall-visual")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
         let mediaKey = DatabaseKey.random()
+        try PrivateWindowNote(dataDirectory: folder).recordingStarts(
+            privateWindows: false,
+            at: .distantPast,
+            in: database
+        )
         let start = Date(
             timeIntervalSince1970: (Date().timeIntervalSince1970 - 300).rounded(.down) + offset
         )

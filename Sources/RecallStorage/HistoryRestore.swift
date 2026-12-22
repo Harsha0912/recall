@@ -305,6 +305,7 @@ public struct HistoryRestore: Sendable {
     {
         try whileNothingOpensRecall {
             try requireRoom(for: keys)
+            try PrivateWindowNote(dataDirectory: directory).clear()
             if let settings = manifest.settings {
                 try save(settings)
             }

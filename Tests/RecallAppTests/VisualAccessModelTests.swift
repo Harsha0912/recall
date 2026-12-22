@@ -78,6 +78,9 @@ private func makeModel(
     #expect(model.imageHints[other] == nil)
     ended.issues = [session: .otherDisplay]
     model.refresh()
+    #expect(model.imageHints[session]?.contains("private windows") == true)
+    ended.issues = [session: .severalDisplays]
+    model.refresh()
     #expect(model.imageHints[session]?.contains("display") == true)
     let connected = try #require(model.sessions.first { $0.id == session })
     model.end(connected)
