@@ -77,6 +77,8 @@ class Tools:
 def call(tools, argv, guard):
     result = tools.run(argv)
     if result.returncode != 0:
+        if str(argv[0]) == CODESIGN:
+            refuse(guard, f"codesign exited {result.returncode}")
         lines = (result.stderr or result.stdout or "").strip().splitlines()
         refuse(guard, f"{Path(str(argv[0])).name} exited {result.returncode}: {tools.show(lines[-1]) if lines else 'no output'}")
     return result
@@ -306,6 +308,8 @@ def require_developer_id(tools, path, sig, timestamped):
         refuse("signature", f"{where} has no team identifier")
     if not sig["requirement"]:
         refuse("signature", f"{where} has no designated requirement")
+    if "subject.CN" in sig["requirement"]:
+        refuse("signature", f"{where} names its signer in the designated requirement")
     if not sig["runtime"]:
         refuse("hardened-runtime", f"{where} is not signed with the hardened runtime")
     if timestamped and not sig["timestamp"]:
@@ -433,9 +437,13 @@ def signing_identity(tools, app, work):
     prefix = work / "certificate"
     call(tools, [CODESIGN, "-d", f"--extract-certificates={prefix}", app], "identity")
     leaf = Path(f"{prefix}0")
-    if not leaf.is_file() or not Path(f"{prefix}1").is_file():
-        refuse("identity", "could not read the signing certificate chain")
-    return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+    try:
+        if not leaf.is_file() or not Path(f"{prefix}1").is_file():
+            refuse("identity", "could not read the signing certificate chain")
+        return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+    finally:
+        for path in work.glob("certificate[0-9]"):
+            path.unlink()
 
 
 def copy_tree(tools, source, target):

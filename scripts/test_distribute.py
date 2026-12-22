@@ -586,6 +586,30 @@ class Release(Base):
         self.assertFalse(out.exists())
         self.assertFalse([c for c in self.tools.calls if c[1:2] == ["notarytool"]])
 
+    def test_never_repeats_or_keeps_the_signers_name(self):
+        name = "Example Maker"
+        out = self.root / "named"
+        real = self.tools.codesign
+        self.tools.codesign = lambda args: done(1, err=f'unable to build chain for signer "{name}"') if args[0] == "--force" else real(args)
+        code, printed, err = self.release(self.app(), out)
+        self.assertEqual(code, 1)
+        self.assertIn("error: sign: codesign exited 1", err)
+        self.assertNotIn(name, printed + err)
+        self.tools.codesign = real
+        code, printed, err = self.release(self.root / "build" / "Recall.app", out)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(name, printed + err + (out / "release.json").read_text() + (out / "SHA256SUMS").read_text())
+        work = self.root / "work"
+        work.mkdir()
+        self.assertEqual(ship.signing_identity(self.tools, self.root / "build" / "Recall.app", work), IDENTITY)
+        self.assertEqual(list(work.iterdir()), [])
+
+    def test_refuses_a_requirement_that_names_the_signer(self):
+        named = state(ship.BUNDLE_ID)
+        named["requirement"] += ' and certificate leaf[subject.CN] = "Example Maker"'
+        err = self.refused("signature", "preflight", "--app", str(self.app(app_state=named)), "--revision", REVISION)
+        self.assertNotIn("Example Maker", err)
+
     def test_refuses_an_existing_output_folder_before_any_work(self):
         out = self.root / "out"
         out.mkdir()

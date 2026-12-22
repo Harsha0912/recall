@@ -41,7 +41,7 @@ Recall runs on Apple Silicon Macs with macOS 14 or newer. The release step refus
 
 ## Make a notarized release
 
-You need a Developer ID Application certificate in your Keychain, a notarytool keychain profile made once with Apple's `xcrun notarytool store-credentials`, and the base64 EdDSA public key of the update feed's signing key (`SUPublicEDKey`). The scripts never read the certificate, the profile or the private signing key.
+You need a Developer ID Application certificate in your Keychain, a notarytool keychain profile made once with Apple's `xcrun notarytool store-credentials`, and the base64 EdDSA public key of the update feed's signing key (`SUPublicEDKey`). The scripts read only the certificate already inside the signed app, to find its SHA-1. They never read the profile or the private signing key.
 
 Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
@@ -49,9 +49,11 @@ Every release on this channel ships schema 10. Sparkle installs a release on its
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
 
    ```sh
-   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="Developer ID Application: …" \
+   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" \
        RECALL_FEED_PUBLIC_KEY="<SUPublicEDKey>" scripts/build-app.sh
    ```
+
+   `security find-identity -v -p codesigning` lists the SHA-1 next to each identity. Use it instead of the identity's name. With an individual membership the name holds the member's legal name, and it would end up in shell history and logs, so a shipping build refuses it. Don't share the output of that command or of `codesign -d`. The name belongs only in the signature. `release.json` holds the team ID, not the name.
 
    Only shipping mode, opted into with `RECALL_SHIPPING=1`, adds the feed. A build without it, an ad hoc build or an Apple Development build is refused in the next step.
 
