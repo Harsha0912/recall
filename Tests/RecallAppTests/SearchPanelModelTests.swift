@@ -129,3 +129,35 @@ private func panelItem(_ name: String) -> SearchItem {
     model.searchBy = nil
     #expect(model.listTitle == "Phrase matches · Previews may omit words")
 }
+
+@MainActor @Test func noMatchAdviceNamesOnlyTheFiltersThatAreOn() {
+    let model = SearchPanelModel()
+    model.request.query = "budget"
+    #expect(model.noMatchAdvice == "Try different or fewer words.")
+    model.request.mode = .keyword
+    #expect(model.noMatchAdvice == "Try different or fewer words.")
+    model.request.app = "Mail"
+    #expect(model.noMatchAdvice == "The Mail filter is on. Try without it.")
+    model.request.speaker = "Sam"
+    #expect(model.noMatchAdvice == "These filters are on: Mail and Sam. Try without them.")
+    model.period = .week
+    #expect(model.noMatchAdvice.contains("Past week"))
+    #expect(model.noMatchAdvice.contains("Mail"))
+    model.resetFilters()
+    model.searchBy = nil
+    #expect(model.noMatchAdvice.contains("Phrase"))
+    model.resetFilters()
+    #expect(model.noMatchAdvice == "Try different or fewer words.")
+}
+
+@MainActor @Test func noMatchAdviceKeepsTheSearchNoteBesideTheFilter() {
+    let model = SearchPanelModel()
+    let note = "Showing keyword matches. Meaning search is unavailable."
+    model.request.query = "budget"
+    model.accept(SearchResponse(items: [], mode: .keyword, note: note), for: model.request)
+    #expect(model.noMatchAdvice == note)
+    model.request.app = "Mail"
+    model.accept(SearchResponse(items: [], mode: .keyword, note: note), for: model.request)
+    #expect(model.noMatchAdvice.contains("Mail"))
+    #expect(model.noMatchAdvice.hasSuffix(note))
+}
