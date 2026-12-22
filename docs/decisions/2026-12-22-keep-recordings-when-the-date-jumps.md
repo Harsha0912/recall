@@ -48,4 +48,9 @@ Recall checks and saves the date 10 minutes after it opens, then once an hour. W
 - A Mac that's switched on for a few hours once a week is asked about every other week. With a limit under 14 days, it's asked each time. We first let that Mac clean up without asking, but then one wrong date could delete a week of recordings early.
 - If the Mac's own clock goes wrong while it hibernates, macOS may report that as sleep. Recall then waits only 10 minutes.
 
+## What it doesn't cover
+
+- Recordings made while the clock was far behind keep their old dates. Once the clock is right, they can look past their limit and be deleted, without a wait or a question.
+- The storage limit spares the last 24 hours by the Mac's clock. If that is a day or two ahead, newer recordings can go too.
+
 Tests are in `ClockJumpGuardTests.swift`, `DateJumpMenuTests.swift` and `StorageLimitKeepsHistoryTests.swift`, all with made-up history.
