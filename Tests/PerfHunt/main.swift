@@ -79,6 +79,16 @@ case "whole":
     try await AudioRuns.whole(
         Array(words.dropFirst(3)), minutes: Int(number(1, 12)), relabels: words[2] == "relabel"
     )
+case "capture":
+    try await CaptureRuns.run(words[1], seconds: number(2, 30))
+case "notices":
+    CaptureRuns.notices()
+    exit(0)
+case "stage":
+    WindowStage.run(
+        shown: Int(number(1, 10)), hidden: Int(number(2, 0)), changing: words[3] == "changing",
+        active: words[4] == "active"
+    )
 case "wake":
     try await WakeRuns.run(words[1], seconds: number(2, 60))
 default:
