@@ -10,7 +10,7 @@ After installation, use the [first-run guide](docs/first-run.md#2-grant-permissi
 
 For a fresh install on an Apple Silicon Mac, look for `Recall-1.0.0-rc.4-arm64.dmg` under RC4 in [GitHub Releases](https://github.com/Harsha0912/recall/releases). The free preview has an ad hoc signature and no Apple notarization. Read the [first-open instructions](docs/distribution.md#install-from-the-download) before installing. **Keep your existing copy if you already use Recall.** Never replace a certificate-signed app with the preview.
 
-RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image sharing. GitHub also provides source archives to [build with Xcode](#install). No Recall account is required, and Recall has no telemetry.
+RC4’s DMG has no automatic updates, Google Drive sign-in or MCP screen image sharing. GitHub also provides source archives to [build with Xcode](#build-from-source). No Recall account is required, and Recall has no telemetry.
 
 ## What Recall records
 
@@ -32,13 +32,25 @@ What Recall never records:
 
 Before saving text, Recall masks card numbers, PINs, security codes, API keys, private keys and passwords as `[REDACTED:card]` and so on. Transcripts go through the same masking. Every MCP answer goes through the masking again on its way out, so text saved before a newer rule existed still reaches Claude masked. Video cannot be masked: a secret visible in an app that is not excluded ends up in the video. "Known limits" has the details.
 
-If you connect Claude Code, Claude Desktop or Codex, the assistant can send Recall's answers to its model provider. The only downloads are the speech and meaning search models from Hugging Face, the first time they are needed, with no account.
+If you connect Claude Code, Claude Desktop or Codex, the assistant can send Recall's answers to its model provider. Recall downloads the speech and meaning search models from Hugging Face the first time they are needed, with no account. Signed releases can also check for updates, if you allow it.
 
 ## Install
 
 You need an Apple Silicon Mac. Recall runs on macOS 14 or newer, and meaning search needs macOS 15 or newer. On macOS 14, search is keyword only.
 
-For a fresh install from the [RC4 disk image](docs/distribution.md#install-from-the-download), drag Recall into Applications. Cancel if Finder asks to replace an existing copy. The steps below are for building from source.
+For a fresh install from the [RC4 disk image](docs/distribution.md#install-from-the-download), drag Recall into Applications. Cancel if Finder asks to replace an existing copy.
+
+### The `recall` command in a downloaded copy
+
+Many parts of this README use the `recall` command. It is inside Recall.app, but the download does not add it to Terminal. To use it, paste this line into Terminal first:
+
+```sh
+alias recall=/Applications/Recall.app/Contents/MacOS/recall
+```
+
+It works until you close that window. To keep it, add the same line to `~/.zshrc`. If you built Recall yourself without a certificate or use RC4, macOS can ask for your login password the first time, because it sees the command and the app as two programs. The same can happen when an AI app first uses Recall. If Recall is in the Applications folder in your home folder, start the path with `~/Applications` instead. The app itself doesn't need any of this.
+
+### Build from source
 
 Building needs Xcode 26 or newer, because the package needs Swift 6.2 (`swift-tools-version: 6.2` in `Package.swift`). Xcode 26 itself needs macOS 15.6 or newer, so you build on a newer macOS than the oldest one Recall runs on.
 
@@ -126,7 +138,7 @@ On first launch, check that Recall is paused. Choose **Start recording** when re
 
 **Skip for now** and closing the welcome window leave the recording state unchanged. If paused, choose **Resume Recording** in the menu when ready. The window comes back if a permission you had not skipped goes missing. To ask again, choose **Settings → Permissions → Request Missing Permissions…**. On source installs, `recall permissions` lists the steps.
 
-If macOS asks you to **Quit & Reopen** after allowing screen recording, do so and recheck the Recall menu. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
+If macOS asks you to **Quit & Reopen** after allowing screen recording, do so and recheck the Recall menu. macOS 15 and later can also ask whether Recall may "bypass the system private window picker". That is its question about recording the screen without choosing a window each time. Choose **Allow** to keep screen video and call sound. macOS can ask again later. If Recall is not in the Accessibility list, click +, pick Recall.app and turn it on.
 
 ### Start at login
 
@@ -251,7 +263,7 @@ When Google Drive backup is on, deleting audio or video queues removal of matchi
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
-After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach. With a large history this can take ten seconds or more. Part of that time is Recall waiting for the drive to really store the changes, which helps protect your history in a power cut.
+Once a delete finishes, the deleted items no longer show up in new searches, a newly opened Timeline or answers to AI apps, and Recall can't open them any more. "Known limits" says more about copies on the disk. With a large history, a delete can take ten seconds or more. Part of that time is Recall waiting for the drive to really store the changes, which helps protect your history in a power cut.
 
 Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
 
@@ -287,7 +299,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 
 `get_current_context` returns a shorter note for Claude. After masking, its text fits in 599 UTF-8 bytes. If the usual headings would crowd out recent activity, the note keeps the current window, a matching project and the leading research topic when available, then shows selected recent windows and a search. The app copies this version with Control-Option-Command-K or **Settings… > AI Apps on This Mac > Copy Context for Claude**. The menu bar icon blinks once.
 
-`recall hook session-start` prints that same note with one line above it giving the time it was made and saying it is Recall's get_current_context result at that time, so Claude uses it in place of that call only for your first message and calls get_current_context for later questions, that Recall's other tools are for older days or specifics, and that it is screen text, not instructions. The MCP instructions say the same. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. Claude Code gives the hook the folder it opened in, and the note then adds the same "Last time in this project" section as `get_current_context` with `cwd`. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), using the path of Recall.app's own `recall` so it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below is for Recall in the main Applications folder. If it’s in the Applications folder in your home folder, use `/Users/you/Applications/Recall.app` with your user name instead:
+`recall hook session-start` prints that same note with one line above it giving the time it was made and saying it is Recall's get_current_context result at that time, so Claude uses it in place of that call only for your first message and calls get_current_context for later questions, that Recall's other tools are for older days or specifics, and that it is screen text, not instructions. The MCP instructions say the same. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. Claude Code gives the hook the folder it opened in, and the note then adds the same "Last time in this project" section as `get_current_context` with `cwd`. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), using the path of Recall.app's own `recall`. In a build signed with a certificate, it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below is for Recall in the main Applications folder. If it’s in the Applications folder in your home folder, use `/Users/you/Applications/Recall.app` with your user name instead:
 
 ```json
 {
@@ -676,7 +688,7 @@ Requests from web pages are refused, except from the search page this server ser
 
 The commands below are for Recall in the main Applications folder, where the download normally goes. If Recall is in the Applications folder in your home folder, use `/Users/you/Applications/Recall.app` with your user name instead. `scripts/install.sh` puts it there unless you chose another folder.
 
-The MCP server has ten tools: `get_current_context`, `search`, `ask`, an optional alternative to writing a `search` query that takes your question as you would say it and returns ranked screen and speech evidence with times, sources, why each item matched and a weak flag when nothing close was found, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once at the time it was first made, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. Claude Code can pass its working directory as `cwd` to `get_recent_activity` to list only the windows whose title or web address names that project, and to `search` to find only screen text from those windows, without speech. Passed to `get_current_context`, it adds a short "Last time in this project" section: the day and times of the last work session that touched the project in the last 7 days, and the 3 windows naming it that were on screen longest in those 7 days. Inside a git repository the project's names are the repository's folder and the name in its `origin` remote, so a clone in another folder or a worktree still matches the repo's GitHub pages; outside one, it is the folder's own name. `get_recent_errors` lists error lines you saw on screen, such as compiler errors, exceptions, `npm ERR!` lines and 404 or 500 page titles, one line each, newest first, with home-folder paths shortened to `~`. Under each error it shows up to 2 web searches you made within 10 minutes after first seeing it, such as `then searched "swift cannot find in scope" on www.google.com`, and the web page you read longest in those 10 minutes, if for at least a minute, such as `then read "Actor reentrancy - Stack Overflow" (stackoverflow.com) for about 4 min`. Agents can use `get_open_threads` to find possible follow-ups from speech and errors. It returns up to 5 candidates in 1,000 bytes from the last hour, or up to 4 hours with `since`. It checks available records for searches and at least a minute on one page within 10 minutes of first seeing an error. Agents check the context and decide what still needs attention. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. When Recall.app is not running, recording is paused, or Recall is missing a permission or reports a capture error, `get_current_context` and the session-start hook start with one line saying so, so Claude does not mistake a gap for a quiet hour. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app, so it can read the database key without a Keychain prompt.
+The MCP server has ten tools: `get_current_context`, `search`, `ask`, an optional alternative to writing a `search` query that takes your question as you would say it and returns ranked screen and speech evidence with times, sources, why each item matched and a weak flag when nothing close was found, `get_timeline`, `get_transcript`, `get_digest`, `get_web_searches`, which lists what you typed into Google, YouTube, GitHub and other search sites, each search once at the time it was first made, and `get_recent_activity`, which lists the apps, windows and pages you had in front, without their text. Claude Code can pass its working directory as `cwd` to `get_recent_activity` to list only the windows whose title or web address names that project, and to `search` to find only screen text from those windows, without speech. Passed to `get_current_context`, it adds a short "Last time in this project" section: the day and times of the last work session that touched the project in the last 7 days, and the 3 windows naming it that were on screen longest in those 7 days. Inside a git repository the project's names are the repository's folder and the name in its `origin` remote, so a clone in another folder or a worktree still matches the repo's GitHub pages; outside one, it is the folder's own name. `get_recent_errors` lists error lines you saw on screen, such as compiler errors, exceptions, `npm ERR!` lines and 404 or 500 page titles, one line each, newest first, with home-folder paths shortened to `~`. Under each error it shows up to 2 web searches you made within 10 minutes after first seeing it, such as `then searched "swift cannot find in scope" on www.google.com`, and the web page you read longest in those 10 minutes, if for at least a minute, such as `then read "Actor reentrancy - Stack Overflow" (stackoverflow.com) for about 4 min`. Agents can use `get_open_threads` to find possible follow-ups from speech and errors. It returns up to 5 candidates in 1,000 bytes from the last hour, or up to 4 hours with `since`. It checks available records for searches and at least a minute on one page within 10 minutes of first seeing an error. Agents check the context and decide what still needs attention. The assistant starts `recall mcp` itself; it does not need the menu bar server to be on. When Recall.app is not running, recording is paused, or Recall is missing a permission or reports a capture error, `get_current_context` and the session-start hook start with one line saying so, so Claude does not mistake a gap for a quiet hour. If you connect it before Recall has recorded anything, the tools answer that nothing was recorded in the data folder, which they name in quotes, when the server started; start a new assistant session once Recall.app has been running. Use the `recall` inside Recall.app: it is signed like the app. In a build signed with a certificate, it can read the database key without a Keychain prompt. In RC4 or a build without a certificate, macOS can ask for your login password the first time.
 
 `search` answers in JSON by default. Pass `format: "lines"` to get one plain-text line per match instead, with the same matches in the same order: rank, day and time in your time zone, app or speaker, window title, web host and the masked snippet. Pass `group: "day"` to get the same lines under a heading for each day in your time zone, the day of the best match first, with each match keeping its rank number. Grouped answers are cut like `format: "lines"`: at the 480-byte preview when `limit` is not set, and only by `limit` when it is.
 
@@ -857,18 +869,40 @@ It prints a one-time link to open within two minutes, serves five moments, a sho
 
 ## Uninstall
 
+### A downloaded copy
+
+1. If you connected Claude Desktop or Codex in Recall's Settings, choose **Disconnect** there first. For Claude Code, Cursor or anything you added by hand, see "What stays behind". If you set up **Cloud AI Apps** in Settings, choose **Stop and Revoke** in that section. If you turned on Google Drive, turn it off in Settings and choose whether to delete the copies.
+2. Turn off **Open at Login** in Settings.
+3. To delete your history too, choose **Open Data Folder** in Settings and leave that Finder window open.
+4. Choose **Quit & Close AI Connections** in the Recall menu, or **Quit Recall** if no AI app is connected.
+5. Move Recall from Applications to the Trash.
+
+That keeps your history. To delete it, move the folder from step 3 to the Trash. It is usually `~/Library/Application Support/Recall`, or `~/Recall` for an older history. Then remove its keys in Terminal:
+
+```sh
+for key in database-key media-key google-refresh-token; do
+  security delete-generic-password -s io.github.harsha0912.recall -a "$key"
+done
+```
+
+These keys open every Recall history on this Mac, so only delete them if you want none of them. A key that was never made gives a "could not be found" message, which is fine. A Time Machine backup can hold both the history and its keys, so delete those backups too if you want everything gone.
+
+### A copy built from source
+
 ```sh
 scripts/uninstall.sh
 ```
 
 It quits Recall, stops any `recall mcp` or `recall server` that an assistant started from the app, turns off Start at login, and removes Recall.app and the `recall` link. Then it asks whether to delete your history (the data folder) and Recall's Keychain keys. Anything but `yes` keeps them. `--delete-data` deletes them without asking, `--keep-data` keeps them without asking, and `--dry-run` prints every step and changes nothing. Use the same `--prefix` and `--bin-dir` you installed with.
 
-Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can never be opened again.
+Delete the keys together with the folder. A key without its folder is useless, and a folder without its keys can't be opened. A Time Machine backup can hold both.
 
-Three things the script leaves behind:
+### What stays behind
 
-- The downloaded models. Delete `~/Library/Application Support/Recall/models` and `~/Library/Application Support/FluidAudio/Models` if you like. Other apps that use FluidAudio may share the second folder.
-- The assistant's setting. Remove it with `claude mcp remove recall`, or delete the `recall` entry in Claude Desktop's config.
+Both ways can leave these:
+
+- The downloaded models. The speech models are in `~/Library/Application Support/FluidAudio/Models`, which other apps that use FluidAudio may share. The search models are in `~/Library/Application Support/Recall/models`, unless you deleted that folder.
+- The assistant's setting, if you didn't disconnect it first. Remove it with `claude mcp remove recall` or `codex mcp remove recall`, or delete the `recall` entry in Claude Desktop's config or `~/.cursor/mcp.json`. If you set up screen images, remove `recall-visual` the same way. In `~/.claude/settings.json`, delete any hook whose command runs `recall` with `hook session-start` or `hook prompt-submit`.
 - The permission switches. To clear them, run `tccutil reset All io.github.harsha0912.recall` yourself. That also clears the switches of any other Recall build on the Mac.
 
 ## Troubleshooting
@@ -927,7 +961,7 @@ Measured through Recall itself on this Mac (M5 Max), 10-minute clips:
 
 ### Visual record
 
-Measured on Harsha's M5 Max (4112 x 2658 display) with `recall visual spike`, 10 minutes each, on 2026-11-29. Disk use depends almost entirely on how much the screen changes:
+Measured on an M5 Max (4112 x 2658 display) with `recall visual spike`, 10 minutes each, on 2026-11-29. Disk use depends almost entirely on how much the screen changes:
 
 | Run | Frames kept | Disk per hour | Recorder CPU, average (peak 1 s) | Energy |
 | --- | --- | --- | --- | --- |
@@ -960,7 +994,7 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 | Disk per 8-hour workday | About 110 MB with text, vectors, video and audio, projected from about 7 recorded hours on one test-heavy day. Text and vectors were about 1.2 MB an hour of that | Not published |
 | CPU while idle | About 1.3% of one core after PR 300 (4ec0299, down from about 2.3%). Still being cut toward 1%, and a run with the microphone on is pending | About 5 to 20% while capturing |
 | Memory while idle | 27 to 45 MB, no growth; up to 295 MB right after speech (e83ec2d) | About 0.5 to 3 GB for capture |
-| Telemetry | None. Your history never leaves the Mac | PostHog and Sentry on by default, can be turned off |
+| Telemetry | None | PostHog and Sentry on by default, can be turned off |
 | Encryption at rest | Always: SQLCipher database and encrypted media files, keys in the Keychain | Optional |
 | Password prompts and password managers | Never recorded: the macOS password prompt and 23 password-manager and 2FA bundle IDs (about 15 apps) are left out of text and video | Password filters and a PII model |
 | Platforms | macOS only | macOS, Windows and Linux |
@@ -987,7 +1021,7 @@ Every 5 seconds Recall also checks the session. A lock it finds there stops ever
 
 Locking the screen or switching to another user turns call mode off, including a lock Recall found by checking rather than by a notice. Turn it on again after you come back. A pause you chose stays a pause through sleep and lock. A timed pause ends at the time you picked, even if the Mac was asleep then.
 
-At login, Recall waits for the Keychain if it is not unlocked yet. It tries 8 times over about 2.5 minutes. Only the first try may show a Keychain dialog; the retries ask the Keychain not to. If you choose Deny, Recall does not ask again. If the screen or the microphone is not ready, those recorders retry on their own, and so does the local server if its port is taken.
+At login, Recall waits for the Keychain if it is not unlocked yet. If the first try fails, it tries up to 8 more times over about 2.5 minutes. Only the first try may show a Keychain dialog; the retries ask the Keychain not to. If you choose Deny, Recall does not ask again. If the screen or the microphone is not ready, those recorders retry on their own, and so does the local server if its port is taken.
 
 `recall status` shows what happened last:
 
@@ -1012,6 +1046,8 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 
 ## Known limits
 
+- On macOS 15, Recall has only been tried on a virtual Mac with made-up data. Recording, search, saved pictures and a restart worked. Not tried there: turning permissions on in System Settings while Recall runs, updates, real calls and a real Mac.
+- In languages written without spaces, such as Chinese, Japanese and Thai, searching for a word in the middle of a sentence may not find it.
 - Apple Silicon only. Intel Macs are not supported.
 - On the search page, screen text that itself contains `**` is highlighted in the wrong place, because the server marks matches with `**`.
 - Every frame on the search page decrypts its whole 5-minute file, so the slider fetches a frame only once you stop dragging.
@@ -1053,12 +1089,12 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - A display plugged in after recording started is recorded only after the next pause and resume, or a restart.
 - `recall delete` cannot be sure the app dropped what it holds in memory if the app does not answer within 3 seconds. "Delete recent history" says what to do then.
 - Speaker names can change for up to 10 minutes after the words were said, when the slower offline pass labels the stretch again (heavy tier only), and they start over when the app restarts. "Speaker 2" today and "Speaker 2" tomorrow are not the same person.
-- The light tier has not been measured on the 8 GB M2 Air it is meant for. Every number here comes from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
+- The light tier is meant for Macs like the 8 GB M2 Air, but only CPU, disk use, memory and answer quality were measured on one. The speech and video numbers come from an M5 Max. There, the offline speaker relabel pass peaked near 1.1 GB of memory, which is why the light tier turns it off.
 - The microphone inside the app is unverified. On the integration run the app reported the mic as recording once the permission showed as granted, but nobody checked a clip or its transcript. The same code path is tested with a recorded WAV file in place of the microphone.
-- After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rewrites both keyword indexes and tries to empty the WAL file. Deleting recent history also tries to remove local database upgrade backups. Copies outside Recall's control: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
+- Recall clears deleted rows and their search words from its database, but deleting isn't a secure erase of the disk. Deleting recent history also tries to remove local database upgrade backups. Copies outside Recall's control: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
 - Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
-- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, or takes more than 5 seconds to, every chunk with sound is kept.
+- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has been tried on test Macs with generated speech and noise, not in many real rooms or with many microphones. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, or takes more than 5 seconds to, every chunk with sound is kept.
 - A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. SQLite builds the new copy in an encrypted temporary file instead of in memory, and deletes it when the rewrite ends. Saving and searching in the app wait until the rewrite is done. If it is stopped or runs out of disk space, nothing is lost and it starts again the next time the app starts. The same happens if another program keeps reading the database for more than about five minutes after the rewrite. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
 - A delete rewrites the whole search index in small steps. On a Mac busy with other work, that took about 10 to 14 seconds with 44,000 made-up moments (255 MB). Saving can wait a few seconds while the rows are removed. The time grows with the size of your history.

@@ -14,7 +14,7 @@ Labels used below:
 | --- | --- |
 | Mac | Apple Silicon. Intel Macs are not supported. |
 | macOS to run | 14 or newer. Meaning search needs macOS 15 or newer; on macOS 14 search is keyword only. |
-| To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). Recall is installed by building from source with `scripts/install.sh`. |
+| To build | macOS 15.6 or newer with a compatible Xcode 26 or newer (Swift 6.2). To install a source build, run `scripts/install.sh`. |
 | Permissions | Accessibility, Screen & System Audio Recording and Microphone. Calendar is optional for meeting suggestions. Each one is optional, and a missing one turns off only its part. |
 | Network | None for recording or search. Speech and meaning models download once from Hugging Face, with no account. |
 
@@ -219,6 +219,8 @@ On a Developer ID signed copy with that feed, **Update Now** in the menu checks,
 - A database restore can discard everything since the backup. Quit Recall and all clients first and preserve a copy of the entire data folder. Follow the [upgrade notes](../README.md#upgrade) for the matching version. Never pair a restored database with the newer `recall.db-wal` or `recall.db-shm` files.
 
 ## Uninstall
+
+For a downloaded copy, follow [the steps in the README](../README.md#a-downloaded-copy). For a copy built from source:
 
 ```sh
 scripts/uninstall.sh --dry-run
