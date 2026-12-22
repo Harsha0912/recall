@@ -221,7 +221,56 @@ enum PerfHistory {
     }
 }
 
+func timed(_ name: String, _ work: () throws -> String) rethrows {
+    var before = rusage()
+    getrusage(RUSAGE_SELF, &before)
+    let start = ContinuousClock.now
+    let answer = try work()
+    let wall = ContinuousClock.now - start
+    var after = rusage()
+    getrusage(RUSAGE_SELF, &after)
+    func ms(_ time: timeval) -> Double { Double(time.tv_sec) * 1000 + Double(time.tv_usec) / 1000 }
+    let cpu = ms(after.ru_utime) + ms(after.ru_stime) - ms(before.ru_utime) - ms(before.ru_stime)
+    print("TIME \(name) cpu_ms \(Int(cpu)) wall_ms \(Int(wall / .milliseconds(1))) \(answer)")
+}
+
+func timeLaunchQueries(_ folder: URL) throws {
+    let model = PerfHistory.model
+    for round in 1...3 {
+        let database = try RecallDatabase.open(in: folder, keyStore: PerfKeys())
+        let store = database.embeddings
+        print("ROUND \(round)")
+        try timed("moments.count") { "\(try database.moments.count())" }
+        for kind in EmbeddedKind.allCases {
+            try timed("deleteVectors \(kind.table)") {
+                let statement = try database.database.prepare(
+                    "DELETE FROM \(kind.table) WHERE model NOT IN (?, ?)"
+                )
+                try statement.bind(model, at: 1)
+                try statement.bind(EmbeddingStore.failureModel(for: model), at: 2)
+                _ = try statement.step()
+                return "deleted \(database.database.changes)"
+            }
+        }
+        var mark: PendingWatermark?
+        try timed("watermark first") {
+            mark = try store.watermark(model: model, from: nil)
+            return ""
+        }
+        try timed("watermark again") {
+            mark = try store.watermark(model: model, from: mark)
+            return ""
+        }
+        try timed("counts") { "\(try store.counts(model: model))" }
+        try timed("mediaFilePaths") { "\(try database.mediaFilePaths().count)" }
+    }
+}
+
 let arguments = CommandLine.arguments
+if arguments.count == 3, arguments[1] == "time" {
+    try timeLaunchQueries(URL(fileURLWithPath: arguments[2], isDirectory: true))
+    exit(0)
+}
 guard arguments.count == 4, let days = Int(arguments[2]), let perDay = Int(arguments[3]) else {
     exit(64)
 }

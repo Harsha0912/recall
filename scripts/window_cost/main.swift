@@ -567,6 +567,15 @@ func recordRun(_ arguments: [String]) throws {
         models: arguments[5]
     )
     let zero = copy.started
+    let trace = Process()
+    let traceFile = folder.deletingLastPathComponent().appendingPathComponent("trace-\(label).txt")
+    if label.contains("trace") {
+        trace.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        trace.arguments = ["\(copy.pid)", "7", "1", "-mayDie", "-file", traceFile.path]
+        trace.standardOutput = FileHandle.nullDevice
+        trace.standardError = FileHandle.nullDevice
+        try trace.run()
+    }
     let icon = wait(60) { copy.item != nil }.map { _ in now() - zero }
     let menu = wait(60) { copy.menuItem("Settings") != nil }.map { _ in now() - zero }
     let recording = wait(90, every: 10_000) { copy.status()["state"] as? String == "recording" }
@@ -600,6 +609,7 @@ func recordRun(_ arguments: [String]) throws {
             say("source \(line.prefix(160))")
         }
     }
+    if trace.isRunning { trace.waitUntilExit() }
     if ending == "watch" {
         var last = later.footprint
         for step in 1...26 {
