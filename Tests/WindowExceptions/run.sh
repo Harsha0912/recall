@@ -11,4 +11,4 @@ for name in one two; do
     xcrun swiftc -O -swift-version 5 "$here/maker.swift" -o "$app/MacOS/Maker" 2>&1 | grep error:
     codesign -s - --force "$work/$name.app" 2>/dev/null
 done
-"$work/watch" "$work/one.app/Contents/MacOS/Maker" "$work/two.app/Contents/MacOS/Maker"
+"$work/watch" "$work/one.app/Contents/MacOS/Maker" "$work/two.app/Contents/MacOS/Maker" ${2:-}

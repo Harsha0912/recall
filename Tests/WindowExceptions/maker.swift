@@ -86,6 +86,9 @@ final class Fill: NSView {
             menu.popUp(positioning: nil, at: NSPoint(x: place.minX, y: place.maxY), in: nil)
         case "second":
             second = window(NSRect(x: x, y: 60, width: 200, height: 100), .init(srgbRed: 0, green: 1, blue: 1, alpha: 1))
+        case "gone":
+            second?.close()
+            second = nil
         default: break
         }
     }

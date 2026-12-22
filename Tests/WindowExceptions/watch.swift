@@ -91,6 +91,52 @@ func settings(_ display: SCDisplay, children: Bool?) -> SCStreamConfiguration {
     return made
 }
 
+func stale() async throws {
+    let browser = try App(CommandLine.arguments[1], ["80", "magenta"])
+    let other = try App(CommandLine.arguments[2], ["700", "green"])
+    defer {
+        browser.process.terminate()
+        other.process.terminate()
+    }
+    try await Task.sleep(for: .seconds(2))
+    browser.tell("second 0")
+    let second = Int(browser.line().split(separator: " ").last ?? "0") ?? 0
+    try await Task.sleep(for: .seconds(1))
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+    let display = content.displays[0]
+    let apps = content.applications.filter { app in
+        [browser, other].contains { $0.process.processIdentifier == app.processID }
+    }
+    let left = content.windows.filter { Int($0.windowID) == second }
+    print("STALE apps \(apps.count) left out \(left.count)")
+    let filter = SCContentFilter(display: display, including: apps, exceptingWindows: left)
+    let pictures = Pictures()
+    let stream = SCStream(filter: filter, configuration: settings(display, children: nil), delegate: pictures)
+    try stream.addStreamOutput(pictures, type: .screen, sampleHandlerQueue: DispatchQueue(label: "pictures"))
+    try await stream.startCapture()
+    for round in 0..<9 {
+        if round == 1 { browser.tell("gone 0") }
+        try await Task.sleep(for: .seconds(round < 2 ? 2 : 30))
+        let listed = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            .windows.contains { Int($0.windowID) == second }
+        _ = pictures.take()
+        browser.tell("separate 0.5")
+        try await Task.sleep(for: .seconds(1))
+        let seen = pictures.take()
+        var shot = "failed"
+        do {
+            let sample = try await SCScreenshotManager.captureSampleBuffer(
+                contentFilter: filter, configuration: settings(display, children: nil))
+            shot = CMSampleBufferGetImageBuffer(sample).map {
+                let colors = Colors($0)
+                return "blue \(colors.blue) orange \(colors.orange) cyan \(colors.cyan)"
+            } ?? "empty"
+        } catch { shot = "failed \(error)" }
+        print("STALE round \(round) listed \(listed) pictures \(seen.count) new window seen in \(seen.filter { $0.colors.magenta > 0 }.count) left-out window seen in \(seen.filter { $0.colors.cyan > 0 }.count) screenshot \(shot)")
+    }
+    try await stream.stopCapture()
+}
+
 func measure() async throws {
     print("ACCESS \(CGPreflightScreenCaptureAccess())")
     let browser = try App(CommandLine.arguments[1], ["80", "magenta"])
@@ -182,7 +228,7 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Task {
     do {
-        try await measure()
+        if CommandLine.arguments.contains("stale") { try await stale() } else { try await measure() }
         print("MEASURED")
         exit(0)
     } catch {
