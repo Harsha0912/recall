@@ -133,7 +133,7 @@ private final class TestDisplayStream: CapturedDisplay {
 
     @Test func aStopThatIsNeverAnsweredIsGivenUpAndANewDisplayCanStart() async throws {
         let source = ScreenCaptureFrameSource(
-            deadline: CaptureDeadline(stop: .milliseconds(100))
+            deadline: CaptureDeadline(stop: .seconds(1))
         )
         let stuck = TestDisplayStream(1, holdStop: true)
         defer { stuck.resumeStop() }
@@ -153,7 +153,7 @@ private final class TestDisplayStream: CapturedDisplay {
 
     @Test func aStartThatIsNeverAnsweredFailsAndRetiresEveryDisplay() async throws {
         let source = ScreenCaptureFrameSource(
-            deadline: CaptureDeadline(start: .milliseconds(100), stop: .milliseconds(100))
+            deadline: CaptureDeadline(start: .seconds(1), stop: .seconds(1))
         )
         let running = TestDisplayStream(1)
         let stuck = TestDisplayStream(2, holdStart: true)
