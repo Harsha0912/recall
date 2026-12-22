@@ -358,7 +358,13 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         in window: NSWindow,
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) -> SearchPanelView {
-        SearchPanelView(
+        model.access = { [weak self, weak window, weak model] in
+            guard let window, window === self?.window, window.isVisible,
+                let context = model?.search?.context
+            else { return false }
+            return canAccess(context)
+        }
+        return SearchPanelView(
             model: model,
             marks: model.marks,
             canAccess: { [weak self, weak window] context in
@@ -554,6 +560,21 @@ final class SearchWindow: NSPanel {
     var suppressRepeat: ((UInt16) -> Bool)?
     override var canBecomeKey: Bool { true }
 
+    private func copyOpenedText() {
+        guard let model, model.canCopyText() else { return }
+        if let editor = firstResponder as? NSTextView {
+            if editor.selectedRange().length > 0 {
+                editor.copy(nil)
+                return
+            }
+        } else {
+            let before = model.clipboard().changeCount
+            _ = firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)
+            if model.clipboard().changeCount != before { return }
+        }
+        model.copyText()
+    }
+
     private func captureShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isKeyWindow, let model = model?.settings,
             model.section == .advanced,
@@ -587,6 +608,10 @@ final class SearchWindow: NSPanel {
             return true
         }
         if flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
+            if model?.showsDetail == true, key == "c" || event.characters?.lowercased() == "c" {
+                copyOpenedText()
+                return true
+            }
             if key == "w" { return event.isARepeat || keys?(13, .command) ?? false }
             if key == "," { return keys?(43, .command) ?? false }
             if key == "c", model?.settings != nil {
