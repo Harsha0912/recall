@@ -11,17 +11,34 @@ else {
     exit(3)
 }
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-let words = "the and of review budget meeting notes quarter plan draft update status ticket invoice design chart report launch week travel garden supplier price office training repair window letter bridge harbor lantern copper orchard".split(separator: " ").map(String.init)
-var state: UInt64 = 11
-func pick(_ limit: Int) -> Int {
-    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-    return Int((state >> 33) % UInt64(limit))
+struct Maker {
+    let words: [String]
+    var state: UInt64 = 11
+
+    mutating func pick(_ limit: Int) -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int((state >> 33) % UInt64(limit))
+    }
+
+    mutating func sentence(_ length: Int) -> String {
+        var parts: [String] = []
+        for _ in 0..<length {
+            let word = words[pick(words.count)]
+            parts.append(pick(6) == 0 ? word + String(pick(900)) : word)
+        }
+        return parts.joined(separator: " ")
+    }
+
+    mutating func page() -> String {
+        var lines: [String] = []
+        for _ in 0..<18 { lines.append(sentence(12)) }
+        return lines.joined(separator: "\n")
+    }
 }
-func sentence(_ length: Int) -> String {
-    (0..<length).map { _ in pick(6) == 0 ? words[pick(words.count)] + String(pick(900)) : words[pick(words.count)] }.joined(separator: " ")
-}
+
+var maker = Maker(words: "the and of review budget meeting notes quarter plan draft update status ticket invoice design chart report launch week travel garden supplier price office training repair window letter bridge harbor lantern copper orchard".split(separator: " ").map(String.init))
 let apps = [("Editor", "test.example.editor"), ("Reader", "test.example.reader"), ("Chat", "test.example.chat"), ("Terminal", "test.example.shell")]
-let database = try RecallDatabase.open(in: folder)
+let database = try RecallDatabase.open(in: folder, keyStore: KeychainKeyStore())
 let begin = Date()
 let days = 80.0 * 86_400
 var made = 0
@@ -34,12 +51,12 @@ while made < count {
                 try database.moments.insert(
                     Moment(
                         timestamp: at, appName: app.0, bundleID: app.1, windowTitle: "Old \(app.0) \(made / 10)",
-                        text: (0..<18).map { _ in sentence(12) }.joined(separator: "\n"), source: .accessibility, updatedAt: at.addingTimeInterval(20)
+                        text: maker.page(), source: .accessibility, updatedAt: at.addingTimeInterval(20)
                     )
                 )
                 if made % 10 < 3 {
                     try database.transcripts.insert(
-                        TranscriptRecord(stream: .mic, startedAt: at, endedAt: at.addingTimeInterval(8), speaker: "You", text: sentence(18))
+                        TranscriptRecord(stream: .mic, startedAt: at, endedAt: at.addingTimeInterval(8), speaker: "You", text: maker.sentence(18))
                     )
                 }
                 made += 1
