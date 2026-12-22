@@ -9,6 +9,8 @@ HOUR = str(work / "hour")
 BLOCKS = [("write", 12), ("web", 12), ("terminal", 8), ("switch", 8), ("still", 5), ("nobody", 5), ("call", 10)]
 SYSTEM = {"replayd", "WindowServer", "coreaudiod", "tccd", "launchservicesd", "VTEncoderXPCService", "ControlCenter", "systemstatusd", "aned", "audioaccessoryd", "audiomxd", "runningboardd", "lsd"}
 READ = {"TextEdit", "Safari", "com.apple.WebKit.WebContent", "com.apple.WebKit.GPU", "com.apple.WebKit.Networking", "Terminal", "Meeting"}
+if plan == "speech":
+    BLOCKS = [("write", 12), ("call", 10), ("nobody", 5)]
 FLAG = str(work / "print-now")
 MEETING = str(work / "Meeting.app")
 
@@ -170,7 +172,8 @@ def pids(name):
 
 def open_apps(base, script, note):
     subprocess.run(["/usr/bin/open", "-a", "Terminal", str(script)])
-    subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
+    if plan != "speech":
+        subprocess.run(["/usr/bin/open", "-a", "Safari", base + "/page0.html"])
     subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(note)])
     time.sleep(12)
 
@@ -313,7 +316,9 @@ def session(arm, index, minutes):
 short = lambda block, weight: 140 if block == "nobody" else 120
 whole = lambda block, weight: weight * 60
 smoke = lambda block, weight: 60 if block == "nobody" else 25
+talk = lambda block, weight: {"call": 300, "nobody": 160}.get(block, 90)
 PLANS = {
+    "speech": [(arm, talk) for arm in ("none", "sound", "default", "default", "sound", "none")],
     "smoke": [("default", smoke), ("sound", smoke), ("steady", smoke), ("none", smoke)],
     "short": [(arm, short) for arm in ("none", "default", "sound", "steady", "steady", "sound", "default", "none")],
     "again": [(arm, short) for arm in ("default", "none", "steady", "sound", "sound", "steady", "none", "default")],

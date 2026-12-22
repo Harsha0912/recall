@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 3 ] || { echo "Usage: Tests/HourRun/hour.sh COMMIT PLAN WORK_FOLDER, plans: smoke short again why full full-r"; exit 2; }
+[ $# = 3 ] || { echo "Usage: Tests/HourRun/hour.sh COMMIT PLAN WORK_FOLDER, plans: smoke short again why speech full full-r"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 plan=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
