@@ -49,8 +49,26 @@ private func stops(_ query: String, in text: String) -> [String] {
     let text = "One **two** 👩‍👩‍👧 three\n\nTwo e\u{301}nd"
     let matches = SearchMatches(of: SearchRequest(query: "two"), in: text)
     let view = MatchedText(text: text, matches: matches, current: 0)
-    #expect(String(view.marked(through: text.endIndex).characters) == text)
+    #expect(String(view.marked().characters) == text)
     #expect(matches.words.count == 2)
+}
+
+@MainActor @Test func anOpenedResultGroupsItsTextAndVisitsTheMainPartFirst() async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let menu = "Inbox\nBudget\nDrafts\nSent\nArchive\nJunk\nTrash\nNew Message\nFlagged"
+    try fixture.screen(
+        0,
+        text: menu + "\nWe agreed the spring budget on Friday so the signs can dry."
+    )
+    let request = SearchRequest(query: "budget", limit: 40)
+    let item = try #require(try await fixture.search.results(request).items.first)
+    let model = MomentDetailModel()
+    await model.load(item: item, context: fixture.context, request: request)
+    defer { model.stop() }
+    let layout = try #require(model.captured)
+    #expect(layout == CapturedText(item.text))
+    #expect(model.matches.stops.map { String(item.text[$0]) } == ["budget", "Budget"])
 }
 
 @MainActor @Test func matchesStepThroughAndClearWithTheOpenedResult() async throws {
