@@ -57,6 +57,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var reportStop: (@Sendable (String) -> Void)?
     private let deadline: CaptureDeadline
     private let system: CaptureSystem
+    private var stale: (any SurveyedScreen)?
     private var session: UUID?
     private var isInterrupted = false
     private var quickStarts = 0
@@ -345,7 +346,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
     }
 
     private func survey(watch: SurveyWatch? = nil) async throws -> any SurveyedScreen {
-        try await system.survey(captureSurvey()) { watch?.phase($0) }
+        if let stale { return stale }
+        let screen = try await system.survey(captureSurvey()) { watch?.phase($0) }
+        stale = screen
+        return screen
     }
 
     func captureSurvey() -> CaptureSurvey {
