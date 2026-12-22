@@ -63,6 +63,8 @@ private final class OneShot: ScreenSnapshotProvider, @unchecked Sendable {
         }
     }
     func forgetLastRead() {}
+    var isWaiting: Bool { lock.withLock { next != nil } }
+    func unload() { lock.withLock { next = nil } }
 }
 
 private actor Frames: FrameSource {
@@ -169,7 +171,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     let provider = OneShot()
     let screen = ScreenTextSource(
         pipeline: CapturePipeline(provider: provider, store: database.moments, exclusions: .defaults),
-        interval: 3_600, isTrusted: { true }, isAway: { gate.isAway }
+        interval: 0.02, isTrusted: { true }, isAway: { gate.isAway }
     )
     let flaky = SometimesFails(screen, seed: life)
     let mic = Mic()
@@ -200,7 +202,6 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     }
     func feed(_ word: String) async throws {
         provider.load(word, at: clock.now)
-        await screen.tick()
         for step in [0.5, 2.5] {
             dark.toggle()
             let shade: CGFloat = dark ? 0 : 1
@@ -246,9 +247,10 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         while Date() < ready {
             let frame = await video.frameCounts().kept >= kept + 2
             let sound = await audio.isHoldingAudio()
-            if frame, sound { break }
+            if frame, sound, !provider.isWaiting { break }
             try await Task.sleep(for: .milliseconds(2))
         }
+        _ = await screen.statusLine()
         clock.advance(6)
         windows.append(Window(word: "allowed\(cycle)word", from: from, to: clock.now, allowed: true, ending: ending, busy: busy))
         if busy { try writer.database.execute("BEGIN IMMEDIATE") }
@@ -260,7 +262,9 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         clock.advance(60)
         let shut = clock.now
         try await feed("blocked\(cycle)word")
-        try await Task.sleep(for: .milliseconds(5))
+        try await Task.sleep(for: .milliseconds(50))
+        provider.unload()
+        _ = await screen.statusLine()
         clock.advance(6)
         windows.append(Window(word: "blocked\(cycle)word", from: shut, to: clock.now, allowed: false, ending: ending, busy: busy))
         clock.advance(60)
