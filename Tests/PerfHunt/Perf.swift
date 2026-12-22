@@ -37,6 +37,7 @@ struct Perf {
         case "model":
             guard #available(macOS 15.0, *) else { fatalError("needs macOS 15") }
             try await PerfModel.run(in: folder)
+        case "opens": try await Opens(folder).run()
         case "ui": await PerfWindow(folder).run()
         default: fatalError("unknown command")
         }

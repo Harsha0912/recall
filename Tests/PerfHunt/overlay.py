@@ -41,3 +41,16 @@ if not (target / "overlay.py").exists():
 source = root / "Sources/RecallStorage/Database.swift"
 text = source.read_text()
 source.write_text(text.replace("    private let handle: OpaquePointer", "    let handle: OpaquePointer"))
+readers = root / "Sources/RecallStorage/ReadConnections.swift"
+idle, drop = "[]", ""
+if readers.exists():
+    text = readers.read_text()
+    readers.write_text(text.replace("    private var idle: [Database]", "    var idle: [Database]"))
+    idle, drop = "database.database.readers?.idle ?? []", "database.database.readers = nil"
+(target / "PerfReaders.swift").write_text(f"""@testable import RecallStorage
+
+enum PerfReaders {{
+    static func idle(_ database: RecallDatabase) -> [Database] {{ {idle} }}
+    static func drop(_ database: RecallDatabase) {{ {drop} }}
+}}
+""")
