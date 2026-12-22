@@ -311,6 +311,7 @@ struct MomentTimelineTracks: View {
                 let tick = CGRect(x: x, y: Self.top(.screen) + Self.lane - 4, width: 1, height: 4)
                 context.fill(Path(tick), with: .color(TimelineTrack.screen.color.opacity(0.7)))
             }
+            let pictured = Set(frames.map(\.momentID))
             for period in stretch.periods {
                 let track = period.source.track
                 let span = layout.span(from: period.start, to: period.end, in: index)
@@ -325,7 +326,7 @@ struct MomentTimelineTracks: View {
                     height: Self.lane
                 )
                 let path = Path(roundedRect: rect, cornerRadius: 3)
-                if silent.contains(period.source) {
+                if silent.contains(period.source) || !Self.hasPicture(period.source, in: pictured) {
                     hatch(rect, from: lower, color: track.color.opacity(0.6), in: &context)
                     context.stroke(
                         path,
@@ -361,6 +362,11 @@ struct MomentTimelineTracks: View {
                 .foregroundStyle(.secondary),
             at: CGPoint(x: rect.midX, y: Self.ruler / 2)
         )
+    }
+
+    static func hasPicture(_ source: TimelineSource, in pictured: Set<UUID>) -> Bool {
+        guard case .screen(let id) = source else { return true }
+        return pictured.contains(id)
     }
 
     private func hatch(

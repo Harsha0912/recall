@@ -110,6 +110,16 @@ extension SearchPanelModel {
         timeline = session
     }
 
+    func showMoment(
+        _ item: SearchItem,
+        player: TimelinePlayerModel = TimelinePlayerModel()
+    ) {
+        timeline?.player.stop()
+        player.audio = { [weak self] in self?.audioCapture ?? .unknown }
+        player.around = item
+        timeline = TimelineSession(items: [item], canAccess: { true }, player: player)
+    }
+
     @discardableResult
     func showRecent(player: TimelinePlayerModel = TimelinePlayerModel()) -> TimelineSession? {
         guard settings == nil, search != nil else { return nil }

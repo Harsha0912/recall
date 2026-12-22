@@ -14,6 +14,14 @@ struct MeetingNotesRange: Equatable, Sendable {
         self.end = end
     }
 
+    static func clock(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .standard)
+    }
+
+    var label: String {
+        (start..<end).formatted(.interval.year().month(.abbreviated).day().hour().minute())
+    }
+
     static func stamp(_ date: Date) -> String {
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -68,6 +76,7 @@ struct MeetingNotesDraft: Equatable {
         didSet { if oldValue != participants { edits.participants += 1 } }
     }
     var notes = ""
+    var occasion = ""
     private(set) var usedInvite = false
     private(set) var invitedNames = false
 
@@ -92,7 +101,7 @@ struct MeetingNotesDraft: Equatable {
 
     var export: String {
         guard !title.isEmpty || !participants.isEmpty || !notes.isEmpty else { return "" }
-        var lines = [title]
+        var lines = [title, occasion]
         if usedInvite { lines.append("Includes unverified Calendar suggestions, possibly edited.") }
         if !participants.isEmpty {
             lines.append(

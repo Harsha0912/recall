@@ -9,6 +9,7 @@ struct SearchPanelRow: View {
     let selected: Bool
     var marked = false
     var phrase = false
+    var picture: NSImage?
     @State private var hovered = false
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
@@ -39,6 +40,28 @@ struct SearchPanelRow: View {
                 ? name : "\(name)  ·  \(record.stream == .mic ? "Microphone" : "System audio")"
         }
     }
+
+    private var heading: (title: String, context: String) {
+        switch item.source {
+        case .screen(let moment):
+            var context: [String] = []
+            if !item.foundBy.isEmpty, let site = Self.site(moment.url), site != name {
+                context.append(site)
+            }
+            guard !moment.windowTitle.isEmpty, moment.windowTitle != name else {
+                return (name, context.joined(separator: " · "))
+            }
+            return (moment.windowTitle, ([name] + context).joined(separator: " · "))
+        case .audio(let record):
+            return (
+                name,
+                record.speaker == nil
+                    ? "" : record.stream == .mic ? "Microphone" : "System audio"
+            )
+        }
+    }
+
+    private var hint: String { reason == "Meaning" ? "Related" : "" }
 
     private static func site(_ address: String?) -> String? {
         guard let address, let parts = URLComponents(string: address),
@@ -96,6 +119,10 @@ struct SearchPanelRow: View {
             .joined(separator: ", ")
     }
 
+    var tip: String {
+        "\(title)\n\(item.time.formatted(date: .complete, time: .standard))"
+    }
+
     private var fill: Color {
         if marked { return Color.accentColor.opacity(selected ? 0.36 : 0.27) }
         return selected
@@ -103,12 +130,18 @@ struct SearchPanelRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 13) {
-            icon.frame(width: 35, height: 35).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text(title).lineLimit(1).truncationMode(.tail)
+        HStack(spacing: PanelMetrics.gap) {
+            preview.accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: PanelMetrics.tight) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    let heading = heading
+                    Text(heading.title).lineLimit(1).truncationMode(.tail)
                         .font(.system(size: 13, weight: .semibold))
+                    if !heading.context.isEmpty {
+                        Text(heading.context).lineLimit(1).truncationMode(.tail)
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .layoutPriority(-1)
+                    }
                     if item.similar > 0 {
                         Text("+\(item.similar)").font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -117,39 +150,69 @@ struct SearchPanelRow: View {
                             .accessibilityLabel("\(item.similar) similar moments")
                     }
                     Spacer(minLength: 6)
-                    if !reason.isEmpty {
-                        Text(reason).font(.system(size: 12)).foregroundStyle(.secondary)
+                    if !hint.isEmpty {
+                        Text(hint).font(.system(size: 12)).foregroundStyle(.secondary)
                             .fixedSize()
                         Text("·").foregroundStyle(.secondary)
                     }
-                    Text(time).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                         .fixedSize().help(item.time.formatted(date: .complete, time: .standard))
                 }
-                Text(highlighted).font(.system(size: 14)).lineLimit(1)
+                Text(highlighted).font(.system(size: 13)).lineLimit(1)
                     .foregroundStyle(.primary.opacity(0.86))
             }
             if differentiate && marked { Image(systemName: "checkmark.circle.fill") }
             if differentiate && selected { Image(systemName: "chevron.right") }
         }
-        .padding(.horizontal, 13).frame(height: 66)
+        .padding(.horizontal, 10).frame(height: 66)
         .background(fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
     }
 
-    @ViewBuilder private var icon: some View {
-        if let appIcon {
+    private var spoken: Bool {
+        if case .audio = item.source { true } else { false }
+    }
+
+    private var preview: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return ZStack {
+            shape.fill(spoken ? Color.indigo.opacity(0.13) : Color.primary.opacity(0.07))
+            if let picture {
+                Image(nsImage: picture).resizable().scaledToFill()
+            } else {
+                icon(size: 26)
+            }
+        }
+        .frame(width: SearchPictures.size.width, height: SearchPictures.size.height)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+        .overlay(alignment: .bottomTrailing) {
+            if picture != nil { badge.offset(x: 5, y: 4) }
+        }
+    }
+
+    @ViewBuilder private var badge: some View {
+        if spoken {
+            Image(systemName: "waveform")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(.indigo, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else if let appIcon {
             Image(nsImage: appIcon).resizable().scaledToFit()
+                .frame(width: 20, height: 20)
+                .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+        }
+    }
+
+    @ViewBuilder private func icon(size: CGFloat) -> some View {
+        if let appIcon {
+            Image(nsImage: appIcon).resizable().scaledToFit().frame(width: size, height: size)
         } else {
-            let speech = if case .audio = item.source { true } else { false }
-            Image(systemName: speech ? "waveform" : "macwindow")
+            Image(systemName: spoken ? "waveform" : "macwindow")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(speech ? Color.indigo : Color.secondary)
-                .frame(width: 32, height: 32)
-                .background(
-                    (speech ? Color.indigo : .secondary).opacity(0.13),
-                    in: RoundedRectangle(cornerRadius: 9)
-                )
+                .foregroundStyle(spoken ? Color.indigo : Color.secondary)
         }
     }
 
@@ -178,7 +241,7 @@ struct SearchPanelRow: View {
                     !flat[first.startIndex..<last.endIndex].contains("…"),
                     let span = Range(first.startIndex..<last.endIndex, in: result)
                 else { continue }
-                result[span].font = .system(size: 14, weight: .semibold)
+                result[span].font = .system(size: 13, weight: .semibold)
                 result[span].backgroundColor = Color.yellow.opacity(0.32)
             }
             return result
@@ -194,7 +257,7 @@ struct SearchPanelRow: View {
                     text.range(of: $0, options: options.union(.anchored)) != nil
                 })
             {
-                piece.font = .system(size: 14, weight: .semibold)
+                piece.font = .system(size: 13, weight: .semibold)
                 piece.backgroundColor = Color.yellow.opacity(0.32)
                 closing = true
             } else {

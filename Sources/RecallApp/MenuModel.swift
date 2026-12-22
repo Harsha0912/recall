@@ -123,10 +123,16 @@ enum MenuModel {
             }
         }
         if let app = state.frontApp, !state.isAway, !state.isAsleep {
-            var options = AppHideDuration.allCases.map { duration in
-                MenuEntry.button(
-                    MenuButton(title: duration.menuTitle, action: .setAppHide(app, duration))
-                )
+            var options = AppHideDuration.groups.flatMap { group in
+                [MenuEntry.header(group.title)]
+                    + group.choices.map { duration in
+                        .button(
+                            MenuButton(
+                                title: duration.menuTitle,
+                                action: .setAppHide(app, duration)
+                            )
+                        )
+                    }
             }
             options.append(.separator)
             options.append(
@@ -209,11 +215,18 @@ enum MenuModel {
                 )
             ),
             .separator,
-            .button(
-                MenuButton(title: "Quit & Close AI Connections", action: .quitClosingConnections)
-            ),
-            .button(MenuButton(title: "Quit Recall", action: .quit)),
         ]
+        if state.openConnections != 0 {
+            entries.append(
+                .button(
+                    MenuButton(
+                        title: "Quit & Close AI Connections",
+                        action: .quitClosingConnections
+                    )
+                )
+            )
+        }
+        entries.append(.button(MenuButton(title: "Quit Recall", action: .quit)))
         return entries
     }
 }

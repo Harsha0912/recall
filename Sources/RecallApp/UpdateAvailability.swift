@@ -35,10 +35,19 @@ enum UpdateAvailability: Equatable, Sendable {
             }
         }
 
+        var settingsExplanation: String {
+            switch self {
+            case .notConfigured, .unsafeConfiguration: "This copy can’t update itself."
+            case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
+                .failedToStart:
+                explanation
+            }
+        }
+
         var nextStep: String? {
             switch self {
             case .notConfigured, .unsafeConfiguration:
-                "When a signed release is published, follow the upgrade steps in its release notes. Signed copies update in one click."
+                "When a new version is ready, follow the steps in its release notes. After that, updates take one click."
             case .verificationBuild, .testRun, .attendedChannel, .notAnApp, .translocated,
                 .failedToStart:
                 nil

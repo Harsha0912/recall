@@ -21,7 +21,7 @@ extension AppDelegate {
                 settings.refresh()
             }
             alert.messageText = app.hideNotice(duration)
-            alert.informativeText = FrontApp.sharingScope
+            alert.informativeText = app.hideDetail(duration)
         } catch let change as ConfigFile.ReducedProtection {
             alert.alertStyle = .warning
             alert.messageText = "Reduce protection for \(app.name)?"
@@ -57,6 +57,11 @@ extension AppHideDuration {
         case .always: "Always"
         }
     }
+
+    static let groups: [(title: String, choices: [AppHideDuration])] = [
+        ("New screens only", [.fifteenMinutes, .oneHour, .untilTomorrow]),
+        ("Old and new screens", [.always]),
+    ]
 }
 
 extension FrontApp {
@@ -64,6 +69,29 @@ extension FrontApp {
         "Claude and other Recall MCP clients, recall context, recall search and the full-token API respect these screen filters. "
         + "Changes apply on the next request or context copy. Recording, audio transcripts and local search stay available.\n\n"
         + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
+
+    static let hiddenAppsNote =
+        "AI apps can’t see screens from these apps, starting with their next request. That includes recall search, recall context and the full-token API. "
+        + "Recall still records the screens. Quick Search and all audio transcripts stay available.\n\n"
+        + "Screens hidden for a set time stay hidden for good. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
+
+    func hideDetail(_ duration: AppHideDuration?) -> String {
+        let scope =
+            " This starts with their next request. Recall keeps recording, and Quick Search and audio transcripts stay available."
+        switch duration {
+        case .fifteenMinutes, .oneHour, .untilTomorrow:
+            return
+                "AI apps can’t see new screens from \(name) during this time, even after it ends. They can still see older ones."
+                + scope
+        case .always:
+            return
+                "AI apps can’t see old or new screens from \(name). If you remove this later, they can see older screens again."
+                + scope
+        case nil:
+            return
+                "AI apps can see screens from \(name) again, including older ones. Screens hidden for a set time stay hidden."
+        }
+    }
 
     func hideNotice(_ duration: AppHideDuration?) -> String {
         switch duration {

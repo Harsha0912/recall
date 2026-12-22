@@ -12,6 +12,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var watchedWindow: NSWindow?
     private var occlusionWatch: NSObjectProtocol?
     weak var audio: AudioRecorder?
+    var connections: () -> Int? = { nil }
     var onShownChange: (Bool) -> Void = { _ in }
 
     init(onAction: @escaping (MenuAction) -> Void) {
@@ -119,6 +120,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         shown.meeting = meeting
         shown.frontApp = Self.frontApp()
         shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
+        shown.openConnections = connections()
         renderer.populate(menu, state: shown)
     }
 
@@ -175,7 +177,9 @@ final class StatusMenuRenderer: NSObject {
                 submenu.addItem(makeItem(entry))
             }
             let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            if case .button(let first) = entries.first {
+            if case .button(let first)? = entries.first(where: {
+                if case .button = $0 { true } else { false }
+            }) {
                 switch first.action {
                 case .control(.pauseFor): parent.image = image("clock")
                 case .setAppHide(let app, _):
@@ -193,6 +197,8 @@ final class StatusMenuRenderer: NSObject {
             parent.submenu = submenu
             parent.isEnabled = submenu.items.contains { $0.isEnabled }
             return parent
+        case .header(let text):
+            return .sectionHeader(title: text)
         case .info(let text):
             let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             line.isEnabled = false

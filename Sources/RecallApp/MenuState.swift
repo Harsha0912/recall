@@ -41,6 +41,7 @@ struct MenuState: Equatable {
     var lastMicEnd: Date?
     var today: TodaySummary?
     var sourceLines: [String] = []
+    var openConnections: Int?
     var pauseHotKey: HotKeyCombo?
     var searchShortcutIssue: String?
     var searchHotKey: HotKeyCombo?

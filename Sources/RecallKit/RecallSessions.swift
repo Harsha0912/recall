@@ -138,6 +138,16 @@ package enum RecallSessions {
         }
     }
 
+    package static func openCount(in data: URL, host: SessionHost = .current) -> Int? {
+        let folder = Self.folder(in: data)
+        var info = stat()
+        if lstat(folder.path, &info) != 0 { return errno == ENOENT ? 0 : nil }
+        guard isPrivate(folder),
+            (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil
+        else { return nil }
+        return live(in: data, host: host).count
+    }
+
     package static func activeStop(
         in data: URL,
         host: SessionHost = .current,

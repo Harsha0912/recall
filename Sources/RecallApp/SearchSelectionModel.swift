@@ -55,6 +55,7 @@ final class SearchSelectionModel: ObservableObject {
     private(set) var topRequests = 0
     private(set) var barHeld = false
     private var scope: SearchRequest?
+    var request: SearchRequest? { scope }
 
     var isDragging: Bool {
         if case .ranging = phase { true } else { false }
@@ -69,12 +70,13 @@ final class SearchSelectionModel: ObservableObject {
     func sync(items: [SearchItem], scope request: SearchRequest) {
         var request = request
         request.limit = 0
-        rows = SearchRows(items)
         guard request == scope else {
             scope = request
+            rows = SearchRows(items)
             reset()
             return
         }
+        rows = SearchRows(items)
         var next = selection
         let dropped = next.reconcile(with: rows)
         if case .ranging(var restore) = phase {

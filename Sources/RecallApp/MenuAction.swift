@@ -55,6 +55,7 @@ struct FrontApp: Equatable {
 
 enum MenuEntry: Equatable {
     case info(String)
+    case header(String)
     case button(MenuButton)
     case separator
     case submenu(String, [MenuEntry])

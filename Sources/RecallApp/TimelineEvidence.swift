@@ -235,6 +235,26 @@ struct TimelineEvidence: Sendable {
         )
     }
 
+    static let reach: TimeInterval = 120
+    static let neighbors = 300
+
+    @concurrent
+    static func surroundings(of item: SearchItem, context: CaptureContext) async throws
+        -> [SearchItem]
+    {
+        let span = RecentReplayWindow(
+            start: item.source.span.lowerBound.addingTimeInterval(-reach),
+            end: item.source.span.upperBound.addingTimeInterval(reach)
+        )
+        let near = try await RecentReplayWindow.items(in: span, context: context)
+            .filter { $0.rowKey != item.rowKey }
+            .sorted {
+                abs($0.time.timeIntervalSince(item.time))
+                    < abs($1.time.timeIntervalSince(item.time))
+            }
+        return ([item] + near.prefix(neighbors)).sorted { $0.time < $1.time }
+    }
+
     @concurrent
     static func screen(during window: RecentReplayWindow, context: CaptureContext) async throws
         -> TimelineScreen

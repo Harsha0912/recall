@@ -23,7 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return writer
     }()
-    lazy var statusItem = StatusItemController { [weak self] action in self?.handle(action) }
+    lazy var statusItem: StatusItemController = {
+        let item = StatusItemController { [weak self] action in self?.handle(action) }
+        item.connections = { [dataDirectory] in RecallSessions.openCount(in: dataDirectory) }
+        return item
+    }()
     lazy var remoteAccess = RemoteAccess(directory: dataDirectory)
     let awayGate = AwayGate()
     let hotKeys = GlobalHotKeys()

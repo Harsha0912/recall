@@ -87,7 +87,7 @@ final class SettingsModel {
         return entries
     }
 
-    var rows: [SettingsRow] { SettingsRow.group(entries) }
+    var groups: [SettingsGroup] { section.groups(entries) }
 
     func setLogin(_ enabled: Bool) {
         do {
@@ -101,27 +101,6 @@ final class SettingsModel {
     }
 }
 
-enum SettingsRow: Equatable {
-    case entry(MenuEntry)
-    case updateChoice([MenuButton])
-
-    static func group(_ entries: [MenuEntry]) -> [SettingsRow] {
-        var rows: [SettingsRow] = []
-        for entry in entries {
-            guard case .button(let item) = entry, item.updateConsent != nil else {
-                rows.append(.entry(entry))
-                continue
-            }
-            if case .updateChoice(let items) = rows.last {
-                rows[rows.count - 1] = .updateChoice(items + [item])
-            } else {
-                rows.append(.updateChoice([item]))
-            }
-        }
-        return rows
-    }
-}
-
 extension MenuButton {
     var updateConsent: UpdateConsent? {
         if case .setUpdateConsent(let consent) = action { consent } else { nil }
@@ -131,9 +110,37 @@ extension MenuButton {
 struct SettingsView: View {
     @FocusState private var sidebarFocused: Bool
     @Bindable var model: SettingsModel
+    var back: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 0) {
+            sidebar.frame(width: PanelMetrics.sidebar)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.section.rawValue)
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .allowsHitTesting(false)
+                    .padding(.leading, PanelMetrics.edge)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: PanelMetrics.header)
+                    .background(PanelDragArea())
+                pane
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .onChange(of: model.section) { model.refresh() }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if let back { SettingsBackButton(action: back) }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, PanelMetrics.gap)
+            .frame(height: PanelMetrics.header)
+            .background(PanelDragArea())
             List(
                 SettingsSection.allCases,
                 selection: Binding<SettingsSection?>(
@@ -141,69 +148,88 @@ struct SettingsView: View {
                     set: { if let section = $0 { model.section = section } }
                 )
             ) { section in
-                Label(section.rawValue, systemImage: section.symbol)
-                    .padding(.vertical, 4)
+                Label {
+                    Text(section.rawValue)
+                } icon: {
+                    SettingsIcon(section: section)
+                }
             }
             .listStyle(.sidebar)
-            .frame(width: 178)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, 0, for: .scrollContent)
             .accessibilityLabel("Settings sections")
             .focused($sidebarFocused)
             .onAppear { sidebarFocused = true }
-            Divider()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.section.rawValue)
-                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    .padding([.horizontal, .top], 20)
-                Form {
-                    if model.section == .general { login }
-                    if model.section == .advanced, let shortcut = model.quickSearchShortcut {
-                        QuickSearchShortcutRow(shortcut: shortcut)
-                    }
-                    if model.section == .advanced, let marker = model.contextRange {
-                        ContextRangeSettings(controller: marker)
-                    }
-                    if model.section == .recording, let meetings = model.meetings {
-                        MeetingSettings(
-                            controller: meetings,
-                            manual: model.state.control.callMode,
-                            review: { model.handle(.reviewMeeting($0)) }
-                        )
-                    }
-                    if model.section == .permissions { permissionRows }
-                    if model.section == .aiApps {
-                        firstSearch
-                        AgentInstructionsView()
-                    }
-                    if model.section == .storage { StorageSummary(measure: model.storage) }
-                    ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
-                        switch row {
-                        case .entry(.info(let text)):
-                            Text(verbatim: text)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        case .entry(.button(let item)):
-                            control(item).disabled(!item.isEnabled)
-                        case .updateChoice(let items):
-                            updateChoice(items)
-                        default: EmptyView()
-                        }
-                    }
-                    if model.section == .hiddenApps { HiddenAppsSection(model: model) }
-                    if model.section == .storage && model.state.googleDrive != nil {
-                        Text(
-                            "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
-                        )
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .formStyle(.grouped)
-                .id(model.section)
-                .id(model.presentation)
-            }
         }
-        .onChange(of: model.section) { model.refresh() }
+    }
+
+    private var pane: some View {
+        Form {
+            if model.section == .general { Section { login } }
+            if model.section == .advanced, let shortcut = model.quickSearchShortcut {
+                Section { QuickSearchShortcutRow(shortcut: shortcut) }
+            }
+            if model.section == .advanced, let marker = model.contextRange {
+                ContextRangeSettings(controller: marker)
+            }
+            if model.section == .permissions { permissionRows }
+            if model.section == .aiApps {
+                Section {
+                    firstSearch
+                    AgentInstructionsView()
+                }
+            }
+            if model.section == .storage { StorageSummary(measure: model.storage) }
+            ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
+                section(group)
+                if index == 0, model.section == .recording, let meetings = model.meetings {
+                    MeetingSettings(
+                        controller: meetings,
+                        manual: model.state.control.callMode,
+                        review: { model.handle(.reviewMeeting($0)) }
+                    )
+                }
+            }
+            if model.section == .hiddenApps { HiddenAppsSection(model: model) }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .id(model.section)
+        .id(model.presentation)
+    }
+
+    private func section(_ group: SettingsGroup) -> some View {
+        Section {
+            ForEach(Array(group.rows.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .entry(.info(let text)):
+                    Text(verbatim: text)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .entry(.button(let item)):
+                    control(item).disabled(!item.isEnabled)
+                case .toggle(let item, let note):
+                    toggle(item, note: note).disabled(!item.isEnabled)
+                case .value(let name, let value):
+                    LabeledContent(name) {
+                        Text(verbatim: value)
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                case .updateChoice(let items):
+                    updateChoice(items)
+                default: EmptyView()
+                }
+            }
+        } header: {
+            if let title = group.title { Text(title) }
+        } footer: {
+            if let footer = group.footer { SettingsNote(footer) }
+        }
     }
 
     private var firstSearch: some View {
@@ -236,23 +262,35 @@ struct SettingsView: View {
 
     @ViewBuilder private var permissionRows: some View {
         if let permissions = model.permissions {
-            ForEach(OnboardingStep.steps(for: permissions)) { step in
-                LabeledContent(step.title) {
-                    Text(step.isDone ? "Granted" : "Not granted")
-                    Button("Review…") {
-                        if let url = step.permission.settingsURL { NSWorkspace.shared.open(url) }
+            Section {
+                ForEach(OnboardingStep.steps(for: permissions)) { step in
+                    LabeledContent {
+                        Label {
+                            Text(step.isDone ? "Allowed" : "Not allowed")
+                        } icon: {
+                            Image(
+                                systemName: step.isDone
+                                    ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                            )
+                            .foregroundStyle(step.isDone ? .green : .orange)
+                        }
+                        Button("Review…") {
+                            if let url = step.permission.settingsURL {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .accessibilityLabel("Review \(step.title) in System Settings")
+                    } label: {
+                        Text(step.title)
+                        Text(step.why)
+                        if !step.isDone, let note = step.note { Text(note) }
                     }
-                    .accessibilityLabel("Review \(step.title) in System Settings")
-                }
-                if !step.isDone, let note = step.note {
-                    Text(note).foregroundStyle(.secondary).fixedSize(
-                        horizontal: false,
-                        vertical: true
-                    )
                 }
             }
         }
-        Button("Recheck Permissions") { model.refresh() }
+        Section {
+            Button("Recheck Permissions") { model.refresh() }
+        }
     }
 
     private func updateChoice(_ items: [MenuButton]) -> some View {
@@ -275,27 +313,85 @@ struct SettingsView: View {
         .pickerStyle(.radioGroup)
     }
 
-    @ViewBuilder private func control(_ item: MenuButton) -> some View {
-        switch item.action {
-        case .control(.toggleCallMode), .control(.toggleVisualRecord),
-            .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
-            .toggleGoogleDrive, .toggleLocalServer, .toggleScreenImages:
-            Toggle(
-                item.title,
-                isOn: Binding(
-                    get: { item.isChecked },
-                    set: { if $0 != item.isChecked { model.handle(item.action) } }
-                )
+    private func toggle(_ item: MenuButton, note: String?) -> some View {
+        Toggle(
+            isOn: Binding(
+                get: { item.isChecked },
+                set: { if $0 != item.isChecked { model.handle(item.action) } }
             )
-        default:
-            HStack {
-                Button(item.title) { model.handle(item.action) }
-                if let shortcut = item.shortcut {
-                    Spacer()
-                    Text(shortcut.symbols).foregroundStyle(.secondary)
-                }
+        ) {
+            Text(item.title)
+            if let note {
+                Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func control(_ item: MenuButton) -> some View {
+        HStack {
+            Button(item.title) { model.handle(item.action) }
+            if let shortcut = item.shortcut {
+                Spacer()
+                Text(shortcut.symbols).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct SettingsNote: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsIcon: View {
+    let section: SettingsSection
+
+    var body: some View {
+        Image(systemName: section.symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(
+                section.tint.gradient,
+                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct SettingsBackButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                Text("Search")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: PanelMetrics.control)
+            .background(
+                .primary.opacity(hovered ? 0.07 : 0),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Return to Search (Escape)")
+        .accessibilityLabel("Back to Search")
+        .accessibilityIdentifier("recall.settings.search")
     }
 }
 
