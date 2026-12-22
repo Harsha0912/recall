@@ -202,6 +202,7 @@ enum Loss {
         try await Task.sleep(for: .seconds(4))
         let peak = ServePeak()
         let threads = FloodThreads()
+        let speed = PerfSpeed()
         var asked = ""
         let loaded = ContinuousClock.now
         let waits = LossWaits()
@@ -244,6 +245,7 @@ enum Loss {
         let gap = screen.longestGap
         let worst = beat.stop()
         let most = threads.finish()
+        let machine = speed.finish()
         await source.stop()
         await recorder.turnOff(keepingOpenChunk: true)
         await pictures.stop()
@@ -265,10 +267,10 @@ enum Loss {
         print(
             String(
                 format:
-                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f\tthreads %d to %d",
+                    "LOSS\t%@\tanswers took %.1f s (%@)\tscreens shown %d saved %d\tlongest without looking %.1f s\tsound heard %.1f s saved %.1f s\tpictures sent %d saved %d\ttasks late by %.1f s\tMB %.0f to %.0f\tthreads %d to %d\tsame work ms %@",
                 name as NSString, busy, (flood == nil ? waits.line : asked) as NSString, shown, titles.count, gap, sound.seconds, kept,
                 frames.sent, images, worst,
-                before, highest, threads.before, most
+                before, highest, threads.before, most, machine as NSString
             )
         )
     }
@@ -324,6 +326,24 @@ enum Loss {
                 )
             )
             try await scene("after", serve, socket, calls: [], clients: 0, atLeast: 6)
+            remote?.stop()
+            serve.server.stop()
+            return
+        }
+        if environment["PERF_SCENES"] == "outlier" {
+            let small = [
+                call("MCP context"), call("MCP timeline, everything, 1000"),
+                call("MCP context, project"), call("MCP transcript, everything, 2000"),
+            ]
+            for clients in [8, 24] {
+                try await scene(
+                    "\(link) small x\(clients)", serve, socket, calls: small, clients: clients,
+                    atLeast: 15, keepAsking: true
+                )
+            }
+            try await scene(
+                "\(link) errors x8", serve, socket, calls: errors, clients: 8, atLeast: 12
+            )
             remote?.stop()
             serve.server.stop()
             return
