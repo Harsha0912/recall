@@ -200,9 +200,17 @@ func run(_ variant: String, _ anySpace: Bool) throws {
     let before = footprint(), swap = swapUsed(), t = Date()
     var result = ""
     do {
-        result = variant == "old" ? try oldScrub(db, anySpace) : anySpace
-            ? "\(try db.scrubFreePagesOnceIfDue(availableBytes: { _ in .max / 4 }))"
-            : "\(try db.scrubFreePagesOnceIfDue())"
+        if variant == "old" {
+            result = try oldScrub(db, anySpace)
+        } else {
+            var said = anySpace ? try db.scrubFreePagesOnceIfDue(availableBytes: { _ in .max / 4 }) : try db.scrubFreePagesOnceIfDue()
+            result = "\(said)"
+            while said == .waitingForReaders {
+                sleep(1)
+                said = try db.scrubFreePagesOnceIfDue(rewritten: true)
+                result += ", \(said)"
+            }
+        }
     } catch { result = "FAILED \(error)" }
     let took = Date().timeIntervalSince(t), after = footprint()
     usleep(300_000)
@@ -304,7 +312,7 @@ func drop(_ root: URL) { try? FileManager.default.removeItem(at: root) }
 func prepare(_ days: Int) throws {
     drop(base)
     print("== \(days) days, \(ProcessInfo.processInfo.physicalMemory / 1_000_000_000) GB memory, \(freeBytes(dir.path) / 1_000_000_000) GB free disk")
-    print(try child(["make", base.path, "\(days)", "1100"]).split(separator: "\n").last ?? "nothing made")
+    print(try child(["make", base.path, "\(days)", "1100"]).split(separator: "\n").last.map { String($0) } ?? "nothing made")
     print("start: \(try child(["check", base.path]))")
 }
 func series(_ days: Int, _ runs: Int) throws {
@@ -355,8 +363,12 @@ func full(_ days: Int, _ only: String) throws {
             let root = URL(fileURLWithPath: mount + "/run-recall-hunt-data"), temp = mount + "/tmp", ballast = mount + "/ballast"
             try FileManager.default.createDirectory(atPath: temp, withIntermediateDirectories: true)
             try tool("/bin/cp", ["-R", base.path, root.path])
-            let fill = (freeBytes(mount) - Int(room * Double(whole))) / 1_000_000
-            try tool("/usr/sbin/mkfile", ["\(max(1, fill * 1_000_000 / 1_048_576))m", ballast])
+            FileManager.default.createFile(atPath: ballast, contents: nil)
+            let filler = try FileHandle(forWritingTo: URL(fileURLWithPath: ballast)), block = Data(count: 2_000_000)
+            while freeBytes(mount) > Int(room * Double(whole)) {
+                do { try filler.write(contentsOf: block); try filler.synchronize() } catch { break }
+            }
+            try filler.close()
             let env = ["TMPDIR": temp, "SQLITE_TMPDIR": temp], free = freeBytes(mount) / 1_000_000
             print("\(variant) with \(String(format: "%.2f", room))x free (\(free) MB): \(try child(["run", root.path, variant, "any"], env))")
             print("  free afterwards \(freeBytes(mount) / 1_000_000) MB; \(try child(["check", root.path], env))")
