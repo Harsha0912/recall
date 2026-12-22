@@ -32,7 +32,10 @@ final class HTTPListener: @unchecked Sendable {
         return parameters
     }
 
-    func start(port: UInt16) async throws -> UInt16 {
+    func start(
+        port: UInt16,
+        onFailure: @escaping @Sendable (ServerStartError) -> Void = { _ in }
+    ) async throws -> UInt16 {
         let listener = try NWListener(using: Self.parameters(port: port))
         listener.newConnectionHandler = { [handler, timeouts, activity] connection in
             HTTPConnection(
@@ -49,8 +52,11 @@ final class HTTPListener: @unchecked Sendable {
                 case .ready:
                     reply.resume(returning: listener.port?.rawValue ?? port)
                 case .failed(let error), .waiting(let error):
+                    let bound = listener.port?.rawValue ?? port
                     listener.cancel()
-                    reply.resume(throwing: ServerStartError(port: port, underlying: error))
+                    if !reply.resume(throwing: ServerStartError(port: port, underlying: error)) {
+                        onFailure(ServerStartError(port: bound, underlying: error))
+                    }
                 case .cancelled:
                     reply.resume(throwing: CancellationError())
                 default:
@@ -98,8 +104,11 @@ private final class OnceReply: @unchecked Sendable {
         take()?.resume(returning: port)
     }
 
-    func resume(throwing error: Error) {
-        take()?.resume(throwing: error)
+    @discardableResult
+    func resume(throwing error: Error) -> Bool {
+        guard let taken = take() else { return false }
+        taken.resume(throwing: error)
+        return true
     }
 
     private func take() -> CheckedContinuation<UInt16, Error>? {
