@@ -510,6 +510,41 @@ private final class DragStage {
         #expect(stage.offset == 0)
     }
 
+    @Test func accessibilityActionsReachTheMomentThatWasRead() throws {
+        let stage = DragStage(count: 6)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        let read = children[2]
+        let label = read.accessibilityLabel()
+        let actions = try #require(read.accessibilityCustomActions())
+        let gone = children[4]
+        let lost = try #require(gone.accessibilityCustomActions())
+        let old = stage.items
+        stage.marks.sync(
+            items: [old[5], old[0], old[1], old[3], old[2]],
+            scope: SearchRequest(query: "next")
+        )
+
+        #expect(read.accessibilityLabel() == label)
+        #expect(actions[0].handler?() == true)
+        #expect(markedRows(stage.marks) == [4])
+        #expect(read.isAccessibilitySelected())
+        read.setAccessibilitySelected(false)
+        #expect(markedRows(stage.marks).isEmpty)
+        #expect(read.accessibilityPerformPress())
+        #expect(stage.opened == [4])
+
+        #expect(gone.accessibilityLabel() == nil)
+        #expect(!gone.accessibilityPerformPress())
+        for action in lost { #expect(action.handler?() == false) }
+        gone.setAccessibilitySelected(true)
+        #expect(markedRows(stage.marks).isEmpty)
+        #expect(stage.opened == [4])
+        let now = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        #expect(now.map(\.index) == [0, 1, 2, 3, 4])
+        #expect(now[4] === read)
+    }
+
     @Test func rowsAreExposedToAccessibilityWithSelectionAndActions() throws {
         let stage = DragStage(count: 30)
         defer { stage.close() }
