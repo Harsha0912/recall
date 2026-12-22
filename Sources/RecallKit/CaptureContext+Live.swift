@@ -49,11 +49,12 @@ extension CaptureContext {
                 in: directory,
                 keyStore: keyStore,
                 needsHistory: true,
+                isAutomatic: true,
                 upgrade: upgrade
             )
         else { throw StartupRecovery.DatabaseChanged() }
         guard reopening.findsSameDatabase else { throw StartupRecovery.DatabaseChanged() }
-        guard try !database.hasLostItsMedia(in: directory) else {
+        guard try !database.hasLostItsMedia(in: directory, since: reopening.began) else {
             let file = directory.appendingPathComponent(RecallDatabase.fileName)
             throw StorageError.historyMissing(path: file.path)
         }

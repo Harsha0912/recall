@@ -4,6 +4,7 @@ struct StorageSummary: View {
     let measure: @Sendable () async throws -> StorageSnapshot
     var mark: SettingsMark?
     var limitNote: String?
+    var earlierNote: String?
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
@@ -45,7 +46,12 @@ struct StorageSummary: View {
                 Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.secondary)
             }
         } footer: {
-            if let limitNote { SettingsNote(limitNote) }
+            if limitNote != nil || earlierNote != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let limitNote { SettingsNote(limitNote) }
+                    if let earlierNote { SettingsNote(earlierNote) }
+                }
+            }
         }
         .task(id: request, priority: .utility) {
             let result = try? await measure()

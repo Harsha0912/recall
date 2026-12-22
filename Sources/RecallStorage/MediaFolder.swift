@@ -41,10 +41,22 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     static func day(kind: MediaKind, date: Date) -> String {
+        [folderName, kind.rawValue, day(of: date)].joined(separator: "/")
+    }
+
+    static func day(of date: Date) -> String { dayFormatter().string(from: date) }
+
+    static func end(ofDay day: String) -> Date? {
+        dayFormatter().date(from: day).flatMap {
+            Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: $0)
+        }
+    }
+
+    private static func dayFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return [folderName, kind.rawValue, formatter.string(from: date)].joined(separator: "/")
+        return formatter
     }
 
     func createFolders(for fileURL: URL) throws {
@@ -70,6 +82,14 @@ public struct MediaFolder: Equatable, Sendable {
     public func delete(_ relativePath: String) throws {
         defer { UnsavedMedia.settle(relativePath) }
         _ = try PendingMediaRows.unlinkPending(url(for: relativePath))
+    }
+
+    func newestFileDate() -> Date? {
+        [root, CoverageFiles(dataDirectory: dataDirectory).folder.root].flatMap { root in
+            MediaSweep.files(under: root).compactMap { path in
+                HistoryStart(of: root.appendingPathComponent(path))?.date
+            }
+        }.max()
     }
 
     public func hasFiles() -> Bool {
