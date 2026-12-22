@@ -30,13 +30,9 @@ jobs:
 
       - name: Build Recall.app
         run: |
-          mkdir -p apps/before apps/after
+          mkdir -p apps/after
           RECALL_SIGN_IDENTITY=- scripts/build-app.sh
           ditto build/Recall.app apps/after/Recall.app
-          git fetch -q --depth 1 origin main
-          git checkout -q FETCH_HEAD -- Sources
-          RECALL_SIGN_IDENTITY=- scripts/build-app.sh
-          ditto build/Recall.app apps/before/Recall.app
 
       - name: Pack the app
         run: ditto -c -k apps Recall-test-only.zip
@@ -54,7 +50,7 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

@@ -104,27 +104,38 @@ seek() {
 texts() { for w in marigold juniper; do printf "The purple %s lantern waits by the harbor.\n" "$w" > "$p/$w.txt"; open -a TextEdit "$p/$w.txt"; sleep 10; done; }
 allow() {
   for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-    sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE client='/bin/bash' AND service IN ($1); UPDATE t SET client='io.github.harsha0912.recall', client_type=0, csreq=NULL, auth_value=2; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT 'GIVEN', service FROM t;" 2>&1 | head -5
+    for service in "$@"; do
+      sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE client='/bin/bash' LIMIT 1; UPDATE t SET service='$service', client='io.github.harsha0912.recall', client_type=0, csreq=NULL, auth_value=2; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT 'GIVEN', service FROM t;" 2>&1 | head -3
+    done
   done
   sudo pkill -x tccd; sleep 3
 }
-case "$("$p/ui" trust)" in *"AX true"*) ;; *) echo "NO ACCESSIBILITY FOR THIS SCRIPT" ;; esac
-finder() {
-  app="$1/Recall.app"; recall="$app/Contents/MacOS/recall"; name="$2"
-  for w in marigold; do echo "The purple $w lantern." > "$p/$w.txt"; open -a TextEdit "$p/$w.txt"; done; sleep 4
-  launchctl setenv RECALL_DATA_DIR "$p/$name"; launchctl setenv RECALL_MODELS_DIR "$p/$name-models"; launchctl setenv RECALL_KEYCHAIN_SERVICE "oldermac.$name.$$"
-  osascript -e 'tell application "Finder" to activate' -e "tell application \"Finder\" to open (POSIX file \"$1\" as alias)" 2>&1 | head -2; sleep 3
-  osascript -e "tell application \"Finder\" to open (POSIX file \"$app\" as alias)" 2>&1 | head -2; sleep 12
-  pid=$(pgrep -nx RecallApp); echo "  PID $pid"; [ -z "$pid" ] && return
-  "$p/ui" windows | grep -vE "Wallpaper|Desktop|Dock|Menubar"; shot "$name"; asked "$name"
-  osascript -e 'tell application "Finder" to activate'; sleep 1
-  osascript -e "tell application \"Finder\" to open (POSIX file \"$app\" as alias)" 2>&1 | head -2; sleep 4; echo "  OPENED A SECOND TIME"
-  "$p/ui" windows | grep -vE "Wallpaper|Desktop|Dock|Menubar"; shot "$name-again"
-  if [ "$3" = done ]; then "$p/ui" press "$pid" "Start recording"; sleep 5; shot "$name-done"; "$p/ui" windows | grep -vE "Wallpaper|Desktop|Dock|Menubar"; fi
-  kill "$pid"; sleep 3; for v in RECALL_DATA_DIR RECALL_MODELS_DIR RECALL_KEYCHAIN_SERVICE; do launchctl unsetenv $v; done
-}
-echo "== FROM FINDER, main without the fix"; finder "$1/before" before no
-echo "== FROM FINDER, with the fix"; finder "$1/after" after done
+front() { echo "  FRONT $(lsappinfo info -only name "$(lsappinfo front)" | cut -d= -f2)"; "$p/ui" windows | grep -vE "Wallpaper|Desktop|Dock|Menubar|Backstop" | head -6; }
+see() { sleep "$1"; shot "$2"; front; }
+fopen() { osascript -e "tell application \"Finder\" to open (POSIX file \"$1\" as alias)" 2>&1 | grep -i error; }
+echo "== 1 THE DISK IMAGE"; mkdir "$p/disk"; ditto "$app" "$p/disk/Recall.app"; ln -s /Applications "$p/disk/Applications"
+python3 -c "
+import sys;sys.path.insert(0,'scripts');import disk_image as d
+open('$p/disk/'+d.SETTINGS,'wb').write(d.finder_settings('Recall 1.0.0'))"
+xcrun swift scripts/make-install-picture.swift "$p/disk/.background.tiff" 2>&1 | head -3
+hdiutil create -quiet -volname "Recall 1.0.0" -srcfolder "$p/disk" -fs HFS+ -format UDZO "$p/Recall.dmg"
+osascript -e 'tell application "Finder" to activate'; fopen "$p/Recall.dmg"; see 8 01-disk
+echo "== 2 OPENED FROM THE DISK INSTEAD OF COPIED"; for v in DATA_DIR:data MODELS_DIR:models; do launchctl setenv "RECALL_${v%%:*}" "$p/first/${v##*:}"; done; launchctl setenv RECALL_KEYCHAIN_SERVICE "oldermac.first.$$"
+fopen "/Volumes/Recall 1.0.0/Recall.app"; see 8 02-from-disk; pid=$(pgrep -nx RecallApp); [ -n "$pid" ] && "$p/ui" tree "$pid" | head -12 && "$p/ui" press "$pid" "Close This Copy"; sleep 3; pkill -x RecallApp
+echo "== 3 COPIED TO APPLICATIONS"; s=$(date +%s); osascript -e 'with timeout of 120 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/Recall 1.0.0/Recall.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout' 2>&1 | cut -c1-120; echo "  COPY_SECONDS $(($(date +%s)-s))"; hdiutil detach -quiet "/Volumes/Recall 1.0.0"; ls -d /Applications/Recall.app
+app=/Applications/Recall.app; recall="$app/Contents/MacOS/recall"; d="$p/first"; vars="RECALL_DATA_DIR=$d/data RECALL_MODELS_DIR=$d/models RECALL_KEYCHAIN_SERVICE=oldermac.first.$$"
+osascript -e 'tell application "Finder" to activate' -e 'tell application "Finder" to open (POSIX file "/Applications" as alias)' >/dev/null 2>&1; sleep 2
+echo "== 4 FIRST OPEN"; fopen "$app"; see 8 03-welcome; pid=$(pgrep -nx RecallApp); echo "  PID $pid"; asked welcome
+echo "== 5 ALLOW ACCESSIBILITY"; "$p/ui" press "$pid" "Accessibility: Allow…"; see 8 04-accessibility; "$p/ui" tree "$pid" | grep -v "Welcome to Recall" | tail -14
+echo "== 6 ALLOW SCREEN RECORDING"; "$p/ui" press "$pid" "Screen & System Audio Recording: Allow…"; see 8 05-screen; "$p/ui" tree "$pid" | tail -14
+echo "== 7 ALLOW THE MICROPHONE"; "$p/ui" press "$pid" "Microphone: Allow…"; see 6 06-microphone
+echo "== 8 PERMISSIONS GIVEN BY THE SCRIPT, THEN QUIT AND OPENED AGAIN"; osascript -e 'tell application "System Settings" to quit' 2>&1 | head -1; stop; pkill -x UserNotificationCenter; allow kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServiceMicrophone; fopen "$app"; see 10 07-again; pid=$(pgrep -nx RecallApp); show "$d/data" | head -3; "$p/ui" tree "$pid" | head -16
+echo "== 9 START RECORDING"; "$p/ui" press "$pid" "Start recording"; see 6 08-started; "$p/ui" press "$pid" "Done"; see 3 09-done; "$p/ui" shot "$pid" "$shots/10-menu.png"
+echo "== 10 FIRST NOTE AND FIRST SEARCH"; echo "The purple harbor lantern is number 4417." > "$p/note.txt"; open -a TextEdit "$p/note.txt"; s=$(date +%s); sleep 6
+osascript -e 'tell application "System Events" to key code 3 using option down' 2>&1 | head -1; see 3 11-option-f; "$p/ui" type "$pid" "purple harbor"
+for i in 1 2 3 4 5 6 7 8 9 10; do "$p/ui" tree "$pid" | grep -q "4417" && { echo "  FOUND $(($(date +%s)-s)) s after the note opened"; break; }; sleep 3; done; see 1 12-found; "$p/ui" tree "$pid" | grep -E "StaticText|TextEdit" | head -12
+"$p/ui" press "$pid" "Open moment"; see 6 13-moment; show "$d/data"; kill "$pid"
+for v in RECALL_DATA_DIR RECALL_MODELS_DIR RECALL_KEYCHAIN_SERVICE; do launchctl unsetenv $v; done
 echo "== CRASH REPORTS"; ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i recall || echo none
 echo "== DONE"
 exit 0
