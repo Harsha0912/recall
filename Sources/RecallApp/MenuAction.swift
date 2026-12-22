@@ -21,6 +21,7 @@ enum MenuAction: Equatable {
     case browserAudioSettings
     case requestPermissions
     case settings(SettingsSection)
+    case chooseUpdates
     case openDataFolder
     case openSearchPage
     case openRecentReplay

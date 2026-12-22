@@ -151,6 +151,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
+        "page", "remote", "pageChanged",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
@@ -236,4 +237,73 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     #expect(try await becomes(true))
     scene.setMarking(false)
     #expect(!windows.isApproved(id))
+}
+
+@MainActor
+@Test func remoteMCPIsNeverRecordedNotEvenWhileItOpensOrCloses() async throws {
+    _ = NSApplication.shared
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let windows = OwnWindows()
+    let recorder = OwnWindowRecorder(
+        context: fixture.context,
+        windows: windows,
+        timing: OwnWindowRecorder.Timing(settle: 0.01, tick: 0.02)
+    )
+    try await recorder.start()
+    var control = RecordingState()
+    control.ownWindows = .always
+    await recorder.apply(control)
+    let panel = SearchPanelController()
+    panel.present = { _ in }
+    panel.frontmost = { nil }
+    let scene = OwnWindowScene()
+    scene.isFocused = { _ in true }
+    scene.attach(to: panel)
+    scene.recorder = recorder
+    let model = settings(.aiApps)
+    model.remote = RemoteAccess(
+        directory: fixture.context.dataDirectory,
+        proposedHost: { "desk.example.ts.net" }
+    )
+    panel.show(search: nil, state: MenuState(), settings: model) { _ in true }
+    defer { panel.dismiss() }
+    var ids: Set<UInt32> = []
+    func isRecording() -> Bool {
+        if let window = panel.window { ids.insert(UInt32(window.windowNumber)) }
+        return ids.contains { windows.isApproved($0) }
+    }
+    func begins() async throws -> Bool {
+        for _ in 0..<2_000 {
+            if isRecording() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+    #expect(try await begins())
+    let title = "Settings: AI Apps"
+    for _ in 0..<4 {
+        model.openRemote()
+        #expect(model.page == .remoteMCP)
+        #expect(!isRecording())
+        #expect(panel.model.flatMap { OwnWindowScene.view(of: $0, windowID: 9) } == nil)
+        for _ in 0..<20 {
+            #expect(!isRecording())
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        model.closePage()
+        #expect(!isRecording())
+        #expect(try await begins())
+    }
+    model.openRemote()
+    model.closePage()
+    model.openRemote()
+    for _ in 0..<40 {
+        #expect(!isRecording())
+        try await Task.sleep(for: .milliseconds(3))
+    }
+    let saved = try fixture.context.database.moments
+        .moments(from: .distantPast, to: .distantFuture)
+    #expect(!saved.isEmpty && saved.allSatisfy { $0.windowTitle == title })
+    #expect(saved.allSatisfy { !$0.text.contains("desk.example") })
 }

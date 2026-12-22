@@ -117,7 +117,7 @@ final class OwnWindowScene {
 
     private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
         let section = settings.section
-        guard recordedSections.contains(section),
+        guard settings.page == nil, recordedSections.contains(section),
             section != .recording || settings.meetings?.status.offer == nil
         else { return nil }
         var lines = ["Settings", section.rawValue]

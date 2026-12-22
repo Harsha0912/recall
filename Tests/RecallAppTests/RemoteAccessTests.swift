@@ -141,7 +141,7 @@ extension RemoteAccessTests {
                     Color(nsColor: .windowBackgroundColor)
                 )
             )
-            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.frame = NSRect(x: 0, y: 0, width: 540, height: 700)
             host.layoutSubtreeIfNeeded()
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
@@ -186,8 +186,8 @@ extension RemoteAccessTests {
         let result = await clientStatus(clientA, at: initial)
         #expect(result == 200)
         try render(first, "04-copied")
-        panel.window.close()
-        first.setupFocused()
+        panel.leave()
+        #expect(panel.controller.window != nil && panel.settings.page == nil)
         let reopened = try SetupPanel(first, frame: "first-reopened")
         try #require(reopened.press("Copy Authorization"))
         #expect(board.changeCount != copied)
@@ -373,5 +373,98 @@ extension RemoteAccessTests {
         #expect(state.phase != .recording)
         #expect(state.menuStatus.contains("Recording Stopped"))
         #expect(MenuModel.entries(for: state).count == 3)
+    }
+}
+
+extension RemoteAccessTests {
+    @MainActor @Test func aRunningLinkIsUntouchedByLeavingClosingAndReopening() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let directory = fixture.context.dataDirectory
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let route = GeneratedRoute()
+        route.attempts = 1
+        let keys = GeneratedKeys()
+        let access = RemoteAccess(
+            directory: directory,
+            makeRoute: { _ in route },
+            proposedHost: { "generated.example.ts.net" },
+            keys: keys.store,
+            clipboard: RemoteClipboard(pasteboard: { board })
+        )
+        access.update(suspended: false, images: false)
+        access.configure(
+            queries: {
+                RecallQueries(
+                    database: fixture.context.database,
+                    searcher: ServiceSearch(database: fixture.context.database, engine: nil),
+                    control: RecordingControl(dataDirectory: directory),
+                    dataDirectory: directory
+                )
+            },
+            available: { true }
+        )
+        await access.checkRoute()?.value
+        access.pair(images: false, full: false)
+        for _ in 0..<500 where !access.ready { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(access.ready)
+        access.copyAuthorization(for: try #require(access.grant?.pairing.id))
+        let header = try #require(board.string(forType: .string))
+        let endpoint = try #require(access.endpoint)
+        let grant = access.grant
+        let saved = try Data(contentsOf: RemoteGrant.file(in: directory))
+        let stored = keys.values
+        let copied = board.changeCount
+
+        func unchanged(_ step: String) async throws {
+            #expect(access.endpoint === endpoint, "\(step)")
+            #expect(access.grant == grant && access.ready && !access.stopping, "\(step)")
+            #expect(route.attempts == 2 && route.stops == 0, "\(step)")
+            #expect(try Data(contentsOf: RemoteGrant.file(in: directory)) == saved, "\(step)")
+            #expect(keys.values == stored && board.changeCount == copied, "\(step)")
+            #expect(await clientStatus(header, at: endpoint) == 200, "\(step)")
+        }
+        for step in ["back", "command-w", "section", "search", "click away", "close"] {
+            let (panel, settings) = try SetupPanel.open(access)
+            let window = try #require(panel.window)
+            #expect(settings.page == .remoteMCP)
+            switch step {
+            case "back": settings.closePage()
+            case "command-w": #expect(panel.handle(13, .command))
+            case "section": settings.section = .general
+            case "search": panel.model?.returnToSearch()
+            case "click away":
+                panel.windowDidResignKey(
+                    Notification(name: NSWindow.didResignKeyNotification, object: window)
+                )
+                #expect(settings.page == .remoteMCP)
+            default: panel.dismiss()
+            }
+            #expect((panel.window != nil) == (step != "close"), "\(step)")
+            #expect((panel.window === window) == (step == "click away"), "\(step)")
+            try await unchanged(step)
+            panel.dismiss()
+            try await unchanged(step + ", then closed")
+        }
+
+        let (panel, settings) = try SetupPanel.open(access)
+        var away = MenuState()
+        away.isAway = true
+        access.update(suspended: true, images: false)
+        panel.update(away, away: true, search: nil)
+        #expect(panel.window == nil && settings.page == nil)
+        #expect(board.types?.isEmpty != false)
+        #expect(await clientStatus(header, at: endpoint) == 503)
+        access.update(suspended: false, images: false)
+        #expect(await clientStatus(header, at: endpoint) == 200)
+        #expect(access.endpoint === endpoint && access.grant == grant && route.stops == 0)
+
+        let last = try SetupPanel(access, frame: "page-ready")
+        try #require(last.press("Stop and Revoke"))
+        #expect(await clientStatus(header, at: endpoint) == 401)
+        for _ in 0..<500 where access.stopping { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(RemoteGrant.load(in: directory) == nil && keys.values.isEmpty)
+        last.controller.dismiss()
     }
 }

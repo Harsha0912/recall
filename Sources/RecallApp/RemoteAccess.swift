@@ -99,7 +99,7 @@ final class RemoteAccess: RemoteSetupModel {
     private(set) var quitBlocked = false
     private let clipboard: RemoteClipboard
     private var teardown: Task<Bool, Never>?
-    private var panel: NSWindow?
+    @ObservationIgnored var openPage: @MainActor () -> Void = {}
     private let keys: RemoteAuthorizationStore
     private var activeGrant: OSAllocatedUnfairLock<RemoteGrant>?
     private var queries: (@MainActor () -> RecallQueries)?
@@ -179,7 +179,6 @@ final class RemoteAccess: RemoteSetupModel {
         if suspended {
             resetProposal()
             clipboard.clearAuthorization()
-            panel?.orderOut(nil)
         }
         coordinator?.sessionChanged(locked: suspended || !images)
     }
@@ -500,13 +499,5 @@ final class RemoteAccess: RemoteSetupModel {
         clipboard.refreshOwnership()
     }
 
-    func show() {
-        setupFocused()
-        if panel == nil {
-            let frame = makePanel()
-            frame.center()
-            panel = frame
-        }
-        panel?.makeKeyAndOrderFront(nil)
-    }
+    func show() { openPage() }
 }
