@@ -180,7 +180,19 @@ enum Split {
         }
     }
 
+    static func plainReply(_ reply: Data) -> String {
+        String(decoding: reply, as: UTF8.self).replacing(/asOf\\":\\"[^"]*"/, with: "")
+    }
+
     static func questions() -> [String] {
+        if let count = ProcessInfo.processInfo.environment["PERF_WORDS"].flatMap(Int.init) {
+            return (0..<12).map { index in
+                (0..<count).map { place in
+                    let share = (Double(place) + 0.3 + Double(index) / 24) / Double(count)
+                    return PerfText.words[Int(pow(12_000, share)) + 8]
+                }.joined(separator: " ")
+            }
+        }
         (0..<12).map { index in
             [40 + index * 7, 300 + index * 41, 3_000 + index * 977].prefix(1 + index % 3)
                 .map { PerfText.words[$0] }.joined(separator: " ")
@@ -209,7 +221,7 @@ enum Split {
         parts["pipe"] = total - inside
         parts["total"] = total
         parts["bytes"] = Double(reply.count)
-        parts["digest"] = Double(TextBlocks.hash(String(decoding: reply.dropFirst(30), as: UTF8.self)) & 0xFFFF_FFFF)
+        parts["digest"] = Double(TextBlocks.hash(plainReply(reply)) & 0xFFFF_FFFF)
         return parts
     }
 
