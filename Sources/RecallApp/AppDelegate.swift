@@ -172,6 +172,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
+        window.isSetupUnfinished = { [weak self] in
+            self?.controller.state.isSetupUnfinished == true
+        }
         welcomeResume.start = { [weak window] in window?.startAfterResuming() }
         window.restore =
             restoreChoice.isWaiting ? { [weak self] in self?.showRestore() } : nil
