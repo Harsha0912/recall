@@ -17,7 +17,9 @@ struct PerfKeys: KeyStore, Sendable {
 struct PerfEngine: EmbeddingEngine {
     static let model = "perf-standin@00000000"
     let modelID = PerfEngine.model
-    let dimensions = 384
+    static let size =
+        ProcessInfo.processInfo.environment["PERF_DIMENSIONS"].flatMap(Int.init) ?? 384
+    let dimensions = PerfEngine.size
     let maxCharacters = 1_200
     func prepare() async throws {}
     func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] {
@@ -70,7 +72,7 @@ enum PerfText {
 
     static func vector(seed: UInt64) -> [Float] {
         var random = PerfRandom(state: seed)
-        let raw = (0..<384).map { _ in Float.random(in: -1...1, using: &random) }
+        let raw = (0..<PerfEngine.size).map { _ in Float.random(in: -1...1, using: &random) }
         let length = raw.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
         return raw.map { $0 / length }
     }

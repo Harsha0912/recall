@@ -24,7 +24,9 @@ struct Perf {
                 perDay: Int(arguments[4])!,
                 live: 400
             )
-        case "ops": try await Ops(folder).all()
+        case "ops":
+            try await Ops(folder).all()
+            PerfMemory.report("ops")
         case "plans": try await Ops(folder).plans()
         case "blocked": try await Ops(folder).blocked()
         case "delete": try Clean(folder).deleteRecent()
@@ -42,6 +44,9 @@ struct Perf {
         case "full":
             try Full(folder: folder, hours: Double(arguments[3])!, journal: arguments[4]).run()
         case "ui": await PerfWindow(folder).run()
+        case "live":
+            await PerfLive(folder).run()
+            PerfMemory.report("live")
         default: fatalError("unknown command")
         }
     }
@@ -57,7 +62,7 @@ struct Perf {
     static func context(_ database: RecallDatabase, _ folder: URL) -> CaptureContext {
         CaptureContext(
             config: RecallConfig(dataDirectory: folder),
-            hardware: .heavy,
+            hardware: PerfEngine.size < 384 ? .light : .heavy,
             database: database,
             mediaFiles: LazyMediaFiles(dataDirectory: folder, keyStore: PerfKeys())
         )
