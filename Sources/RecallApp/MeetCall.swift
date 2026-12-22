@@ -54,24 +54,35 @@ nonisolated struct MeetSource: Equatable, Sendable {
 
 nonisolated struct MeetCheck: Equatable, Sendable {
     var call: MeetingEndpoint?
+    var isHidden = false
     var isGap = false
 }
 
+nonisolated struct MeetPage: Sendable {
+    let room: String
+    let look: @Sendable () -> CallPageState
+}
+
 nonisolated final class MeetCall: Sendable {
-    typealias Look = @Sendable (MeetSource, MeetingAccess, _ known: String?) -> OpenPage
+    typealias Find = @Sendable (MeetSource, MeetingAccess) -> MeetPage?
 
     private struct Work {
         let source: MeetSource
-        let known: String?
+        let page: MeetPage?
         let since: ContinuousClock.Instant
     }
 
     private struct State {
-        var joined: (source: MeetSource, room: String, checked: ContinuousClock.Instant)?
+        var joined: (source: MeetSource, page: MeetPage, checked: ContinuousClock.Instant)?
         var last: (source: MeetSource, live: ContinuousClock.Instant)?
         var seen: ContinuousClock.Instant?
         var looking: (source: MeetSource, since: ContinuousClock.Instant)?
         var looked: ContinuousClock.Instant?
+
+        func call(of source: MeetSource) -> MeetingEndpoint? {
+            guard let joined, joined.source == source else { return nil }
+            return MeetingEndpoint(app: .meet, pid: source.pid, call: joined.page.room.hashValue)
+        }
     }
 
     static let shared = MeetCall()
@@ -79,21 +90,22 @@ nonisolated final class MeetCall: Sendable {
     static let connectionName = "WebRTC has active PeerConnections"
     static let button = "Leave call"
     static let gap: Duration = .seconds(10)
+    static let patience: Duration = .seconds(6)
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let now: @Sendable () -> ContinuousClock.Instant
-    private let look: Look
+    private let find: Find
     private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
 
     init(
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        look: @escaping Look = { MeetCall.look(in: $0, access: $1, known: $2) },
+        find: @escaping Find = { MeetCall.page(in: $0, access: $1) },
         run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { work in
             Task.detached(priority: .utility) { work() }
         }
     ) {
         self.now = now
-        self.look = look
+        self.find = find
         self.run = run
     }
 
@@ -112,17 +124,16 @@ nonisolated final class MeetCall: Sendable {
         sources.count == 1 ? sources[0] : nil
     }
 
-    private static func look(in source: MeetSource, access: MeetingAccess, known: String?)
-        -> OpenPage
-    {
-        BrowserPages.find(
+    private static func page(in source: MeetSource, access: MeetingAccess) -> MeetPage? {
+        let page = BrowserCallPage.find(
             in: source.pid,
-            known: known,
             button: button,
             needsButton: !source.browser.hasConnectionSignal,
+            commonTitles: ["meet", "google meet"],
             mayRead: { access.mayRead(windowTitle: $0) },
-            name: room
+            room: room
         )
+        return page.map { page in MeetPage(room: page.room, look: { page.look() }) }
     }
 
     func check(
@@ -133,17 +144,30 @@ nonisolated final class MeetCall: Sendable {
     ) -> MeetCheck {
         let instant = now()
         let browser = source?.browser ?? state.withLock { $0.last?.source.browser }
-        guard let browser else { return MeetCheck() }
-        guard let access = access(), access.offersMeet(in: browser) else {
+        guard let browser else {
             state.withLock { $0 = State() }
             return MeetCheck()
+        }
+        let isConnected = source.map {
+            !$0.browser.hasConnectionSignal || connected.contains($0.pid)
+        }
+        guard let access = access(), access.offersMeet(in: browser) else {
+            return state.withLock { state in
+                let isFresh = state.seen.map { instant - $0 < .seconds(3) } == true
+                guard isFresh, isConnected == true, let source, let joined = state.joined,
+                    let call = state.call(of: source)
+                else {
+                    state = State()
+                    return MeetCheck()
+                }
+                state = State(joined: (source, joined.page, instant), seen: instant)
+                return MeetCheck(call: call, isHidden: true)
+            }
         }
         let (answer, work) = state.withLock { state -> (MeetCheck, Work?) in
             if let seen = state.seen, instant - seen >= .seconds(3) { state = State() }
             state.seen = instant
-            guard let source,
-                !source.browser.hasConnectionSignal || connected.contains(source.pid)
-            else {
+            guard let source, isConnected == true else {
                 let isGap = state.last.map { last in
                     guard !last.source.browser.hasConnectionSignal else {
                         return connected.contains(last.source.pid)
@@ -154,34 +178,30 @@ nonisolated final class MeetCall: Sendable {
                 return (MeetCheck(isGap: isGap == true), nil)
             }
             if let joined = state.joined,
-                joined.source != source || instant - joined.checked >= .seconds(10)
+                joined.source != source || instant - joined.checked >= Self.patience
             {
                 state.joined = nil
+                state.looking = nil
+                state.looked = joined.source == source ? instant : nil
             }
-            var answer = MeetCheck()
-            if let joined = state.joined {
-                state.last = (source, instant)
-                answer.call = MeetingEndpoint(
-                    app: .meet,
-                    pid: source.pid,
-                    call: joined.room.hashValue
-                )
-            }
+            let call = state.call(of: source)
+            if call != nil { state.last = (source, instant) }
+            let answer = MeetCheck(call: call)
             if let looking = state.looking, instant - looking.since < .seconds(10) {
                 return (answer, nil)
             }
-            let pause: Duration = state.joined == nil ? .seconds(3) : .seconds(2)
+            let pause: Duration = call == nil ? .seconds(3) : .milliseconds(900)
             if let looked = state.looked, instant - looked < pause { return (answer, nil) }
             state.looking = (source, instant)
-            return (answer, Work(source: source, known: state.joined?.room, since: instant))
+            return (answer, Work(source: source, page: state.joined?.page, since: instant))
         }
-        if let work {
-            run { [self] in finish(look(work.source, access, work.known), of: work) }
-        }
+        if let work { run { [self] in finish(work, access: access) } }
         return answer
     }
 
-    private func finish(_ page: OpenPage, of work: Work) {
+    private func finish(_ work: Work, access: MeetingAccess) {
+        let found = work.page ?? find(work.source, access)
+        let seen = work.page?.look() ?? (found == nil ? .gone : .open)
         let instant = now()
         state.withLock { state in
             guard let looking = state.looking, looking.source == work.source,
@@ -189,10 +209,12 @@ nonisolated final class MeetCall: Sendable {
             else { return }
             state.looking = nil
             state.looked = instant
-            switch page {
-            case .found(let room): state.joined = (work.source, room, instant)
-            case .none: state.joined?.checked = instant
-            case .unclear: state.joined = nil
+            switch seen {
+            case .open: state.joined = found.map { (work.source, $0, work.since) }
+            case .gone:
+                if work.page != nil { state.looked = nil }
+                state.joined = nil
+            case .unreadable: break
             }
         }
     }
