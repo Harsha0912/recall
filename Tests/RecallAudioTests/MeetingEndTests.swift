@@ -514,6 +514,32 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.isEmpty)
     }
 
+    @Test func aDeleteDropsAClipHeldBackBeforeTheEndingStarts() async throws {
+        let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
+            initialState: nil
+        )
+        let (call, writer) = try busyCall(onRetry: onRetry)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        onRetry.withLock {
+            $0 = { [input = call.input] writer in
+                let ending = input.finishMeeting() != nil
+                try? writer.database.execute("COMMIT")
+                ended.withLock { $0 = ending }
+            }
+        }
+        try writer.database.execute("BEGIN IMMEDIATE")
+        try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+        try #require(await eventually(within: 10) { ended.withLock { $0 } })
+        await call.recorder.discardBuffered()
+        #expect(call.input.meeting.isEnding)
+        await call.recorder.apply(RecordingState())
+        #expect(!call.source.isRunning)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
     @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
         let call = try EndingCall()
         try await call.talk()
