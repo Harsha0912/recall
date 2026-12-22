@@ -15,10 +15,16 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var screenAway = false
     private var trial: VisualTrial?
     private var ownWindowChoice: OwnWindowRecording?
+    private var ownWindowMore: Bool?
 
     public var ownWindows: OwnWindowRecording {
         get { ownWindowChoice ?? .off }
         set { ownWindowChoice = newValue == .off ? nil : newValue }
+    }
+
+    public var ownWindowsMore: Bool {
+        get { ownWindowMore ?? false }
+        set { ownWindowMore = newValue ? true : nil }
     }
 
     public var visualTrial: VisualTrial {
@@ -60,6 +66,8 @@ public struct RecordingState: Equatable, Codable, Sendable {
         ownWindows =
             (try? container.decodeIfPresent(OwnWindowRecording.self, forKey: .ownWindowChoice))
             ?? .off
+        ownWindowsMore =
+            (try? container.decodeIfPresent(Bool.self, forKey: .ownWindowMore)) ?? false
     }
 
     public static let unreadable = RecordingState(paused: true)
@@ -84,6 +92,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         where ownWindows.records(marking: marking) && !old.ownWindows.records(marking: marking) {
             return true
         }
+        if ownWindowsMore, !old.ownWindowsMore { return true }
         let trial = visualTrial
         let oldTrial = old.visualTrial
         if trial.steadySampling, !oldTrial.steadySampling { return true }
@@ -103,5 +112,6 @@ public struct RecordingState: Equatable, Codable, Sendable {
         case simulation, request, updateStop
         case trial = "visualTrial"
         case ownWindowChoice = "ownWindows"
+        case ownWindowMore = "ownWindowsMore"
     }
 }

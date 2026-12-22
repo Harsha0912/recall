@@ -7,9 +7,6 @@ import RecallStorage
 
 @MainActor
 final class OwnWindowScene {
-    static let recordedSections: Set<SettingsSection> = [
-        .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer,
-    ]
     static let margin: TimeInterval = 8
 
     var recorder: OwnWindowRecorder? {
@@ -29,6 +26,7 @@ final class OwnWindowScene {
     private var tracking = 0
     private var marking = false
     private var isOff = false
+    private var recordsMore = false
     private var missedPictures = false
 
     func attach(to panel: SearchPanelController) {
@@ -44,7 +42,9 @@ final class OwnWindowScene {
     func follow(_ control: RecordingState) {
         recorder?.follow(control)
         isOff = control.ownWindows == .off
-        if !isOff, missedPictures { refresh() }
+        let recordedMore = recordsMore
+        recordsMore = control.ownWindowsMore
+        if recordsMore != recordedMore || (!isOff && missedPictures) { refresh() }
     }
 
     func refresh() {
@@ -117,11 +117,17 @@ final class OwnWindowScene {
         guard let window = panel?.window, let model = panel?.model, isFocused(window),
             window.windowNumber > 0
         else { return nil }
-        return Self.view(of: model, windowID: UInt32(window.windowNumber))
+        return Self.view(of: model, windowID: UInt32(window.windowNumber), more: recordsMore)
     }
 
-    static func view(of model: SearchPanelModel, windowID: UInt32) -> OwnWindowView? {
-        if let settings = model.settings { return view(of: settings, windowID: windowID) }
+    static func view(
+        of model: SearchPanelModel,
+        windowID: UInt32,
+        more: Bool = false
+    ) -> OwnWindowView? {
+        if let settings = model.settings {
+            return view(of: settings, windowID: windowID, more: more)
+        }
         if let timeline = model.timeline { return view(of: timeline, windowID: windowID) }
         if let item = model.detail {
             guard let player = model.detailPlayer else { return nil }
@@ -143,10 +149,27 @@ final class OwnWindowScene {
         )
     }
 
-    private static func view(of settings: SettingsModel, windowID: UInt32) -> OwnWindowView? {
+    static func records(_ section: SettingsSection, more: Bool) -> Bool {
+        switch section {
+        case .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer:
+            true
+        case .diagnostics:
+            false
+        case .hiddenApps:
+            false
+        case .cloudApps:
+            false
+        }
+    }
+
+    private static func view(
+        of settings: SettingsModel,
+        windowID: UInt32,
+        more: Bool
+    ) -> OwnWindowView? {
         let section = settings.section
         guard settings.page == nil, settings.query.isEmpty, !settings.isTyping,
-            recordedSections.contains(section),
+            records(section, more: more),
             ![.recording, .sound].contains(section) || settings.meetings?.status.offer == nil
         else { return nil }
         var lines = ["Settings", section.rawValue, section.purpose]
@@ -260,7 +283,7 @@ extension OwnWindowRecording {
     static let settingsNote =
         "Saves Quick Search, opened memories, the Timeline and most Settings pages as pictures and text while one is in front, with anything else visible on that display. Deleting anything also deletes every video made since then that shows a Recall window, with whatever else was on screen."
     static let settingsDetails =
-        "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded."
+        "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded. Record More of Recall’s Windows adds some of what is left out."
 
     var title: String {
         switch self {
