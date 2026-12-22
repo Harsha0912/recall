@@ -167,10 +167,10 @@ public struct EncryptedFileStore: Sendable {
         }
     }
 
-    static func createPrivateFile(at url: URL) throws -> FileHandle {
+    static func createPrivateFile(at url: URL, locked: Bool = false) throws -> FileHandle {
         let descriptor = Darwin.open(
             url.path,
-            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | (locked ? O_EXLOCK : 0),
             mode_t(0o600)
         )
         guard descriptor >= 0 else {
