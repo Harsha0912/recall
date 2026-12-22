@@ -20,17 +20,22 @@ public final class RecallDatabase: @unchecked Sendable {
     var noteFlushes = 0
 
     static let openAttempts = 3
+    static let automaticWait: TimeInterval = 10
     static let walCheckpointPages = 256
     static let walSizeLimitBytes = 1_048_576
 
     public init(
         databaseURL: URL,
         keyStore: KeyStore,
+        creates: Bool = true,
+        needsHistory: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws {
         (database, identity) = try Self.connect(
             databaseURL: databaseURL,
             keyStore: keyStore,
+            creates: creates,
+            needsHistory: needsHistory,
             upgrade: upgrade
         )
         fileURL = databaseURL
@@ -85,6 +90,8 @@ public final class RecallDatabase: @unchecked Sendable {
     static func connect(
         databaseURL: URL,
         keyStore: KeyStore,
+        creates: Bool = true,
+        needsHistory: Bool = false,
         upgrade: DatabaseUpgrade = DatabaseUpgrade(),
         during: (OpenStep) throws -> Void = { _ in }
     ) throws -> (Database, HistoryFileID?) {
@@ -95,18 +102,23 @@ public final class RecallDatabase: @unchecked Sendable {
             let isLast = attempt == openAttempts
             let connected = try ProcessLock.schema.held(
                 in: directory,
-                timeout: .infinity,
+                timeout: needsHistory ? automaticWait : .infinity,
                 whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
             ) {
                 try connectOnce(
                     databaseURL,
                     key: key,
+                    creates: creates,
+                    needsHistory: needsHistory,
                     upgrade: upgrade,
                     mustStay: !isLast,
                     during: during
                 )
             }
             if let connected, isLast || connected.1 != nil { return connected }
+            guard !needsHistory else {
+                throw StorageError.historyMissing(path: databaseURL.path)
+            }
             guard HistoryFileID(path: databaseURL.path) != nil else { throw POSIXError(.ESTALE) }
             attempt += 1
         }
@@ -115,11 +127,16 @@ public final class RecallDatabase: @unchecked Sendable {
     private static func connectOnce(
         _ databaseURL: URL,
         key: Data,
+        creates: Bool,
+        needsHistory: Bool,
         upgrade: DatabaseUpgrade,
         mustStay: Bool,
         during: (OpenStep) throws -> Void
     ) throws -> (Database, HistoryFileID?)? {
-        let found = try storedVersion(databaseURL: databaseURL, key: key)
+        let found = try storedVersion(databaseURL: databaseURL, key: key, creates: creates)
+        guard found > 0 || !needsHistory else {
+            throw StorageError.historyMissing(path: databaseURL.path)
+        }
         let needsUpgrade = found > 0 && found < Schema.latestVersion
         if needsUpgrade {
             try upgrade.run(databaseURL: databaseURL, key: key)
@@ -128,7 +145,7 @@ public final class RecallDatabase: @unchecked Sendable {
         guard let before = HistoryFileID(path: databaseURL.path) else {
             throw POSIXError(.ESTALE)
         }
-        let database = try Database(url: databaseURL, key: key)
+        let database = try Database(url: databaseURL, key: key, creates: creates && found == 0)
         try during(.opened)
         if mustStay, HistoryFileID(path: databaseURL.path) != before { return nil }
         guard try Schema.version(of: database) == (needsUpgrade ? Schema.latestVersion : found)
@@ -151,8 +168,8 @@ public final class RecallDatabase: @unchecked Sendable {
         return (database, before == after ? after : nil)
     }
 
-    private static func storedVersion(databaseURL: URL, key: Data) throws -> Int {
-        try Schema.version(of: try Database(url: databaseURL, key: key))
+    private static func storedVersion(databaseURL: URL, key: Data, creates: Bool) throws -> Int {
+        try Schema.version(of: try Database(url: databaseURL, key: key, creates: creates))
     }
 
     private static func key(for databaseURL: URL, from keyStore: KeyStore) throws -> Data {
