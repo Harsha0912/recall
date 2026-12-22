@@ -7,6 +7,6 @@
 - Screens without the bytes of any error marker are skipped before the slower text search. The markers are plain ASCII, so a match always contains those bytes.
 - Searches and reading times are only worked out when there is an error to show.
 
-For the same saved screens the answer is the same. Screens can change while the pages are read. One deleted before its page is read is left out; one deleted after that can still be in that answer.
+For the same saved screens the answer is the same, except for recordings of Recall's own windows. The pages leave those out, as search and latest results do unless Recall is chosen, and so does the last read. An old error shown again in a Recall window would otherwise look new. Screens can change while the pages are read. One deleted before its page is read is left out; one deleted after that can still be in that answer.
 
 The last read finds screens that began before the range and were still open in it. It has no pages: it returns few screens, but it checks every older one in one read, as before.
