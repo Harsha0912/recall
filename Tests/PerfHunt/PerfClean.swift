@@ -78,11 +78,14 @@ struct Clean {
         }
     }
 
+    func oldest() throws -> Date {
+        let statement = try database.database.prepare("SELECT min(timestamp) FROM moments")
+        return try statement.step() ? statement.date(at: 0) : now
+    }
+
     func retain() throws {
         print("  SEGMENTS\t\(try segments())")
-        let statement = try database.database.prepare("SELECT min(timestamp) FROM moments")
-        guard try statement.step() else { return }
-        let days = now.timeIntervalSince(statement.date(at: 0)) / 86_400
+        let days = now.timeIntervalSince(try oldest()) / 86_400
         for (name, cut) in [("a quarter day of text", 0.35), ("one more day of text", 1.35)] {
             try underLoad("cleanup, \(name)") {
                 let policy = RetentionPolicy(
