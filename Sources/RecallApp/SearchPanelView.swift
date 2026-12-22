@@ -147,7 +147,7 @@ struct SearchPanelView: View {
             ZStack {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .foregroundStyle(focused ? RecallPalette.accent : .secondary)
                     .opacity(slow ? 0 : 1)
                     .accessibilityHidden(true)
                 if slow {
@@ -250,7 +250,7 @@ struct SearchPanelView: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(model.period == .all ? Color.secondary : Color.accentColor)
+            .foregroundStyle(model.period == .all ? Color.secondary : RecallPalette.accent)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -291,7 +291,7 @@ struct SearchPanelView: View {
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
+            .foregroundStyle(model.filtered ? RecallPalette.accent : .secondary)
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .contentShape(Rectangle())
         }
@@ -341,7 +341,7 @@ struct SearchPanelView: View {
                 Image(systemName: "xmark").font(.caption2)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .background(RecallPalette.selection.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
         .help("Remove \(name) filter")
@@ -706,7 +706,7 @@ struct KeepOpenToggle: NSViewRepresentable {
             accessibilityDescription: nil
         )?
         .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.contentTintColor = on ? RecallPalette.accentColor : .secondaryLabelColor
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
         view.toolTip =
