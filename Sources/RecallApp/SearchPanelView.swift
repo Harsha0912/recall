@@ -36,6 +36,7 @@ struct SearchPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { handle }
+        .environment(\.panelMoved, moved)
         .background {
             if solid {
                 Color(nsColor: .windowBackgroundColor)
@@ -43,9 +44,9 @@ struct SearchPanelView: View {
                 Rectangle().fill(.regularMaterial)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
+            RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous)
                 .strokeBorder(.primary.opacity(0.16))
                 .allowsHitTesting(false)
         }
@@ -135,10 +136,11 @@ struct SearchPanelView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: PanelMetrics.gap) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 23, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(focused ? Color.accentColor : .secondary)
+                .frame(width: PanelMetrics.control, height: PanelMetrics.control)
                 .accessibilityHidden(true)
             TextField("Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
@@ -160,10 +162,9 @@ struct SearchPanelView: View {
             }
             Divider().frame(height: 22)
             Button(action: replay) {
-                Image(systemName: "gobackward.30").font(.system(size: 19))
+                Image(systemName: "gobackward.30")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PanelIconButton())
             .disabled(model.search == nil)
             .help("Replay the last 30 seconds (⌥⌘R)")
             .accessibilityLabel("Replay the last 30 seconds")
@@ -171,35 +172,39 @@ struct SearchPanelView: View {
             periodMenu
             filters
             Button(action: openSettings) {
-                Image(systemName: "gearshape").font(.system(size: 20))
-                    .frame(width: 26, height: 28)
-                    .contentShape(Rectangle())
+                Image(systemName: "gearshape")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .buttonStyle(PanelIconButton())
             .help("Settings (⌘,)")
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("recall.search.settings")
         }
-        .padding(.horizontal, 22)
-        .frame(height: 70)
+        .padding(.leading, PanelMetrics.edge)
+        .padding(.trailing, PanelMetrics.trailing)
+        .frame(height: PanelMetrics.header)
+        .background(PanelDragArea())
     }
 
     private var handle: some View {
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topTrailing) {
             PanelGrip(moved: moved)
                 .frame(maxWidth: .infinity)
-                .frame(height: 12)
-            Capsule()
-                .fill(.secondary.opacity(0.5))
-                .frame(width: 36, height: 5)
-                .frame(height: 18)
-                .allowsHitTesting(false)
-            KeepOpenToggle(keepOpen: keepOpen, flip: toggleKeepOpen ?? { keepOpen.on.toggle() })
-                .frame(width: 26, height: 18)
-                .offset(x: 54)
+                .frame(height: PanelMetrics.grip)
+                .padding(
+                    .leading,
+                    model.timeline == nil ? 0 : PanelMetrics.tight + PanelMetrics.back
+                )
+            HStack(spacing: PanelMetrics.tight) {
+                KeepOpenToggle(
+                    keepOpen: keepOpen,
+                    flip: toggleKeepOpen ?? { keepOpen.on.toggle() }
+                )
+                .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            }
+            .padding(.top, (PanelMetrics.header - PanelMetrics.control) / 2)
+            .padding(.trailing, PanelMetrics.edge)
         }
-        .frame(height: 18)
+        .frame(height: PanelMetrics.header, alignment: .top)
     }
 
     private var periodMenu: some View {
@@ -256,8 +261,10 @@ struct SearchPanelView: View {
                 systemName: model.filtered
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
-            .font(.system(size: 21))
+            .font(.system(size: 16, weight: .medium))
             .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
+            .frame(width: PanelMetrics.control, height: PanelMetrics.control)
+            .contentShape(Rectangle())
         }
         .pickerStyle(.menu)
         .menuStyle(.borderlessButton)
@@ -295,7 +302,7 @@ struct SearchPanelView: View {
             Spacer(minLength: 0)
             Button("Reset", action: model.resetFilters).buttonStyle(.link)
         }
-        .font(.callout).padding(.horizontal, 22).padding(.bottom, 12)
+        .font(.callout).padding(.horizontal, PanelMetrics.edge).padding(.bottom, 12)
     }
 
     private func chip(_ name: String, remove: @escaping () -> Void) -> some View {
@@ -420,7 +427,7 @@ struct SearchPanelView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: PanelMetrics.gap) {
             Button(action: openMenu) {
                 HStack(spacing: 5) {
                     if model.systemAudioWarning != nil {
@@ -469,7 +476,7 @@ struct SearchPanelView: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 20).frame(height: 41)
+        .padding(.horizontal, PanelMetrics.edge).frame(height: 40)
     }
 
     private func hint(_ key: String, _ title: String) -> some View {
@@ -478,14 +485,36 @@ struct SearchPanelView: View {
                 .padding(.horizontal, 5).frame(height: 18)
                 .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
             Text(title)
-        }.fixedSize()
+        }
+        .fixedSize()
+        .frame(minHeight: PanelMetrics.control)
+        .contentShape(Rectangle())
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var panelMoved: () -> Void = {}
+}
+
+struct PanelDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> PanelGrip.Mover {
+        let view = PanelGrip.Mover()
+        view.moved = context.environment.panelMoved
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: PanelGrip.Mover, context: Context) {
+        view.moved = context.environment.panelMoved
     }
 }
 
 struct PanelGrip: NSViewRepresentable {
     let moved: () -> Void
 
-    final class Handle: NSView {
+    final class Handle: Mover {}
+
+    class Mover: NSView {
         var moved: () -> Void = {}
         private var start: (pointer: NSPoint, origin: NSPoint)?
 
@@ -494,10 +523,6 @@ struct PanelGrip: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }
-
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: .openHand)
-        }
 
         override func mouseDown(with event: NSEvent) {
             NSApplication.shared.preventWindowOrdering()
@@ -526,7 +551,6 @@ struct PanelGrip: NSViewRepresentable {
     func makeNSView(context: Context) -> Handle {
         let view = Handle()
         view.moved = moved
-        view.toolTip = "Drag to move Quick Search"
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.handle)
         view.setAccessibilityLabel("Move Quick Search")
@@ -595,7 +619,7 @@ struct KeepOpenToggle: NSViewRepresentable {
             systemSymbolName: on ? "pin.fill" : "pin.slash",
             accessibilityDescription: nil
         )?
-        .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
