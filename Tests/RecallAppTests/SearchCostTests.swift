@@ -162,3 +162,65 @@ func generatedSearchCost() async throws {
         )
     }
 }
+
+private struct Dice {
+    var state: UInt64
+    mutating func roll(_ n: Int) -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int((state >> 33) % UInt64(n))
+    }
+}
+
+private func prose(_ dice: inout Dice, characters: Int) -> String {
+    let parts = ["ba", "ko", "ri", "mel", "tun", "sor", "vi", "dap", "gle", "nor", "fe", "chu"]
+    var lines: [String] = []
+    var size = 0
+    while size < characters {
+        let line = (0..<13).map { _ in (0..<3).map { _ in parts[dice.roll(12)] }.joined() }
+            .joined(separator: " ")
+        lines.append(line)
+        size += line.count + 1
+    }
+    return lines.joined(separator: "\n")
+}
+
+private func indexed(_ fixture: PanelSearchFixture, _ engine: HashingEmbeddingEngine) async throws {
+    let end = fixture.start.addingTimeInterval(90 * 86_400)
+    try await EmbeddingIndexer(database: fixture.context.database, engine: engine, battery: .never)
+        .indexAll(now: { end })
+}
+
+@Test(
+    .enabled(if: ProcessInfo.processInfo.environment["RECALL_SEARCH_PAGES"] != nil),
+    .serialized,
+    arguments: [(1_600, 400), (8_000, 300), (50_000, 60)])
+func generatedPageCost(size: Int, rows: Int) async throws {
+    let fixture = try PanelSearchFixture()
+    defer { fixture.clean() }
+    let engine = HashingEmbeddingEngine()
+    var dice = Dice(state: 7)
+    for index in 0..<rows {
+        let text = prose(&dice, characters: size / 2) + "\nharbor lantern copper \(index)\n"
+            + prose(&dice, characters: size / 2)
+        try fixture.screen(Double(index) * 1_000, text: text)
+    }
+    try await indexed(fixture, engine)
+    let search = ServiceSearch(database: fixture.context.database, engine: engine)
+    let questions = [
+        ("full", "harbor lantern copper"), ("typo", "harbor lanternn copper"),
+        ("long", "what did they say about the harbor lanternn and copper kettles beside bridge market"),
+    ]
+    for (name, query) in questions {
+        for (limit, mode) in [(10, SearchMode.hybrid), (20, .hybrid), (40, .hybrid), (20, .keyword)] {
+            var times: [Double] = []
+            for _ in 0..<7 {
+                let start = ContinuousClock.now
+                _ = try await search.localSearch(SearchRequest(query: query, mode: mode, limit: limit))
+                let time = start.duration(to: .now).components
+                times.append(Double(time.seconds) * 1_000 + Double(time.attoseconds) / 1e15)
+            }
+            print("PAGES chars \(size) \(name) \(mode.rawValue) limit \(limit) ms \(Int(times.sorted()[3]))")
+        }
+    }
+}
+
