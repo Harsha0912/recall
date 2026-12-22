@@ -3,21 +3,33 @@ import CoreAudio
 import IOKit.pwr_mgt
 
 nonisolated enum MeetingSignalHardware {
-    static func sample() -> MeetingSignalSnapshot? {
+    static func sample(enabled: Set<MeetingApp>) -> MeetingSignalSnapshot? {
         guard #available(macOS 14.2, *) else { return nil }
-        guard let processes = processes(), let assertions = assertions() else { return nil }
-        return MeetingSignalSnapshot(processes: processes, assertions: assertions)
+        let meet = enabled.contains(.meet)
+        guard let (processes, meets) = processes(meet: meet), let held = heldAssertions(),
+            let assertions = assertions(in: held)
+        else { return nil }
+        var snapshot = MeetingSignalSnapshot(processes: processes, assertions: assertions)
+        if meet {
+            let source = MeetCall.only(meets)
+            if MeetCall.shared.isLive(source, connected: connections(in: held)) {
+                snapshot.meetCall = source?.pid
+            }
+        }
+        return snapshot
     }
 
     @available(macOS 14.2, *)
-    private static func processes() -> [MeetingSignalProcess]? {
+    private static func processes(meet: Bool)
+        -> ([MeetingSignalProcess], [MeetSource])?
+    {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr,
             size % 4 == 0, size <= 65_536
         else { return nil }
-        guard size > 0 else { return [] }
+        guard size > 0 else { return ([], []) }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / 4)
         let capacity = size
         let status = objects.withUnsafeMutableBytes {
@@ -25,6 +37,7 @@ nonisolated enum MeetingSignalHardware {
             return AudioObjectGetPropertyData(system, &address, 0, nil, &size, base)
         }
         guard status == noErr, size == capacity else { return nil }
+        var meets: [MeetSource] = []
         var result: [MeetingSignalProcess] = []
         for object in objects {
             guard let input = number(object, kAudioProcessPropertyIsRunningInput),
@@ -38,7 +51,17 @@ nonisolated enum MeetingSignalHardware {
             if Int32(rawPID) == ProcessInfo.processInfo.processIdentifier { continue }
             guard let bundle = bundle(object) else { return nil }
             guard let app = MeetingApp.allCases.first(where: { $0.bundleID == bundle }) else {
-                if input > 0 { return nil }
+                guard input > 0 else { continue }
+                guard meet, let source = MeetSource(audio: Int32(rawPID), bundle: bundle)
+                else { return nil }
+                meets.append(source)
+                result.append(
+                    MeetingSignalProcess(
+                        endpoint: MeetingEndpoint(app: .meet, pid: source.pid),
+                        input: true,
+                        output: output > 0
+                    )
+                )
                 continue
             }
             let pid = Int32(rawPID)
@@ -53,7 +76,7 @@ nonisolated enum MeetingSignalHardware {
                 )
             )
         }
-        return result.sorted { $0.endpoint.pid < $1.endpoint.pid }
+        return (result.sorted { $0.endpoint.pid < $1.endpoint.pid }, meets)
     }
 
     private static func address(_ selector: AudioObjectPropertySelector)
@@ -89,12 +112,28 @@ nonisolated enum MeetingSignalHardware {
         return value?.takeRetainedValue() as String?
     }
 
-    private static func assertions() -> [MeetingSignalAssertion]? {
+    private static func heldAssertions() -> [NSNumber: [[String: Any]]]? {
         var raw: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess, let raw else { return nil }
-        guard let dictionary = raw.takeRetainedValue() as? [NSNumber: [[String: Any]]] else {
-            return nil
-        }
+        return raw.takeRetainedValue() as? [NSNumber: [[String: Any]]]
+    }
+
+    static func connections(in held: [NSNumber: [[String: Any]]]) -> Set<Int32> {
+        Set(
+            held.compactMap { pid, entries in
+                let connected = entries.contains { entry in
+                    entry[kIOPMAssertionNameKey] as? String == MeetCall.connectionName
+                        && (entry[kIOPMAssertionLevelKey] as? NSNumber)?.intValue
+                            == Int(kIOPMAssertionLevelOn)
+                }
+                return connected ? pid.int32Value : nil
+            }
+        )
+    }
+
+    private static func assertions(in dictionary: [NSNumber: [[String: Any]]])
+        -> [MeetingSignalAssertion]?
+    {
         var result: [MeetingSignalAssertion] = []
         for (pid, entries) in dictionary {
             for entry in entries {

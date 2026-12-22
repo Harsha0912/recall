@@ -33,6 +33,11 @@ struct MeetingCoverageTests {
                 reports.append(report)
                 return { [unowned self] in events.append("withdraw") }
             },
+            finishMicrophone: { [unowned self] _, report in
+                events.append("wait")
+                reports.append(report)
+                return {}
+            },
             now: { [unowned self] in start.addingTimeInterval(Double(second)) },
             clock: { [unowned self] in origin.advanced(by: .seconds(second)) },
             schedulesChecks: false
@@ -151,7 +156,7 @@ struct MeetingCoverageTests {
         #expect(try !fixture.incomplete())
     }
 
-    @Test func aMicrophoneOnlyReviewHasNoAudioToLose() throws {
+    @Test func aMicrophoneOnlyReviewWaitsForItsLastWords() async throws {
         let fixture = Fixture([.zoom: .ask])
         try fixture.see(.possible(zoom))
         let offer = try #require(fixture.controller.status.offer)
@@ -159,8 +164,10 @@ struct MeetingCoverageTests {
         try fixture.see(.possible(zoom))
         try fixture.see(.possible(zoom))
         try fixture.see(.none)
-        #expect(fixture.events.isEmpty)
-        #expect(try !fixture.incomplete())
+        #expect(fixture.events == ["wait"])
+        #expect(try fixture.incomplete())
+        fixture.reports[0](true)
+        #expect(try await fixture.settles(false))
     }
 
     @Test func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {
