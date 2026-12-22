@@ -132,6 +132,27 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+@Test func aNewKindOfSettingsPageMustBeAllowedByNameBeforeItIsRecorded() {
+    let known: Set<String> = [
+        "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
+        "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
+        "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
+        "$observationRegistrar",
+    ]
+    let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
+        $0.hasPrefix("_") ? String($0.dropFirst()) : $0
+    }
+    let added = Set(stored).subtracting(known)
+    #expect(
+        added.isEmpty,
+        """
+        SettingsModel gained \(added.sorted()). If it opens another page or shows a key, code or \
+        address, leave that out in OwnWindowScene.view(of:windowID:) first, then add it here.
+        """
+    )
+}
+
+@MainActor
 @Test func theChoiceStartsOffAndSavesOnlyItself() throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-own-window-choice-\(UUID().uuidString)")
