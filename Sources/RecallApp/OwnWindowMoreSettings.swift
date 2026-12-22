@@ -15,7 +15,8 @@ enum OwnWindowMore {
     private static let statusPage: String? =
         "The Status page, which can name apps Recall left out of the video."
 
-    private static let hiddenPage: String? = nil
+    private static let hiddenPage: String? =
+        "The Hidden from AI page. AI apps can then read which apps you hide from them."
 
     static var additions: [String] {
         [savedPictures, earlierRecordings, statusPage, hiddenPage].compactMap { $0 }
