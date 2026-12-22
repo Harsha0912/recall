@@ -30,6 +30,17 @@ public struct RetentionPolicy: Equatable, Sendable {
         return min(budgetBytes, max(Self.smallestFittedBudget, (used + free) / 4))
     }
 
+    public func limit(used: Int64, free: Int64?, added: Int64) -> Int64? {
+        guard let budgetBytes, let fitted = budget(used: used, free: free), fitted < budgetBytes
+        else { return budgetBytes }
+        return min(budgetBytes, max(fitted, used - max(0, added)))
+    }
+
+    public func keepsHistory(used: Int64, free: Int64?) -> Bool {
+        guard let budgetBytes, let fitted = budget(used: used, free: free) else { return false }
+        return used <= budgetBytes && fitted < used
+    }
+
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {
         let defaults = TierDefaults.forTier(config.transcriptionTier.resolved(for: hardware))
         return RetentionPolicy(

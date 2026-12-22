@@ -277,7 +277,8 @@ extension AppDelegate {
             database: context.database,
             mediaFolder: media,
             policy: context.retention,
-            mediaFiles: context.mediaFiles
+            mediaFiles: context.mediaFiles,
+            lastCleanup: retention.mark
         )
         let drive = googleDrive?.session
         Task {
@@ -290,6 +291,11 @@ extension AppDelegate {
                     logger.error("retention could not delete \(failure, privacy: .public)")
                 }
                 statusWriter.retention = report.summary
+                retention.finished(report, startedAt: now)
+                let note = retention.limitNote
+                if note != controller.state.storageLimitNote {
+                    controller.update { $0.storageLimitNote = note }
+                }
             } catch {
                 logger.error("retention failed: \(String(describing: error), privacy: .public)")
                 statusWriter.retention = "failed: \(error)"
