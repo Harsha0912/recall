@@ -3,7 +3,18 @@ import Testing
 
 @testable import RecallKit
 
-private let patientLimit = DispatchTimeInterval.seconds(120)
+private let patient: CodexPatience = {
+    let start = DispatchTime.now()
+    return CodexPatience(clock: { start })
+}()
+
+private func patience(adding seconds: Int, forEachRunIn root: URL) -> CodexPatience {
+    let start = DispatchTime.now()
+    let runs = root.appendingPathComponent("runs")
+    return CodexPatience(clock: {
+        start + .seconds(seconds * ((try? Data(contentsOf: runs))?.count ?? 0))
+    })
+}
 
 private struct AIProfiles {
     let root: URL
@@ -13,7 +24,7 @@ private struct AIProfiles {
     let setup: AIAppSetup
     let date = Date(timeIntervalSince1970: 1_800_000_000)
 
-    init(installed: Bool = true, codexTimeout: DispatchTimeInterval = patientLimit) throws {
+    init(installed: Bool = true, patience: (URL) -> CodexPatience = { _ in patient }) throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -31,7 +42,7 @@ private struct AIProfiles {
             implicitDirectory: { root },
             installed: { _ in installed ? fake : nil },
             now: { time },
-            codexTimeout: codexTimeout
+            patience: patience(root)
         )
         try writeCLI()
     }
@@ -44,7 +55,28 @@ private struct AIProfiles {
             codexConfig: codex,
             installed: { [fake] _ in fake },
             now: { [date] in date },
-            codexTimeout: patientLimit
+            patience: patient
+        )
+    }
+
+    func setup(_ patience: CodexPatience) -> AIAppSetup {
+        AIAppSetup(
+            recall: URL(fileURLWithPath: "/Applications/Test Recall/recall"),
+            dataDirectory: root,
+            claudeConfig: desktop,
+            codexConfig: codex,
+            implicitDirectory: { [root] in root },
+            installed: { [fake] _ in fake },
+            now: { [date] in date },
+            patience: patience
+        )
+    }
+
+    func countRuns(before: String = "", after: String = "") throws {
+        try Data().write(to: root.appendingPathComponent("runs"))
+        let script = try String(contentsOf: fake, encoding: .utf8)
+        try writeCLI(
+            "runs='\(root.path)/runs'\n\(before)\nprintf x >>\"$runs\"\n\(after)\n\(script)"
         )
     }
 
@@ -459,7 +491,7 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
 }
 
 @Test func codexTimeoutLeavesTheProfileUntouched() async throws {
-    let f = try AIProfiles(codexTimeout: CodexProfile.answerLimit)
+    let f = try AIProfiles(patience: { patience(adding: 31, forEachRunIn: $0) })
     defer { f.cleanup() }
     try f.writeCLI(
         """
@@ -468,9 +500,114 @@ func aiSetupNeverOverwritesConflictingCodexProfiles(_ listing: String) async thr
         exec /bin/sleep 30
         """
     )
-    await #expect(throws: AISetupError.unsafe) { try await f.setup.connect(.codex) }
+    try f.countRuns(before: ": >started")
+    await #expect(throws: AISetupError.slow) { try await f.setup.connect(.codex) }
     #expect(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("started").path))
     #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+    await #expect(throws: AISetupError.slow) { try await f.setup.check(.codex) }
+    #expect(!FileManager.default.fileExists(atPath: f.codex.path))
+}
+
+@Test func aSlowCodexThatAnswersInTimeIsBelieved() async throws {
+    let f = try AIProfiles(patience: { patience(adding: 29, forEachRunIn: $0) })
+    defer { f.cleanup() }
+    try f.countRuns(after: "/bin/sleep 1")
+    #expect(try await f.setup.check(.codex) == .available)
+}
+
+private let hangsAfterWriting = """
+    if [ "$(/usr/bin/wc -c <"$runs")" -ge 2 ]; then
+        for name in config.toml mcp-codex.json; do
+            if [ -e "edited-$name" ]; then mv "edited-$name" "$name"; fi
+        done
+        : >"$runs-hanging"
+        printf x >>"$runs"
+        exec /bin/sleep 20
+    fi
+    """
+
+private struct SavedSetup: Equatable {
+    var config: Data?
+    var owner: Data?
+
+    init(_ f: AIProfiles) {
+        config = try? Data(contentsOf: f.codex)
+        owner = try? Data(contentsOf: f.root.appendingPathComponent("mcp-codex.json"))
+    }
+}
+
+@Test(arguments: [true, false])
+func codexThatHangsAfterTheFileWasWrittenChangesNothing(connecting: Bool) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try Data("model = \"local\"\n".utf8).write(to: f.codex)
+    if !connecting { #expect(try await f.setup.connect(.codex) == .registered) }
+    let before = SavedSetup(f)
+    let script = try Data(contentsOf: f.fake)
+    try f.countRuns(before: hangsAfterWriting)
+    let slow = f.setup(patience(adding: 25, forEachRunIn: f.root))
+    await #expect(throws: AISetupError.undone) {
+        try await connecting ? slow.connect(.codex) : slow.disconnect(.codex)
+    }
+    #expect(FileManager.default.fileExists(atPath: f.root.path + "/runs-hanging"))
+    #expect(SavedSetup(f) == before)
+    try script.write(to: f.fake)
+    #expect(await f.setup.status(.codex) == (connecting ? .available : .registered))
+}
+
+@Test(arguments: [true, false])
+func cancellingAfterTheFileWasWrittenChangesNothing(connecting: Bool) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try Data("model = \"local\"\n".utf8).write(to: f.codex)
+    if !connecting { #expect(try await f.setup.connect(.codex) == .registered) }
+    let before = SavedSetup(f)
+    let script = try Data(contentsOf: f.fake)
+    try f.countRuns(before: hangsAfterWriting)
+    let task = Task {
+        try await connecting ? f.setup.connect(.codex) : f.setup.disconnect(.codex)
+    }
+    try await waitFor { FileManager.default.fileExists(atPath: f.root.path + "/runs-hanging") }
+    #expect(SavedSetup(f) != before)
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(SavedSetup(f) == before)
+    try script.write(to: f.fake)
+    #expect(await f.setup.status(.codex) == (connecting ? .available : .registered))
+}
+
+@Test(arguments: ["config.toml", "mcp-codex.json"], [true, false])
+func anEditDuringTheWaitIsKeptAndNeverCalledUnchanged(name: String, cancelled: Bool) async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try Data("model = \"local\"\n".utf8).write(to: f.codex)
+    let edit = name == "config.toml" ? Data("edited".utf8) : try JSONEncoder().encode(UUID())
+    try edit.write(to: f.root.appendingPathComponent("edited-" + name))
+    try f.countRuns(before: hangsAfterWriting)
+    let setup = cancelled ? f.setup : f.setup(patience(adding: 25, forEachRunIn: f.root))
+    let task = Task { try await setup.connect(.codex) }
+    if cancelled {
+        try await waitFor { FileManager.default.fileExists(atPath: f.root.path + "/runs-hanging") }
+        task.cancel()
+    }
+    await #expect(throws: AISetupError.changed) { try await task.value }
+    #expect(FileManager.default.fileExists(atPath: f.root.path + "/runs-hanging"))
+    #expect(try Data(contentsOf: f.root.appendingPathComponent(name)) == edit)
+}
+
+@Test func onlyASlowCodexIsCalledSlow() async throws {
+    let f = try AIProfiles()
+    defer { f.cleanup() }
+    try f.writeCLI("exit 3")
+    await #expect(throws: AISetupError.unsafe) { try await f.setup.connect(.codex) }
+    #expect(try await f.setup.check(.codex) == .unavailable)
+    try f.writeCLI("echo '[]'")
+    let other = f.root.appendingPathComponent("other")
+    try Data().write(to: other)
+    try FileManager.default.createSymbolicLink(at: f.codex, withDestinationURL: other)
+    await #expect(throws: AISetupError.unsafe) { try await f.setup.connect(.codex) }
+    #expect(try await f.setup.check(.codex) == .unavailable)
+    #expect(try Data(contentsOf: other).isEmpty)
 }
 
 @Test func codexCancellationLeavesTheProfileUntouched() async throws {
@@ -581,7 +718,7 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         codexConfig: f.codex,
         implicitDirectory: { root },
         installed: { _ in fake },
-        codexTimeout: patientLimit
+        patience: patient
     )
     func checkProfile() throws {
         #expect(try Data(contentsOf: f.codex) == original)
@@ -634,7 +771,7 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         codexConfig: f.codex,
         implicitDirectory: { root },
         installed: { _ in fake },
-        codexTimeout: patientLimit
+        patience: patient
     )
     #expect(try await custom.connect(.codex) == .conflict)
     try listing([:], duplicate: true)
@@ -682,7 +819,7 @@ func codexMovePreservesUserToolApprovals(managed: Bool) async throws {
         implicitDirectory: { root },
         installed: { [fake = f.fake] _ in fake },
         now: { [date = f.date] in date },
-        codexTimeout: patientLimit
+        patience: patient
     )
     func manual(_ command: String) -> Data {
         Data(

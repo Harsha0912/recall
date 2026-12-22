@@ -18,19 +18,47 @@ private actor TestAIApps: AIAppManaging {
 
     func detect(_ app: AIApp) -> AIAppState { .detected }
 
-    func status(_ app: AIApp) -> AIAppState {
+    private(set) var hanging = false
+    private var hangs = false
+    private var finishesAnyway = false
+    private var slowCheck = false
+
+    func hang(finishesAnyway: Bool = false) {
+        hangs = true
+        self.finishesAnyway = finishesAnyway
+    }
+
+    func setSlowCheck(_ slow: Bool) { slowCheck = slow }
+
+    private func answer() async throws {
+        guard hangs else { return }
+        hanging = true
+        defer { hanging = false }
+        do {
+            try await Task.sleep(for: .seconds(3_600))
+        } catch {
+            hangs = false
+            if !finishesAnyway { throw error }
+        }
+    }
+
+    func check(_ app: AIApp) async throws -> AIAppState {
         checks.append(app)
+        try await answer()
+        if slowCheck { throw AISetupError.slow }
         return state
     }
 
-    func connect(_ app: AIApp) throws -> AIAppState {
+    func connect(_ app: AIApp) async throws -> AIAppState {
         changes.append(.connect(app))
+        try await answer()
         if let failure { throw failure }
         return .registered
     }
 
-    func disconnect(_ app: AIApp) throws -> AIAppState {
+    func disconnect(_ app: AIApp) async throws -> AIAppState {
         changes.append(.disconnect(app))
+        try await answer()
         if let failure { throw failure }
         return .available
     }
@@ -136,4 +164,111 @@ private actor TestAIApps: AIAppManaging {
     #expect(await setup.changes == [.connect(.claudeDesktop), .disconnect(.codex)])
     await model.detect()
     #expect(model.guidance(for: .codex) == AIApp.codex.guidance(for: .detected))
+}
+
+@MainActor
+@Test func aSlowCheckSaysSoUntilTheNextAnswer() async {
+    let setup = TestAIApps()
+    let model = AIAppsModel(setup: setup)
+    await setup.setSlowCheck(true)
+    await model.check(.codex)
+    #expect(model.states[.codex] == .unavailable)
+    #expect(model.guidance(for: .codex) == "Codex took too long to answer. Try again.")
+    #expect(model.change(for: .codex) == nil)
+    #expect(!model.busy)
+    await setup.setSlowCheck(false)
+    await setup.setStatus(.unavailable)
+    await model.check(.codex)
+    #expect(model.guidance(for: .codex) == AIApp.codex.guidance(for: .unavailable))
+}
+
+@MainActor
+@Test func aSlowCheckDoesNotEraseAFailedDisconnect() async {
+    let setup = TestAIApps()
+    let model = AIAppsModel(setup: setup)
+    await setup.setStatus(.registered, failure: AISetupError.unsafe)
+    await model.check(.codex)
+    model.request(.codex)
+    await model.confirm()
+    await setup.setSlowCheck(true)
+    await model.check(.codex)
+    #expect(model.guidance(for: .codex) == "Codex took too long to answer. Try again.")
+    await setup.setSlowCheck(false)
+    await setup.setStatus(.unavailable)
+    await model.check(.codex)
+    #expect(model.guidance(for: .codex)?.hasPrefix("Disconnect failed.") == true)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(5)), arguments: [true, false])
+func aConnectThatCouldNotBeUndoneIsStillShownAfterReopening(failed: Bool) async throws {
+    let setup = TestAIApps()
+    let model = AIAppsModel(setup: setup)
+    await setup.setStatus(.available, failure: failed ? AISetupError.changed : nil)
+    await model.check(.codex)
+    model.request(.codex)
+    await setup.hang(finishesAnyway: true)
+    let task = Task { await model.confirm() }
+    while await !setup.hanging { try await Task.sleep(for: .milliseconds(5)) }
+    model.cancel()
+    await task.value
+    await model.detect()
+    #expect(model.states[.claudeDesktop] == .detected)
+    #expect(model.states[.codex] == (failed ? .unavailable : .registered))
+    if failed {
+        #expect(
+            model.guidance(for: .codex)?.hasPrefix("Connect failed. The configuration changed.")
+                == true
+        )
+    }
+    await setup.setStatus(.unavailable)
+    await model.check(.codex)
+    await model.detect()
+    #expect(model.states[.codex] == .unavailable)
+    await setup.setStatus(.available)
+    await model.check(.codex)
+    await model.detect()
+    #expect(model.states[.codex] == .detected)
+}
+
+@MainActor
+@Test func aDisconnectThatRanOutOfTimeNeverSaysAccessIsGone() async {
+    let setup = TestAIApps()
+    let model = AIAppsModel(setup: setup)
+    await setup.setStatus(.registered, failure: AISetupError.undone)
+    await model.check(.codex)
+    model.request(.codex)
+    await model.confirm()
+    #expect(model.removed.isEmpty)
+    #expect(
+        model.guidance(for: .codex)
+            == "Disconnect failed. Codex took too long to answer. Its settings weren’t changed. Try again."
+    )
+}
+
+private enum Waiting: CaseIterable { case check, connect, disconnect }
+
+@MainActor
+@Test(.timeLimit(.minutes(5)), arguments: Waiting.allCases)
+private func cancelEndsTheWaitAndKeepsWhatWasKnown(_ waiting: Waiting) async throws {
+    let setup = TestAIApps()
+    let model = AIAppsModel(setup: setup)
+    let known: AIAppState = waiting == .disconnect ? .registered : .available
+    await setup.setStatus(known)
+    await model.check(.codex)
+    await setup.hang()
+    if waiting != .check { model.request(.codex) }
+    let task = Task {
+        if waiting == .check { await model.check(.codex) } else { await model.confirm() }
+    }
+    while await !setup.hanging { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(model.busy)
+    #expect(model.canCancel)
+    model.cancel()
+    await task.value
+    #expect(!model.busy)
+    #expect(!model.canCancel)
+    #expect(model.states[.codex] == known)
+    #expect(model.failures.isEmpty)
+    #expect(model.removed.isEmpty)
 }

@@ -118,6 +118,7 @@ extension AIAppState {
 extension AIAppsModel {
     func guidance(for app: AIApp) -> String? {
         guard let state = states[app] else { return nil }
+        if slowChecks.contains(app) { return AISetupError.slow.errorDescription }
         if let failure = failures[app] { return failure }
         if removed.contains(app) && state == .available {
             return "Entry removed. \(app.stopAccess)"
@@ -150,6 +151,9 @@ private struct AIAppsView: View {
                 HStack {
                     if model.busy {
                         ProgressView("Updating…").controlSize(.small)
+                    }
+                    if model.canCancel {
+                        Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction)
                     }
                 }
             }

@@ -9,7 +9,7 @@ public enum AIAppState: Equatable, Sendable {
 }
 
 package enum AISetupError: LocalizedError {
-    case unsafe, changed
+    case unsafe, changed, slow, undone
 
     package var errorDescription: String? {
         switch self {
@@ -18,11 +18,16 @@ package enum AISetupError: LocalizedError {
                 "Recall could not safely read or update this app’s configuration. Check its settings and try again."
         case .changed:
             return "The configuration changed. Check the app’s settings before trying again."
+        case .slow:
+            return "Codex took too long to answer. Try again."
+        case .undone:
+            return "Codex took too long to answer. Its settings weren’t changed. Try again."
         }
     }
 }
 
 public actor AIAppSetup {
+    private nonisolated let queue = DispatchSerialQueue(label: "recall.ai-app-setup")
     let recall: URL
     let dataDirectory: URL
     private let implicitDirectory: @Sendable () -> URL?
@@ -30,7 +35,11 @@ public actor AIAppSetup {
     let claudeConfig: URL
     let installed: @Sendable (AIApp) -> URL?
     let now: @Sendable () -> Date
-    private let codexTimeout: DispatchTimeInterval
+    private let patience: CodexPatience
+
+    public nonisolated var unownedExecutor: UnownedSerialExecutor {
+        queue.asUnownedSerialExecutor()
+    }
 
     public init(recall: URL, dataDirectory: URL) {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -79,7 +88,7 @@ public actor AIAppSetup {
         implicitDirectory: @escaping @Sendable () -> URL? = { nil },
         installed: @escaping @Sendable (AIApp) -> URL?,
         now: @escaping @Sendable () -> Date = { Date() },
-        codexTimeout: DispatchTimeInterval = CodexProfile.answerLimit
+        patience: CodexPatience = CodexPatience()
     ) {
         self.recall = recall
         self.dataDirectory = dataDirectory
@@ -88,15 +97,27 @@ public actor AIAppSetup {
         self.implicitDirectory = implicitDirectory
         self.installed = installed
         self.now = now
-        self.codexTimeout = codexTimeout
+        self.patience = patience
     }
 
     public func detect(_ app: AIApp) -> AIAppState {
         installed(app) == nil ? .notInstalled : .detected
     }
 
-    public func status(_ app: AIApp) -> AIAppState {
-        (try? perform(app, .inspect)) ?? .unavailable
+    func status(_ app: AIApp) -> AIAppState {
+        (try? check(app)) ?? .unavailable
+    }
+
+    public func check(_ app: AIApp) throws -> AIAppState {
+        do {
+            return try perform(app, .inspect)
+        } catch AISetupError.slow {
+            throw AISetupError.slow
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            return .unavailable
+        }
     }
 
     public func connect(_ app: AIApp) throws -> AIAppState {
@@ -111,6 +132,7 @@ public actor AIAppSetup {
 
     private func perform(_ app: AIApp, _ action: Action) throws -> AIAppState {
         guard let executable = installed(app) else { return .notInstalled }
+        let deadline = patience.clock() + patience.whole
         do {
             try Task.checkCancellation()
             let config = ProfileFile(url: app == .codex ? codexConfig : claudeConfig)
@@ -133,7 +155,8 @@ public actor AIAppSetup {
                     return try CodexProfile(
                         executable: executable,
                         home: codexConfig.deletingLastPathComponent(),
-                        timeout: codexTimeout
+                        patience: patience,
+                        deadline: deadline
                     ).read(
                         bytes,
                         server: server,
@@ -180,7 +203,14 @@ public actor AIAppSetup {
                 if adding, try config.read() == original {
                     try owner.replace(ownership, with: saved)
                 }
-                throw AISetupError.changed
+                guard try config.read() == original, try owner.read() == saved else {
+                    throw AISetupError.changed
+                }
+                switch error {
+                case AISetupError.slow: throw AISetupError.undone
+                case is CancellationError: throw error
+                default: throw AISetupError.changed
+                }
             }
             if removing { try owner.replace(saved, with: nil) }
             return expected
