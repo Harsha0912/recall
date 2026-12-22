@@ -72,6 +72,8 @@ struct Perf {
 struct Ops {
     typealias Body = () async throws -> String
 
+    nonisolated(unsafe) static var background: Task<Void, Never>?
+
     let folder: URL
     let database: RecallDatabase
     let panel: PanelSearch
@@ -144,6 +146,16 @@ struct Ops {
         add("open panel: app and speaker filters") {
             let found = try await panel.filters()
             return "\(found.apps.count)+\(found.speakers.count)"
+        }
+        for (name, query) in [("latest moments", ""), ("rare word, keyword", Self.rare)] {
+            add("while lists load: \(name)") {
+                let search = panel
+                Self.background = Task { _ = try? await search.filters() }
+                try await Task.sleep(for: .milliseconds(3))
+                return Self.digest(
+                    try await panel.page(request(query, query.isEmpty ? .hybrid : .keyword)).items
+                )
+            }
         }
         add("open panel: latest mark, each second") {
             _ = try await panel.latestMark(request("", .hybrid))
@@ -267,7 +279,10 @@ struct Ops {
     static func ms(_ body: Body) async throws -> (Double, String) {
         let start = ContinuousClock.now
         let note = try await body()
-        return ((ContinuousClock.now - start) / .milliseconds(1), note)
+        let took = (ContinuousClock.now - start) / .milliseconds(1)
+        await background?.value
+        background = nil
+        return (took, note)
     }
 
     var only: [String] {
