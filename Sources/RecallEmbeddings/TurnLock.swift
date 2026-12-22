@@ -4,6 +4,8 @@ actor TurnLock {
 
     init() {}
 
+    var waitingCount: Int { waiting.count }
+
     func acquire() async {
         guard taken else {
             taken = true
