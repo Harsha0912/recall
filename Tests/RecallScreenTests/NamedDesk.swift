@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import RecallCore
+import ScreenCaptureKit
 
 @testable import RecallScreen
 
@@ -142,13 +143,20 @@ final class NamedDesk: @unchecked Sendable {
         world.pass(wait)
         let seen = world.survey(missing: missing, running: running)
         let target = plan(of: seen)
+        let found = FoundScreen(
+            plan: target,
+            startedAt: world.time,
+            listed: seen.owners,
+            makeFilter: { _ in SCContentFilter() }
+        )
+        let fitting = keepsWay ? found.fitting(childWindows: childWindows) : found
         let result = await flow.surveyed(
             startedAt: world.time,
             plan: target,
             displays: [1, 2],
             listed: seen.owners
         ) { display in
-            if self.keepsWay, !target.fits(childWindows: self.childWindows) { return false }
+            guard fitting.makeFilter(display) != nil else { return false }
             let update = Update(display: display, target: target, wasOpen: self.isOpen(display))
             self.lock.withLock { self.past.append(update) }
             during(display, false)

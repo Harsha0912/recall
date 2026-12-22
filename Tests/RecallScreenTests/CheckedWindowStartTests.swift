@@ -29,6 +29,7 @@ private final class MadeStream: CapturedDisplay, @unchecked Sendable {
     let request: StreamRequest
     private let lock = NSLock()
     private var contents: FilterContents
+    private var coming: FilterContents?
     private var changes = 0
     private var stops = 0
 
@@ -41,13 +42,19 @@ private final class MadeStream: CapturedDisplay, @unchecked Sendable {
     var updates: Int { lock.withLock { changes } }
     var hasStopped: Bool { lock.withLock { stops > 0 } }
 
+    func prepares(_ plan: CaptureFilterPlan) { lock.withLock { coming = plan.contents } }
     func start() async throws {}
     func retire() {}
     func stop() async { lock.withLock { stops += 1 } }
     func rest(_ resting: Bool) async {}
     func update(_ filter: SCContentFilter) async -> Bool {
-        lock.withLock { changes += 1 }
-        return true
+        lock.withLock {
+            changes += 1
+            guard let coming else { return false }
+            contents = coming
+            self.coming = nil
+            return true
+        }
     }
     func takeTicketDenial() -> Bool { false }
     func steadyCounts() -> SteadyCounts? { nil }
@@ -108,11 +115,16 @@ private final class Studio: @unchecked Sendable {
 
     func checks(later: Duration = .zero) async throws {
         let flow = try #require(await source.flow)
+        let plan = plan(for: await source.captureSurvey())
+        let stream = streams.last
         let found = FoundScreen(
-            plan: plan(for: await source.captureSurvey()),
+            plan: plan,
             startedAt: .now + later,
             listed: world.survey().owners,
-            makeFilter: { _ in SCContentFilter() }
+            makeFilter: { _ in
+                stream?.prepares(plan)
+                return SCContentFilter()
+            }
         )
         await source.use(found, for: flow)
     }
@@ -176,11 +188,13 @@ func streamsLeaveAttachedWindowsOutOnlyWhenBrowsersAreNamedByWindow(
     studio.world.opens(3, of: 20)
     try await studio.checks()
     #expect(stream.updates == 1)
+    #expect(stream.shown.exceptions == [2, 3])
     #expect(await studio.isOpen())
     studio.world.opens(4, of: 10, title: "Private Browsing")
     #expect(await !studio.isOpen())
     try await studio.checks()
     #expect(stream.updates == 1)
+    #expect(stream.shown.exceptions == [2, 3] && stream.shown.isWindowByWindow)
     #expect(await !studio.isOpen())
     await studio.source.stop()
 }
