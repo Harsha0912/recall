@@ -12,7 +12,7 @@ let modes = ["none", "shot", "same-config", "toggled-config", "same-filter", "to
 let mode = CommandLine.arguments.dropFirst().first ?? ""
 guard modes.contains(mode) else { exit(65) }
 
-func clock() -> Double {
+func machNow() -> Double {
     var base = mach_timebase_info_data_t()
     mach_timebase_info(&base)
     return Double(mach_absolute_time()) * Double(base.numer) / Double(base.denom) / 1e9
@@ -61,7 +61,7 @@ final class Pictures: NSObject, SCStreamOutput, @unchecked Sendable {
         var base = mach_timebase_info_data_t()
         mach_timebase_info(&base)
         let time = shown.map { Double($0) * Double(base.numer) / Double(base.denom) / 1e9 } ?? 0
-        all.append(Picture(arrived: clock(), shown: time, isWhite: read(buffer)))
+        all.append(Picture(arrived: machNow(), shown: time, isWhite: read(buffer)))
     }
 
     func first(after time: Double) -> Picture? {
@@ -141,7 +141,7 @@ func run() async throws {
     for changing in [false, true] {
         _ = pictures.take()
         let before = cpu()
-        let began = clock()
+        let began = machNow()
         var delays: [Double] = []
         var missing = 0
         var stale = 0
@@ -149,7 +149,7 @@ func run() async throws {
         var requestFailed = 0
         for step in 0..<20 {
             let due = began + Double(step)
-            try await Task.sleep(for: .seconds(max(0, due - clock())))
+            try await Task.sleep(for: .seconds(max(0, due - machNow())))
             if changing {
                 isWhite.toggle()
                 window.backgroundColor = isWhite ? .white : .black
@@ -157,7 +157,7 @@ func run() async throws {
                 CATransaction.flush()
                 try await Task.sleep(for: .milliseconds(60))
             }
-            let asked = clock()
+            let asked = machNow()
             flip.toggle()
             do {
                 switch mode {
@@ -183,7 +183,7 @@ func run() async throws {
                 requestFailed += 1
             }
             var found: Picture?
-            while found == nil, clock() < due + 0.95 {
+            while found == nil, machNow() < due + 0.95 {
                 found = pictures.first(after: asked)
                 if found == nil { try await Task.sleep(for: .milliseconds(5)) }
             }
@@ -195,7 +195,7 @@ func run() async throws {
             if found.isWhite != isWhite { stale += 1 }
             if found.shown > 0, found.shown < asked { oldTime += 1 }
         }
-        let seconds = clock() - began
+        let seconds = machNow() - began
         let after = cpu()
         let counts = pictures.take()
         let sorted = delays.sorted()
