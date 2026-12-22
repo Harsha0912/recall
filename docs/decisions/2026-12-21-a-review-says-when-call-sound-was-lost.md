@@ -6,12 +6,12 @@ This extends [Save the last words when a detected call ends](2026-12-21-save-the
 
 - A clip of call sound that could not be saved, for any reason. These saves leave no recovery note, so a database that stays busy loses the clip.
 - Sound dropped before it reached the recorder: a window change that no privacy check cleared, a check that ran late or timed out, a full holding buffer, or Recall playing a preview. This covers system audio only.
-- A recording that had to start again during the call. What was said in between was never captured, and Recall cannot tell whether anyone spoke.
+- A system audio recording that had to start again during the call. What was said in between was never captured, and Recall cannot tell whether anyone spoke.
 - A microphone clip that could not be saved and left no recovery note. This applies to Zoom notes too.
 - Anything a pause drops, even after the call has ended: speech still in memory, a clip being saved, and saved clips of either kind that were waiting for transcription.
 - A word shorter than a second just before a gap, which is too short to become a clip.
 
-A microphone clip that is only waiting in a recovery note is not lost. It joins the review once it is recovered. When notes use only the microphone, a last clip that had to wait like this can leave the review incomplete, because its words were not there when the call ended.
+A microphone clip that is only waiting in a recovery note is not counted as lost. Recall recovers the clip when it next starts, or in the cleanup it runs about every six hours while open. Its words return to the history only after the clip is then transcribed, which may not happen until Recall restarts, and reviews do not survive a restart. So a review can be missing those words without saying so. When notes use only the microphone, a last clip that had to wait like this can leave the review incomplete, because its words were not there when the call ended.
 
 ## With the other warnings
 
@@ -35,7 +35,7 @@ Keeping it would need a recovery note, which `meeting-audio-storage.md` rules ou
 
 ## Limits
 
-Gaps in microphone capture are not reported, such as a change of device or a preview playing. Only lost clips are.
+Gaps in microphone capture are not reported, such as a change of device, a restart of the microphone or a preview playing. Only lost clips are.
 
 A clip is matched to a call by its whole length, including up to a second before the speech and three seconds after it. A clip lost just outside a call can mark that call too.
 
