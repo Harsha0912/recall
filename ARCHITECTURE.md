@@ -454,7 +454,8 @@ The search page is a few static files that the local server serves, and the JSON
       |-- /v1/search, /v1/apps, /v1/speakers, /v1/search/modes
       |-- /v1/frames  -> frame ids and times
       |-- /v1/frame   -> FrameReader decrypts the segment to a 0600 temp file,
-      |                  reads one frame, deletes the file, answers a JPEG
+      |                  reads one frame, answers a JPEG; the last file stays
+      |                  up to 30 idle seconds, or until its segment is deleted
       `-- /v1/context -> the moment on screen then, and the speech around it
 ```
 

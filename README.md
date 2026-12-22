@@ -779,7 +779,7 @@ Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped
 
 How the page gets the token: `recall ui` opens `http://127.0.0.1:3939/ui/#ticket=...`. The ticket works once, within two minutes. The page trades it for a read-only token that can search and look but cannot pause recording, keeps that token in that browser tab only and removes the ticket from the address bar. So your browser history, which a browser may sync to its cloud, only ever holds a used ticket. Closing the tab forgets the token. A bookmark or an old link says to run `recall ui`, and so does an open page after `recall server rotate-token` or a server restart.
 
-How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame, deletes the file and sends the picture. Nothing is cached, on disk or in the browser.
+How frames are shown: the server decrypts that 5-minute video file into a private temporary file, reads one frame and sends the picture. It keeps the decrypted file for up to 30 seconds after the last frame was read from it, so the next frame opens faster. Only the video read last is kept this way. When the recording is deleted, its decrypted file is removed too, usually within a fraction of a second. The browser is told not to cache pictures.
 
 To try the page on made-up history, without your recordings or the Keychain:
 

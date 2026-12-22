@@ -4,10 +4,13 @@ import RecallStorage
 public struct RecentDeleter: Sendable {
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
+    private let playbackFolder: URL
 
-    public init(database: RecallDatabase, mediaFolder: MediaFolder) {
+    public init(database: RecallDatabase, mediaFolder: MediaFolder, playbackFolder: URL? = nil) {
         self.database = database
         self.mediaFolder = mediaFolder
+        self.playbackFolder =
+            playbackFolder ?? EncryptedFileStore.playbackFolder(for: mediaFolder.dataDirectory)
     }
 
     @discardableResult
@@ -33,6 +36,7 @@ public struct RecentDeleter: Sendable {
                 report.fileErrors.append("\(file): \(error)")
             }
         }
+        report.fileErrors += EncryptedFileStore.removeAbandonedPlayback(in: playbackFolder).errors
         do {
             report.driveRemovalQueued = try DriveForgetList.addIfEnabled(
                 files,
