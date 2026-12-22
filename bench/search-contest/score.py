@@ -57,6 +57,18 @@ def handed(key, found):
     return result
 
 
+RANKED = {"rank", "keyword", "deep", "heard", "heardwords", "heardmeaning", "seenwords", "seenmeaning"}
+
+
+def counts(name, group):
+    first = sum(row["rank"] == 1 for row in group)
+    five = sum(0 < row["rank"] <= 5 for row in group)
+    ten = sum(0 < row["rank"] <= 10 for row in group)
+    found = sum(row["rank"] > 0 for row in group)
+    both = sum(row["both"] for row in group)
+    print(f"{name:28} n {len(group):3} first {first:3} five {five:3} ten {ten:3} any {found:3} both {both:3}")
+
+
 def timing(found):
     times = sorted(row["ms"] for row in found[1:])
     middle, slow = statistics.median(times), times[int(len(times) * 0.95)]
@@ -67,34 +79,39 @@ def main(answers, *runs):
     key = json.load(open(answers, encoding="utf-8"))
     real = [question for question in key if question["answer"]]
     none = [question for question in key if not question["answer"]]
+    print("KEY", " ".join(q["id"] for q in key))
     for run in runs:
         way, path = run.split("=", 1)
         found = rows(path)
         if len(found) != len(key):
             raise SystemExit("inconclusive: missing questions")
         print("==", way, timing(found))
-        if found[0]["hits"] or way.startswith(("rank", "keyword")):
+        if way in RANKED:
             scores = ranked(key, found)
             for kind in sorted({question["kind"] for question in real}) + ["all"]:
-                group = [scores[q["id"]] for q in real if kind in (q["kind"], "all")]
-                first = sum(row["rank"] == 1 for row in group)
-                five = sum(0 < row["rank"] <= 5 for row in group)
-                ten = sum(row["rank"] > 0 for row in group)
-                both = sum(row["both"] for row in group)
-                print(f"{kind:13} n {len(group):3} first {first:3} five {five:3} ten {ten:3} screen+speech {both:3}")
+                group = [q for q in real if q["kind"] == kind or kind == "all" and not q.get("extra")]
+                counts(kind, [scores[q["id"]] for q in group])
+                for need in ("screen", "speech"):
+                    only = [scores[q["id"]] for q in group if q["needs"] == [need]]
+                    if only and len(only) < len(group):
+                        counts(f"  {kind}, {need} only", only)
+            print("RANKS", way, " ".join(str(scores[q["id"]]["rank"]) for q in key))
             silent = sum(scores[q["id"]]["silent"] for q in none)
             print(f"no answer     n {len(none):3} without a warning {silent}")
         else:
             scores = handed(key, found)
             groups = collections.defaultdict(list)
             for question in real:
+                if question.get("extra"):
+                    groups[question["kind"]].append(scores[question["id"]])
+                    continue
                 groups["+".join(sorted(question["needs"]))].append(scores[question["id"]])
                 groups["all"].append(scores[question["id"]])
             for name, group in sorted(groups.items()):
                 time = sum(row["time"] for row in group)
                 text = sum(row["text"] for row in group)
                 size = statistics.median(row["bytes"] for row in group)
-                print(f"{name:15} n {len(group):3} right time {time:3} answer in text {text:3} bytes {size:.0f}")
+                print(f"{name:20} n {len(group):3} right time {time:3} answer in text {text:3} bytes {size:.0f}")
 
 
 if __name__ == "__main__":

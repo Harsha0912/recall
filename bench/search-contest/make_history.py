@@ -159,6 +159,31 @@ def dated(rng, moment, at):
     return question | {"kind": "with a time", "q": question["q"].rstrip("?. ") + " " + when}
 
 
+def two(text):
+    found = [w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 3 and w not in SMALL]
+    found = list(dict.fromkeys(found))
+    if len(found) < 2:
+        return None
+    longest = sorted(found, key=len, reverse=True)[:2]
+    return sorted(longest, key=found.index)
+
+
+def paired(rng, moment):
+    said = [turn["text"] for turn in moment["speech"] if two(turn["text"])]
+    shown = [line for line in moment["screen"] if two(line)]
+    if not said or not shown:
+        return []
+    asked = []
+    for place, needs, lines in (("said", "speech", said), ("shown", "screen", shown)):
+        words = " ".join(two(rng.choice(lines)))
+        for kind, text in (("two words", words), ("two words typo", week.mistyped(rng, words))):
+            asked.append(
+                {"kind": f"{kind} {place}", "q": text, "answer": text, "accept": [], "needs": [needs]}
+                | {"extra": True}
+            )
+    return asked
+
+
 def like(rng, background, moment, at, days, windows):
     rows = []
     changed = any(question["kind"] == "changed" for question in moment["questions"])
@@ -194,7 +219,8 @@ def build(folder, days, seed, output, answers):
         fixed += rows
         shown.append((moment, at))
         windows.append((at - QUIET, end + QUIET))
-        for number, question in enumerate(moment["questions"] + [dated(rng, moment, at)]):
+        extra = paired(random.Random(f"{seed} {moment['id']}"), moment)
+        for number, question in enumerate(moment["questions"] + [dated(rng, moment, at)] + extra):
             row = {"id": f"{moment['id']}-{number}", "m": moment["id"], "from": at, "to": end}
             key.append(row | question)
     for moment, at in shown:

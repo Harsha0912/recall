@@ -61,6 +61,17 @@ enum Gauge {
     }
 }
 
+let looks: [String: (mode: SearchMode, kind: SearchKind, limit: Int)] = [
+    "rank": (.hybrid, .all, 10),
+    "keyword": (.keyword, .all, 10),
+    "deep": (.hybrid, .all, 100),
+    "heard": (.hybrid, .audio, 10),
+    "heardwords": (.keyword, .audio, 100),
+    "heardmeaning": (.meaning, .audio, 100),
+    "seenwords": (.keyword, .screen, 100),
+    "seenmeaning": (.meaning, .screen, 100),
+]
+
 func milliseconds(since start: ContinuousClock.Instant) -> Double {
     ((ContinuousClock.now - start) / .milliseconds(1) * 100).rounded() / 100
 }
@@ -180,11 +191,12 @@ func ask(
         var reply = ""
         var warned = false
         let start = ContinuousClock.now
-        if way == "rank" || way == "keyword" {
+        if let look = looks[way] {
             var request = SearchRequest(
                 query: question.q,
-                mode: way == "rank" ? .hybrid : .keyword,
-                limit: 10
+                mode: look.mode,
+                kind: look.kind,
+                limit: look.limit
             )
             request.groupsRepeatedSpeech = true
             let response = try await search.localSearch(request)
