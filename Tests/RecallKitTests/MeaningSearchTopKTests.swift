@@ -169,6 +169,14 @@ struct MeaningSearchTopKTests {
             let filtered = try search.nearestMoments(to: [1], filter: everything, limit: limit)
             #expect(straight == filtered)
             #expect(straight.count == min(limit, 60))
+            #expect(
+                try search.nearestDirectly(
+                    .moment,
+                    to: [1],
+                    filter: VectorFilter(),
+                    limit: limit
+                ) == straight
+            )
         }
     }
 
@@ -287,6 +295,76 @@ struct MeaningSearchTopKTests {
         #expect(
             try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 1)
                 == [.init(ownerID: 1, chunk: 0, similarity: 1)]
+        )
+    }
+
+    @Test func recordingsOfRecallsOwnWindowsStayOutOfAStraightScan() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        let count = 1_200
+        for index in 0..<count {
+            let copied = index % 4 != 0
+            try database.moments.insert(
+                Moment(
+                    timestamp: MeaningFixture.start.addingTimeInterval(Double(index) * 60),
+                    appName: copied ? "Recall" : "Notes",
+                    bundleID: copied ? OwnApp.bundleID : "com.example.notes",
+                    windowTitle: "Page",
+                    text: "moment \(index)",
+                    source: .accessibility
+                )
+            )
+        }
+        var random = SeededGenerator(seed: 0xC0B1)
+        try database.inTransaction {
+            for row in 1...count {
+                let copied = (row - 1) % 4 != 0
+                let score = Float(Int.random(in: -9...9, using: &random)) + (copied ? 4 : 0)
+                try link(score, to: row, chunk: 0, in: database)
+            }
+        }
+        let search = MeaningSearch(store: database.embeddings, model: model)
+        for limit in [0, 1, 10, 40, 120, 299, 300, 301, 2_000, Int.max] {
+            let straight = try search.nearestMoments(
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
+            let filtered = try search.nearestMoments(
+                to: [1],
+                filter: VectorFilter(since: .distantPast),
+                limit: limit
+            )
+            #expect(straight == filtered)
+            #expect(straight.count == min(limit, 300))
+            #expect(straight.allSatisfy { ($0.ownerID - 1) % 4 == 0 })
+        }
+        for limit in [2_000, Int.max] {
+            #expect(
+                try search.nearestDirectly(
+                    .moment,
+                    to: [1],
+                    filter: VectorFilter(),
+                    limit: limit
+                )?.count == 300
+            )
+        }
+        try database.inTransaction {
+            for row in 1...count where (row - 1) % 4 != 0 {
+                try link(50, to: row, chunk: 1, in: database)
+            }
+        }
+        #expect(
+            try search.nearestDirectly(.moment, to: [1], filter: VectorFilter(), limit: 10) == nil
+        )
+        #expect(
+            try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 10)
+                == search.nearestMoments(
+                    to: [1],
+                    filter: VectorFilter(since: .distantPast),
+                    limit: 10
+                )
         )
     }
 

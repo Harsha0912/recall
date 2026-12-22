@@ -52,7 +52,7 @@ struct MeaningSearch {
         return matches.top()
     }
 
-    private func nearestDirectly(
+    func nearestDirectly(
         _ kind: EmbeddedKind,
         to query: [Float],
         filter: VectorFilter,
@@ -60,8 +60,10 @@ struct MeaningSearch {
         betweenPasses: () throws -> Void = {}
     ) throws -> [Match]? {
         guard store.canScanDirectly(filter) else { return nil }
+        guard limit > 0 else { return [] }
+        let wanted = kind == .moment ? max(limit, min(limit, 100_000) * 4 + 100) : limit
         let deletions = try store.deletions()
-        var matches = TopMatches(limit: limit)
+        var matches = TopMatches(limit: wanted)
         try store.scoreChunks(
             kind,
             model: model,
@@ -73,7 +75,14 @@ struct MeaningSearch {
                 )
             }
         )
-        return try store.deletions() == deletions ? matches.top() : nil
+        var found = matches.top()
+        if kind == .moment {
+            let all = found.count < wanted
+            let searchable = try store.searchableMoments(found.map(\.ownerID))
+            found = Array(found.filter { searchable.contains($0.ownerID) }.prefix(limit))
+            guard all || found.count == limit else { return nil }
+        }
+        return try store.deletions() == deletions ? found : nil
     }
 
     private struct TopMatches {

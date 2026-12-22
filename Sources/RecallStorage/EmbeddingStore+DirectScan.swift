@@ -13,6 +13,28 @@ extension EmbeddingStore {
         filter == VectorFilter() && hidden.isEmpty
     }
 
+    package func searchableMoments(_ rowIDs: [Int64]) throws -> Set<Int64> {
+        let shown = try HiddenFunction.shownSQL(hidden, table: "m.")
+        var kept: Set<Int64> = []
+        for start in stride(from: 0, to: rowIDs.count, by: Self.vectorPageSize) {
+            try Task.checkCancellation()
+            try database.locked {
+                let statement = try database.prepare(
+                    """
+                    SELECT 1 FROM moments AS m
+                    WHERE m.rowid = ? AND \(MomentStore.originalSQL("m.")) AND \(shown)
+                    """
+                )
+                for id in rowIDs[start..<min(start + Self.vectorPageSize, rowIDs.count)] {
+                    try statement.reset()
+                    try statement.bind(id, at: 1)
+                    if try statement.step() { kept.insert(id) }
+                }
+            }
+        }
+        return kept
+    }
+
     package func scoreChunks(
         _ kind: EmbeddedKind,
         model: String,
