@@ -86,12 +86,8 @@ struct MeetingNotesDraft: Equatable {
         }
     }
 
-    func context(range: MeetingNotesRange, app: MeetingApp) -> String {
-        range.context(
-            participants: participants,
-            invited: invitedNames,
-            micOnly: app.usesMicrophoneOnly
-        )
+    func context(range: MeetingNotesRange, micOnly: Bool) -> String {
+        range.context(participants: participants, invited: invitedNames, micOnly: micOnly)
     }
 
     var export: String {
@@ -127,7 +123,7 @@ struct MeetingNotesPreview: Sendable {
     static func load(
         context: CaptureContext,
         range: MeetingNotesRange,
-        app: MeetingApp,
+        micOnly: Bool,
         noticed: Date? = nil
     ) async throws -> Self {
         try Task.checkCancellation()
@@ -139,7 +135,7 @@ struct MeetingNotesPreview: Sendable {
             speaker: nil,
             limit: limit + 1,
             withTextOnly: true,
-            micOnly: app.usesMicrophoneOnly
+            micOnly: micOnly
         )
         try Task.checkCancellation()
         let observations = try context.database.moments.windowObservations(
@@ -164,7 +160,7 @@ struct MeetingNotesPreview: Sendable {
         return try preview(
             records,
             range: range,
-            app: app,
+            micOnly: micOnly,
             hidden: hidden,
             noticed: noticed
         )
@@ -173,7 +169,7 @@ struct MeetingNotesPreview: Sendable {
     static func preview(
         _ records: [TranscriptRecord],
         range: MeetingNotesRange,
-        app: MeetingApp,
+        micOnly: Bool,
         hidden: [DateInterval],
         noticed: Date? = nil
     ) throws -> Self {
@@ -182,7 +178,7 @@ struct MeetingNotesPreview: Sendable {
             index,
             entry -> MeetingNotesLine? in
             try Task.checkCancellation()
-            guard !app.usesMicrophoneOnly || entry.stream == .mic,
+            guard !micOnly || entry.stream == .mic,
                 range.permits(startedAt: entry.startedAt, endedAt: entry.endedAt, hidden: hidden)
             else { return nil }
             return MeetingNotesLine(
@@ -195,7 +191,7 @@ struct MeetingNotesPreview: Sendable {
         }
         try Task.checkCancellation()
         let endsMidSpeech =
-            app.usesMicrophoneOnly
+            micOnly
             && records.contains { entry in
                 entry.stream == .mic && entry.startedAt >= range.start
                     && entry.startedAt < max(range.end, noticed ?? range.end)

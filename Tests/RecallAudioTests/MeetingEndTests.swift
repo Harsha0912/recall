@@ -13,7 +13,7 @@ private struct WordsOnly: SpeechCheck {
 }
 
 private struct EndingCall {
-    let app = ListedApp(processID: 10, bundleID: "com.example.meeting")
+    let app: ListedApp
     let next = ListedApp(processID: 20, bundleID: "com.example.other-meeting")
     let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
     let survey = FakeSurvey(AudioSilence(bundleIDs: []))
@@ -30,10 +30,13 @@ private struct EndingCall {
     let recorder: AudioRecorder
 
     init(
+        app bundleID: String = "com.example.meeting",
         handler other: (any AudioChunkHandler)? = nil,
         context: CaptureContext? = nil,
         busyRetry: BusyRetry = .standard
     ) throws {
+        let app = ListedApp(processID: 10, bundleID: bundleID)
+        self.app = app
         let (clock, survey, control, epoch) = (clock, survey, control, epoch)
         let onControl = onControl
         let deadline = deadline
@@ -447,6 +450,7 @@ struct MeetingEndTests {
     }
 
     private func busyCall(
+        app: String = "com.example.meeting",
         onRetry: OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>
     ) throws -> (call: EndingCall, writer: RecallDatabase) {
         let base = try makeTestContext()
@@ -456,6 +460,7 @@ struct MeetingEndTests {
         let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
         database.database.setBusyTimeout(milliseconds: 0)
         let call = try EndingCall(
+            app: app,
             context: CaptureContext(
                 config: base.config,
                 hardware: base.hardware,
@@ -467,14 +472,14 @@ struct MeetingEndTests {
         return (call, writer)
     }
 
-    @Test(arguments: [false, true])
-    func aDeleteDuringABusySaveDropsThatClipAndTheCallGoesOn(databaseFreesUp: Bool)
+    @Test(arguments: ["com.example.meeting", "us.zoom.xos"], [false, true])
+    func aDeleteDuringABusySaveDropsThatClipAndTheCallGoesOn(app: String, databaseFreesUp: Bool)
         async throws
     {
         let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
             initialState: nil
         )
-        let (call, writer) = try busyCall(onRetry: onRetry)
+        let (call, writer) = try busyCall(app: app, onRetry: onRetry)
         let request = call.at(14.9)
         let asked = OSAllocatedUnfairLock(initialState: false)
         onRetry.withLock {
@@ -506,12 +511,12 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.count == 1)
     }
 
-    @Test(arguments: [false, true])
-    func aDeleteWhileTheLastClipIsSavedDropsIt(databaseFreesUp: Bool) async throws {
+    @Test(arguments: ["com.example.meeting", "us.zoom.xos"], [false, true])
+    func aDeleteWhileTheLastClipIsSavedDropsIt(app: String, databaseFreesUp: Bool) async throws {
         let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
             initialState: nil
         )
-        let (call, writer) = try busyCall(onRetry: onRetry)
+        let (call, writer) = try busyCall(app: app, onRetry: onRetry)
         onRetry.withLock {
             $0 = { [control = call.control, request = call.at(15)] writer in
                 control.withLock { $0.discardBuffersRequestedAt = request }
