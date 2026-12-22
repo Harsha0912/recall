@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StorageSummary: View {
     let measure: @Sendable () async throws -> StorageSnapshot
+    var limitNote: String?
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
@@ -41,6 +42,8 @@ struct StorageSummary: View {
             } else {
                 Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.secondary)
             }
+        } footer: {
+            if let limitNote { SettingsNote(limitNote) }
         }
         .task(id: request, priority: .utility) {
             let result = try? await measure()
