@@ -177,29 +177,9 @@ struct MeaningSearchTopKTests {
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let database = fixture.database
         for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
-        func link(_ score: Float, to row: Int, chunk: Int) throws -> Int64 {
-            let vector = try database.database.prepare(
-                "INSERT INTO embedding_vectors (chunk_key, vector) VALUES (randomblob(16), ?)"
-            )
-            try vector.bind(VectorBlob.encode([score]), at: 1)
-            _ = try vector.step()
-            let id = database.database.lastInsertRowID
-            let link = try database.database.prepare(
-                """
-                INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector, vector_id)
-                VALUES (?, ?, ?, zeroblob(0), ?)
-                """
-            )
-            try link.bind(row, at: 1)
-            try link.bind(model, at: 2)
-            try link.bind(chunk, at: 3)
-            try link.bind(id, at: 4)
-            _ = try link.step()
-            return id
-        }
-        _ = try link(1, to: 1, chunk: 0)
-        _ = try link(2, to: 2, chunk: 0)
-        let old = try link(9, to: 3, chunk: 0)
+        try link(1, to: 1, chunk: 0, in: database)
+        try link(2, to: 2, chunk: 0, in: database)
+        let old = try link(9, to: 3, chunk: 0, in: database)
         let search = MeaningSearch(store: database.embeddings, model: model)
 
         let found = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 5) {
@@ -207,7 +187,7 @@ struct MeaningSearchTopKTests {
                 from: MeaningFixture.start.addingTimeInterval(120),
                 to: .distantFuture
             )
-            #expect(try link(-5, to: 1, chunk: 1) == old)
+            #expect(try link(-5, to: 1, chunk: 1, in: database) == old)
         }
 
         #expect(
@@ -215,6 +195,98 @@ struct MeaningSearchTopKTests {
                 .init(ownerID: 2, chunk: 0, similarity: 2),
                 .init(ownerID: 1, chunk: 0, similarity: 1),
             ]
+        )
+    }
+
+    @discardableResult
+    private func link(_ score: Float, to row: Int, chunk: Int, in database: RecallDatabase) throws
+        -> Int64
+    {
+        let vector = try database.database.prepare(
+            "INSERT INTO embedding_vectors (chunk_key, vector) VALUES (randomblob(16), ?)"
+        )
+        try vector.bind(VectorBlob.encode([score]), at: 1)
+        _ = try vector.step()
+        let id = database.database.lastInsertRowID
+        let link = try database.database.prepare(
+            """
+            INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector, vector_id)
+            VALUES (?, ?, ?, zeroblob(0), ?)
+            """
+        )
+        try link.bind(row, at: 1)
+        try link.bind(model, at: 2)
+        try link.bind(chunk, at: 3)
+        try link.bind(id, at: 4)
+        _ = try link.step()
+        return id
+    }
+
+    @Test(arguments: [0, 1, 700])
+    func aStraightScanReadsPastAFullPageOfSharedVectors(extra: Int) throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        let count = EmbeddingStore.chunkPageSize + extra
+        try database.inTransaction {
+            for chunk in 0..<count - 1 {
+                try link(Float(chunk % 5), to: 1 + chunk % 2, chunk: chunk, in: database)
+            }
+            try link(9, to: 3, chunk: 0, in: database)
+        }
+        let search = MeaningSearch(store: database.embeddings, model: model)
+
+        let straight = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 3)
+
+        #expect(straight.first == .init(ownerID: 3, chunk: 0, similarity: 9))
+        #expect(
+            try straight
+                == search.nearestMoments(
+                    to: [1],
+                    filter: VectorFilter(since: .distantPast),
+                    limit: 3
+                )
+        )
+    }
+
+    @Test func aMomentIndexedDuringAScanWaitsForTheNextSearch() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<3 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        try link(1, to: 1, chunk: 0, in: database)
+        try link(2, to: 2, chunk: 0, in: database)
+        let search = MeaningSearch(store: database.embeddings, model: model)
+        let old: [MeaningSearch.Match] = [
+            .init(ownerID: 2, chunk: 0, similarity: 2),
+            .init(ownerID: 1, chunk: 0, similarity: 1),
+        ]
+
+        let during = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 5) {
+            try link(9, to: 3, chunk: 0, in: database)
+        }
+        let next = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 5)
+
+        #expect(during == old)
+        #expect(next == [.init(ownerID: 3, chunk: 0, similarity: 9)] + old)
+    }
+
+    @Test func hiddenMomentsNeverUseUpPlacesInASearch() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        try fixture.addMoment("shown", app: "Notes")
+        for index in 1...3 { try fixture.addMoment("kept back \(index)", app: "Vault") }
+        for row in 1...4 { try link(Float(row), to: row, chunk: 0, in: database) }
+        let hidden = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+        let search = MeaningSearch(store: hidden.embeddings, model: model)
+
+        #expect(database.embeddings.canScanDirectly(VectorFilter()))
+        #expect(!hidden.embeddings.canScanDirectly(VectorFilter()))
+        #expect(
+            try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 1)
+                == [.init(ownerID: 1, chunk: 0, similarity: 1)]
         )
     }
 
