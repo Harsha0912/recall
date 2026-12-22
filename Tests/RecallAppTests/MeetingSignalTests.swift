@@ -123,13 +123,15 @@ private func meetingRead(_ snapshot: MeetingSignalSnapshot?, enabled: Set<Meetin
 
 @Test func meetingCatalogIsRestrictedToNativeAppIdentities() {
     #expect(
-        Set(MeetingApp.allCases.map(\.bundleID)) == [
+        Set(MeetingApp.allCases.compactMap(\.bundleID)) == [
             "com.microsoft.teams2", "us.zoom.xos", "Cisco-Systems.Spark",
         ]
     )
     #expect(MeetingApp.teams.displayName == "Microsoft Teams")
     #expect(MeetingApp.zoom.displayName == "Zoom")
     #expect(MeetingApp.webex.displayName == "Webex")
+    #expect(MeetingApp.meet.displayName == "Google Meet")
+    #expect(MeetingApp.meet.bundleID == nil)
 }
 
 @Test func meetingSignalKeepsAStoppedCallSuppressedAcrossMicrophoneGaps() {

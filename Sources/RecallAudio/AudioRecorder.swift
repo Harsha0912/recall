@@ -239,6 +239,21 @@ public actor AudioRecorder: CaptureSource {
         return asked
     }
 
+    func holdsMicrophoneClip(startedBy end: Date) async -> Bool {
+        for recorder in recorders where recorder.stream == .mic {
+            if await recorder.holdsClip(startedBy: end) { return true }
+        }
+        return false
+    }
+
+    func failedMicrophoneSaves() async -> Int {
+        var failed = 0
+        for recorder in recorders where recorder.stream == .mic {
+            failed += await recorder.failedSaves
+        }
+        return failed
+    }
+
     public func isHoldingAudio() async -> Bool {
         for recorder in recorders where await recorder.isHoldingAudio {
             return true
