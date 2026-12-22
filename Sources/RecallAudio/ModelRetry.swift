@@ -5,7 +5,7 @@ final class ModelRetry: Sendable {
     private struct State {
         var recording = false
         var held = false
-        var unreachable = false
+        var triesAgain = false
         var wait: Duration
         var round = 0
         var timer: Task<Void, Never>?
@@ -40,14 +40,21 @@ final class ModelRetry: Sendable {
             state.recording = recording
             state.cancel()
             state.wait = first
-            if state.unreachable { schedule(&state) }
+            if state.triesAgain { schedule(&state) }
         }
     }
 
     func modelUnreachable() {
         state.withLock { state in
             state.held = true
-            state.unreachable = true
+            state.triesAgain = true
+            schedule(&state)
+        }
+    }
+
+    func tryAgainLater() {
+        state.withLock { state in
+            state.triesAgain = true
             schedule(&state)
         }
     }
@@ -55,7 +62,7 @@ final class ModelRetry: Sendable {
     func modelUnavailable() {
         state.withLock { state in
             state.held = true
-            state.unreachable = false
+            state.triesAgain = false
             state.cancel()
         }
     }
@@ -64,7 +71,7 @@ final class ModelRetry: Sendable {
         let catchUp = state.withLock { state -> (@Sendable () -> Void)? in
             guard state.held else { return nil }
             state.held = false
-            state.unreachable = false
+            state.triesAgain = false
             state.wait = first
             state.cancel()
             return state.catchUp
@@ -86,7 +93,7 @@ final class ModelRetry: Sendable {
     private func fire(_ round: Int) {
         let catchUp = state.withLock { state -> (@Sendable () -> Void)? in
             guard state.recording, state.round == round else { return nil }
-            state.unreachable = false
+            state.triesAgain = false
             state.cancel()
             return state.catchUp
         }

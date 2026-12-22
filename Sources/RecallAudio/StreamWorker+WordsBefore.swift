@@ -12,7 +12,9 @@ extension StreamWorker {
         let earlier = try waitingClips(leadingTo: chunk.startedAt, besides: own)
         droppable.insert(own)
         defer { droppable.remove(own) }
+        try await listenToClipsSetAside(before: chunk.startedAt)
         for clip in earlier where !droppedLate.contains(own) {
+            if try await holdBack(clip) { continue }
             if await catchUp(clip) { continue }
             if let modelFailure { throw modelFailure }
             needsCatchUp = true
@@ -35,7 +37,7 @@ extension StreamWorker {
                 of: stream,
                 startedBefore: start,
                 endedAfter: start,
-                excluding: skippedSegments.union([own])
+                excluding: skippedSegments.union(setAside.waiting).union([own])
             )
             guard let first = clips.first else { return earlier }
             earlier = clips + earlier
@@ -81,7 +83,7 @@ extension StreamWorker {
         Set(queuedClips).union(segmentInProgress.map { [$0] } ?? [])
     }
 
-    private func listenOnly(to clip: AudioSegment) async throws {
+    func listenOnly(to clip: AudioSegment) async throws {
         guard let identity = clip.identity, !heardWords.hasHeard(identity) else { return }
         let deletes = heardWords.deletes(of: clip.stream)
         do {

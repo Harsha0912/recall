@@ -366,7 +366,7 @@ struct ClipStartTests {
         }
         try await pipeline.handle(try rig.clip(other, at: 14))
         await pipeline.waitUntilIdle()
-        #expect(try rig.texts() == ["one moment"])
+        #expect(try rig.texts() == ["[REDACTED:password] then coffee", "one moment"])
         broken.withLock { $0 = false }
         await pipeline.catchUp()
         await pipeline.waitUntilIdle()

@@ -28,6 +28,8 @@ actor StreamWorker {
     private var isRunning = false
     var stretch: SpeechStretch?
     var needsCatchUp = true
+    var setAside = SetAside()
+    var lastHeard: AudioSegment.Identity?
     var skippedSegments: Set<AudioSegment.Identity> = []
     var deferredSegments: Set<AudioSegment.Identity> = []
     var segmentInProgress: AudioSegment.Identity?
@@ -101,6 +103,12 @@ actor StreamWorker {
         deferredSegments = []
         skippedSegments.formUnion(dropped)
         dropQueue()
+        let waiting = setAside.waiting
+        dropped.forEach { setAside.remove($0) }
+        if setAside.waiting != waiting.subtracting(dropped) {
+            needsCatchUp = true
+            startIfIdle()
+        }
         return dropped
     }
 
@@ -133,7 +141,8 @@ actor StreamWorker {
                 await process(chunk)
                 segmentInProgress = nil
             } else if needsCatchUp, storedAudio != nil {
-                needsCatchUp = await catchUpOneSegment()
+                needsCatchUp = false
+                if await catchUpOneSegment() { needsCatchUp = true }
             } else {
                 break
             }
@@ -188,6 +197,7 @@ actor StreamWorker {
             counts.transcribed += 1
             counts.lastError = nil
             currentFailure = nil
+            settled(chunk.audioSegment?.identity)
         } catch is TranscriptSaver.SourceChanged {
             needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
@@ -196,6 +206,7 @@ actor StreamWorker {
             }
         } catch {
             needsCatchUp = needsCatchUp || chunk.audioSegmentID != nil
+            setAside.mayBeBroken = true
             record(failure: error.localizedDescription)
         }
     }
@@ -210,6 +221,7 @@ actor StreamWorker {
         let deletes = heardWords.deletes(of: stream)
         let heard = try await transcriber.listen(to: samples)
         modelRetry.modelLoaded()
+        lastHeard = audioSegment?.identity
         let lines = transcriber.lines(from: heard, stream: stream, startedAt: startedAt)
         let clip = heardWords.hear(
             lines,
@@ -290,8 +302,8 @@ actor StreamWorker {
         )
     }
 
-    func recordOnce(failure: String, segment: AudioSegment.Identity?) {
-        guard let segment, currentFailure?.segment == segment else {
+    func recordOnce(failure: String, segment: AudioSegment.Identity?, isRepeat: Bool = false) {
+        guard let segment, isRepeat || currentFailure?.segment == segment else {
             record(failure: failure, segment: segment)
             return
         }
