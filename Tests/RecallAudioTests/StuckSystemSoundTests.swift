@@ -38,6 +38,8 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
     private var switches = 0
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var holdsClosing = false
+    private var beforeOpening: (@Sendable () -> Void)?
+    private var duringSwitch: (@Sendable () -> Void)?
     private var closing: [CheckedContinuation<Void, Never>] = []
 
     init(clock: TestClock) { self.clock = clock }
@@ -61,6 +63,14 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
     var mainFilter: SystemAudioFilter? { lock.withLock { main?.filter } }
 
     var isClosingOld: Bool { lock.withLock { !closing.isEmpty } }
+
+    func beforeNextOpening(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { beforeOpening = action }
+    }
+
+    func duringNextSwitch(_ action: @escaping @Sendable () -> Void) {
+        lock.withLock { duringSwitch = action }
+    }
 
     func holdClosing() { lock.withLock { holdsClosing = true } }
 
@@ -119,6 +129,11 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
+        let action = lock.withLock {
+            defer { beforeOpening = nil }
+            return beforeOpening
+        }
+        action?()
         guard authorized() else { throw CancellationError() }
         let (behavior, closings) = lock.withLock {
             spareOpenings += 1
@@ -145,6 +160,8 @@ private final class StickingSource: SystemAudioSource, @unchecked Sendable {
     func switchToSpare(session: Int) -> Task<Void, Never>? {
         lock.withLock {
             guard main != nil, let spare else { return nil }
+            duringSwitch?()
+            duringSwitch = nil
             main = spare
             self.spare = nil
             switches += 1
@@ -706,7 +723,7 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
 @Test func aPieceFromBeforeTheSwitchIsLeftOut() async throws {
     let rig = try await StuckRig(playing: [call])
     await rig.getStuckAndTry()
-    rig.source.play([call.processID: callLevel], from: rig.clock.wall(at: 14), seconds: 1)
+    rig.source.play([call.processID: callLevel], from: rig.clock.wall(at: 14), seconds: 0.3)
     #expect(await rig.tryEnded())
     try #require(rig.source.switchCount == 1)
 
@@ -804,4 +821,136 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
 
     #expect(rig.input.statusNote() == "another note; " + SystemAudioInput.onlySilence)
     await rig.recorder.stop()
+}
+
+@Test func aWindowChangeBeforeTheOpeningStopsIt() async throws {
+    let rig = try await StuckRig(playing: [call])
+    let (clock, windowEvents) = (rig.clock, rig.windowEvents)
+    rig.source.beforeNextOpening {
+        clock.set(clock.now.addingTimeInterval(0.1))
+        windowEvents.fire()
+    }
+
+    await rig.getStuckAndTry()
+
+    #expect(await rig.tryEnded())
+    #expect(rig.source.spareCount == 0)
+    #expect(rig.input.savingNothing() == nil)
+    await rig.recorder.stop()
+}
+
+@Test func aPrivateWindowJustBeforeTheSwitchKeepsItsSoundOut() async throws {
+    let rig = try await StuckRig(playing: [call])
+    await rig.getStuckAndTry()
+    try #require(rig.source.isListening)
+
+    rig.windowEvents.fire()
+    rig.survey.set(
+        AudioSilence(bundleIDs: [], everything: true, reason: "a private window is open")
+    )
+    rig.source.play([call.processID: callLevel], from: rig.clock.wall(at: 14), seconds: 0.4)
+    #expect(await eventually(within: 20) { rig.source.switchCount == 1 })
+    rig.source.play([call.processID: 0.7], from: rig.clock.wall(at: 14.4), seconds: 1.6)
+    rig.clock.set(rig.clock.wall(at: 16))
+    await rig.input.refreshFilter()
+    await rig.play([call.processID: 0.7], from: 16, until: 22)
+
+    #expect(await rig.savedSeconds(of: 0.7) == 0)
+    #expect(rig.seconds(of: callLevel) <= 6)
+}
+
+@Test func aPauseDuringTheSwitchSavesNothingMore() async throws {
+    let rig = try await StuckRig(playing: [call])
+    let conditions = rig.conditions
+    rig.source.duringNextSwitch { conditions.pause() }
+    await rig.getStuckAndTry()
+
+    rig.playOnly([call.processID: callLevel], from: 14, until: 15)
+    #expect(await eventually(within: 20) { rig.source.switchCount == 1 })
+    rig.playOnly([call.processID: 0.7], from: 15, until: 18)
+    await rig.input.refreshFilter()
+    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+
+    #expect(rig.source.openCaptures == 0)
+    #expect(await rig.savedSeconds(of: 0.7) == 0)
+}
+
+private final class HangingWatch: AudioOutputWatch, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var hangs = false
+    private var waiting = 0
+
+    var isWaiting: Bool { lock.withLock { waiting > 0 } }
+
+    func start(onChange: @escaping @Sendable (AudioOutputEvent) -> Void) -> Bool { true }
+
+    func stop() {}
+
+    func hang() { lock.withLock { hangs = true } }
+
+    func answer() {
+        let count = lock.withLock {
+            hangs = false
+            return waiting
+        }
+        for _ in 0..<count { gate.signal() }
+    }
+
+    func processes() -> [AudioProcess]? {
+        let waits = lock.withLock {
+            if hangs { waiting += 1 }
+            return hangs
+        }
+        if waits { gate.wait() }
+        return []
+    }
+}
+
+@Test func aProcessListThatHangsInAMeetingDoesNotStallTheCheck() async throws {
+    let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+    let source = StickingSource(clock: clock)
+    let watch = HangingWatch()
+    let timer = TestTimer()
+    let input = SystemAudioInput(
+        silencedApps: { AudioSilence(bundleIDs: []) },
+        source: source,
+        runningApps: { [call, player] },
+        now: { clock.instant },
+        refreshInterval: nil,
+        deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+        outputWatch: watch,
+        ledger: AudioHoldLedger(write: { _ in }),
+        ownApp: nil
+    )
+    input.meeting.useManual(false)
+    input.meeting.renew(call)
+    let handler = StopReasons()
+    try await input.start(onSamples: { _ in }, onStop: { handler.add($0) })
+    source.play([:], from: clock.wall(at: 0), seconds: 1)
+    clock.set(clock.wall(at: 1))
+    watch.hang()
+
+    let check = Task { await input.refreshFilter() }
+    #expect(await eventually(within: 20) { watch.isWaiting })
+    #expect(
+        await eventually(within: 20) {
+            timer.releaseAll()
+            return !handler.all.isEmpty
+        }
+    )
+    await check.value
+
+    watch.answer()
+    await input.stop()
+    #expect(source.openCaptures == 0)
+}
+
+private final class StopReasons: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reasons: [String] = []
+
+    var all: [String] { lock.withLock { reasons } }
+
+    func add(_ reason: String) { lock.withLock { reasons.append(reason) } }
 }

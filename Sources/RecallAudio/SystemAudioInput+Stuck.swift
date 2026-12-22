@@ -71,19 +71,20 @@ extension SystemAudioInput {
     static let soundMissing = "an app plays, but its sound does not arrive"
 
     var isMissingSound: Bool {
-        stuck.isStuck || (stuck.isSuspect && spare != nil && !stuck.isTrying)
+        stuck.isStuck
+            || (stuck.isSuspect && spare != nil && !stuck.isTrying && !stuck.secondHeardZeros)
     }
 
+    private var awaitsCheck: Bool { surveyAgain || !windowEventTimes.isEmpty }
+
     func lookForStuckCapture(session current: Int) {
-        let (applied, listed) = lock.withLock { () -> (SystemAudioFilter?, [AudioProcess]) in
+        let (applied, playing) = lock.withLock { () -> (SystemAudioFilter?, [AudioProcess]) in
             guard session == current, let filter = steadyFilter(), stuck.hearsZeros else {
                 return (nil, [])
             }
             return (filter, history.playing)
         }
         guard let applied else { return }
-        var playing = listed
-        if case .only = applied { playing = outputWatch?.processes() ?? [] }
         let plays = !playing.isEmpty && allowedAppPlays(in: playing, through: applied)
         lock.withLock {
             guard session == current, steadyFilter() == applied else { return }
@@ -92,7 +93,7 @@ extension SystemAudioInput {
                 spare?.end()
                 return
             }
-            guard spare == nil, endingSession != current, windowEventTimes.isEmpty,
+            guard spare == nil, endingSession != current, !awaitsCheck,
                 stuck.shouldTry(at: now())
             else { return }
             stuck.beginTry()
@@ -147,14 +148,14 @@ extension SystemAudioInput {
             return self.lock.withLock { self.allows(spare, session: current) }
         }
         let mayOpen: @Sendable () -> Bool = { [weak self] in
-            guard authorized(), let self else { return false }
-            return self.lock.withLock { self.windowEventTimes.isEmpty }
+            guard authorized(), let self, self.lock.withLock({ !self.awaitsCheck }) else {
+                spare.end()
+                return false
+            }
+            return true
         }
         let opening = spare.open { [weak self, source] in
-            guard mayOpen() else {
-                spare.end()
-                throw CancellationError()
-            }
+            guard mayOpen() else { throw CancellationError() }
             try await source.openSpare(
                 session: current,
                 filter: spare.filter,
