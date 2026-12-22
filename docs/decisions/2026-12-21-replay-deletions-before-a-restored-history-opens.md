@@ -48,7 +48,7 @@ Until one of two Macs that share a backup makes a new one, a deletion on either 
 
 A restore that stopped after the database was in place keeps that database on the next try and only saves the missing keys. It does not read deletions sent in between from the old Mac. The same step serves a Mac that lost only its Keychain, where replaying another Mac's open-ended deletion could remove newer history.
 
-Nothing can change the store yet. When something can, it has to remove the old backup first. Records wait only while this Mac still knows about a finished backup in the first store, and they are sent only to the store in use.
+The store changes only when someone leaves a backup behind in another Google account and starts a new one. The old backup stays there with everything deleted since, and later deletions do not reach it. Records wait only while this Mac still knows about a finished backup in the first store, and they are sent only to the store in use.
 
 ## If a record cannot be read
 

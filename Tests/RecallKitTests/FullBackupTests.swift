@@ -138,6 +138,36 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try await mac.restoredTitles() == left)
     }
 
+    @Test func aDeletedPageThatBeganBeforeThePeriodStaysGoneAfterADriveRestore() async throws {
+        let mac = try BackedUpMac()
+        let page = Moment(
+            timestamp: day.addingTimeInterval(1_000),
+            appName: "Notes",
+            bundleID: "com.example.notes",
+            windowTitle: "Long page",
+            text: "Harbor page left open",
+            source: .accessibility,
+            updatedAt: day.addingTimeInterval(1_100)
+        )
+        try mac.database.moments.insert(page)
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        #expect(try await mac.restoredTitles().contains("Long page"))
+        var longer = page
+        longer.updatedAt = day.addingTimeInterval(2_000)
+        #expect(try mac.database.moments.update(longer, replacing: page))
+
+        _ = try mac.database.deleteRecords(
+            from: day.addingTimeInterval(1_900),
+            to: .distantFuture
+        )
+        try await mac.backup().sendDeletions()
+
+        let left = try mac.titles()
+        #expect(left.count == 30 && !left.contains("Long page"))
+        #expect(try await mac.restoredTitles() == left)
+    }
+
     @Test func nothingReadableReachesDrive() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)

@@ -1,6 +1,6 @@
 # Back up the database in parts and restore only to an empty Mac
 
-`HistoryBackup` copies the encrypted database, the settings and the locked keys to a `BackupStore`. `HistoryRestore` brings them back with only the store and the recovery code. The only store so far is a folder, which the tests use. Nothing in the app or the command line calls any of this yet.
+`HistoryBackup` copies the encrypted database, the settings and the locked keys to a `BackupStore`. `HistoryRestore` brings them back with only the store and the recovery code. There are two stores: Google Drive, and a folder that the tests use. Nothing in the app or the command line calls any of this yet.
 
 ## Making a backup
 
@@ -27,7 +27,7 @@ A new line that continues another one remembers the backup it came from. Its fir
 
 When a code opens more than one line, restore does not choose. It lists them with their dates, and it says if one cannot be read.
 
-The line is two small tables, created by the first backup and not by a schema upgrade. A Mac that never makes a backup keeps exactly the database it has.
+The line and its deletions are three small tables, created by the first backup and not by a schema upgrade. A Mac that never makes a backup keeps exactly the database it has.
 
 Before adding them, Recall always keeps an encrypted copy of the database, even an empty one, named and expired like the copies made before an upgrade. It is checked page by page. If the copy fails, no table is added and no backup is made. The copy is made and settled inside one write transaction, so any later deletion finds it, recognizes it and removes it.
 
