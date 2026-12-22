@@ -10,7 +10,7 @@ public enum SecretChecks {
         return startsLikeACard(digits) && passesLuhn(digits)
     }
 
-    static func startsLikeACard(_ digits: [Int]) -> Bool {
+    package static func startsLikeACard(_ digits: [Int]) -> Bool {
         guard let first = digits.first else { return false }
         if (3...6).contains(first) {
             return true
