@@ -4,16 +4,23 @@ import Foundation
 public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
     public static let threshold: Float = 0.5
     public static let retryDelay: TimeInterval = 300
+    public static let patience: Duration = .seconds(5)
     public nonisolated let windowSamples = VadManager.chunkSize
 
     typealias Detector = @Sendable ([Float]) async throws -> Bool
 
     private let load: @Sendable () async throws -> Detector
     private var detector: Detector?
-    private var loading: Task<Detector, Error>?
+    private let patience: Duration
+    private let retryDelay: TimeInterval
+    private var isLoading = false
+    private var stoppedWaiting = false
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var failedAt: Date?
 
     public init() {
+        patience = Self.patience
+        retryDelay = Self.retryDelay
         load = {
             let manager = try await VadManager(config: VadConfig(defaultThreshold: Self.threshold))
             return { samples in
@@ -23,7 +30,13 @@ public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
         }
     }
 
-    init(load: @escaping @Sendable () async throws -> Detector) {
+    init(
+        patience: Duration = SileroSpeechCheck.patience,
+        retryDelay: TimeInterval = SileroSpeechCheck.retryDelay,
+        load: @escaping @Sendable () async throws -> Detector
+    ) {
+        self.patience = patience
+        self.retryDelay = retryDelay
         self.load = load
     }
 
@@ -47,23 +60,46 @@ public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
         if let detector {
             return detector
         }
-        if let failedAt, Date().timeIntervalSince(failedAt) < Self.retryDelay {
+        if let failedAt, Date().timeIntervalSince(failedAt) < retryDelay {
             return nil
         }
-        if let loading { return try? await loading.value }
-        let task = Task { try await load() }
-        loading = task
-        defer { loading = nil }
-        do {
-            let loaded = try await task.value
-            detector = loaded
-            return loaded
-        } catch {
-            failedAt = Date()
-            AudioLog.logger.error(
-                "speech check model unavailable: \(String(describing: error), privacy: .public)"
-            )
-            return nil
+        if !isLoading { startLoading() }
+        guard !stoppedWaiting else { return nil }
+        await waitForLoad()
+        if detector == nil, isLoading, !stoppedWaiting {
+            stoppedWaiting = true
+            AudioLog.logger.error("speech check model is slow to load, saving sound without it")
+        }
+        return detector
+    }
+
+    private func startLoading() {
+        isLoading = true
+        stoppedWaiting = false
+        Task {
+            do {
+                detector = try await load()
+            } catch {
+                failedAt = Date()
+                AudioLog.logger.error(
+                    "speech check model unavailable: \(String(describing: error), privacy: .public)"
+                )
+            }
+            isLoading = false
+            let all = waiting.values
+            waiting = [:]
+            all.forEach { $0.resume() }
+        }
+    }
+
+    private func waitForLoad() async {
+        let id = UUID()
+        await withCheckedContinuation { continuation in
+            waiting[id] = continuation
+            Task {
+                try? await Task.sleep(for: patience)
+                waiting.removeValue(forKey: id)?.resume()
+            }
         }
     }
 }
