@@ -6,7 +6,10 @@ struct FrameHold<Item> {
 
     var maxItems: Int
     var maxBytes: Int
-    private var items: [(item: Item, at: Instant, earliest: Instant, bytes: Int)] = []
+    private typealias Held = (
+        item: Item, at: Instant, earliest: Instant, checkedFrom: Instant?, bytes: Int
+    )
+    private var items: [Held] = []
     private var dropBefore: Instant?
     private var unaccountedSince: Instant?
     private var lastEvent: Instant?
@@ -24,26 +27,41 @@ struct FrameHold<Item> {
 
     var heldTimes: [Instant] { items.map(\.at) }
 
-    func accepts(from time: Instant) -> Bool {
-        unaccountedSince == nil && dropBefore.map { time >= $0 } ?? true
+    func accepts(from time: Instant, checkedFrom: Instant? = nil) -> Bool {
+        (unaccountedSince == nil || accounts(for: lastEvent, checkedFrom: checkedFrom))
+            && dropBefore.map { time >= $0 } ?? true
     }
+
+    private func accounts(for event: Instant?, checkedFrom: Instant?) -> Bool {
+        guard let event, let checkedFrom else { return false }
+        return checkedFrom > event
+    }
+
+    func count(where isMatch: (Item) -> Bool) -> Int { items.count { isMatch($0.item) } }
 
     func holds(_ isMatch: (Item) -> Bool) -> Bool {
         items.contains { isMatch($0.item) }
     }
 
     @discardableResult
-    mutating func add(_ item: Item, capturedAt: Instant, pixelsFrom: Instant? = nil, bytes: Int = 0)
-        -> Bool
-    {
+    mutating func add(
+        _ item: Item,
+        capturedAt: Instant,
+        pixelsFrom: Instant? = nil,
+        checkedFrom: Instant? = nil,
+        bytes: Int = 0
+    ) -> Bool {
         let earliest = min(pixelsFrom ?? capturedAt, capturedAt)
         let tooEarly = dropBefore.map { earliest < $0 } ?? false
-        let unaccounted = unaccountedSince.map { capturedAt >= $0 } ?? false
+        let unaccounted =
+            unaccountedSince.map {
+                capturedAt >= $0 && !accounts(for: lastEvent, checkedFrom: checkedFrom)
+            } ?? false
         guard !tooEarly, !unaccounted else {
             drops[unaccounted ? .windowAppeared : dropBeforeReason, default: 0] += 1
             return false
         }
-        items.append((item, capturedAt, earliest, bytes))
+        items.append((item, capturedAt, earliest, checkedFrom, bytes))
         var total = items.reduce(0) { $0 + $1.bytes }
         while items.count > maxItems || (total > maxBytes && items.count > 1) {
             total -= items.remove(at: thinningIndex()).bytes
@@ -83,9 +101,17 @@ struct FrameHold<Item> {
         if let lastEvent, startedAt > lastEvent {
             unaccountedSince = nil
             self.lastEvent = nil
-            raiseDropBefore(to: appliedAt ?? startedAt, because: .windowAppeared)
+            raiseDropBefore(
+                to: appliedAt ?? startedAt,
+                because: .windowAppeared,
+                sparing: lastEvent
+            )
         }
         return released
+    }
+
+    mutating func drop(because reason: FrameDrop, where isMatch: (Item) -> Bool) {
+        remove(reason) { isMatch($0.item) }
     }
 
     mutating func dropAll(because reason: FrameDrop) {
@@ -101,16 +127,24 @@ struct FrameHold<Item> {
         lastEvent = nil
     }
 
-    private mutating func raiseDropBefore(to time: Instant, because reason: FrameDrop) {
+    private mutating func raiseDropBefore(
+        to time: Instant,
+        because reason: FrameDrop,
+        sparing event: Instant? = nil
+    ) {
         let cutoff = max(dropBefore ?? time, time)
         if cutoff != dropBefore { dropBeforeReason = reason }
         dropBefore = cutoff
-        remove(reason) { $0.earliest < cutoff }
+        remove(reason) { held in
+            guard held.earliest < cutoff else { return false }
+            guard let event, let checkedFrom = held.checkedFrom else { return true }
+            return checkedFrom <= event
+        }
     }
 
     private mutating func remove(
         _ reason: FrameDrop,
-        where test: ((item: Item, at: Instant, earliest: Instant, bytes: Int)) -> Bool
+        where test: (Held) -> Bool
     ) {
         let before = items.count
         items.removeAll { test($0) }

@@ -17,6 +17,9 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let lock = NSLock()
     private var filter: SCContentFilter
     private var filterGeneration = 0
+    private let childWindows: Bool
+    private let place: CGRect
+    private var awaitsPicture = false
     private var cadence: SteadyCadence?
     private var timer: DispatchSourceTimer?
     private var fillTicket: (@Sendable (UInt32) -> FillTicket?)?
@@ -31,6 +34,8 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
+        self.childWindows = childWindows
+        place = CGDisplayBounds(display.displayID)
         self.fillTicket = fillTicket
         self.onFrame = onFrame
         self.filter = filter
@@ -145,6 +150,32 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
                 let send = lock.withLock { filterGeneration == generation ? onFrame : nil }
                 send?(frame)
             }
+        }
+    }
+
+    func picture(
+        showing filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket
+    ) -> Bool {
+        guard !steady, !childWindows else { return false }
+        return lock.withLock {
+            guard onFrame != nil, !awaitsPicture, CGDisplayBounds(displayID) == place else {
+                return false
+            }
+            awaitsPicture = true
+            takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+                [weak self] frame in
+                guard let self else { return }
+                let send = lock.withLock {
+                    awaitsPicture = false
+                    return CGDisplayBounds(displayID) == place ? onFrame : nil
+                }
+                guard var frame, Self.snapshotFailure(frame) == nil else { return }
+                frame.heldAt = .now
+                send?(frame)
+            }
+            return true
         }
     }
 

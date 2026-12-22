@@ -7,6 +7,7 @@ final class CaptureGate: @unchecked Sendable {
     private let lock = NSLock()
     private var plan: CaptureFilterPlan?
     private var isUpdating = false
+    private var mustHideSince: ContinuousClock.Instant?
     private var resets = 0
     private var exclusions: ExclusionList
     private var listedLocalOnly: [UInt32: Set<UInt32>] = [:]
@@ -97,6 +98,32 @@ final class CaptureGate: @unchecked Sendable {
 
     var change: Int { lock.withLock { changes } }
 
+    var isClosed: Bool {
+        lock.withLock { isUpdating || mustHideSince != nil || plan == nil }
+    }
+
+    func mustHide(since time: ContinuousClock.Instant, generation: Int) {
+        lock.withLock {
+            guard generation == resets, plan != nil else { return }
+            changes += 1
+            mustHideSince = max(mustHideSince ?? time, time)
+        }
+    }
+
+    func waitsToHide(by check: ContinuousClock.Instant) -> Bool {
+        lock.withLock { mustHideSince.map { $0 <= check } ?? false }
+    }
+
+    func hid(by check: ContinuousClock.Instant) {
+        lock.withLock {
+            guard let since = mustHideSince, since <= check else { return }
+            changes += 1
+            mustHideSince = nil
+        }
+    }
+
+    func place(of displayID: UInt32) -> CGRect? { lock.withLock { displayFrames[displayID] } }
+
     func filterApplied(
         _ plan: CaptureFilterPlan,
         exclusions: ExclusionList,
@@ -173,8 +200,14 @@ final class CaptureGate: @unchecked Sendable {
         return found.isEmpty ? [plan.contents] : found
     }
 
-    private func snapshotLocked(on displayID: UInt32?) -> Snapshot? {
-        guard !isUpdating, let plan else { return nil }
+    private func snapshotLocked(
+        on displayID: UInt32?,
+        wanting wanted: CaptureFilterPlan? = nil
+    ) -> Snapshot? {
+        guard !isUpdating, mustHideSince == nil, let plan else { return nil }
+        if let wanted {
+            return Snapshot(plan: wanted, exclusions: exclusions, streams: [wanted.contents])
+        }
         return Snapshot(
             plan: plan,
             exclusions: exclusions,
@@ -197,6 +230,7 @@ final class CaptureGate: @unchecked Sendable {
             changes += 1
             plan = nil
             isUpdating = false
+            mustHideSince = nil
             listedLocalOnly = [:]
             localOnlyPlaces = [:]
             departed = [:]
@@ -366,7 +400,11 @@ final class CaptureGate: @unchecked Sendable {
         }
     }
 
-    func admission(onDisplay displayID: UInt32, at displayFrame: CGRect) -> Admission {
+    func admission(
+        onDisplay displayID: UInt32,
+        at displayFrame: CGRect,
+        wanting wanted: CaptureFilterPlan? = nil
+    ) -> Admission {
         let snapshot = lock.withLock {
             displayFrames[displayID] = displayFrame
             if listedLocalOnly[displayID] == nil {
@@ -375,7 +413,7 @@ final class CaptureGate: @unchecked Sendable {
                     departed[displayID, default: [:]][window] = Self.framesInFlight
                 }
             }
-            return snapshotLocked(on: displayID)
+            return snapshotLocked(on: displayID, wanting: wanted)
         }
         guard let snapshot else { return .filterChanging }
         let plan = snapshot.plan
@@ -414,10 +452,13 @@ final class CaptureGate: @unchecked Sendable {
     func ticket(
         onDisplay displayID: UInt32,
         at displayFrame: CGRect,
-        requestedAt: ContinuousClock.Instant
+        requestedAt: ContinuousClock.Instant,
+        wanting wanted: CaptureFilterPlan? = nil
     ) -> FillTicket? {
         let found: (Snapshot, Int, Set<UInt32>)? = lock.withLock {
-            guard let snapshot = snapshotLocked(on: displayID) else { return nil }
+            guard let snapshot = snapshotLocked(on: displayID, wanting: wanted) else {
+                return nil
+            }
             let seeded = listedLocalOnly[displayID] == nil ? everLocalOnly : []
             let pending = seeded.union((departed[displayID] ?? [:]).keys)
             return (snapshot, changes, pending)

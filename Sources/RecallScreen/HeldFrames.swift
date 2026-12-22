@@ -32,6 +32,10 @@ final class HeldFrames: @unchecked Sendable {
         }
     }
 
+    func accepts(from time: ContinuousClock.Instant, checkedFrom: ContinuousClock.Instant) -> Bool {
+        lock.withLock { hold.accepts(from: time, checkedFrom: checkedFrom) }
+    }
+
     @discardableResult
     func add(_ frame: ScreenFrame) -> Bool {
         guard let copy = PixelBuffers.copy(frame.pixelBuffer) else {
@@ -42,8 +46,15 @@ final class HeldFrames: @unchecked Sendable {
         held.pixelBuffer = copy
         let bytes = CVPixelBufferGetDataSize(copy)
         let pixelsFrom = frame.fillTicket?.requestedAt
+        let checkedFrom = frame.fillTicket?.wanted?.startedAt
         let kept = tracking {
-            $0.add(held, capturedAt: frame.heldAt, pixelsFrom: pixelsFrom, bytes: bytes)
+            $0.add(
+                held,
+                capturedAt: frame.heldAt,
+                pixelsFrom: pixelsFrom,
+                checkedFrom: checkedFrom,
+                bytes: bytes
+            )
         }
         if kept { ledger.held() }
         return kept
@@ -63,6 +74,14 @@ final class HeldFrames: @unchecked Sendable {
         }
         ledger.released(released.count)
         return released
+    }
+
+    func count(where isMatch: (ScreenFrame) -> Bool) -> Int {
+        lock.withLock { hold.count(where: isMatch) }
+    }
+
+    func drop(because reason: FrameDrop, where isMatch: (ScreenFrame) -> Bool) {
+        tracking { $0.drop(because: reason, where: isMatch) }
     }
 
     func dropAll(because reason: FrameDrop) {

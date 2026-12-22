@@ -14,6 +14,7 @@ public struct FillTicket: Equatable, Sendable {
     public let requestedAt: ContinuousClock.Instant
     var ownWindow: UUID?
     var sight = Sight.something
+    var wanted: WantedFilter.Check?
 
     func refusal(
         issuer: UUID,
