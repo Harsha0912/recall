@@ -356,7 +356,7 @@ private final class World {
         #expect(result?.failed == "1.1.0")
         #expect(rig.program == "program 1.0.0")
         #expect(rig.history == "history")
-        #expect(world.opened.count == 3)
+        #expect(world.opened.count == 4)
         #expect(world.told.count == 1)
         #expect(rig.store.result() == result)
         #expect(result?.line.contains("went back to 1.0.0") == true)

@@ -369,6 +369,35 @@ struct UpdateWaitTests {
         )
     }
 
+    @Test func anUpdateHeldByALockedMacGoesOnAfterTheUnlock() {
+        for automatic in [true, false] {
+            let rig = Rig()
+            rig.mayStart = true
+            rig.idle = 1_000
+            let updater = rig.make()
+            if automatic {
+                updater.setConsent(.automatic)
+            } else {
+                updater.updateNow(from: .menu)
+            }
+            rig.wait = .locked
+            rig.download(updater)
+            for _ in 0..<720 {
+                rig.advance(5)
+                updater.tick()
+            }
+            #expect(rig.installs == 0)
+            #expect(updater.waitingFor == .locked)
+
+            rig.wait = nil
+            for _ in 0..<4 {
+                updater.tick()
+                rig.advance(5)
+            }
+            #expect(rig.installs == 1)
+        }
+    }
+
     @Test func nothingInstallsUntilThisVersionCanComeBack() {
         let rig = Rig()
         rig.mayStart = true
