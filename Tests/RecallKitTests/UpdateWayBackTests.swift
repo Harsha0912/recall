@@ -465,14 +465,15 @@ private final class World {
         open: Bool,
         state: AppStatus.State = .paused,
         keychain: Bool = false,
-        unsaved: Bool = false
+        unsaved: Bool = false,
+        after: TimeInterval = 0
     ) {
         var next = AppStatus(
             pid: pid,
             version: "x",
             accessibilityTrusted: true,
             state: state,
-            writtenAt: Date(timeIntervalSince1970: 1_800_000_000)
+            writtenAt: Date(timeIntervalSince1970: 1_800_000_000 + after)
         )
         next.databaseOpen = open
         next.keychainBlocked = keychain ? true : nil
@@ -960,6 +961,49 @@ private final class World {
         #expect(world.stopped.isEmpty)
         #expect(world.told == [result?.line])
         #expect(result?.line.contains("nothing is being recorded") == true)
+    }
+
+    @Test func aClockThatMovesBackNeverHidesAPauseThatIsNotSaved() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: false, state: .error, unsaved: true, after: -3_600)
+        }
+
+        #expect(try run(rig, world)?.outcome == .choiceNotSaved)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty)
+    }
+
+    @Test func aClockThatMovesBackNeverMakesAWorkingVersionLookFrozen() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: true, after: -3_600)
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty && world.told.isEmpty)
+    }
+
+    @Test func theOldCopysLastStatusIsNeverTakenForTheNewOne() throws {
+        let rig = try Rig()
+        let record = try rig.prepare(owner: 20)
+        let world = World()
+        world.owner = false
+        world.process = 20
+        let guardian = UpdateWayBackGuard(store: rig.store, platform: world.platform)
+        world.report(20, open: true, after: -60)
+        #expect(guardian.sight(record).health == .silent)
+        world.report(20, open: true, after: 5)
+        #expect(guardian.sight(record).health == .working)
+        world.process = 21
+        #expect(guardian.sight(record).health == .silent)
     }
 
     @Test func nothingIsStoppedWhenTheDataFolderCannotBeWritten() throws {

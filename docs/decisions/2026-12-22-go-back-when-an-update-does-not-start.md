@@ -20,7 +20,7 @@ A pause that Recall holds only in memory, because it couldn't be saved, would en
 
 The guard never opens the library or reads the Keychain. Signed releases are all on schema 10 today, so this doesn't happen yet. Before the first release that changes the schema, Recall must also say so before the update starts.
 
-The guard is the old version and reads the new version's `app-status.json`. It uses only `pid`, `writtenAt`, `databaseOpen`, `keychainBlocked`, `holdsUnsavedChoice` and `state`, and a value it doesn't know never counts as a failure. A release that stops writing `databaseOpen` is left alone, but the guard can't tell that it works and stops watching after 30 minutes. A release that stops writing the file would be taken for one that never started. A test keeps the names.
+The guard is the old version and reads the new version's `app-status.json`. It uses only `pid`, `writtenAt`, `databaseOpen`, `keychainBlocked`, `holdsUnsavedChoice` and `state`, and a value it doesn't know never counts as a failure. A release that stops writing `databaseOpen` is left alone, but the guard can't tell that it works and stops watching after 30 minutes. A release that stops writing the file would be taken for one that never started. A test keeps the names. It tells the new copy's status from the old one's by `pid`, because the clock can move back during an update. `writtenAt` counts only when both have the same number, or the file has none.
 
 ## If neither version works
 
@@ -33,6 +33,7 @@ The guard only puts back the exact app it runs from itself, so another program c
 - If the Mac loses power or the person logs out before the guard finishes, nothing watches the next start.
 - An update that installs when Recall quits, without a restart, isn't watched.
 - A slow start is never interrupted. That includes waiting for a Keychain answer, and a Keychain that is locked or was denied. After 30 minutes the guard stops watching without a message, and Recall's own menu shows the state.
+- If the old app keeps running for an hour after the restart began, for example because someone canceled the quit, the guard stops watching. The update then installs at the next quit without a way back.
 - Quitting Recall on purpose ends the watch, unless its library failed to open.
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
 - If the guard can't start, the update goes ahead without it and the log says so.

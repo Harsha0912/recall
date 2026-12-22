@@ -8,6 +8,11 @@ struct UpdateReportedStatus {
     var failed = false
     var holdsUnsavedChoice = false
 
+    func isLater(than owner: Int32, orSince start: Date) -> Bool {
+        if let pid, pid != owner { return true }
+        return writtenAt >= start.addingTimeInterval(-1)
+    }
+
     static func read(in dataDirectory: URL) -> Self? {
         let url = AppStatusFile.url(in: dataDirectory)
         guard let data = try? Data(contentsOf: url),
@@ -154,7 +159,7 @@ package struct UpdateWayBackGuard {
         guard let process = platform.running(record.app) else { return sight }
         sight.running = process.pid
         if let status = platform.status(), (status.pid ?? process.pid) == process.pid,
-            status.writtenAt >= process.start.addingTimeInterval(-1)
+            status.isLater(than: record.owner, orSince: process.start)
         {
             sight.health =
                 status.databaseOpen ? .working : status.failed ? .noLibrary : .starting
@@ -185,7 +190,7 @@ package struct UpdateWayBackGuard {
     private func choicesAreSaved(_ record: UpdateWayBack.Record) throws {
         try store.settingsCanBeSaved()
         guard let status = platform.status(), status.holdsUnsavedChoice,
-            status.writtenAt >= record.savedAt.addingTimeInterval(-1)
+            status.isLater(than: record.owner, orSince: record.savedAt)
         else { return }
         throw UpdateWayBack.Failure.choiceNotSaved
     }

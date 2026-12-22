@@ -109,6 +109,14 @@ private struct NoSpace: Error {}
         let open = try #require(try AppStatusFile.read(in: folder))
         #expect(open.keychainBlocked == nil)
         #expect(open.databaseOpen == true)
+
+        state.control.paused = true
+        state.isPausing = true
+        state.stillClosing = ["Audio"]
+        state.lastTick = .failed("a recorder is still closing")
+        writer.write(state)
+        let closing = try #require(UpdateReportedStatus.read(in: folder))
+        #expect(closing.databaseOpen && !closing.failed && !closing.holdsUnsavedChoice)
     }
 
     @Test func quittingEndsTheWatchOnlyWhenTheVersionDidNotFail() throws {
