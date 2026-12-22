@@ -105,7 +105,7 @@ struct BrowserWindowAddresses: Sendable {
                 && Self.isSamePlace($0.frame, window.frame)
         }
         let sameTitle = candidates.filter {
-            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+            Self.titleMatches(accessibility: $0.title, of: window)
         }
         var facts = WindowReadFacts(
             listed: !samePlace.isEmpty || !sameTitle.isEmpty,
@@ -120,7 +120,7 @@ struct BrowserWindowAddresses: Sendable {
             return (.unreadable, facts)
         }
         let matching = samePlace.filter {
-            Self.titleMatches(accessibility: $0.title, windowList: window.title)
+            Self.titleMatches(accessibility: $0.title, of: window)
         }
         guard !matching.isEmpty else {
             if facts.listed, window.title.isEmpty {
@@ -138,7 +138,7 @@ struct BrowserWindowAddresses: Sendable {
         facts.accessibilityTitles = matching.map { $0.title ?? "" }
         let titleTwins = placeTwins.filter { twin in
             matching.contains {
-                Self.titleMatches(accessibility: $0.title, windowList: twin.title)
+                Self.titleMatches(accessibility: $0.title, of: twin)
             }
         }
         guard matching.count > titleTwins.count else { return (.unreadable, facts) }
@@ -157,16 +157,33 @@ struct BrowserWindowAddresses: Sendable {
 
     static func pairsOneToOne(_ windows: [ScreenWindow], _ titles: [String?]) -> Bool {
         let titlesPair = titles.allSatisfy { title in
-            windows.count { titleMatches(accessibility: title, windowList: $0.title) } == 1
+            windows.count { titleMatches(accessibility: title, of: $0) } == 1
         }
         let windowsPair = windows.allSatisfy { window in
-            let count = titles.count { titleMatches(accessibility: $0, windowList: window.title) }
+            let count = titles.count { titleMatches(accessibility: $0, of: window) }
             return count == 1 || (count == 0 && !window.isOnScreen)
         }
         return titlesPair && windowsPair
     }
 
     static let titleSeparators = [" - ", " \u{2014} ", " \u{2013} "]
+
+    static func titleMatches(accessibility: String?, of window: ScreenWindow) -> Bool {
+        titleMatches(
+            accessibility: accessibility,
+            windowList: window.title,
+            withoutSoundMark: window.titleWithoutSoundMark
+        )
+    }
+
+    static func titleMatches(
+        accessibility: String?,
+        windowList: String,
+        withoutSoundMark plain: String?
+    ) -> Bool {
+        titleMatches(accessibility: accessibility, windowList: windowList)
+            || plain.map { titleMatches(accessibility: accessibility, windowList: $0) } ?? false
+    }
 
     static func titleMatches(accessibility: String?, windowList: String) -> Bool {
         guard let accessibility, !windowList.isEmpty else { return false }
