@@ -236,24 +236,27 @@ func ask(
     print("ASKED", way, asked.count, "restMB", Int(rest), "peakMB", Int(Gauge.peak()))
 }
 
-guard #available(macOS 15.0, *) else { fatalError("macOS 15") }
 setvbuf(stdout, nil, _IOLBF, 0)
 let words = CommandLine.arguments
 func path(_ index: Int) -> URL { URL(fileURLWithPath: words[index]) }
-switch words.count > 1 ? words[1] : "" {
-case "load":
-    try await load(path(2), into: path(3), model: words[4], models: path(5))
-case "ask":
-    try await ask(
-        words[2],
-        in: path(3),
-        questions: path(4),
-        output: path(5),
-        model: words[6],
-        models: path(7)
-    )
-default:
-    print("usage: SearchContest load HISTORY FOLDER MODEL MODELS")
-    print("       SearchContest ask WAY FOLDER QUESTIONS OUTPUT MODEL MODELS")
-    exit(2)
+if #available(macOS 15.0, *) {
+    switch words.count > 1 ? words[1] : "" {
+    case "load":
+        try await load(path(2), into: path(3), model: words[4], models: path(5))
+    case "ask":
+        try await ask(
+            words[2],
+            in: path(3),
+            questions: path(4),
+            output: path(5),
+            model: words[6],
+            models: path(7)
+        )
+    default:
+        print("usage: SearchContest load HISTORY FOLDER MODEL MODELS")
+        print("       SearchContest ask WAY FOLDER QUESTIONS OUTPUT MODEL MODELS")
+        exit(2)
+    }
+} else {
+    fatalError("macOS 15")
 }
