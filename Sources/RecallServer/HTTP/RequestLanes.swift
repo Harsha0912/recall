@@ -83,7 +83,7 @@ enum QuestionSize: Equatable, Sendable {
 
 final class RequestLanes: Sendable {
     static let shared = RequestLanes(
-        turns: ProcessInfo.processInfo.activeProcessorCount / 2
+        turns: 1
     )
 
     let small: RequestTurns
