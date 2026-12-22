@@ -90,6 +90,14 @@ if [ $rc -eq 0 ]; then
         r check "$p"/v*.aiff
         for how in one two shared; do r speakers $how "$p"/v*.aiff; done
       done;;
+    ocrhelp)
+      echo WARM; r ocronce 1
+      for n in 1 2 3; do
+        echo "ROUND $n"
+        r ocronce 1; r ocronce 2; r ocronce 12; r ocronce 1 1470 240; r ocronce 12 1470 240; r ocronce 12 1470 120
+      done
+      r ocridle
+      export MallocLargeCache=0; echo NO_LARGE_CACHE; r ocridle;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff

@@ -314,6 +314,33 @@ enum LightRuns {
         )
     }
 
+    static func ocrOnce(reads: Int, width: Int, height: Int) async throws {
+        let pictures = (1...reads).map { picture($0, width: width, height: height).0 }
+        let before = Usage.of()
+        let start = Date()
+        var walls: [String] = []
+        for image in pictures {
+            let began = Date()
+            _ = try read(image, "shipped")
+            walls.append(f(Date().timeIntervalSince(began) * 1_000, 0))
+        }
+        let after = Usage.of()
+        say(
+            "ocr_process reads \(reads) \(width)x\(height): cpu_ms \(f((after.cpu - before.cpu) * 1_000, 0)) launch_cpu_ms \(f(before.cpu * 1_000, 0)) "
+                + "wall_ms \(f(Date().timeIntervalSince(start) * 1_000, 0)) each \(walls) peak_MB \(f(after.lifetimePeak)) MB \(f(after.footprint))"
+        )
+    }
+
+    static func ocrIdle() async throws {
+        for serial in 1...20 { _ = try read(picture(serial, width: 1_470, height: 956).0, "shipped") }
+        var line = ["0:\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))"]
+        for wait in [10, 20, 30, 60, 60] {
+            try await Task.sleep(for: .seconds(Double(wait)))
+            line.append("+\(wait):\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
+        }
+        say("ocr_idle MB/in_use \(line.joined(separator: " "))")
+    }
+
     static func hog(_ megabytes: Int) {
         let count = megabytes << 17
         let place = UnsafeMutablePointer<UInt64>.allocate(capacity: count)
@@ -469,6 +496,8 @@ enum LightRuns {
         case "speakers": try await speakers(words[1], files: files)
         case "ocr": try await ocr(words[1], reads: Int(value(2, 20)), width: Int(value(3, 1_470)), height: Int(value(4, 956)))
         case "grow": try await grow(words[1], count: Int(value(2, 40)), gap: value(3, 0), files: files)
+        case "ocronce": try await ocrOnce(reads: Int(value(1, 1)), width: Int(value(2, 1_470)), height: Int(value(3, 956)))
+        case "ocridle": try await ocrIdle()
         case "hog": hog(Int(value(1, 6_000)))
         case "call": try await call(minutes: value(1, 6), speed: value(2, 1), files: files)
         default: throw CocoaError(.featureUnsupported)
