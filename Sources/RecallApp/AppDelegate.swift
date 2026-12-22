@@ -206,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 startupRecovery = nil
                 findEarlierRecordings()
+                try await KnownTrial.begin(self, context)
                 lifecycleCoordinator.startSources()
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
@@ -232,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
                 runRetentionIfDue()
+                KnownTrial.run(self, context)
             } catch {
                 recovery.failed(error)
                 startupRecovery = recovery
