@@ -81,7 +81,7 @@ actor StreamRecorder {
     }
 
     func turnOn(sendingTo queue: ChunkQueue, answering request: Int = 0) async {
-        answer(request)
+        if answer(request) { discardWhatWasHeard() }
         self.queue = queue
         if !wanted, starting {
             if discardOnStop {
@@ -133,7 +133,6 @@ actor StreamRecorder {
         return endedMeetings.removeValue(forKey: generation)
     }
 
-    @discardableResult
     private func answer(_ request: Int) -> Bool {
         guard request > answeredDiscards else { return false }
         answeredDiscards = request
@@ -148,9 +147,13 @@ actor StreamRecorder {
     }
 
     func discardOpenChunk(answering request: Int = 0) {
-        answer(request)
+        _ = answer(request)
         discards += 1
         dropChunk()
+        discardWhatWasHeard()
+    }
+
+    private func discardWhatWasHeard() {
         input.discardHeld()
         discardedUntil = now()
     }
