@@ -90,14 +90,14 @@ private func onItsOwnQueue(
 
 @Suite(.serialized) struct OCRTextReaderTests {
     @Test func readsLinesTopToBottom() async throws {
-        let text = try await onItsOwnQueue {
-            try OCRTextReader.text(in: image(lines: ["Hello world", "Good morning"]))
-        }
+        let picture = try image(lines: ["Hello world", "Good morning"])
+        let text = try await onItsOwnQueue { try OCRTextReader.text(in: picture) }
         #expect(text == "Hello world\nGood morning")
     }
 
     @Test func blankImageGivesEmptyText() async throws {
-        let text = try await onItsOwnQueue { try OCRTextReader.text(in: image(lines: [])) }
+        let picture = try image(lines: [])
+        let text = try await onItsOwnQueue { try OCRTextReader.text(in: picture) }
         #expect(text == "")
     }
 
@@ -108,9 +108,8 @@ private func onItsOwnQueue(
     }
 
     @Test func readsARowLeftToRight() async throws {
-        let text = try await onItsOwnQueue {
-            try OCRTextReader.text(in: image(rows: [["Password:", "Hunter2secret"]]))
-        }
+        let picture = try image(rows: [["Password:", "Hunter2secret"]])
+        let text = try await onItsOwnQueue { try OCRTextReader.text(in: picture) }
         #expect(text == "Password: Hunter2secret")
     }
 
