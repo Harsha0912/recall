@@ -41,6 +41,12 @@ struct Doors {
         return try await panel.results(request).items.prefix(shown).map(spot)
     }
 
+    func scored(_ question: String) async throws -> [[Double]] {
+        var request = SearchRequest(query: question, limit: 40)
+        setClock(&request, now)
+        return try await panel.results(request).items.prefix(10).map { spot($0) + [$0.score] }
+    }
+
     func apps(_ question: String, _ shown: Int = 10, kind: String? = nil) async throws -> [[Double]] {
         var asked = ["q": question, "limit": "20"]
         asked["kind"] = kind

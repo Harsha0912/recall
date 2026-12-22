@@ -246,6 +246,8 @@ func ask(
             hits = try await doors.people(question.q)
         } else if mergeWays.contains(way) {
             hits = try await doors.merged(way, question)
+        } else if way == "scored" {
+            hits = try await doors.scored(question.q)
         } else if way == "allpeople" {
             hits = try await doors.people(question.q, 100)
         } else if way == "allapps" {
