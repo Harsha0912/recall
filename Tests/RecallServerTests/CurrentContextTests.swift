@@ -1286,3 +1286,41 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
     #expect(note.contains("Safari: Transit"))
     #expect(note.utf8.count < 600)
 }
+
+@Test func compactContextKeepsDistinctTitlesWhenBothFit() throws {
+    let prefix =
+        "Atlas review of the river crossing and pedestrian access to the new northern railway station "
+    let visits = ["Rejected", "Approved"].enumerated().map { index, verdict in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: prefix + verdict,
+            url: nil,
+            firstSeen: at(10, 5 + index),
+            lastSeen: at(10, 6 + index)
+        )
+    }
+    let moment = frontMoment(prefix + "Approved", url: nil, seen: 7)
+    let terminal = try #require(RecallQueries.nowLine(moment, since: at(10, 0)))
+    #expect(terminal.hasSuffix("…"))
+    let current = RecallQueries.nowLine(
+        moment,
+        since: at(10, 0),
+        byteLimit: RecallQueries.assistantByteLimit
+    )
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        sessions: [WorkSession(start: at(9, 50), end: at(10, 7), momentIDs: [], name: "Atlas")],
+        nowLine: current,
+        lastCall: "Last call: Zoom, 09:50 to 09:56, 6 min, 2 speakers",
+        byteLimit: RecallQueries.assistantByteLimit,
+        warning: "Note: recording is paused, so recent work may be missing.",
+        now: at(10, 8),
+        timeZone: utc
+    )
+    #expect(note.contains("Now: Safari: " + prefix + "Approved"))
+    #expect(note.contains("10:06 Safari: " + prefix + "Rejected"))
+    #expect(note.utf8.count <= RecallQueries.assistantByteLimit)
+}
