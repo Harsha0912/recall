@@ -136,6 +136,10 @@ final class CaptureGate: @unchecked Sendable {
         ownWindows.wasApproved(token, at: drawn, untilNow: untilNow)
     }
 
+    func isApprovedNow(_ windowID: UInt32, as token: UUID) -> Bool {
+        ownWindows.admitted(windowID) == token
+    }
+
     func ownWindowPictured(_ token: UUID) {
         lock.withLock { pictured = token }
     }
@@ -324,9 +328,12 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func allowsPicture(on displayID: UInt32) -> Bool {
-        guard let frame = lock.withLock({ displayFrames[displayID] }) else { return false }
+        ticket(on: displayID).map { $0.ownWindow == nil } ?? false
+    }
+
+    func ticket(on displayID: UInt32) -> FillTicket? {
+        guard let frame = lock.withLock({ displayFrames[displayID] }) else { return nil }
         return ticket(onDisplay: displayID, at: frame, requestedAt: now())
-            .map { $0.ownWindow == nil } ?? false
     }
 
     func ticket(

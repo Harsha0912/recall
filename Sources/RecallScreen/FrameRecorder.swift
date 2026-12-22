@@ -80,6 +80,7 @@ public actor FrameRecorder: CaptureSource {
         isAway: @escaping @Sendable () -> Bool = { false },
         recentFrames: RecentFrames? = nil,
         reportsSurveyCounts: Bool = false,
+        timesExtraScreenshots: Bool = false,
         liveCoverage: CaptureCoverage? = nil,
         savedControl: (@Sendable () -> RecordingState)? = nil
     ) {
@@ -94,7 +95,10 @@ public actor FrameRecorder: CaptureSource {
             segmentDuration: Self.segmentDuration(environment: ProcessInfo.processInfo.environment),
             now: { Date() },
             makeEncoder: nil,
-            ledger: FrameLedger(reportsSurveyCounts: reportsSurveyCounts),
+            ledger: FrameLedger(
+                reportsSurveyCounts: reportsSurveyCounts,
+                extraScreenshots: timesExtraScreenshots ? .thisInstallation : nil
+            ),
             isAway: isAway,
             recentFrames: recentFrames,
             liveCoverage: liveCoverage,
@@ -187,6 +191,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func stop() async {
+        ledger.extras?.waitForNextCheck()
         liveCoverage?.forgetStops()
         started = false
         removals?.cancel()
@@ -198,6 +203,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
+        if state != self.state { ledger.extras?.waitForNextCheck() }
         if state.paused && !self.state.paused {
             if videoGap.hold != nil {
                 bufferDiscards += 1
@@ -265,6 +271,7 @@ public actor FrameRecorder: CaptureSource {
     }
 
     public func discardBuffered() async {
+        ledger.extras?.waitForNextCheck()
         liveCoverage?.forgetStops()
         bufferDiscards += 1
         deletes += 1

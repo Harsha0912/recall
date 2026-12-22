@@ -20,6 +20,7 @@ final class ScreenshotTimes: Sendable {
         let id: UUID
         let at: Instant
         let change: Change
+        let extra: ExtraScreenshots.Kind?
     }
 
     static let recently: Duration = .seconds(2)
@@ -27,6 +28,26 @@ final class ScreenshotTimes: Sendable {
     static let overdue: Duration = .seconds(2)
     static let longestChange: Duration = .seconds(20)
     static let logInterval: Duration = .seconds(120)
+
+    private struct Subject: Hashable {
+        var extra: ExtraScreenshots.Kind?
+        var change: Change
+
+        static let all: [Subject] = {
+            let extras: [ExtraScreenshots.Kind?] = [nil, .newFilter, .ownWindow]
+            return extras.flatMap { extra in
+                Change.allCases.map { Subject(extra: extra, change: $0) }
+            }
+        }()
+
+        var name: String {
+            switch extra {
+            case nil: change.name
+            case .newFilter: "extra with the new filter \(change.name)"
+            case .ownWindow: "extra of one Recall window \(change.name)"
+            }
+        }
+    }
 
     private struct Answers {
         var took: [Duration] = []
@@ -39,7 +60,7 @@ final class ScreenshotTimes: Sendable {
         var changing: [UUID: Instant] = [:]
         var changedAt: Instant?
         var waiting: [UUID: Request] = [:]
-        var answers: [Change: Answers] = [:]
+        var answers: [Subject: Answers] = [:]
         var since: Instant?
     }
 
@@ -55,6 +76,15 @@ final class ScreenshotTimes: Sendable {
         self.write = write
     }
 
+    var isChanging: Bool {
+        let time = now()
+        return state.withLock { state in
+            state.changing.values.contains { time - $0 < Self.longestChange }
+        }
+    }
+
+    func wait(for request: Request) -> Duration { now() - request.at }
+
     func changeStarted() -> UUID {
         let (id, time) = (UUID(), now())
         state.withLock { $0.changing[id] = time }
@@ -69,7 +99,7 @@ final class ScreenshotTimes: Sendable {
         }
     }
 
-    func asked() -> Request {
+    func asked(_ extra: ExtraScreenshots.Kind? = nil) -> Request {
         let time = now()
         return state.withLock { state in
             state.changing = state.changing.filter { time - $0.value < Self.longestChange }
@@ -77,7 +107,8 @@ final class ScreenshotTimes: Sendable {
             let request = Request(
                 id: UUID(),
                 at: time,
-                change: !state.changing.isEmpty ? .running : isRecent ? .recent : .none
+                change: !state.changing.isEmpty ? .running : isRecent ? .recent : .none,
+                extra: extra
             )
             state.waiting[request.id] = request
             state.since = state.since ?? time
@@ -89,10 +120,11 @@ final class ScreenshotTimes: Sendable {
         let time = now()
         let line: String? = state.withLock { state in
             guard state.waiting.removeValue(forKey: request.id) != nil else { return nil }
+            let subject = Subject(extra: request.extra, change: request.change)
             if worked {
-                state.answers[request.change, default: Answers()].took.append(time - request.at)
+                state.answers[subject, default: Answers()].took.append(time - request.at)
             } else {
-                state.answers[request.change, default: Answers()].failed += 1
+                state.answers[subject, default: Answers()].failed += 1
             }
             guard let since = state.since, time - since >= Self.logInterval else { return nil }
             defer {
@@ -105,15 +137,18 @@ final class ScreenshotTimes: Sendable {
     }
 
     private static func line(
-        _ answers: [Change: Answers],
+        _ answers: [Subject: Answers],
         waiting: [Request],
         at time: Instant
     ) -> String {
-        let parts = Change.allCases.compactMap { change -> String? in
-            let found = answers[change] ?? Answers()
-            let late = waiting.count { $0.change == change && time - $0.at >= overdue }
+        let parts = Subject.all.compactMap { subject -> String? in
+            let found = answers[subject] ?? Answers()
+            let late = waiting.count {
+                $0.change == subject.change && $0.extra == subject.extra
+                    && time - $0.at >= overdue
+            }
             guard !found.isEmpty || late > 0 else { return nil }
-            var words = ["\(change.name) \(found.took.count) answered"]
+            var words = ["\(subject.name) \(found.took.count) answered"]
             let took = found.took.sorted()
             if let longest = took.last {
                 words.append("middle \(milliseconds(took[took.count / 2]))")

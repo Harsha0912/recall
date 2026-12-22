@@ -1,11 +1,12 @@
 import Foundation
 import RecallAudio
 import RecallCore
-import RecallKit
 import RecallScreen
 import RecallStorage
 import RecallTestSupport
 import Testing
+
+@testable import RecallKit
 
 private actor RecordingSource: CaptureSource {
     nonisolated let name: String
@@ -90,6 +91,29 @@ private actor RecordingSource: CaptureSource {
 
     #expect(standard.map(\.name) == ["Screen text", "Audio", "Visual record", "Transcription"])
     #expect(started == ["Screen text", "Audio", "Visual record"])
+}
+
+@Test func onlyTheRealAppTakesExtraScreenshots() {
+    let normal = URL(fileURLWithPath: "/Users/someone/Recall")
+    func takes(
+        _ folder: URL,
+        marked: Bool = false,
+        _ environment: [String: String] = [:],
+        macOS: Int = 27
+    ) -> Bool {
+        LiveSources.timesExtraScreenshots(
+            in: folder,
+            normalFolder: normal,
+            marked: marked,
+            environment: environment,
+            macOS: macOS
+        )
+    }
+    #expect(takes(normal))
+    #expect(!takes(URL(fileURLWithPath: "/tmp/recall-throwaway-copy")))
+    #expect(!takes(normal, marked: true))
+    #expect(!takes(normal, ["RECALL_TEST_HOOKS": "1"]))
+    #expect(!takes(normal, macOS: 26))
 }
 
 @Test func screenTextSkipsCapturingWhilePaused() async throws {

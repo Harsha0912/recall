@@ -48,6 +48,8 @@ actor FrameFlow {
 
     var filterNote: String? { sync.note }
 
+    nonisolated func clock() -> ContinuousClock.Instant { now() }
+
     var maySurvey: Bool {
         guard sync.isFailing, let retryAt = sync.retryAt else { return true }
         return now() >= retryAt

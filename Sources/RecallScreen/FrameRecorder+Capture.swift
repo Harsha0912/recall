@@ -114,6 +114,7 @@ extension FrameRecorder {
     }
 
     func stopCapture(keepOpenSegments: Bool, unanswered: Bool = false) async {
+        ledger.extras?.waitForNextCheck()
         if let capturingSince,
             restartTiming.ranHealthy(since: capturingSince, unanswered: unanswered)
         {

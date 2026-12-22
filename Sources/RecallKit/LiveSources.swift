@@ -206,11 +206,23 @@ public actor LiveSources {
                 isAway: isAway,
                 recentFrames: frames,
                 reportsSurveyCounts: VerificationLaunch.marked,
+                timesExtraScreenshots: timesExtraScreenshots(in: context.config.dataDirectory),
                 liveCoverage: liveCoverage,
                 savedControl: savedControl
             ),
             TranscriptionStatusSource(handler: transcription, database: context.database),
         ]
+    }
+
+    static func timesExtraScreenshots(
+        in folder: URL,
+        normalFolder: URL = RecallConfig.defaultDataDirectory,
+        marked: Bool = VerificationLaunch.marked,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        macOS: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    ) -> Bool {
+        macOS == 27 && !marked && environment[TestHooks.environmentKey] == nil
+            && TestHooks.sameFolder(folder, normalFolder)
     }
 
     public func start(control: RecordingControl) async {

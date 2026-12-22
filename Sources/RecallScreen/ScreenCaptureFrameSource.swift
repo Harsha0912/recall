@@ -45,6 +45,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
     private var arrival = ArrivalBlock()
+    private var settings: FrameSourceSettings?
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
@@ -107,6 +108,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let token = UUID()
         opening = token
         defer { if opening == token { opening = nil } }
+        self.settings = settings
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
@@ -440,6 +442,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
         let targets = streams.map(DisplayReference.init)
+        let (settings, arrival, sleep) = (settings, arrival, deadline.sleep)
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
@@ -457,7 +460,25 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 else {
                     return false
                 }
-                return await stream.update(filter)
+                nonisolated(unsafe) let filter = filter
+                return await flow.timingExtraScreenshot(
+                    on: id,
+                    checkedAt: startedAt,
+                    sleep: sleep,
+                    isAway: { arrival.isBlocked() },
+                    ask: { kind in
+                        guard let settings else { return nil }
+                        let approved = flow.approvedOwnWindow(in: plan)
+                        return ExtraScreenshots.ask(
+                            kind,
+                            display: snapshot.displays.first { $0.displayID == id },
+                            filter: filter,
+                            ownWindow: snapshot.windows.first { $0.windowID == approved },
+                            settings: settings
+                        )
+                    },
+                    update: { await stream.update(filter) }
+                )
             }
         )
         guard self.flow === flow else { return }
