@@ -1,5 +1,6 @@
 import Foundation
 import RecallStorage
+import Security
 import Testing
 
 @testable import RecallApp
@@ -81,6 +82,26 @@ struct PlainProblemTests {
             #expect(state.appStatus.message == "\(error)")
             #expect(state.stateLine.contains("\(error)"))
         }
+    }
+
+    @Test(arguments: [errSecUserCanceled, errSecAuthFailed])
+    func denyingTheKeySaysHowToBeAskedAgain(status: OSStatus) {
+        let state = opening(StorageError.keychain(status: status))
+        let words =
+            "Recall stopped: it needs its key in Keychain to open your history. "
+            + "Your history is safe. Choose Retry in the Recall menu. When macOS asks, type "
+            + "your Mac’s login password and choose Always Allow."
+        #expect(StatusIconModel(state: state).tooltip == words)
+        #expect(state.historyUnavailable == words)
+        #expect(state.menuStatus == "Keychain Access Needed")
+        #expect(state.menuWarning?.action == .retry)
+        #expect(state.appStatus.message == "Keychain error \(status).")
+    }
+
+    @Test func otherKeychainErrorsDoNotBlameDeny() {
+        let state = opening(StorageError.keychain(status: errSecInteractionNotAllowed))
+        #expect(state.historyUnavailable == MenuState.preserveHistory)
+        #expect(state.menuStatus == "Database Unavailable")
     }
 
     @Test func anUnknownErrorPointsToStatus() {

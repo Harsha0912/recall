@@ -353,6 +353,7 @@ extension MenuState {
     var menuStatus: String {
         if quitCleanupPending { return "Recording Stopped • Remote Cleanup Pending" }
         if initialPauseUnconfirmed && openFailure != nil { return "Recording Not Started" }
+        if isKeyDenied { return "Keychain Access Needed" }
         if let problem = permissionProblem(compact: true) { return problem }
         if sourceFailure { return "Recording Limited" }
         return switch phase {
