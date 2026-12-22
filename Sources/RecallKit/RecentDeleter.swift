@@ -2,6 +2,10 @@ import Foundation
 import RecallStorage
 
 public struct RecentDeleter: Sendable {
+    package static let olderCopiesNote =
+        "Recall also deletes any copies of your history it made on this Mac before an upgrade, "
+        + "no matter how old they are."
+
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
     private let playbackFolder: URL
