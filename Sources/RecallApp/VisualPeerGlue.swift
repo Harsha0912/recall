@@ -91,7 +91,8 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
                 gate.settle(attempt: attempt, on: connection, release: release, at: Date())
             },
             activity: activity,
-            permitsImage: { [gate] in gate.permitsRelease(of: $0, on: connection) }
+            permitsImage: { [gate] in gate.permitsRelease(of: $0, on: connection) },
+            historyMoved: { server.historyMovedReply(to: $0) }
         )
     }
 
@@ -131,11 +132,13 @@ struct VisualPeerSession: PeerSession {
     let settle: @Sendable (UUID, VisualRelease) -> Void
     var activity = RequestActivity()
     var permitsImage: @Sendable (UUID) -> Bool = { _ in false }
+    var historyMoved: @Sendable (Data) -> Data? = { _ in nil }
 
     func handle(_ message: Data) async -> Data? {
         let hold = activity.begin()
         defer { hold.end() }
         guard live() else {
+            if let moved = historyMoved(message) { return moved }
             close()
             return nil
         }
@@ -143,6 +146,7 @@ struct VisualPeerSession: PeerSession {
         let attempt = MCPServer.releasedScreenAttempt(in: reply)
         guard live(), attempt.map(permitsImage) ?? true else {
             if let attempt { settle(attempt, .nothing) }
+            if let moved = historyMoved(message) { return moved }
             close()
             return nil
         }
