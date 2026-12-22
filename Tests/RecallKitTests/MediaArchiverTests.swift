@@ -307,9 +307,7 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
 
 @Test func backingUpSkipsCopiesAlreadyOnDriveAndRecordingsStillGoing() async throws {
     let fixture = try ArchivingRetentionFixture()
-    let size = try Data(contentsOf: try fixture.media.url(for: fixture.file)).count
-    let listed = #"{"id":"a","name":"\#(fixture.file)","size":"\#(size)","md5Checksum":"0"}"#
-    let drive = ScriptedDrive([(200, nil, #"{"files":[\#(listed)]}"#)])
+    let drive = ScriptedDrive([(200, nil, listing(try fixture.copy(id: "a")))])
     let started = fixture.now.addingTimeInterval(-20 * 24 * 60 * 60)
 
     let report = try await fixture.archiver(drive)
@@ -320,6 +318,224 @@ private func listing(_ copies: String..., next: String? = nil) -> String {
     #expect(report.alreadyThere == [fixture.file])
     #expect(drive.calls == ["GET"])
     #expect(early == ArchiveReport())
+}
+
+private enum BadCopy: CaseIterable {
+    case wrongSize, wrongContent, duplicated, noChecksum
+}
+
+@Test(arguments: BadCopy.allCases)
+private func backingUpReportsABadCopyAndChangesNothing(_ bad: BadCopy) async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let url = try fixture.media.url(for: fixture.file)
+    let before = try Data(contentsOf: url)
+    let md5 = try DriveClient.md5(of: url)
+    let good = try fixture.copy(id: "a")
+    let page =
+        switch bad {
+        case .wrongSize:
+            listing(good.replacingOccurrences(of: "\"\(before.count)\"", with: "\"1\""))
+        case .wrongContent:
+            listing(good.replacingOccurrences(of: md5, with: String(repeating: "0", count: 32)))
+        case .duplicated:
+            listing(good, try fixture.copy(id: "b"))
+        case .noChecksum:
+            listing(good.replacingOccurrences(of: md5, with: ""))
+        }
+    let drive = ScriptedDrive([(200, nil, page), (200, nil, page)])
+    let archiver = fixture.archiver(drive)
+
+    for _ in 1...2 {
+        let report = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+        #expect(report.alreadyThere.isEmpty)
+        #expect(report.uploaded.isEmpty)
+        #expect(report.errors.count == 1)
+        #expect(report.errors.first?.hasPrefix(fixture.file) == true)
+        #expect(report.badCopies == [fixture.file])
+    }
+    #expect(drive.calls == ["GET", "GET"])
+    #expect(try Data(contentsOf: url) == before)
+}
+
+@Test func backingUpChecksContentOnceAndAgainWhenTheFileChanges() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let url = try fixture.media.url(for: fixture.file)
+    let page = listing(try fixture.copy(id: "a"))
+    let drive = ScriptedDrive(Array(repeating: (200, nil, page), count: 4))
+    let archiver = fixture.archiver(drive)
+    func backUp(limit: Int) async throws -> ArchiveReport {
+        try await archiver.backUp(fixture.database, finishedBefore: fixture.now, limit: limit)
+    }
+
+    let waiting = try await backUp(limit: 0)
+    #expect(waiting.alreadyThere.isEmpty)
+    #expect(waiting.unchecked == [fixture.file])
+    #expect(waiting.errors.isEmpty)
+    #expect(try await backUp(limit: 1).alreadyThere == [fixture.file])
+    #expect(try await backUp(limit: 0).alreadyThere == [fixture.file])
+
+    var changed = try Data(contentsOf: url)
+    changed[changed.count - 1] ^= 1
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.write(contentsOf: changed)
+    try handle.close()
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+        ofItemAtPath: url.path
+    )
+
+    let after = try await backUp(limit: 1)
+    #expect(after.alreadyThere.isEmpty)
+    #expect(after.badCopies == [fixture.file])
+    #expect(try Data(contentsOf: url) == changed)
+}
+
+@Test func backingUpRecoversOnceTheCopyOnDriveIsRight() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let good = try fixture.copy(id: "a")
+    let drive = ScriptedDrive([
+        (200, nil, listing(good, try fixture.copy(id: "b"))),
+        (500, nil, ""),
+        (200, nil, listing(good)),
+    ])
+    let archiver = fixture.archiver(drive)
+
+    let bad = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+    await #expect(throws: DriveError.http(status: 500)) {
+        try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+    }
+    let fixed = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+
+    #expect(bad.badCopies == [fixture.file])
+    #expect(fixed.alreadyThere == [fixture.file])
+    #expect(fixed.badCopies.isEmpty && fixed.errors.isEmpty)
+    #expect(drive.calls == ["GET", "GET", "GET"])
+    #expect(fixture.fileExists)
+}
+
+@Test func offloadReadsTheFileAgainInsteadOfTrustingTheSavedChecksum() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let url = try fixture.media.url(for: fixture.file)
+    let modified = Date(timeIntervalSince1970: 1_700_000_000)
+    try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+    let page = listing(try fixture.copy(id: "a"))
+    let drive = ScriptedDrive(Array(repeating: (200, nil, page), count: 4))
+    let archiver = fixture.archiver(drive)
+    _ = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+
+    var changed = try Data(contentsOf: url)
+    changed[changed.count - 1] ^= 1
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.write(contentsOf: changed)
+    try handle.close()
+    try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+    #expect(try SavedChecksum.read(for: url) != nil)
+
+    let report = try await archiver.offload(fixture.job, now: fixture.now).archive
+
+    #expect(report.offloaded.isEmpty)
+    #expect(report.errors == ["\(fixture.file): the copy on Google Drive does not match"])
+    #expect(try Data(contentsOf: url) == changed)
+}
+
+@Test func backingUpDoesNotClaimAFileItCannotRead() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let path = try fixture.media.url(for: fixture.file).path
+    let page = listing(try fixture.copy(id: "a"))
+    let archiver = fixture.archiver(ScriptedDrive([(200, nil, page), (200, nil, page)]))
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+
+    let unreadable = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    let readable = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+
+    #expect(unreadable.alreadyThere.isEmpty && unreadable.badCopies.isEmpty)
+    #expect(unreadable.unchecked == [fixture.file])
+    #expect(unreadable.errors.count == 1)
+    #expect(readable.alreadyThere == [fixture.file])
+    #expect(readable.unchecked.isEmpty && readable.errors.isEmpty)
+}
+
+@Test func backingUpReadsTheFileAgainWhenItsChecksumIsNotSavedOrIsDamaged() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let url = try fixture.media.url(for: fixture.file)
+    let page = listing(try fixture.copy(id: "a"))
+    let archiver = fixture.archiver(
+        ScriptedDrive(Array(repeating: (200, nil, page), count: 3))
+    )
+    try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
+    let unsaved = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(unsaved.alreadyThere == [fixture.file])
+    #expect(try SavedChecksum.read(for: url) == nil)
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    let damaged = Array("damaged".utf8)
+    #expect(setxattr(url.path, SavedChecksum.attribute, damaged, damaged.count, 0, 0) == 0)
+    let waiting = try await archiver.backUp(
+        fixture.database,
+        finishedBefore: fixture.now,
+        limit: 0
+    )
+    #expect(waiting.unchecked == [fixture.file])
+    let checked = try await archiver.backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(checked.alreadyThere == [fixture.file])
+    #expect(try SavedChecksum.read(for: url) == DriveClient.md5(of: url))
+}
+
+@Test func backingUpFinishesCheckingALibraryAcrossRuns() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let start = fixture.now.addingTimeInterval(-24 * 60 * 60)
+    let path = fixture.media.newRelativePath(kind: .video, date: start, fileExtension: "mov")
+    let url = try fixture.media.url(for: path)
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try Data("newer".utf8).write(to: url)
+    _ = try fixture.database.video.insertSegment(
+        VideoSegment(
+            displayID: 1,
+            file: path,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(60),
+            bytes: 5,
+            width: 2,
+            height: 2
+        )
+    )
+    let md5 = try DriveClient.md5(of: url)
+    let newer = #"{"id":"n","name":"\#(path)","size":"5","md5Checksum":"\#(md5)"}"#
+    let page = listing(try fixture.copy(id: "a"), newer)
+    let archiver = fixture.archiver(ScriptedDrive([(200, nil, page), (200, nil, page)]))
+
+    let first = try await archiver.backUp(fixture.database, finishedBefore: fixture.now, limit: 1)
+    let second = try await archiver.backUp(fixture.database, finishedBefore: fixture.now, limit: 1)
+
+    #expect(first.alreadyThere == [path])
+    #expect(first.unchecked == [fixture.file])
+    #expect(Set(second.alreadyThere) == [path, fixture.file])
+    #expect(second.unchecked.isEmpty)
+}
+
+@Test func backingUpClaimsNothingWhenTheListingFails() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let first = listing(try fixture.copy(id: "a"), next: "2")
+    let drive = ScriptedDrive([(200, nil, first), (500, nil, "")])
+
+    await #expect(throws: DriveError.http(status: 500)) {
+        try await fixture.archiver(drive)
+            .backUp(fixture.database, finishedBefore: fixture.now)
+    }
+    #expect(drive.calls == ["GET", "GET"])
+    #expect(fixture.fileExists)
 }
 
 @Test func backingUpDeletesCopiesOfRecordingsDeletedWhileDriveIsOn() async throws {
