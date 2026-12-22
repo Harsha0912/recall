@@ -7,6 +7,20 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+HEAD = """name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+"""
 LOOKUP = """      - name: Check whether these exact files already passed
         id: tested
         if: github.event_name == 'push'
@@ -33,7 +47,21 @@ def steps(block):
     return [step.rstrip("\n") for step in found]
 
 
+def work(block):
+    found = []
+    for step in steps(block):
+        for name in re.findall(r"^(?:      - |        )uses: (\S*cache\S*)@", step, re.M):
+            found.append(name)
+        found += re.findall(r"^        run: scripts/ci\.sh (\w+)$", step, re.M)
+    return found
+
+
 class Package(unittest.TestCase):
+    def test_nothing_changes_every_job_at_once(self):
+        self.assertEqual(workflow()[0], HEAD)
+        saver = (ROOT / ".github/workflows/build-folder.yml").read_text()
+        self.assertEqual(set(keys(saver, 0)), {"name", "on", "concurrency", "permissions", "jobs"})
+
     def test_no_job_can_skip_or_hide_a_failure(self):
         blocks = workflow()[1]
         self.assertEqual(sorted(blocks), ["build-lint-test", "main-and-app", "package", "quick-and-serial"])
@@ -50,9 +78,14 @@ class Package(unittest.TestCase):
                     self.assertEqual(set(found), {"name", "if", "timeout-minutes", "run"}, step)
                     self.assertEqual(found["if"], "steps.tested.outputs.run == ''", step)
                     self.assertRegex(found["run"], r"^scripts/ci\.sh [a-z]+$", step)
-        ran = [re.findall(r"^        run: scripts/ci\.sh (\w+)$", blocks[job], re.M) for job in sorted(blocks)[1:]]
+        restore = "actions/cache/restore"
         self.assertEqual(
-            ran, [["build", "main", "app", "mcp"], ["package"], ["quick", "build", "serial", "legacy"]]
+            [work(blocks[job]) for job in sorted(blocks)[1:]],
+            [
+                [restore, "build", "main", "app", "mcp"],
+                [restore, "package"],
+                ["quick", restore, "build", "serial", "legacy"],
+            ],
         )
 
     def test_the_result_waits_for_every_job_and_checks_each(self):
