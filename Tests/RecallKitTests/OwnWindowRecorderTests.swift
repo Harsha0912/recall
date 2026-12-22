@@ -40,7 +40,7 @@ private struct Rig {
         config: [String: Any] = [:],
         settle: TimeInterval = 0.02,
         tick: TimeInterval = 0.05,
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = Rig.stoppedClock()
     ) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let folder = folder
@@ -66,6 +66,11 @@ private struct Rig {
             now: clock
         )
         if !config.isEmpty { try write(config) }
+    }
+
+    static func stoppedClock() -> @Sendable () -> Date {
+        let now = Date()
+        return { now }
     }
 
     var review: OwnWindowReview { OwnWindowReview(context: context) }
