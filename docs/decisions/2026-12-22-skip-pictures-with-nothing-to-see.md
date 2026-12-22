@@ -1,17 +1,19 @@
 # Skip pictures with nothing to see
 
-A blocked page in full screen is left out of the picture, so macOS draws an almost black one. Recall kept it, and Search could show it beside a result.
+When the filter shows no visible window, macOS still sends a picture and marks it complete. On a cloud Mac with macOS 26.6.2 and a full-screen page it was black, for a filter with only a few hidden apps, with no apps, and with every app except the one in full screen. Recall kept such pictures, and Search could show one beside a result.
 
-- **While recording:** a picture is dropped when a window is left out of a display and nothing else can be seen there. `recall status` counts it as "nothing to see".
-- A window also counts as left out while its app is missing from the filter: just after it opens, or when macOS briefly gives a short list of apps. Once something can be seen again, Recall asks macOS for one picture, as it does for [a page that stayed still](2026-12-22-ask-for-the-picture-a-still-page-missed.md). It asks for nothing while there is nothing to see.
+- **While recording:** a picture is dropped when nothing on that display can be seen through the filter, and either left-out windows cover at least 90% of the display or a window there belongs to an app the filter doesn't know. `recall status` counts it as "nothing to see".
+- An app is unknown just after it opens, or when macOS briefly gives a short list of apps.
+- What counts is the filter macOS is using for that display, not the newest list. While a change is on its way, or has failed, both filters count, and the old one for another 0.1 seconds. If either shows nothing, the picture is dropped.
 - This is decided from the windows on screen when the picture arrives, not when it is saved a few seconds later.
-- A picture stays when anything else is on that display: another window, a dialog, a menu, or one of Recall's own windows. The desktop, the Dock, and anything under 100 points wide or high, such as the menu bar, don't count.
+- Once something can be seen again, Recall asks macOS for one picture, as it does for [a page that stayed still](2026-12-22-ask-for-the-picture-a-still-page-missed.md). It asks for nothing while there is nothing to see.
+- A picture stays when any other allowed window, dialog or menu is on that display. The desktop, Dock, menu bar, windows under 100 points wide or high, and windows with no opacity don't count. A window that reaches less than 100 points onto a display doesn't count there.
 - How dark a picture is never decides whether it is recorded, so a really dark window stays.
 - **In Search:** a result shows no picture when every pixel of its small copy is black, at most 3 of 255. This covers pictures saved before this change. Nothing is deleted.
 
-The costs:
+What it doesn't do:
 
-- A picture of the bare desktop behind a left-out window is no longer kept, and neither is one with only a very small menu or panel.
-- A picture that arrives just after its only visible window closed can be dropped too.
-
-Checked with generated pages in Safari on a cloud Mac with macOS 26.6.2.
+- A see-through window from an allowed app that covers the screen looks like any other window, so a black picture under it is still kept.
+- Panels at the Dock's level and desktop widgets don't count as something to see.
+- A left-out window above the usual window levels doesn't count as covering the display.
+- A picture of the bare desktop is lost while an app the filter doesn't know has a window on it.

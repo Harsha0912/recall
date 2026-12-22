@@ -189,3 +189,127 @@ func anythingElseOnTheDisplayIsSomethingToSee(layer: Int) async {
     #expect(missed.isDue(on: 1, at: empty.heldAt + .seconds(2)))
     await recorder.stop()
 }
+
+private func plan(
+    listing processIDs: Set<Int32> = [10],
+    excluding leftOut: Set<Int32> = [],
+    without windowIDs: Set<UInt32> = []
+) -> CaptureFilterPlan {
+    var plan = CaptureFilterPlan(includedProcessIDs: processIDs, exceptedWindowIDs: windowIDs)
+    plan.leftOutProcessIDs = leftOut
+    return plan
+}
+
+private func seesNothing(
+    _ windows: [OnScreenWindow],
+    through plan: CaptureFilterPlan,
+    on screen: CGRect = display
+) -> Bool {
+    ShownFilter(plan).hasNothingToSee(among: windows, on: screen)
+}
+
+@Test func aSmallLeftOutWindowLeavesTheDesktopToSee() {
+    let vault = plan(excluding: [20])
+    #expect(!seesNothing([window(8, of: 20)], through: vault))
+    #expect(seesNothing([window(8, of: 20, at: display)], through: vault))
+    let belowTheMenuBar = CGRect(x: 0, y: 37, width: 1_000, height: 663)
+    #expect(seesNothing([window(8, of: 20, at: belowTheMenuBar)], through: vault))
+}
+
+@Test func leftOutWindowsSideBySideCoverTheDisplayTogether() {
+    let left = window(1, of: 20, at: CGRect(x: 0, y: 0, width: 495, height: 700))
+    let right = CGRect(x: 505, y: 0, width: 495, height: 700)
+    let vaults = plan(excluding: [20])
+    #expect(seesNothing([left, window(2, of: 20, at: right)], through: vaults))
+    #expect(!seesNothing([left], through: vaults))
+    #expect(!seesNothing([left, window(2, at: right)], through: vaults))
+}
+
+@Test func aClearWindowNeitherHidesNorShowsAnything() {
+    var clear = window(8, of: 20, at: display)
+    clear.isClear = true
+    #expect(!seesNothing([clear], through: plan(excluding: [20])))
+    let blocked = window(7, of: 30, at: display)
+    #expect(seesNothing([clear, blocked], through: plan(listing: [20], excluding: [30])))
+}
+
+@Test func aWindowThatOnlyTouchesTheDisplayDoesNotCount() {
+    let touching = window(8, at: CGRect(x: 990, y: 0, width: 800, height: 700))
+    let blocked = window(7, of: 20, at: secondDisplay)
+    let vault = plan(excluding: [20])
+    #expect(!seesNothing([touching, blocked], through: vault, on: secondDisplay))
+    let barely = window(8, at: CGRect(x: 210, y: 0, width: 800, height: 700))
+    #expect(seesNothing([barely, blocked], through: vault, on: secondDisplay))
+}
+
+private func emptiness(_ flow: FrameFlow) -> Bool? {
+    guard case .allowed(let admitted) = flow.gate.admission(onDisplay: 1, at: display) else {
+        return nil
+    }
+    return admitted.hasNothingToSee
+}
+
+private func flow(on stage: Stage) -> FrameFlow {
+    FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(now: { stage.now }, write: { _ in }),
+        listWindows: { stage.listed },
+        now: { stage.now }
+    )
+}
+
+@Test func aShortAppListThatNeverReachesTheFilterDropsNothing() async {
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(listing: [10, 99]), displays: [1])
+
+    stage.set(at(2))
+    let result = await flow.surveyed(startedAt: at(1), plan: plan(), displays: [1]) { _ in
+        Issue.record("the filter was changed")
+        return true
+    }
+
+    #expect(!result.filterChanged)
+    #expect(emptiness(flow) == false)
+}
+
+@Test func aWiderFilterCountsOnlyOnceMacOSUsesIt() async {
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = flow(on: stage)
+    let wider = plan(listing: [10, 99])
+    await flow.started(plan: plan(), displays: [1])
+    #expect(emptiness(flow) == true)
+
+    stage.set(at(2))
+    _ = await flow.surveyed(startedAt: at(1), plan: wider, displays: [1]) { _ in
+        #expect(emptiness(flow) == true)
+        return false
+    }
+    #expect(emptiness(flow) == true)
+
+    stage.set(at(4))
+    _ = await flow.surveyed(startedAt: at(3), plan: wider, displays: [1]) { _ in true }
+    #expect(emptiness(flow) == true)
+    stage.set(at(4.2))
+    #expect(emptiness(flow) == false)
+}
+
+@Test(arguments: [true, false])
+func aLeftOutPageInFullScreenIsNeverSaved(fillsTheScreen: Bool) async throws {
+    let frame = fillsTheScreen ? joinDisplay : CGRect(x: 20, y: 20, width: 200, height: 120)
+    let source = FlowFrameSource(
+        plan: plan(listing: [42], without: [9]),
+        windows: [window(9, of: 42, at: frame)]
+    )
+    let rig = try JoinRig(source: source)
+    try await rig.recorder.start()
+    for second in 0..<3 { await source.show(x: second * 90, at: Double(second)) }
+    await source.survey(startedAt: 5)
+    try await waitUntil { await rig.recorder.frameCounts().seen == 3 }
+    await rig.recorder.stop()
+
+    #expect(try rig.savedFrames().count == (fillsTheScreen ? 0 : 3))
+    #expect(rig.ledger.snapshot.drops[.nothingToSee] == (fillsTheScreen ? 3 : nil))
+}

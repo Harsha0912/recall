@@ -58,6 +58,7 @@ actor FrameFlow {
         self.plan = plan
         sync.started(on: displays, plan: plan)
         witness.streamShows(plan, on: displays, since: nil)
+        gate.filters.started(plan, on: displays)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -188,6 +189,7 @@ actor FrameFlow {
         ledger.surveyTook(now() - startedAt)
         var state = sync
         let witness = witness
+        let filters = gate.filters
         witness.learn(target)
         let clock = now
         let outcome = await state.sync(
@@ -198,8 +200,12 @@ actor FrameFlow {
             exclusions: exclusions
         ) { display in
             witness.streamMayShow(target, on: display)
+            filters.changing(to: target, on: display)
             let applied = await apply(display)
-            if applied { witness.streamShows(target, on: [display], since: clock()) }
+            if applied {
+                witness.streamShows(target, on: [display], since: clock())
+                filters.changed(to: target, on: display, at: clock())
+            }
             return applied
         }
         guard current == session else { return Surveyed() }

@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 
 final class CaptureGate: @unchecked Sendable {
+    let filters = ShownFilters()
     private let lock = NSLock()
     private var plan: CaptureFilterPlan?
     private var isUpdating = false
@@ -112,6 +113,7 @@ final class CaptureGate: @unchecked Sendable {
     }
 
     func reset() {
+        filters.reset()
         lock.withLock {
             resets += 1
             changes += 1
@@ -308,6 +310,8 @@ final class CaptureGate: @unchecked Sendable {
             return judged
         }
         noteOwnWindow(in: admitted, on: displayID)
+        admitted.hasNothingToSee =
+            admitted.ownWindow == nil && hasNothingToSee(windows, on: displayID, at: displayFrame)
         let listed: Set<UInt32> =
             switch admitted.visibility {
             case .eligible: []
@@ -361,8 +365,17 @@ final class CaptureGate: @unchecked Sendable {
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
             requestedAt: requestedAt,
             ownWindow: admitted.ownWindow,
-            hasNothingToSee: admitted.hasNothingToSee
+            hasNothingToSee: admitted.ownWindow == nil
+                && hasNothingToSee(windows, on: displayID, at: displayFrame)
         )
+    }
+
+    private func hasNothingToSee(
+        _ windows: [OnScreenWindow],
+        on displayID: UInt32,
+        at displayFrame: CGRect
+    ) -> Bool {
+        filters.haveNothingToSee(among: windows, on: displayID, at: displayFrame, time: now())
     }
 
     private func judge(
@@ -437,10 +450,6 @@ final class CaptureGate: @unchecked Sendable {
                 return .unjudgedWindow
             }
         }
-        let shown = Set(judged.map(\.windowID))
-        let isAnyLeftOut = windows.contains {
-            $0.isNormal && $0.frame.intersects(displayFrame) && !shown.contains($0.windowID)
-        }
         let processes = Set(judged.map(\.processID))
         let onDisplay = windows.filter { $0.frame.intersects(displayFrame) }.map(\.processID)
         return .allowed(
@@ -452,9 +461,7 @@ final class CaptureGate: @unchecked Sendable {
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
                 outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
                 ownWindow: ownWindow,
-                ownWindowSeenAt: ownWindowSeenAt,
-                hasNothingToSee: isAnyLeftOut && ownWindow == nil
-                    && !judged.contains(where: \.mayHoldContent)
+                ownWindowSeenAt: ownWindowSeenAt
             )
         )
     }
@@ -510,6 +517,7 @@ struct OnScreenWindow: Equatable, Sendable {
     var title: String
     var frame: CGRect
     var layer = 0
+    var isClear = false
 
     var isNormal: Bool {
         (0...ScreenWindow.floatingLayer).contains(layer)
@@ -521,6 +529,12 @@ struct OnScreenWindow: Equatable, Sendable {
         layer >= 0 && layer != Int(CGWindowLevelForKey(.dockWindow))
             && frame.width >= ScreenWindow.normalMinimumSide
             && frame.height >= ScreenWindow.normalMinimumSide
+    }
+
+    func isSeen(on display: CGRect) -> Bool {
+        let part = frame.intersection(display)
+        return !part.isNull && part.width >= min(frame.width, ScreenWindow.normalMinimumSide)
+            && part.height >= min(frame.height, ScreenWindow.normalMinimumSide)
     }
 
     @Sendable static func all() -> [OnScreenWindow] {
@@ -538,7 +552,8 @@ struct OnScreenWindow: Equatable, Sendable {
                 processID: owner,
                 title: info[kCGWindowName as String] as? String ?? "",
                 frame: frame,
-                layer: info[kCGWindowLayer as String] as? Int ?? 0
+                layer: info[kCGWindowLayer as String] as? Int ?? 0,
+                isClear: info[kCGWindowAlpha as String] as? Double == 0
             )
         }
     }
