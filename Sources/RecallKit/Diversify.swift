@@ -103,7 +103,6 @@ public enum Diversify {
                 if NewerFirst.lastSeen(item) > NewerFirst.lastSeen(first[place]) {
                     older.append(first[place])
                     first[place] = item
-                    similar[window]?[index].page = page
                 } else {
                     older.append(item)
                 }

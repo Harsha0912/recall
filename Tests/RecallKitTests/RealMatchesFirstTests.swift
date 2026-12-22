@@ -25,15 +25,22 @@ private struct History {
         _ query: String,
         limit: Int = 40,
         typing: Bool = true,
-        realMatchesFirst: Bool = true
+        mode: SearchMode = .hybrid,
+        realMatchesFirst: Bool = true,
+        in database: RecallDatabase? = nil,
+        narrowed: (inout SearchRequest) -> Void = { _ in }
     ) async throws -> [SearchItem] {
-        try await fixture.indexEverything()
-        var request = SearchRequest(query: query, limit: limit)
+        if mode != .keyword { try await fixture.indexEverything() }
+        var request = SearchRequest(query: query, mode: mode, limit: limit)
         request.matchLastWordPrefix = typing
         request.newerFirst = NewerFirst.forPeople
         request.realMatchesFirst = realMatchesFirst
         request.askedAt = MeaningFixture.start
-        return try await fixture.service().search(request).items
+        narrowed(&request)
+        return try await SearchService(
+            database: database ?? fixture.database,
+            engine: fixture.engine
+        ).search(request).items
     }
 }
 
@@ -44,42 +51,82 @@ private func title(_ item: SearchItem) -> String? {
 
 private let threeWeeks = 60.0 * 24 * 21
 
-@Test(arguments: [10, 40])
-func aPageWithTheWordItselfComesBeforeAllLongerWords(limit: Int) async throws {
-    let history = try History()
-    for number in 0..<(limit * 4) {
-        try history.page(
-            ["Ottilienhof Ottilienhof", "room \(number)"],
-            title: "Hotel \(number)",
-            minutesAgo: 10 + Double(number)
-        )
+private func hotels(_ history: History, count: Int, spoken: Bool = false) throws {
+    for number in 0..<count {
+        let line = "Ottilienhof Ottilienhof room \(number)"
+        if spoken {
+            try history.fixture.addTranscript(line, minutes: -10 - Double(number))
+        } else {
+            try history.page([line], title: "Hotel \(number)", minutesAgo: 10 + Double(number))
+        }
     }
-    let long = (0..<60).map { "a long page about sheds and hedges, part \($0)" }
-    try history.page(long + ["Ottilie called"], title: "Diary", minutesAgo: threeWeeks)
+}
 
-    let found = try await history.search("ottilie", limit: limit)
+private let diary =
+    (0..<60).map { "a long page about sheds and hedges, part \($0)" } + ["Ottilie called"]
+
+@Test(arguments: [10, 40])
+func aPageWithTheWordItselfIsFoundBehindTooManyLongerWords(limit: Int) async throws {
+    let history = try History()
+    try history.page(diary, title: "Diary", minutesAgo: threeWeeks)
+    try hotels(history, count: limit * 4)
+
+    let found = try await history.search("ottilie", limit: limit, mode: .keyword)
+    let before = try await history.search(
+        "ottilie",
+        limit: limit,
+        mode: .keyword,
+        realMatchesFirst: false
+    )
 
     #expect(found.first.map(title) == "Diary")
     #expect(found.count == limit)
     #expect(found.dropFirst().allSatisfy { title($0)?.hasPrefix("Hotel") == true })
+    #expect(!before.contains { title($0) == "Diary" })
 }
 
-@Test func aSpokenLineWithTheWordItselfComesFirstToo() async throws {
+@Test func aSpokenLineWithTheWordItselfIsFoundBehindTooManyLongerWords() async throws {
     let history = try History()
-    for number in 0..<40 {
-        try history.fixture.addTranscript(
-            "the Ottilienhof hotel has room \(number) for us",
-            minutes: -10 - Double(number)
-        )
-    }
-    let line = "we should call Ottilie about the garden soon"
+    let line = "we should really call Ottilie about the garden and the fence before next week"
     try history.fixture.addTranscript(line, minutes: -threeWeeks)
+    try hotels(history, count: 80, spoken: true)
 
-    let found = try await history.search("garden ottilie", limit: 10)
-    let alone = try await history.search("ottilie", limit: 10)
+    let found = try await history.search("ottilie", limit: 10, mode: .keyword)
+    let before = try await history.search(
+        "ottilie",
+        limit: 10,
+        mode: .keyword,
+        realMatchesFirst: false
+    )
 
     #expect(found.first?.text == line)
-    #expect(alone.first?.text == line)
+    #expect(!before.contains { $0.text == line })
+}
+
+@Test func lookingForTheWordItselfKeepsTheFilters() async throws {
+    let history = try History()
+    try history.page(diary, title: "Diary", minutesAgo: threeWeeks)
+    try history.page(diary + ["again"], title: "Vault diary", app: "Vault", minutesAgo: 900)
+    try hotels(history, count: 80)
+    let day = MeaningFixture.start.addingTimeInterval(-86_400)
+
+    let recent = try await history.search("ottilie", limit: 10, mode: .keyword) { $0.since = day }
+    let old = try await history.search("ottilie", limit: 10, mode: .keyword) { $0.until = day }
+    let app = try await history.search("ottilie", limit: 10, mode: .keyword) { $0.app = "Browser" }
+    let hidden = try await history.search(
+        "ottilie",
+        limit: 10,
+        mode: .keyword,
+        in: history.fixture.database.hiding(ShareFilter(bundleIDs: ["com.example.vault"]))
+    )
+
+    #expect(recent.first.map(title) == "Vault diary")
+    #expect(!recent.contains { title($0) == "Diary" })
+    #expect(old.map(title) == ["Diary"])
+    #expect(app.first.map(title) == "Diary")
+    #expect(!app.contains { title($0) == "Vault diary" })
+    #expect(hidden.first.map(title) == "Diary")
+    #expect(!hidden.contains { title($0) == "Vault diary" })
 }
 
 @Test func whileTheWordIsUnfinishedLongerWordsStillCome() async throws {
@@ -112,17 +159,46 @@ func aPageWithTheWordItselfComesBeforeAllLongerWords(limit: Int) async throws {
             minutesAgo: minutes
         )
     }
-    try history.page(["a note about garden tools"], title: "Letters", minutesAgo: 400)
+    try history.page(["a note about the fence"], title: "Letters", minutesAgo: 400)
     try history.page(["a receipt for paint"], title: "Receipt", minutesAgo: 500)
 
-    let found = try await history.search("garden lighthouses", typing: false)
-    let chats = found.enumerated().filter { title($0.element) == "Garden chat" }
+    let found = try await history.search("paint lighthouses", typing: false)
+    let before = try await history.search(
+        "paint lighthouses",
+        typing: false,
+        realMatchesFirst: false
+    )
+    let chats = { (items: [SearchItem]) in
+        items.enumerated().filter { title($0.element) == "Garden chat" }
+    }
 
     #expect(found.allSatisfy { $0.foundBy == [.meaning] })
+    #expect(Set(found.map(\.text)) == Set(before.map(\.text)))
     #expect(found.count == 5)
-    #expect(chats.count == 3)
-    #expect(chats.first?.element.text.contains("and three more") == true)
-    #expect(chats.dropFirst().map(\.offset) == [3, 4])
+    #expect(chats(found).first?.element.text.contains("and three more") == true)
+    #expect(chats(found).dropFirst().map(\.offset) == [3, 4])
+    #expect(chats(before).map(\.offset) != chats(found).map(\.offset))
+}
+
+@Test func aChatThatScrollsOnKeepsTheWindowWithTheAnswer() async throws {
+    let history = try History()
+    var chat = (0..<50).map { "message \($0) about the garden shed" }
+    chat[3] = "we chose paint number five"
+    for capture in 0..<5 {
+        try history.page(
+            Array(chat[(capture * 2)..<(capture * 2 + 40)]),
+            title: "Garden chat",
+            app: "Chat",
+            minutesAgo: 300 - Double(capture) * 10
+        )
+    }
+
+    let found = try await history.search("paint lighthouses", typing: false)
+    let shown = try #require(found.first)
+
+    #expect(shown.text.contains("we chose paint number five"))
+    #expect(found.count == 5)
+    #expect(Set(found.map(\.text)).count == 5)
 }
 
 @Test func windowsThatDifferMoreAreNotJoined() async throws {
@@ -136,11 +212,11 @@ func aPageWithTheWordItselfComesBeforeAllLongerWords(limit: Int) async throws {
             minutesAgo: minutes
         )
     }
-    try history.page(["a receipt for paint"], title: "Receipt", minutesAgo: 500)
+    try history.page(["a receipt for bread"], title: "Receipt", minutesAgo: 500)
 
-    let found = try await history.search("garden lighthouses", typing: false)
+    let found = try await history.search("paint lighthouses", typing: false)
     let before = try await history.search(
-        "garden lighthouses",
+        "paint lighthouses",
         typing: false,
         realMatchesFirst: false
     )

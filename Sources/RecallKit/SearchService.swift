@@ -126,8 +126,12 @@ public struct SearchService: Sendable {
             best == Self.candidates(for: request),
             let word = NewerFirst.lastWord(of: request.query)
         else { return false }
-        return found.lazy.filter { NewerFirst.has(word, in: $0) }.prefix(request.limit).count
-            < request.limit
+        var whole = 0
+        for source in found where NewerFirst.has(word, in: source) {
+            whole += 1
+            if whole == request.limit { return false }
+        }
+        return true
     }
 
     private func screenHits(
