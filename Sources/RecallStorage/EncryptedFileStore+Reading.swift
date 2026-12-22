@@ -73,7 +73,7 @@ extension EncryptedFileStore {
     }
 
     @discardableResult
-    static func removeAbandonedPlayback(in folder: URL) -> MediaSweepReport {
+    package static func removeAbandonedPlayback(in folder: URL) -> MediaSweepReport {
         var report = MediaSweepReport()
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         for name in names where isAbandonedPlayback(name) {

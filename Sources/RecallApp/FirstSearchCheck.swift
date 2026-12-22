@@ -23,8 +23,9 @@ struct FirstSearchCheck {
         3. For missing tools on this Mac, open Recall → Settings → AI Apps. For Codex or Claude \
         Desktop, choose Manage Codex and Claude Desktop… then Check. Checking Codex runs its \
         CLI. Leave existing, custom, conflicting or unreadable entries alone. For a new entry \
-        only, let me review and confirm Connect. Claude Code setup replaces its user-level \
-        Recall entry, so skip it if one exists. For other clients, check their MCP settings. If \
+        only, let me review and confirm Connect. Claude Code setup copies a Terminal command \
+        that only adds an entry. If one exists, Claude Code keeps it, so stop and let me \
+        decide. For other clients, check their MCP settings. If \
         unavailable, offer local search. After setup, reopen Claude Desktop or start a fresh \
         Claude Code or Codex CLI session. Check for the tool again.
 

@@ -54,11 +54,17 @@ private struct CoveredSharing {
             origin: origin,
             locked: { false },
             limits: limits,
-            onEvent: { user.handle($0) }
+            onEvent: { user.handle($0) },
+            clock: { user.now.value },
+            pause: { try await user.pause($0, limits: limits) }
         )
         user.gate.update { $0 = gate }
-        let connection = try gate.attest(VisualFixture.evidence(registration: fixture.registration))
-            .get()
+        let connection = try gate.attest(
+            VisualFixture.evidence(
+                registration: fixture.registration,
+                observedAt: user.now.value
+            )
+        ).get()
         let channel = VisualChannel(gate: gate, connection: connection)
         server = VisualRelay(
             server: MCPServer(queries: fixture.queries(), visual: channel),

@@ -423,6 +423,7 @@ struct VisualEndpointsTests {
             fixture.user.gate.update { $0 = nil }
             fixture.remove()
         }
+        fixture.user.held.update { $0 = held }
         fixture.user.before.update {
             $0 = { _ in
                 while held.value { try? await Task.sleep(for: .milliseconds(5)) }

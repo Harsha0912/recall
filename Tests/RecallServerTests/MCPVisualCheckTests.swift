@@ -357,7 +357,7 @@ struct MCPVisualCheckTests {
         let server = try fixture.server()
         let session = server.channel.connection.recipient.session
         let read = try await readCard(server)
-        try await Task.sleep(for: .milliseconds(120))
+        fixture.user.now.update { $0 += .milliseconds(120) }
         guard case .expired = fixture.gate.checkResults[session] else {
             Issue.record("not expired")
             return
@@ -418,14 +418,18 @@ struct MCPVisualCheckTests {
         let changes = VisualLocks(0)
         var limits = VisualLimits()
         limits.check = .milliseconds(60)
+        let now = VisualLocks(ContinuousClock.now)
         let gate = VisualGate(
             trust: trust,
             origin: TestOrigin(),
             locked: { locked.value },
             limits: limits,
-            sessionsChanged: { changes.update { $0 += 1 } }
+            sessionsChanged: { changes.update { $0 += 1 } },
+            clock: { now.value }
         )
-        let connection = try gate.attest(VisualFixture.evidence(registration: registration)).get()
+        let connection = try gate.attest(
+            VisualFixture.evidence(registration: registration, observedAt: now.value)
+        ).get()
         func waitForChange(after count: Int) async -> Bool {
             for _ in 0..<200 {
                 if changes.value > count { return true }
@@ -438,6 +442,7 @@ struct MCPVisualCheckTests {
         #expect(gate.issueCheck("111111", on: connection) == .issued)
         #expect(changes.value == before + 1)
         before = changes.value
+        now.update { $0 += limits.check }
         #expect(await waitForChange(after: before))
         guard case .expired = gate.checkResults[connection.recipient.session] else {
             Issue.record("not expired")
@@ -463,6 +468,7 @@ struct MCPVisualCheckTests {
         #expect(gate.issueCheck("444444", on: connection) == .issued)
         #expect(gate.answerCheck("444444", on: connection) == .confirmed)
         before = changes.value
+        now.update { $0 += limits.check }
         try await Task.sleep(for: .milliseconds(800))
         #expect(changes.value == before)
         guard case .confirmed = gate.checkResults[connection.recipient.session] else {

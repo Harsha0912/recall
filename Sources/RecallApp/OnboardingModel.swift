@@ -80,7 +80,8 @@ final class OnboardingModel {
             let status = try loginItem.setEnabled(enabled)
             loginItemMessage = status == .requiresApproval ? LoginItem.describe(status) : nil
         } catch {
-            loginItemMessage = "macOS said no: \(error.localizedDescription)"
+            loginItemMessage =
+                "Recall couldn’t change this setting. \(error.localizedDescription)"
         }
         startsAtLogin = loginItem.isOn
     }

@@ -10,6 +10,7 @@ public actor DecryptedSegmentCache {
     private struct Entry {
         let file: String
         let plaintext: Task<URL, any Error>
+        let recording: RemovalWatch?
         var leases: Int
         var isCurrent: Bool
         var failed = false
@@ -30,9 +31,10 @@ public actor DecryptedSegmentCache {
             entries[id] = entry
             return Lease(id: id, plaintext: entry.plaintext)
         }
-        if let id = entries.first(where: { $0.value.file == file && !$0.value.failed })?.key,
-            var entry = entries[id]
-        {
+        let reusable = entries.first {
+            $0.value.file == file && !$0.value.failed && $0.value.recording != nil
+        }
+        if let id = reusable?.key, var entry = entries[id] {
             let retired = retireCurrent()
             entry.leases += 1
             entry.isCurrent = true
@@ -43,10 +45,22 @@ public actor DecryptedSegmentCache {
         }
         let retired = retireCurrent()
         nextID += 1
+        let id = nextID
+        let recording = (try? files.folder.url(for: file)).flatMap { url in
+            RemovalWatch(url) { [weak self] in
+                Task { await self?.recordingWasRemoved(id) }
+            }
+        }
         let plaintext = Task.detached { try files.decryptToTemporaryFile(file) }
-        entries[nextID] = Entry(file: file, plaintext: plaintext, leases: 1, isCurrent: true)
-        currentID = nextID
-        let lease = Lease(id: nextID, plaintext: plaintext)
+        entries[id] = Entry(
+            file: file,
+            plaintext: plaintext,
+            recording: recording,
+            leases: 1,
+            isCurrent: recording != nil
+        )
+        currentID = recording == nil ? nil : id
+        let lease = Lease(id: id, plaintext: plaintext)
         await delete(retired)
         return lease
     }
@@ -77,6 +91,16 @@ public actor DecryptedSegmentCache {
         for entry in all {
             await delete(entry)
         }
+    }
+
+    private func recordingWasRemoved(_ id: UInt64) async {
+        if currentID == id { currentID = nil }
+        guard var entry = entries[id] else { return }
+        entry.isCurrent = false
+        entry.failed = true
+        entries[id] = entry
+        await delete(entry)
+        entries[id] = nil
     }
 
     var plaintextCount: Int {

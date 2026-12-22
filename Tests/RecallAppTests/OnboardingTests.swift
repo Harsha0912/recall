@@ -161,3 +161,22 @@ private func report(
     let record = OnboardingRecord(skipped: [])
     #expect(!OnboardingRecord.shouldShow(record: record, report: current, permissions: permissions))
 }
+
+@MainActor @Test func aFailedLoginSettingSaysWhatHappenedAndStaysOff() {
+    let refused = CocoaError(.fileWriteNoPermission)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService(registerError: refused)),
+        permissions: [],
+        check: {
+            PermissionReport(accessibility: .denied, screenRecording: .denied, microphone: .denied)
+        },
+        ask: { _ in },
+        openSettings: { _ in }
+    )
+    model.setStartsAtLogin(true)
+    #expect(!model.startsAtLogin)
+    #expect(
+        model.loginItemMessage
+            == "Recall couldn’t change this setting. \(refused.localizedDescription)"
+    )
+}
