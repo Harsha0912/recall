@@ -166,7 +166,7 @@ PY
       voices
       echo WARM; r words 1 30 20 "$p"/v*.aiff
       for n in 1 2 3; do for at in 4 1; do r words $at 30 20 "$p"/v*.aiff; done; done
-      r speakers two "$p"/v*.aiff
+      r grow shipped 40 0 "$p"/v*.aiff
       for at in 4 1; do echo "WINDOWS $at"; PERF_WINDOWS=$at r backlog 60 "$p"/v*.aiff; done
       echo "MEASURED_FOR_SECONDS $(($(date +%s) - began))";;
     rows)
