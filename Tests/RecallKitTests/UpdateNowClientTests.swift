@@ -1163,3 +1163,13 @@ func aCancelSentWhileIdleNeverStopsAnUpdateThatStartsLater(afterCanceled: Bool) 
     #expect(app.report?.phase == .checking)
     #expect(app.sessionsStarted == (afterCanceled ? 2 : 1))
 }
+
+@Test func aFullDiskIsNamedInsteadOfTheRequestFolder() {
+    for code in [POSIXErrorCode.ENOSPC, .EDQUOT] {
+        #expect(UpdateNowClient.unsentLine(POSIXError(code)) == UpdateNowClient.fullDisk)
+    }
+    for code in [POSIXErrorCode.EIO, .ENOTDIR, .EACCES] {
+        #expect(UpdateNowClient.unsentLine(POSIXError(code)) == UpdateNowClient.unsent)
+    }
+    #expect(UpdateNowClient.fullDisk.contains("disk is full"))
+}

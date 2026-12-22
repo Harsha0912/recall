@@ -781,3 +781,20 @@ private struct Responder: Sendable {
     #expect(final.paused)
     #expect(final.pausedUntil == last)
 }
+
+@Test func aRequestThatCannotBeSavedKeepsTheRealReasonAndLeavesNothing() throws {
+    let data = try temporaryData()
+    defer { try? FileManager.default.removeItem(at: data) }
+    let box = UpdateNowBox(dataDirectory: data)
+    let request = UpdateNowRequest(action: .start, requestedAt: start, launchID: UUID())
+    let taken = request.id.uuidString + ".json"
+    try box.post(UpdateNowRequest(action: .check, requestedAt: start, launchID: UUID()))
+    box.clear()
+    try FileManager.default.createDirectory(
+        at: box.folder.appendingPathComponent(taken),
+        withIntermediateDirectories: false
+    )
+
+    #expect(throws: POSIXError(.EISDIR)) { try box.post(request) }
+    #expect(names(box) == [taken])
+}
