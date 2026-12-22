@@ -24,7 +24,10 @@ public final class HTTPServer: Sendable {
         self.allowedOrigins = allowedOrigins
     }
 
-    public func start(port: UInt16) async throws -> UInt16 {
+    public func start(
+        port: UInt16,
+        onFailure: @escaping @Sendable (ServerStartError) -> Void = { _ in }
+    ) async throws -> UInt16 {
         let attempt = listener.begin()
         _ = try token.loadOrCreate()
         let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
@@ -47,13 +50,19 @@ public final class HTTPServer: Sendable {
         let http = HTTPListener(activity: activity) { request in
             await router.respond(to: request)
         }
-        let actual = try await http.start(port: port)
+        let actual = try await http.start(port: port) { [weak listener] error in
+            if listener?.lose(attempt, because: error) == true { onFailure(error) }
+        }
         guard listener.install(http, port: actual, page: page, attempt: attempt) else {
             http.stop()
-            throw CancellationError()
+            throw listener.loss(of: attempt) ?? CancellationError()
         }
         return actual
     }
+
+    var isListening: Bool { listener.current != nil }
+
+    var lastLoss: ServerStartError? { listener.lastLoss }
 
     static func pageToken(for serverToken: String, secret: Data) -> String {
         let key = SymmetricKey(data: secret)
@@ -96,6 +105,7 @@ final class LockedListener: @unchecked Sendable {
     private let lock = NSLock()
     private var latest = UUID()
     private var active: Active?
+    private var lost: (attempt: UUID, error: ServerStartError)?
 
     var current: Active? { lock.withLock { active } }
 
@@ -106,8 +116,25 @@ final class LockedListener: @unchecked Sendable {
     func begin() -> UUID {
         lock.withLock {
             latest = UUID()
+            lost = nil
             return latest
         }
+    }
+
+    func lose(_ attempt: UUID, because error: ServerStartError) -> Bool {
+        lock.withLock {
+            guard latest == attempt else { return false }
+            lost = (attempt, error)
+            let wasActive = active?.attempt == attempt
+            if wasActive { active = nil }
+            return wasActive
+        }
+    }
+
+    var lastLoss: ServerStartError? { lock.withLock { lost?.error } }
+
+    func loss(of attempt: UUID) -> ServerStartError? {
+        lock.withLock { lost?.attempt == attempt ? lost?.error : nil }
     }
 
     func install(
@@ -117,7 +144,7 @@ final class LockedListener: @unchecked Sendable {
         attempt: UUID
     ) -> Bool {
         lock.lock()
-        guard latest == attempt else {
+        guard latest == attempt, lost == nil else {
             lock.unlock()
             return false
         }
