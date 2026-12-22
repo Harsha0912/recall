@@ -111,6 +111,14 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .executableTarget(
+            name: "SyncHour",
+            dependencies: [
+                "RecallCore", "RecallKit", "RecallStorage", "RecallScreen", "RecallEmbeddings",
+            ],
+            path: "Tests/SyncHour"
+        ),
+
         .target(
             name: "RecallTestSupport",
             dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
