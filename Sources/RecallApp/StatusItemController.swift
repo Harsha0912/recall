@@ -134,10 +134,28 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
 @MainActor
 final class StatusMenuRenderer: NSObject {
-    private let onAction: (MenuAction) -> Void
+    static let closeMessageFirst = "Close Recall’s open message to use the rest"
 
-    init(onAction: @escaping (MenuAction) -> Void) {
+    private let onAction: (MenuAction) -> Void
+    private let isMessageOpen: @MainActor () -> Bool
+    private let showMessage: @MainActor () -> Void
+
+    init(
+        onAction: @escaping (MenuAction) -> Void,
+        isMessageOpen: @escaping @MainActor () -> Bool = { NSApp?.modalWindow != nil },
+        showMessage: @escaping @MainActor () -> Void = {
+            NSApp?.modalWindow?.orderFrontRegardless()
+        }
+    ) {
         self.onAction = onAction
+        self.isMessageOpen = isMessageOpen
+        self.showMessage = showMessage
+    }
+
+    @objc func worksWhenModal() -> Bool { true }
+
+    private func isAvailable(_ action: MenuAction) -> Bool {
+        action.worksBehindMessage || !isMessageOpen()
     }
 
     func populate(_ menu: NSMenu, state: MenuState) {
@@ -158,6 +176,7 @@ final class StatusMenuRenderer: NSObject {
                     case .starting, .upgrading: "clock"
                     }
                 item.image = image(symbol)
+                if isMessageOpen() { menu.addItem(makeItem(.info(Self.closeMessageFirst))) }
             }
         }
     }
@@ -220,7 +239,7 @@ final class StatusMenuRenderer: NSObject {
             line.target = self
             line.representedObject = button.action
             line.state = button.isChecked ? .on : .off
-            line.isEnabled = button.isEnabled
+            line.isEnabled = button.isEnabled && isAvailable(button.action)
             if let shortcut = button.shortcut {
                 line.keyEquivalent = shortcut.menuKey
                 line.keyEquivalentModifierMask = Self.modifiers(of: shortcut)
@@ -231,6 +250,7 @@ final class StatusMenuRenderer: NSObject {
 
     @objc private func clicked(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? MenuAction else { return }
+        guard isAvailable(action) else { return showMessage() }
         onAction(action)
     }
 
