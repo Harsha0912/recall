@@ -3,8 +3,8 @@ import base64, gzip, http.server, json, os, pathlib, re, subprocess, sys, thread
 work, runs = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 45123
-PAGES = {"window": "1FA05A", "start": "E0218A", "tab": "F2C200", "link": "2F6FE0", "later": "D8442A"}
-NEXT = {"tab": ("link", 28), "link": ("later", 28)}
+PAGES = {"start": "E0218A", "first": "1FA05A", "mouse": "F2C200", "change": "2F6FE0", "last": "D8442A", "ending": "7A5C3E"}
+ORDER = list(PAGES)
 events = []
 result = {"runs": [], "states": {}, "notes": {}}
 started = time.time()
@@ -23,11 +23,12 @@ class Site(http.server.BaseHTTPRequestHandler):
         events.append([time.time(), "asked", name])
         lines = "".join(f"<p>Entry {n} about the {name} page: the garden budget needs another look.</p>" for n in range(1, 9))
         script = f"addEventListener('load',()=>fetch('/loaded-{name}'));"
-        if name in NEXT:
-            script += f"setTimeout(()=>{{location.href='/{NEXT[name][0]}'}},{NEXT[name][1] * 1000});"
-        if name == "later":
-            script += "setTimeout(()=>{b.style.background='white';fetch('/moved-later')},20000);"
-        page = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>html{{background:#{PAGES[name]};font:18px system-ui}}#b{{width:90px;height:40px}}</style>{lines}<div id=b></div><script>{script}</script>".encode()
+        if name == "change":
+            script += "setTimeout(()=>{b.style.background='white';fetch('/moved-change')},15000);"
+        if name == "ending":
+            script += "setInterval(()=>{b.style.marginLeft=(b.style.marginLeft=='300px'?'0':'300px')},1000);"
+        after = ORDER[(ORDER.index(name) + 1) % len(ORDER)]
+        page = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>html{{background:#{PAGES[name]};font:18px system-ui}}a{{display:block;height:560px;color:black;text-decoration:none}}#b{{width:90px;height:40px}}</style><a href='/{after}'>{lines}<div id=b></div></a><script>{script}</script>".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
@@ -72,7 +73,7 @@ def one(number, name):
     data.mkdir(mode=0o700)
     (data / "config.json").write_text(json.dumps({"server": {"enabled": True, "port": PORT}}))
     (data / "config.json").chmod(0o600)
-    env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"still.{os.getpid()}.{number}")
+    env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_VIDEO_SEGMENT_SECONDS="10", RECALL_KEYCHAIN_SERVICE=f"still.{os.getpid()}.{number}")
     run = {"commit": name, "events": [], "looks": [], "frames": [], "moments": []}
     result["runs"].append(run)
 
@@ -110,27 +111,21 @@ def one(number, name):
                 run["looks"].append([time.time(), lines()])
                 time.sleep(2)
 
-        def visit(page):
-            subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/{page}"], check=True)
-
-        visit("window")
-        watch(30)
-        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
-        time.sleep(8)
-        visit("start")
+        subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/start"], check=True)
         watch(12)
-        visit("tab")
-        watch(90)
         pid = int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
-        shot = work / "shot.png"
-        events.append([time.time(), "own screenshot", ""])
-        subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
-        run["on screen"] = tool("colors", pid, f"later={PAGES['later']}", shot).split(" ", 1)[1:]
+        tool("front", pid)
         small = json.loads(tool("small", pid) or "{}")
-        run["reads"] = [(small.get("window") or {}).get("title"), [a.get("url") for a in small.get("tree", {}).get("areas", [])]]
-        watch(6)
-        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+        run["reads"] = [(small.get("window") or {}).get("title"), small.get("windows")]
+        watch(4)
+        for page in ORDER[1:]:
+            events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
+            watch(15 if page == "mouse" else 28)
+            if page == "mouse":
+                events.append([time.time(), "mouse " + tool("move", pid, 700, 460), page])
+                watch(13)
         run["events"] = list(events)
+        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
         time.sleep(3)
         env_recall = [str(app / "Contents/MacOS/recall"), "pause"]
         subprocess.run(env_recall, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
@@ -159,7 +154,7 @@ def one(number, name):
                 colors[pathlib.Path(path).stem] = found
         run["frames"] = [[frame.get("capturedAt"), colors.get(str(frame["id"]))] for frame in frames]
         raw = ask("/v1/timeline", since=stamp(began - 60), until=stamp(time.time() + 60)).decode(errors="replace")
-        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (window|start|tab|link|later)", raw)][:8]
+        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (start|first|mouse|change|last|ending)", raw)][:8]
     finally:
         try:
             subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)

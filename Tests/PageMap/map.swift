@@ -137,6 +137,10 @@ case "click":
         usleep(60_000)
     }
     print(true)
+case "move":
+    guard front(), let x = Double(args[3]), let y = Double(args[4]) else { print(false); exit(0) }
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?.post(tap: .cghidEventTap)
+    print(true)
 case "about":
     var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
     var index = 0
