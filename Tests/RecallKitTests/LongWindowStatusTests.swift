@@ -6,7 +6,8 @@ import Testing
 @testable import RecallScreen
 
 private let off = "OCR: off, the visual record is off"
-private let note = "Window in front is too long to read in full, so some of its text may not be saved"
+private let note =
+    "Window in front is too long to read in full, so some of its text may not be saved"
 
 private func long(_ text: String, bundleID: String = "com.apple.Notes") -> ScreenSnapshot {
     var snapshot = makeSnapshot(text, bundleID: bundleID, title: "Quarterly plan")
