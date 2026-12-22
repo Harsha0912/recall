@@ -14,6 +14,11 @@ func scenes(_ index: Int) -> [Scene] {
     words.count > index ? [Scene(rawValue: words[index])].compactMap { $0 } : Scene.allCases
 }
 
+if ["capture", "stage"].contains(verb), ProcessInfo.processInfo.environment["PERF_CLOUD_MAC"] != "1" {
+    print("This opens windows, moves the pointer or records the screen. Run it only on a cloud Mac.")
+    exit(3)
+}
+
 switch verb {
 case "text":
     for scene in scenes(1) {
