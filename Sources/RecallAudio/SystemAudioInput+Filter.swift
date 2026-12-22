@@ -398,7 +398,7 @@ extension SystemAudioInput {
         while true {
             let wait = try lock.withLock { () throws -> AsyncStream<Void>? in
                 guard session == current, !Task.isCancelled else { throw CancellationError() }
-                _ = surveyCalls.giveUp(at: now())
+                if filter == nil { _ = surveyCalls.giveUp(at: now()) }
                 guard !surveyCalls.anyOverdue else { throw SurveyStillRunning() }
                 if surveyCalls.beginIfIdle(survey) { return nil }
                 let pair = AsyncStream<Void>.makeStream()
