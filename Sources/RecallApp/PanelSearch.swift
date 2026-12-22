@@ -135,12 +135,13 @@ struct PanelSearch: Sendable {
             request.matchLastWordPrefix = request.completesLastWord
             request.query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
             request.limit = min(max(request.limit, 1), 100)
+            request.askedAt = Date()
             if request.query.isEmpty && !request.phrase {
                 return try recent(Self.recentCursor(request))
             }
             var answer = try await search.localSearch(request)
             if let note = answer.note, note != SearchService.weakMatchNote,
-                answer.respelledQuery == nil
+                answer.respelledQuery == nil, answer.searchedTime == nil
             {
                 if answer.mode == .keyword {
                     answer.note = "Showing keyword matches. Meaning search is unavailable."

@@ -19,6 +19,8 @@ public struct SearchRequest: Equatable, Sendable {
     package var phrase = false
     package var matchLastWordPrefix = false
     package var groupsRepeatedSpeech = false
+    package var askedAt: Date?
+    package var readsTimes = true
     public var answerLines = false
     public var mode: SearchMode
     public var kind: SearchKind
@@ -112,6 +114,7 @@ public struct SearchResponse: Equatable, Sendable {
     public var mode: SearchMode
     public var note: String?
     package var respelledQuery: String?
+    package var searchedTime: Range<Date>?
 
     public init(items: [SearchItem], mode: SearchMode, note: String? = nil) {
         self.items = items

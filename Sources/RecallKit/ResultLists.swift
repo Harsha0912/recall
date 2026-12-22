@@ -1,12 +1,16 @@
 struct ResultLists {
+    enum Rank: Int {
+        case first, next, other
+    }
+
     private var lists: [[String]] = []
     private var items: [String: SearchItem] = [:]
     private var weakMatches: Set<String> = []
-    private var respelled: Set<String> = []
+    private var ranks: [String: Rank] = [:]
     private var snippets: [String: @Sendable () -> String] = [:]
 
     var hasKeywordMatches: Bool { keywordMatches > 0 }
-    var keywordMatches: Int { items.values.count { $0.foundBy.contains(.keyword) } }
+    var keywordMatches: Int { ranks.values.count { $0 != .other } }
 
     mutating func markWeak(_ source: SearchItem.Source) {
         weakMatches.insert(Self.key(for: source))
@@ -30,8 +34,9 @@ struct ResultLists {
         _ results: [(SearchItem.Source, String)],
         foundBy mode: SearchMode,
         query: String = "",
-        respelled isRespelled: Bool = false
+        rank: Rank? = nil
     ) {
+        let rank = rank ?? (mode == .keyword ? .first : .other)
         let phrase = mode == .keyword && results.count > 1 ? AdjacentWords(query) : nil
         var adjacent: [String] = []
         var keys: [String] = []
@@ -42,7 +47,7 @@ struct ResultLists {
             } else {
                 keys.append(key)
             }
-            if isRespelled, items[key] == nil { respelled.insert(key) }
+            if rank.rawValue < (ranks[key] ?? .other).rawValue { ranks[key] = rank }
             if var existing = items[key] {
                 existing.foundBy.insert(mode)
                 if mode == .keyword {
@@ -64,12 +69,9 @@ struct ResultLists {
                 weakMatches.contains(entry.key) && !item.foundBy.contains(.keyword)
             return item
         }
-        let hasEveryWord = { (item: SearchItem) in item.foundBy.contains(.keyword) }
-        let isRespelled = { (item: SearchItem) in respelled.contains(Self.key(for: item.source)) }
-        let matches = fused.filter(hasEveryWord)
-        let ranked =
-            matches.filter { !isRespelled($0) } + matches.filter(isRespelled)
-            + fused.filter { !hasEveryWord($0) }
+        let ranked = [Rank.first, .next, .other].flatMap { rank in
+            fused.filter { (ranks[Self.key(for: $0.source)] ?? .other) == rank }
+        }
         let distinct = Diversify.apply(ranked)
         let grouped = groupingSpeech ? Diversify.groupSpeech(distinct) : distinct
         return Diversify.repeatsLast(grouped, query: query, limit: limit).map { item in

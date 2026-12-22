@@ -34,28 +34,34 @@ public struct SearchService: Sendable {
             mode = .keyword
             note = "Keyword search only. \(unavailableReason)"
         }
+        let time = Self.time(in: request)
+        let asked = Self.narrowed(request, to: time)
         var lists = ResultLists()
+        var used = asked
         var respelling: Respelling?
         if mode != .meaning {
-            try addKeywordResults(for: request, to: &lists)
+            try addKeywordResults(for: request, narrowedTo: time, as: asked, to: &lists)
         }
         if mode != .keyword, let engine {
             do {
                 var combined = lists
-                var asked = request
                 var better: Respelling?
                 if mode == .hybrid, lists.keywordMatches < SpellingRepair.enoughMatches {
                     better = try await SpellingRepair(database: database, engine: engine)
-                        .respelling(of: request.query, stillTyping: request.matchLastWordPrefix)
+                        .respelling(of: asked.query, stillTyping: asked.matchLastWordPrefix)
                 }
+                var closer = asked
                 if let better {
-                    asked.query = better.query
-                    try addKeywordResults(for: asked, to: &combined, respelled: true)
+                    closer.query = better.query
+                    for (hits, words) in try keywordHits(for: closer) {
+                        combined.add(hits, foundBy: .keyword, query: words, rank: .next)
+                    }
                 }
-                try await addMeaningResults(for: asked, engine: engine, to: &combined)
+                try await addMeaningResults(for: closer, engine: engine, to: &combined)
                 let indexed = try database.embeddings.hasIndexedContent(model: engine.modelID)
                 lists = combined
                 respelling = better
+                used = closer
                 if !indexed {
                     note = "Nothing is indexed for meaning search yet. Run `recall index run`."
                 }
@@ -68,26 +74,100 @@ public struct SearchService: Sendable {
         let items = lists.fused(
             limit: request.limit,
             groupingSpeech: request.groupsRepeatedSpeech,
-            query: respelling?.query ?? request.query
+            query: used.query
         )
-        var response = SearchResponse(items: items, mode: mode, note: note)
-        if note == nil, lists.onlyWeakMatches(items) {
-            response.note = Self.weakMatchNote
-        } else if note == nil, !items.isEmpty, let respelling {
-            response.note = respelling.note
-            response.respelledQuery = respelling.query
+        if items.isEmpty, time != nil {
+            var anyTime = request
+            anyTime.readsTimes = false
+            return try await search(anyTime)
         }
+        var response = SearchResponse(items: items, mode: mode, note: note)
+        guard note == nil else { return response }
+        if lists.onlyWeakMatches(items) {
+            response.note = Self.weakMatchNote
+            return response
+        }
+        response.respelledQuery = items.isEmpty ? nil : respelling?.query
+        response.searchedTime = time.map { $0.since..<$0.until }
+        let notes = [time.map { Self.note(for: $0, items) }, respelling?.note].compactMap { $0 }
+        if !items.isEmpty, !notes.isEmpty { response.note = notes.joined(separator: " ") }
         return response
     }
 
+    private static func time(in request: SearchRequest) -> SpokenTime? {
+        guard request.readsTimes, request.mode == .hybrid, !request.phrase, request.since == nil,
+            request.until == nil
+        else { return nil }
+        return SpokenTime(in: request.query, now: request.askedAt ?? Date(), zone: .current)
+    }
+
+    private static func narrowed(_ request: SearchRequest, to time: SpokenTime?) -> SearchRequest {
+        guard let time else { return request }
+        var asked = request
+        asked.since = time.since
+        asked.until = time.until
+        if time.hasSubject { asked.query = time.rest }
+        return asked
+    }
+
+    private static func note(for time: SpokenTime, _ items: [SearchItem]) -> String {
+        let format = Date.IntervalFormatStyle(date: .abbreviated, time: .shortened)
+        let said = (time.since..<time.until).formatted(format)
+        return items.allSatisfy { time.contains($0.time) }
+            ? "Showing \(said)." : "Nearest to \(said)."
+    }
+
+    private typealias Hits = [(SearchItem.Source, String)]
+
     private func addKeywordResults(
         for request: SearchRequest,
-        to lists: inout ResultLists,
-        respelled: Bool = false
+        narrowedTo time: SpokenTime?,
+        as asked: SearchRequest,
+        to lists: inout ResultLists
     ) throws {
+        let typed = try keywordHits(for: request)
+        guard let time else {
+            for (hits, words) in typed { lists.add(hits, foundBy: .keyword, query: words) }
+            return
+        }
+        let inside = time.hasSubject ? try keywordHits(for: asked) : []
+        let isInside = { (hit: (SearchItem.Source, String)) in time.contains(Self.time(of: hit.0)) }
+        for (hits, words) in typed {
+            let first = time.couldBeText ? hits : hits.filter(isInside)
+            lists.add(first, foundBy: .keyword, query: words)
+        }
+        for (hits, words) in inside {
+            lists.add(
+                hits,
+                foundBy: .keyword,
+                query: words,
+                rank: time.couldBeText ? .next : .first
+            )
+        }
+        guard !lists.hasKeywordMatches else { return }
+        var anyTime = request
+        anyTime.query = asked.query
+        let outside = time.hasSubject ? try keywordHits(for: anyTime) : []
+        let nearest = (typed + outside).flatMap(\.0).enumerated().sorted {
+            (time.distance(to: Self.time(of: $0.element.0)), $0.offset)
+                < (time.distance(to: Self.time(of: $1.element.0)), $1.offset)
+        }
+        lists.add(nearest.map(\.element), foundBy: .keyword, rank: .other)
+    }
+
+    private static func time(of source: SearchItem.Source) -> Date {
+        switch source {
+        case .screen(let moment): moment.timestamp
+        case .audio(let record): record.startedAt
+        }
+    }
+
+    private func keywordHits(for request: SearchRequest) throws -> [(Hits, String)] {
         let candidates = Self.candidates(for: request)
         let keywords =
             request.matchLastWordPrefix && !request.phrase ? request.query + "*" : request.query
+        let words = request.phrase ? "" : request.query
+        var found: [(Hits, String)] = []
         if request.searchesScreen {
             let hits = try database.moments.search(
                 keywords,
@@ -98,12 +178,7 @@ public struct SearchService: Sendable {
                 mentioning: request.titleOrURLContains,
                 phrase: request.phrase
             )
-            lists.add(
-                hits.map { (.screen($0.moment), $0.snippet) },
-                foundBy: .keyword,
-                query: request.phrase ? "" : request.query,
-                respelled: respelled
-            )
+            found.append((hits.map { (.screen($0.moment), $0.snippet) }, words))
         }
         try Task.checkCancellation()
         if request.searchesAudio {
@@ -115,13 +190,9 @@ public struct SearchService: Sendable {
                 speaker: request.speaker,
                 phrase: request.phrase
             )
-            lists.add(
-                hits.map { (.audio($0.record), $0.snippet) },
-                foundBy: .keyword,
-                query: request.phrase ? "" : request.query,
-                respelled: respelled
-            )
+            found.append((hits.map { (.audio($0.record), $0.snippet) }, words))
         }
+        return found
     }
 
     static func candidates(for request: SearchRequest) -> Int {
