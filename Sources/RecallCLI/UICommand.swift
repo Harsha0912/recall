@@ -28,7 +28,7 @@ struct UICommand: AsyncParsableCommand {
     func validate() throws {
         if let at, Self.seconds(from: at) == nil {
             throw ValidationError(
-                "Cannot read --at \(at). Use 2026-12-14T09:30:00Z, 2026-12-14, 2h ago or 14:05."
+                "Cannot read --at \(at). Use 2026-12-14T09:30:00Z, 2026-12-14, \"yesterday 10:00\", 2h ago or 14:05."
             )
         }
     }
