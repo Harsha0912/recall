@@ -403,12 +403,16 @@ def main():
         time.sleep(6)
         tool("press", pid, "Close")
         say("STEP 6")
-        visits = [("web", shared), ("site", blocked)] + ([("unshared", unshared)] if unshared else [])
+        visits = [("site", blocked)] + ([("unshared", unshared)] if unshared else []) + [("web", shared)]
         for case, host in visits:
             subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://{host}:{web}/{case}"])
             time.sleep(13)
             on_screen(case)
             time.sleep(8)
+            subprocess.run(["/usr/bin/open", "-a", "Safari"])
+            time.sleep(1)
+            tool("close-page")
+            time.sleep(4)
         tool("private", f"http://{shared}:{web}/window", wait=30)
         time.sleep(9)
         on_screen("window")

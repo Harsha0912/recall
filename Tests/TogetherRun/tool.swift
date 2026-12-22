@@ -149,6 +149,9 @@ case "tree":
         let line = ["AXRole", "AXTitle", "AXDescription", "AXValue"].map { words(item, $0) }.filter { !$0.isEmpty }.joined(separator: " | ")
         if line.contains("|") { print(line.replacingOccurrences(of: "\n", with: " ").prefix(900)) }
     }
+case "close-page":
+    if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.Safari" { key(13, .maskCommand) }
+    print(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
 case "private":
     key(45, [.maskCommand, .maskShift])
     usleep(1_800_000)
