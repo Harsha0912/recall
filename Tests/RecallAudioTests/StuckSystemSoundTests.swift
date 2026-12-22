@@ -748,17 +748,16 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     }
     #expect(rig.input.savingNothing() == nil)
 
-    rig.conditions.pause()
     rig.sourceTimer.setFiresAtOnce(true)
     rig.sourceTimer.releaseAll()
-    await rig.recorder.apply(RecordingState(paused: true, callMode: true))
+    let saved = await rig.savedSeconds(of: callLevel)
+    #expect(saved >= 12)
     #expect(rig.input.isStillClosing)
     #expect(await eventually(within: 20) { rig.source.openCaptures == 0 })
 
     rig.source.finishClosing()
     #expect(await rig.tryEnded())
     #expect(!rig.input.isStillClosing)
-    #expect(await rig.savedSeconds(of: callLevel) >= 6)
 }
 
 @Test func aStuckMeetingCaptureIsReplaced() async throws {
