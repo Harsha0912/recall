@@ -362,6 +362,7 @@ struct MeetNotesTests {
                 range: range,
                 app: .meet,
                 noticed: range.end.addingTimeInterval(1),
+                microphoneOnly: true,
                 canAccess: { true }
             )
             model.refresh()
@@ -374,7 +375,7 @@ struct MeetNotesTests {
         try insert(.system, 19, 22, "More of the other tab")
         let whole = try await review()
         #expect(whole.lines.map(\.quote) == ["I will send the drawing."])
-        #expect(whole.source.contains("the other people may be missing"))
+        #expect(whole.source.contains("other people may be missing"))
         #expect(!whole.missesTheEnd)
         #expect(whole.contextText.contains("Use only microphone transcript"))
         #expect(!whole.contextText.contains(MeetingNotesModel.incompleteNote))
