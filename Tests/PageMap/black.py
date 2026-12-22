@@ -138,7 +138,7 @@ def one(number, name):
                 run["looks"].append([time.time(), lines()])
                 time.sleep(min(2, max(0.05, until - time.time())))
 
-        subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
+        subprocess.run(["/usr/bin/open", "-F", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
         watch(8)
         pid = safari()
         events.append([time.time(), "full on after tries: " + str(make_full(pid)), ""])
@@ -148,6 +148,10 @@ def one(number, name):
         for page in ORDER[1:]:
             events.append([time.time(), "click " + tool("click", pid, 640, 420), page])
             watch(HOLD[page])
+            if not any(e[1] == "loaded" and e[2] == page for e in events):
+                tool("front", pid)
+                events.append([time.time(), "second click " + tool("click", pid, 640, 300), page])
+                watch(HOLD[page])
             events.append([time.time(), "still full " + str(is_full(pid)), page])
         run["events"] = list(events)
         subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
@@ -203,7 +207,7 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 web = server.server_address[1]
 (work / "models").mkdir(exist_ok=True)
 if runs == ["first"]:
-    subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
+    subprocess.run(["/usr/bin/open", "-F", "-a", "Safari", f"http://127.0.0.1:{web}/light"], check=True)
     time.sleep(8)
     tries = make_full(safari())
     time.sleep(3)
@@ -212,6 +216,13 @@ if runs == ["first"]:
     except subprocess.TimeoutExpired:
         say("BARE no answer")
     say("FULL SCREEN after tries", tries)
+    tool("click", safari(), 640, 420)
+    time.sleep(4)
+    moved = any(e[1] == "loaded" and e[2] == "secret" for e in events)
+    say("NEXT PAGE", moved)
+    tries = tries if moved else 0
+    tool("full", safari(), "off")
+    time.sleep(3)
     subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
     sys.exit(0 if tries else 9)
 for number, name in enumerate(runs):
