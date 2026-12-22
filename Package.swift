@@ -128,6 +128,16 @@ let package = Package(
             path: "Tests/RecallBench"
         ),
 
+        .executableTarget(
+            name: "SmallMac",
+            dependencies: [
+                "RecallStorage", "RecallCore", "RecallKit", "RecallEmbeddings",
+            ],
+            path: "Tests/SmallMac",
+            exclude: ["hands.swift", "key.c"],
+            sources: ["main.swift", "PerfData.swift"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .testTarget(name: "RecallCoreTests", dependencies: ["RecallCore"]),
         .testTarget(
             name: "RecallKeychainTests",
