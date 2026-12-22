@@ -338,7 +338,7 @@ struct SearchPanelView: View {
             } else {
                 message(
                     "No matches",
-                    model.note ?? "Try fewer words or a wider time range.",
+                    model.noMatchAdvice,
                     "magnifyingglass"
                 )
             }
