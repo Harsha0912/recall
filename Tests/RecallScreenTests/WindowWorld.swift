@@ -26,6 +26,7 @@ final class WindowWorld: @unchecked Sendable {
         var page: Page
         var isOnScreen = true
         var frame: CGRect
+        var parent: UInt32?
     }
 
     static let screens: [UInt32: CGRect] = [
@@ -60,7 +61,18 @@ final class WindowWorld: @unchecked Sendable {
 
     subscript(id: UInt32) -> Window? {
         get { lock.withLock { open[id] } }
-        set { lock.withLock { open[id] = newValue } }
+        set {
+            lock.withLock {
+                open[id] = newValue
+                for (child, window) in open where window.parent == id {
+                    guard let newValue else {
+                        open[child] = nil
+                        continue
+                    }
+                    open[child]?.isOnScreen = newValue.isOnScreen
+                }
+            }
+        }
     }
 
     func opens(
@@ -69,7 +81,8 @@ final class WindowWorld: @unchecked Sendable {
         page: Page = .allowed,
         title: String? = nil,
         on display: UInt32 = 1,
-        width: CGFloat = 400
+        width: CGFloat = 400,
+        attachedTo parent: UInt32? = nil
     ) {
         let name = title ?? nextTitle()
         self[id] = Window(
@@ -81,7 +94,8 @@ final class WindowWorld: @unchecked Sendable {
                 y: 100 + CGFloat(id),
                 width: width,
                 height: 300
-            )
+            ),
+            parent: parent
         )
     }
 
@@ -114,8 +128,24 @@ final class WindowWorld: @unchecked Sendable {
     func mustHide(_ window: Window) -> Bool {
         if window.owner == Self.excludedApp { return true }
         if Self.exclusions.isPrivateWindow(title: window.title) { return true }
-        guard Self.browsers.contains(window.owner) else { return false }
+        guard Self.browsers.contains(window.owner) else {
+            return window.parent.flatMap { self[$0] }.map(mustHide) ?? false
+        }
         return window.page != .allowed || window.title.isEmpty
+    }
+
+    func isPictured(
+        _ id: UInt32,
+        _ window: Window,
+        by filter: FilterContents,
+        childWindows: Bool
+    ) -> Bool {
+        let own = filter.shows(windowID: id, processID: window.owner)
+        guard childWindows, let parent = window.parent, let above = self[parent] else {
+            return own
+        }
+        let isAboveShown = isPictured(parent, above, by: filter, childWindows: true)
+        return filter.apps.contains(window.owner) ? own && isAboveShown : own || isAboveShown
     }
 
     struct Survey: Sendable {

@@ -28,11 +28,6 @@ private final class DisplayReference: @unchecked Sendable {
     }
 }
 
-private struct SurveyedScreen: @unchecked Sendable {
-    let content: SCShareableContent
-    let plan: CaptureFilterPlan
-}
-
 public actor ScreenCaptureFrameSource: FrameSource {
     public static let refreshInterval: Duration = .seconds(2)
     public static let restingSurveyGap: Duration = .seconds(60)
@@ -57,7 +52,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
     private var refresher: CoalescingRefresh?
-    private var flow: FrameFlow? {
+    private(set) var flow: FrameFlow? {
         didSet { surveyFailed = false }
     }
     private var surveyFailed = false
@@ -72,15 +67,21 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var isInterrupted = false
     private var quickStarts = 0
     private let detection: BrowserDetection
+    private let system: CaptureSystem
     private var windowEvents: BrowserWindowEvents?
 
     public init(detection: BrowserDetection = .shared) {
         self.init(detection: detection, deadline: CaptureDeadline())
     }
 
-    init(detection: BrowserDetection = .shared, deadline: CaptureDeadline) {
+    init(
+        detection: BrowserDetection = .shared,
+        deadline: CaptureDeadline,
+        system: CaptureSystem = CaptureSystem()
+    ) {
         self.detection = detection
         self.deadline = deadline
+        self.system = system
     }
 
     public func leftOutNote() async -> String? {
@@ -104,7 +105,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        guard CGPreflightScreenCaptureAccess() else {
+        guard system.isAllowed() else {
             throw FrameSourceError.permissionMissing
         }
         guard opening == nil, shutdown == nil, flow == nil, streams.isEmpty else {
@@ -118,14 +119,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
         recordingEvidence = settings.trial.recordsEvidence
         way.wants(
             settings.trial.checkedBrowserWindows && !recordingEvidence
-                && CaptureFilterPlan.canNameWindows
+                && system.canNameWindows
         )
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
-        let surveyed: SurveyedScreen
+        let screen: StartingScreen
         do {
-            surveyed = try await deadline.run(within: startLimit) {
-                try await self.surveyScreen()
+            let survey = captureSurvey(starting: true)
+            screen = try await deadline.run(within: startLimit) { [system] in
+                try await system.look(survey)
             }
         } catch {
             if opening == token {
@@ -134,10 +136,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
             }
             throw error
         }
-        let (content, plan) = (surveyed.content, surveyed.plan)
+        let plan = screen.plan
         try Task.checkCancellation()
         guard opening == token else { throw CancellationError() }
-        guard !content.displays.isEmpty else { throw FrameSourceError.noDisplays }
+        guard !screen.displays.isEmpty else { throw FrameSourceError.noDisplays }
         way.started(with: plan, at: startedAt)
         let childWindows = way.childWindows
         let stopped: @Sendable (String) -> Void = { reason in
@@ -151,30 +153,28 @@ public actor ScreenCaptureFrameSource: FrameSource {
         session = token
         let flow = FrameFlow(
             maxFramesPerSecond: settings.maxFramesPerSecond,
-            displays: content.displays.count,
+            displays: screen.displays.count,
             exclusions: exclusions,
             ledger: settings.ledger,
+            listWindows: system.listWindows,
             missed: settings.missed
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
             flow,
             plan: plan,
-            displays: content.displays.map(\.displayID),
+            displays: screen.displays.map(\.displayID),
             startedAt: startedAt,
             arrival: settings.arrival
         )
         Self.log(plan)
         do {
-            for display in content.displays {
+            for display in screen.displays {
                 try Task.checkCancellation()
                 guard opening == token else { throw CancellationError() }
-                let filter = content.filter(for: display, plan: plan)
                 settings.ledger.countSurvey { $0.startupFilters += 1 }
                 let displayFrame = display.frame
-                let stream = try DisplayStream(
-                    display: display,
-                    filter: filter,
+                let request = StreamRequest(
                     settings: settings,
                     childWindows: childWindows,
                     fillTicket: { flow.fillTicket(onDisplay: $0, at: displayFrame) },
@@ -185,11 +185,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     ),
                     onStop: stopped
                 )
+                let stream = try display.makeStream(request)
                 try await startDisplay(stream)
             }
             guard opening == token else { throw CancellationError() }
             quickStarts = 0
-            watchForChanges(flow: flow, onStop: stopped)
+            if system.followsChanges { watchForChanges(flow: flow, onStop: stopped) }
         } catch {
             if opening == token { await stop() }
             throw error
@@ -302,11 +303,6 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 "gave up on stopping a display stream that macOS did not answer"
             )
         }
-    }
-
-    private func surveyScreen() async throws -> SurveyedScreen {
-        let (content, plan) = try await captureSurvey(starting: true).take()
-        return SurveyedScreen(content: content, plan: plan)
     }
 
     func reportStops(to handler: @escaping @Sendable (String) -> Void) {
@@ -453,21 +449,31 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
+        let found = FoundScreen(
+            plan: plan,
+            startedAt: startedAt,
+            listed: content.windowOwners(),
+            makeFilter: { id in
+                guard let display = snapshot.displays.first(where: { $0.displayID == id }) else {
+                    return nil
+                }
+                return snapshot.filter(for: display, plan: plan)
+            }
+        )
+        await use(found, for: flow)
+    }
+
+    func use(_ found: FoundScreen, for flow: FrameFlow) async {
+        let found = found.fitting(childWindows: way.childWindows)
+        let plan = found.plan
         let targets = streams.map(DisplayReference.init)
-        let owners = content.windowOwners()
-        let childWindows = way.childWindows
         let result = await Self.updateFilters(
             flow: flow,
-            startedAt: startedAt,
+            startedAt: found.startedAt,
             plan: plan,
             displays: streams.map(\.displayID),
-            listed: owners,
-            makeFilter: { id in
-                guard plan.fits(childWindows: childWindows),
-                    let display = snapshot.displays.first(where: { $0.displayID == id })
-                else { return nil }
-                return snapshot.filter(for: display, plan: plan)
-            },
+            listed: found.listed,
+            makeFilter: found.makeFilter,
             update: { id, filter in
                 guard !Task.isCancelled,
                     let stream = targets.first(where: { $0.display?.displayID == id })?.display
@@ -495,7 +501,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
         }
-        startOver(after: plan, owners: owners, at: startedAt)
+        startOver(after: plan, owners: found.listed, at: found.startedAt)
     }
 
     func startOver(

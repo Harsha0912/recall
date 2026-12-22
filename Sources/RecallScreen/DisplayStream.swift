@@ -25,7 +25,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
-        childWindows: Bool = true,
+        childWindows: Bool,
         fillTicket: @escaping @Sendable (UInt32) -> FillTicket?,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
