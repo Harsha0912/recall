@@ -9,6 +9,7 @@ struct CaptureSurvey: Sendable {
     var detection: BrowserDetection = .shared
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
+    var windowServer = WindowServerProcess()
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var processBundleID: String? = Bundle.main.bundleIdentifier
 
@@ -29,7 +30,7 @@ struct CaptureSurvey: Sendable {
     }
 
     func plan(of content: SCShareableContent) -> CaptureFilterPlan {
-        let apps = content.screenApps(detection: detection)
+        let apps = identified(content.screenApps(detection: detection))
         let windows = content.screenWindows()
         let deadline = ContinuousClock.now + addresses.budget
         let titleReads = WindowTitleReads.recorded(
@@ -55,6 +56,10 @@ struct CaptureSurvey: Sendable {
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence
         )
+    }
+
+    func identified(_ apps: [ScreenApp]) -> [ScreenApp] {
+        recordingEvidence ? windowServer.naming(apps, exclusions: exclusions) : apps
     }
 
     func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {
