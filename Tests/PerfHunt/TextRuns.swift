@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RecallCore
 import RecallEmbeddings
@@ -70,6 +71,26 @@ enum TextRuns {
                 + "cache \(try pragma(database, "cache_size")) footprint \(f(after.footprint))"
         )
         say("tables \(try tables(database))")
+        say("check \(scene.rawValue) \(try check(database))")
+    }
+
+    static func check(_ database: RecallDatabase) throws -> String {
+        let store = database.database
+        try store.locked {
+            try store.execute("INSERT INTO moments_fts(moments_fts, rank) VALUES ('integrity-check', 1)")
+        }
+        var lines: [String] = []
+        for query in ["budget", "meeting", "karlo", "token", "velmi", "invoice design", "tra*", "zolen marit"] {
+            for hit in try database.moments.search(query, limit: 500) {
+                lines.append("\(query)|\(hit.moment.timestamp.timeIntervalSince1970)|\(hit.snippet)")
+            }
+        }
+        for moment in try database.moments.moments(from: .distantPast, to: .distantFuture) {
+            lines.append("\(moment.timestamp.timeIntervalSince1970)|\(moment.windowTitle)|\(moment.text)")
+        }
+        let digest = SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).prefix(6)
+            .map { String(format: "%02x", $0) }.joined()
+        return "index intact, \(lines.count) results and moments, digest \(digest)"
     }
 
     static func parts(_ scene: Scene, rounds: Int) {
