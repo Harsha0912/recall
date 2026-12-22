@@ -55,8 +55,11 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
-                .font(.title2).bold()
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
+                    .font(.title2).bold()
+            }
             if let summary = model.returnSummary {
                 Text(summary).fixedSize(horizontal: false, vertical: true)
             }
@@ -368,7 +371,7 @@ struct OnboardingStepRow: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
             if isNext {
-                allow.buttonStyle(.borderedProminent)
+                allow.buttonStyle(.borderedProminent).tint(RecallPalette.button)
             } else {
                 allow
             }

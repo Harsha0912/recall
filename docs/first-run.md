@@ -8,7 +8,7 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel. Keep your existing installation.
 
-When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the ring icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
+When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the Recall icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
 
 ### Build from source
 
@@ -28,7 +28,7 @@ scripts/install.sh
 
 If Terminal cannot find `recall`, use `~/.local/bin/recall` or follow the PATH instructions printed by the installer.
 
-If the installer warns about an ad hoc signature, read [Why the signing step matters](../README.md#why-the-signing-step-matters) before continuing. Once installation succeeds, run `open ~/Applications/Recall.app`. Look for a ring icon in the menu bar and a welcome window.
+If the installer warns about an ad hoc signature, read [Why the signing step matters](../README.md#why-the-signing-step-matters) before continuing. Once installation succeeds, run `open ~/Applications/Recall.app`. Look for the Recall icon in the menu bar and a welcome window.
 
 ## 2. Grant permissions
 
@@ -54,13 +54,13 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Click the ring icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
+Click the Recall icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
 
 To change the shortcut, open **Settings… > Shortcuts**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match appears as audio after transcription. Look for the words you said. You may see a label such as "Speaker 1" or no speaker label. The first transcription can take longer while the speech model downloads.
 
-From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
+From the Recall menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
 
 ### Optional check with a connected app
 
@@ -106,7 +106,7 @@ Close the TextEdit window first. Open **Delete Recent** in the menu and review t
 
 Deletion can also remove older database upgrade backups outside the chosen interval.
 
-Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
+Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the Recall menu and look for the TextEdit result from that time. Other apps may still match the phrase.
 
 On source installs, run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 

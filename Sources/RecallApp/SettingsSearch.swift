@@ -369,8 +369,8 @@ extension View {
                 ZStack {
                     BringIntoView(mark: mark)
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.18))
-                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                        .fill(RecallPalette.selection.opacity(0.18))
+                        .strokeBorder(RecallPalette.accent, lineWidth: 1.5)
                         .padding(.horizontal, -7)
                         .padding(.vertical, -5)
                 }
