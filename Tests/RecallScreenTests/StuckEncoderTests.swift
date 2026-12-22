@@ -138,6 +138,7 @@ private struct StuckRig {
                 sleep: { [clock] in try await clock.sleep($0) }
             ),
             ledger: FrameLedger(write: { [log] line in log.withLock { $0.append(line) } }),
+            isAway: { [list = test.context.exclusions] in list.isChanging },
             earlySaveTiming: EarlySaveTiming(wait: { _ in })
         )
     }
@@ -619,4 +620,34 @@ func aVideoOpenAtALockEndsAtTheLock(unlocksFirst: Bool, answers: Bool) async thr
     rig.encoders.answer()
     await rig.recorder.stop()
     #expect(try rig.savedFrames().isEmpty)
+}
+
+@Test func aListChangedTwiceBehindAStuckEncoderEndsWithTheNewestList() async throws {
+    let rig = try StuckRig(at: .append)
+    let (recorder, list) = (rig.recorder, rig.test.context.exclusions)
+    try await rig.start()
+    await rig.source.send(squareFrame(x: 0, at: 0))
+    try await waitUntil { rig.encoders.waiting == 1 }
+    await rig.source.send(squareFrame(x: 100, at: 2))
+
+    list.beginChange()
+    list.replace(bundleIDs: ["com.example.One"], hosts: [])
+    let first = Task { await recorder.apply(RecordingState()) }
+    try await waitUntil { await rig.source.stopCount == 1 }
+    list.beginChange()
+    list.replace(bundleIDs: ["com.example.Two"], hosts: [])
+    let second = Task { await recorder.apply(RecordingState()) }
+    #expect(await rig.source.startCount == 1)
+    rig.encoders.answer()
+    await first.value
+    await second.value
+    list.endChange()
+    list.endChange()
+
+    #expect(await rig.source.startCount == 2)
+    #expect(await rig.source.settings?.exclusions.bundleIDs == ["com.example.Two"])
+    await rig.source.send(squareFrame(x: 200, at: 60))
+    try await waitUntil { await recorder.frameCounts().kept == 2 }
+    await recorder.stop()
+    #expect(try rig.savedFrames() == [moment(0), moment(60)])
 }

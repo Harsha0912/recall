@@ -197,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !isQuitting else { return }
                 context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
+                try ConfigFile.useSavedExclusions(in: &context)
                 let live = try makeSources(context: context)
                 self.context = context
                 todayReadAt = nil
@@ -341,8 +342,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
             lifecycleCoordinator.sourceLinesRead(lines, from: sources)
-            if lines != controller.state.sourceLines {
-                controller.update { $0.sourceLines = lines }
+            let isHeld = context?.exclusions.isChanging == true
+            if lines != controller.state.sourceLines || isHeld != controller.state.screenIsHeld {
+                controller.update {
+                    $0.sourceLines = lines
+                    $0.screenIsHeld = isHeld
+                }
             }
         }
     }

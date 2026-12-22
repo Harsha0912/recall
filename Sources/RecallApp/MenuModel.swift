@@ -307,7 +307,17 @@ extension MenuState {
         return sourceFailure { line in others.contains(where: line.hasPrefix) }
     }
 
-    var sourceFailure: Bool { sourceFailure { _ in true } }
+    var sourceFailure: Bool { isScreenStuck || sourceFailure { _ in true } }
+
+    private var isScreenStuck: Bool {
+        guard phase == .recording, screenIsHeld else { return false }
+        return sourceLines.contains { line in
+            ["Screen text: ", "Visual record: "].contains { source in
+                line.hasPrefix(source + "not answering")
+                    || line.hasPrefix(source + "stop still running")
+            }
+        }
+    }
 
     private func sourceFailure(in isIncluded: (String) -> Bool) -> Bool {
         guard phase == .recording else { return false }
@@ -342,11 +352,12 @@ extension MenuState {
     }
 
     var videoNote: [String] {
+        let ifThisStays = "If this stays, reopen Recall."
+        if isScreenStuck { return ["Your screen isn’t being recorded right now.", ifThisStays] }
         guard phase == .recording, control.recordsScreenPixels,
             let line = sourceLines.first(where: { $0.hasPrefix("Visual record: ") })
         else { return [] }
         let state = line.dropFirst("Visual record: ".count)
-        let ifThisStays = "If this stays, reopen Recall."
         let advice =
             state.contains("\(EncoderTrouble.tooManyStuck)")
             ? ["Reopen Recall to fix it."]

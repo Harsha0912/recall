@@ -222,6 +222,7 @@ Type in **Search Settings** or press Command-F to find a setting. Everyday words
 | --- | --- |
 | Recording | Toggle **Save Screen Video**, the video trials and recording of Recall’s own windows. Turning off video stops video and its OCR fallback. Audio settings stay the same. |
 | Calls & Sound | Turn the microphone on or off. Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
+| Never Recorded | See, add and remove the apps and websites Recall leaves out from now on. What's already saved stays. |
 | AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
 | Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
 | Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
@@ -498,7 +499,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 }
 ```
 
-- `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
+- `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. **Settings… > Never Recorded** shows and changes both without a restart. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
 - Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden from AI**. A timed choice hides only what Recall saves during that time, and that stays hidden for good. AI apps can still find what was saved before, including a page that was already open. Always covers all screen history for that app, old and new, until you change or remove the rule. Neither hides transcripts of speech.
 - `claudeHiddenBundleIDs` holds permanent rules, `aiHiddenIntervals` stores protected periods, and `claudeHiddenHosts` covers sites and their subdomains. Use `recall config show` to check active rules. AI clients, hooks, `recall context`, `recall search` and full-token history requests omit matching screen records. Recording continues, audio transcripts remain available and local search still shows hidden records. New rules apply on the next request or context copy. If the file disappears, running readers keep the last valid rules. Invalid settings block sharing until you fix the file.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
@@ -558,7 +559,7 @@ A Recall window can show old history, so Recall checks it again each time what i
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
-Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. A picture shows the whole Recall window, even where a menu or another app's window covers it. What covers it isn't in the picture.
+Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Never Recorded**, **Cloud AI Apps** and **Remote MCP**. A picture shows the whole Recall window, even where a menu or another app's window covers it. What covers it isn't in the picture.
 
 **Record More of Recall’s Windows**, below that choice, is off unless you turn it on, and does nothing while the choice is **Off**. With it on, Recall also records:
 
@@ -567,7 +568,7 @@ Always left out, apart from the two Settings pages named below: menus, dialogs, 
 - **Settings → Status**, which can name apps left out of the video. Its changing lines are in the picture, not in the saved text
 - **Settings → Hidden from AI**. AI apps can then read which apps you hide from them
 
-Menus, dialogs, approvals, Cloud AI Apps, Remote MCP, Replay, deleted items and playing videos stay out with it on too. How long recordings are kept doesn't change. Turning it off doesn't remove what was already recorded.
+Menus, dialogs, approvals, Never Recorded, Cloud AI Apps, Remote MCP, Replay, deleted items and playing videos stay out with it on too. How long recordings are kept doesn't change. Turning it off doesn't remove what was already recorded.
 
 What happens to these recordings:
 

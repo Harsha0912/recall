@@ -501,9 +501,11 @@ struct ZoomNotesTests {
         #expect(source() == nil)
         try write("{}")
         for excluded in ["us.zoom", "us.zoom.xos"] {
-            var context = fixture.context
-            context.config.exclusions.bundleIDs.insert(excluded)
-            #expect(MeetingAccess.soundSource(of: zoom, in: context) == nil)
+            fixture.context.exclusions.replace(
+                bundleIDs: ExclusionList.defaults.bundleIDs.union([excluded]),
+                hosts: ExclusionList.defaults.hosts
+            )
+            #expect(source() == nil)
         }
     }
 
