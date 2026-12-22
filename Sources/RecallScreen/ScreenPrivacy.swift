@@ -234,7 +234,11 @@ enum FrontWindowJudge {
         else { return .eligible }
         guard reason == .browserURLUnavailable, unreadAddress == .keepLocalOnly, let seen,
             seen.page == .unread,
-            BrowserWindowAddresses.titleMatches(accessibility: seen.title, windowList: front.title),
+            BrowserWindowAddresses.titleMatches(
+                accessibility: seen.title,
+                windowList: front.title,
+                withoutSoundMark: SoundMark.removed(from: front.title, bundleID: owner.bundleID)
+            ),
             !ScreenPrivacy.isAlwaysPrivate(bundleID: owner.bundleID, exclusions: exclusions)
         else { return block(reason) }
         return .localOnly(windowID: front.windowID, app: owner.name)

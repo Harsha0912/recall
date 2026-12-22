@@ -43,6 +43,7 @@ extension SCShareableContent {
                 isOnScreen: window.isOnScreen,
                 layer: window.windowLayer
             )
+            .marked(by: window.owningApplication?.bundleIdentifier)
         }
     }
 
