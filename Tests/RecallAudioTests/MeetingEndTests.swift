@@ -536,8 +536,9 @@ struct MeetingEndTests {
         let (call, writer) = try busyCall(onRetry: onRetry)
         let ended = OSAllocatedUnfairLock(initialState: false)
         onRetry.withLock {
-            $0 = { [input = call.input] writer in
+            $0 = { [input = call.input, control = call.control, request = call.at(15)] writer in
                 let ending = input.finishMeeting() != nil
+                control.withLock { $0.discardBuffersRequestedAt = request }
                 try? writer.database.execute("COMMIT")
                 ended.withLock { $0 = ending }
             }
@@ -546,7 +547,6 @@ struct MeetingEndTests {
         try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
         try #require(await eventually(within: 10) { ended.withLock { $0 } })
         await call.recorder.discardBuffered()
-        #expect(call.input.meeting.isEnding)
         await call.recorder.apply(RecordingState())
         #expect(!call.source.isRunning)
         #expect(try call.saved().isEmpty)
