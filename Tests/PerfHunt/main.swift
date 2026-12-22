@@ -60,6 +60,10 @@ case "prefix":
     try PrefixRuns.run(words[1], limit: Int(number(2, 60)))
 case "once":
     try OnceRuns.run(words[1], limit: Int(number(2, 60)))
+case "copies":
+    try TypedRuns.addCopies(words[1], count: Int(number(2, 5_000)))
+case "typed":
+    try TypedRuns.run(words[1], label: words[2], limits: words.dropFirst(3).compactMap(Int.init))
 case "turns":
     try await WaitRuns.turns()
 case "wait":
