@@ -8,13 +8,17 @@ import Testing
 private let fileBytes = 200_000
 
 private struct BudgetFixture {
-    let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("recall-budget-tests-\(UUID().uuidString)")
+    let folder: URL
     let database: RecallDatabase
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    init() throws {
-        database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    init(
+        folder: URL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-budget-tests-\(UUID().uuidString)"),
+        keys: InMemoryKeyStore = InMemoryKeyStore()
+    ) throws {
+        self.folder = folder
+        database = try RecallDatabase.open(in: folder, keyStore: keys)
     }
 
     func write(_ kind: MediaKind, at date: Date, fileExtension: String) throws -> String {
@@ -92,6 +96,13 @@ private struct BudgetFixture {
                 text: text
             )
         )
+    }
+
+    func addVectors() throws {
+        let store = database.embeddings
+        for row in try store.pendingMoments(model: "m", settledBefore: now, limit: 200) {
+            try store.save([[Float](repeating: 0.5, count: 512)], for: row, model: "m")
+        }
     }
 
     func textRecords(olderThanHours hours: Double) throws -> Int {
@@ -758,10 +769,7 @@ func theBudgetPlansTheSameWithoutSeparatingVectors(deletesOldText: Bool) throws 
         try fixture.addVideo(hoursAgo: hours)
         try fixture.addAudio(hoursAgo: hours - 1)
     }
-    let store = fixture.database.embeddings
-    for row in try store.pendingMoments(model: "m", settledBefore: fixture.now, limit: 200) {
-        try store.save([[Float](repeating: 0.5, count: 512)], for: row, model: "m")
-    }
+    try fixture.addVectors()
     try fixture.database.purgeDeletedContent(textDeleted: false)
     try fixture.database.database.execute("DELETE FROM moments WHERE rowid % 4 = 0")
     try fixture.addMoment(hoursAgo: 2, text: String(repeating: "garden ", count: 8_000))
@@ -781,6 +789,7 @@ func theBudgetPlansTheSameWithoutSeparatingVectors(deletesOldText: Bool) throws 
     #expect(joined.vectors == 0)
     #expect(joined.text == split.text + split.vectors)
     #expect(joined.total == split.total)
+    var plannedText = false
     for budget in stride(from: Int64(0), through: split.total + 100_000, by: 100_000) {
         let planner = StorageBudget(
             database: fixture.database,
@@ -793,7 +802,71 @@ func theBudgetPlansTheSameWithoutSeparatingVectors(deletesOldText: Bool) throws 
         #expect(own.sizes == joined)
         expected.sizes = joined
         #expect(own == expected)
+        plannedText = plannedText || own.needsText
     }
+    #expect(plannedText == deletesOldText)
+}
+
+@Test func aDamagedSearchVectorDoesNotStopTheBudget() throws {
+    let keys = InMemoryKeyStore()
+    let folder: URL
+    let page: Int64
+    let pageSize: Int64
+    do {
+        let fixture = try BudgetFixture(keys: keys)
+        folder = fixture.folder
+        try fixture.addLongText(moments: 200, fromHoursAgo: 210)
+        try fixture.addVectors()
+        for hours in [100.0, 80, 60] {
+            try fixture.addVideo(hoursAgo: hours)
+        }
+        try fixture.database.purgeDeletedContent(textDeleted: false)
+        let leaf = try fixture.database.database.prepare(
+            """
+            SELECT pageno, pgsize FROM dbstat
+            WHERE name = 'moment_embeddings' AND pagetype = 'leaf'
+            ORDER BY pageno LIMIT 1 OFFSET 3
+            """
+        )
+        try #require(try leaf.step())
+        page = leaf.int64(at: 0)
+        pageSize = leaf.int64(at: 1)
+        try leaf.reset()
+        try fixture.database.database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = try FileHandle(
+        forWritingTo: folder.appendingPathComponent(RecallDatabase.fileName)
+    )
+    try file.seek(toOffset: UInt64((page - 1) * pageSize + 100))
+    try file.write(contentsOf: Data(repeating: 0xA5, count: 64))
+    try file.close()
+
+    let scanned = try RecallDatabase.open(in: folder, keyStore: keys)
+    #expect(try scanned.moments.count() == 200)
+    #expect(throws: (any Error).self) {
+        _ = try scanned.databaseBytes()
+        _ = try scanned.moments.count()
+    }
+
+    let fixture = try BudgetFixture(folder: folder, keys: keys)
+    let total = try StorageUsage.measure(
+        dataDirectory: folder,
+        database: fixture.database,
+        now: fixture.now,
+        growth: false,
+        separatingVectors: false
+    ).sizes.total
+    let report = try fixture.run(budget: total - Int64(fileBytes) * 3 / 2)
+
+    let budget = try #require(report.budget)
+    #expect(budget.errors.isEmpty)
+    #expect(budget.videoSegments.map(\.startedAt) == [100.0, 80].map(fixture.hoursAgo))
+    #expect(budget.textRecords == 0)
+    #expect(fixture.media.bytes(of: .video) == Int64(fileBytes))
+    #expect(try fixture.database.moments.count() == 200)
+    try fixture.addMoment(hoursAgo: 1, text: "still saving")
+    #expect(try fixture.database.moments.count() == 201)
 }
 
 @Test func aRunThatKeepsMediaDeletesNoRecordings() throws {
