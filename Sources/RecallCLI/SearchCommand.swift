@@ -79,7 +79,9 @@ struct SearchCommand: AsyncParsableCommand {
     private static func date(_ text: String?, flag: String) throws -> Date? {
         guard let text else { return nil }
         guard let date = SinceParser.date(from: text) else {
-            throw ValidationError("Cannot read \(flag) \(text). Try 2h, today or 2026-11-28.")
+            throw ValidationError(
+                "Cannot read \(flag) \(text). Try 2h, today, \"yesterday 10:00\" or 2026-11-28."
+            )
         }
         return date
     }

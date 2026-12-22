@@ -14,3 +14,10 @@ import Testing
     _ = try TranscriptListCommand.parse(["--since", "30m"])
     _ = try DeleteCommand.parse(["--last", "15m"])
 }
+
+@Test func aTimeOnANamedDayIsAcceptedByEveryCommandThatTakesATime() throws {
+    _ = try SearchCommand.parse(["x", "--since", "yesterday 10:00", "--until", "today 9:15"])
+    _ = try TranscriptListCommand.parse(["--since", "yesterday 10:00"])
+    _ = try UICommand.parse(["--at", "yesterday 10:00"])
+    #expect(FrameTime.date(from: "yesterday 10:00") != nil)
+}

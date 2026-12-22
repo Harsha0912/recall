@@ -156,9 +156,37 @@ test("closing a moment opened from a link leaves the reader in the search box", 
   assert.equal(focused, byId("query"));
 });
 
-test("a paused recorder does not hide which moment is shown", async () => {
+test("a paused recorder is mentioned after which moment is shown", async () => {
   await openPage(`#ticket=x&at=${moment}`, answers({ paused: true }));
-  assert.match(byId("status").textContent, /30 minutes either side/);
+  assert.match(byId("status").textContent, /30 minutes either side.*Recall is paused/);
+  await openPage(`#ticket=x&at=${moment}`, answers());
+  assert.doesNotMatch(byId("status").textContent, /paused/);
+  await openPage("#ticket=x", answers({ paused: true }));
+  assert.match(byId("status").textContent, /^Recall is paused/);
+});
+
+test("a page that cannot tell whether recording is paused still shows the moment", async () => {
+  const visit = { app: "Mail", firstSeen: iso(moment), lastSeen: iso(moment) };
+  const answer = answers({ windows: [visit] });
+  await openPage(`#ticket=x&at=${moment}`, (path, query) =>
+    path === "/v1/recording" ? new Response("{}", { status: 500 }) : answer(path, query));
+  assert.match(byId("results").text, /On screen around then/);
+  assert.doesNotMatch(byId("status").textContent, /paused/);
+});
+
+test("a late paused notice does not replace a search result count", async () => {
+  const late = Promise.withResolvers();
+  const answer = answers();
+  await openPage(`#ticket=x&at=${moment}`, (path, query) => {
+    if (path === "/v1/recording") return late.promise;
+    return path === "/v1/search" ? { results: [] } : answer(path, query);
+  });
+  byId("search-form").elements.q.value = "passport";
+  byId("search-form").listeners.submit({ preventDefault() {} });
+  await settled();
+  late.resolve({ paused: true });
+  await settled();
+  assert.match(byId("status").textContent, /^Nothing found/);
 });
 
 for (const hash of ["#ticket=x", "#ticket=x&at=soon"]) {
