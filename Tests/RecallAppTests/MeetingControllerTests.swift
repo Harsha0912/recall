@@ -86,7 +86,8 @@ struct MeetingControllerTests {
         #expect(review.end == fixture.start.addingTimeInterval(4))
         try fixture.see(.confirmed(teams))
         #expect(fixture.events == ["teams start", "teams keep", "end"])
-        #expect(controller.status.offer == nil)
+        #expect(controller.status.active == nil)
+        #expect(controller.status.offer != nil)
         controller.suspend(forget: true)
         #expect(controller.status.previous == nil)
     }
