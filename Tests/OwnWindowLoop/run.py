@@ -129,13 +129,20 @@ def status():
 
 
 recall = drive = None
+environment = {}
 known = set()
 
 
+def cli(*words):
+    done = subprocess.run([str(app / "Contents/MacOS/recall"), *words], env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    note("recall", *words, "exit", done.returncode, (done.stdout + done.stderr).strip().replace("\n", " / ")[:160])
+    return done.returncode == 0
+
+
 def launch(own, *words):
-    global recall, drive
+    global recall, drive, environment
     control(own)
-    env = dict(
+    environment = env = dict(
         os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_VIDEO_SEGMENT_SECONDS="10",
         RECALL_KEYCHAIN_SERVICE=f"invalid.recall.window.{os.getpid()}", RECALL_TEST_HOOKS="1",
         DYLD_INSERT_LIBRARIES=str(work / "slow.dylib"), OWN_WINDOW_LOOP_FOLDER=str(work),
@@ -300,6 +307,54 @@ def still(step):
     step("closed", close, 2, kind="behind")
 
 
+def breaks(step):
+    this = result["scenes"][-1]
+    this["breaks"] = []
+
+    def search(word):
+        if not panel():
+            open_search()
+            time.sleep(0.5)
+        drive("key", 0, "c")
+        drive("type", 0.12, word)
+
+    def inside(name, word, begin, end):
+        this["breaks"].append({"name": name, "word": word, "worked": begin(), "from": time.time()})
+        time.sleep(1)
+        step(f"during {name}", lambda: search(word), 4, kind="during " + name, both=False)
+        close()
+        this["breaks"][-1]["to"] = time.time()
+        this["breaks"][-1]["ended"] = end()
+        time.sleep(6)
+        mark(True)
+        time.sleep(1)
+
+    step("before pause", lambda: search("copper"), 3, kind="copper", query="copper")
+    inside("pause", "amber", lambda: cli("pause"), lambda: cli("resume"))
+    step("after pause", lambda: search("walnut"), 3, kind="walnut", query="walnut")
+    inside("lock", "violet", lambda: cli("debug", "simulate", "lock"), lambda: cli("debug", "simulate", "unlock"))
+    step("after lock", lambda: search("silver"), 3, kind="silver", query="silver")
+    time.sleep(1)
+    stopped = time.time()
+    cli("quit")
+    for _ in range(40):
+        if recall.poll() is not None:
+            break
+        time.sleep(0.5)
+    note("quit by itself", recall.poll() is not None, "seconds", round(time.time() - stopped, 1))
+    if recall.poll() is None:
+        recall.kill()
+        time.sleep(2)
+    drive.process.kill()
+    launch("whileMarking")
+    time.sleep(5)
+    note("after restart: marker works", enable_marker())
+    mark(True)
+    time.sleep(1)
+    step("after restart", lambda: search("juniper"), 3, kind="juniper", query="juniper")
+    step("closed", close, 1, kind="behind")
+
+
 def dark(step):
     step("open", open_search, 2, kind="empty", title="Quick Search")
     step("type copper", lambda: drive("type", 0.17, "copper"), 3, kind="copper", query="copper")
@@ -437,6 +492,12 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
+    for gap in this.get("breaks", []):
+        during = [s for s in this["shots"] if s["windowOnly"] and gap["from"] <= s["at"] < gap["to"]]
+        worded = [s for s in this["shots"] if gap["word"] in table.plain(" ".join(s.get("field") or []))]
+        texts = [m for m in this["moments"] if "Search: " + gap["word"] in m["text"] or gap["from"] <= m["began"] < gap["to"]]
+        display = [s for s in this["shots"] if not s["windowOnly"] and gap["from"] <= s["at"] < gap["to"]]
+        printed.append(f"BREAK {gap['name']} started {gap['worked']} ended {gap['ended']} drawn pictures inside {len(during)} with its word {len(worded)} texts {len(texts)} screen pictures {len(display)}")
     if this["name"] in ("normal", "dark"):
         keep_pairs(this, number)
         printed.append(f"COVERED {this['name']} {this['mode']} pictures with words of a covered page: {len(covered(this))}")
@@ -516,14 +577,22 @@ try:
         three_settings()
         modes = []
     darkens = "dark" in modes
-    for how in [m for m in modes if m != "dark"]:
+    breaking = "breaks" in modes
+    every = {"still": still, "normal": normal, "dwell": dwell, "fast": fast, "refused": refused}
+    for asked in [m for m in modes if m not in ("dark", "breaks")]:
+        how, _, chosen = asked.partition(":")
         how = how.replace("-", " ")
-        for name, script in (("still", still), ("normal", normal), ("dwell", dwell), ("fast", fast), ("refused", refused)):
+        for name, script in [(n, every[n]) for n in (chosen.split("+") if chosen else every)]:
             try:
                 scene(name, how, script)
             except Exception as error:
                 note("scene", name, how, repr(error)[:300])
                 close()
+    if breaking:
+        try:
+            scene("breaks", "0 late", breaks)
+        except Exception as error:
+            note("scene breaks", repr(error)[:300])
     if darkens:
         go_dark()
     mode("0 late")
