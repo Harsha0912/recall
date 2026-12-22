@@ -649,7 +649,11 @@ final class VisualAccessModel {
                 + "Recall doesn’t change T3 Code settings."
         case .claudeCode:
             "Claude Code setup. Run this once in Terminal. It adds "
-                + "\(VisualLaunch.serverName) for your user across Claude Code projects."
+                + "\(VisualLaunch.serverName) for your user across Claude Code projects. "
+                + "If Claude Code says it already exists, compare it using claude mcp get "
+                + "\(VisualLaunch.serverName). One with a different registration ID is out of "
+                + "date. To replace it, run claude mcp remove --scope user "
+                + "\(VisualLaunch.serverName), then run this again."
         case .codex:
             "Codex setup. Run this once in Terminal. It checks Codex’s MCP settings, then adds "
                 + "\(VisualLaunch.serverName) for your Codex user across projects. "

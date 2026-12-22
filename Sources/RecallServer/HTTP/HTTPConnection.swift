@@ -26,8 +26,10 @@ final class HTTPConnection: @unchecked Sendable {
 
     func start() {
         connection.start(queue: queue)
-        startDeadline(after: timeouts.read) {
-            .error(APIError(status: 408, code: "timeout", message: "Request timed out."))
+        startDeadline(after: timeouts.read) { connection in
+            connection.respond(
+                .error(APIError(status: 408, code: "timeout", message: "Request timed out."))
+            )
         }
         receive()
     }
@@ -35,18 +37,21 @@ final class HTTPConnection: @unchecked Sendable {
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
             [self] data, _, isComplete, error in
+            guard !finished else { return }
             if let data {
                 buffer.append(data)
             }
             switch HTTPRequestParser.parse(buffer) {
             case .complete(let request):
                 hold = activity.begin()
-                startDeadline(after: timeouts.handler) {
-                    .error(
-                        APIError(
-                            status: 503,
-                            code: "busy",
-                            message: "Recall took too long to answer. Try again shortly."
+                startDeadline(after: timeouts.handler) { connection in
+                    connection.respond(
+                        .error(
+                            APIError(
+                                status: 503,
+                                code: "busy",
+                                message: "Recall took too long to answer. Try again shortly."
+                            )
                         )
                     )
                 }
@@ -68,10 +73,13 @@ final class HTTPConnection: @unchecked Sendable {
 
     private func startDeadline(
         after seconds: TimeInterval,
-        _ response: @escaping () -> HTTPResponse
+        _ expired: @escaping (HTTPConnection) -> Void
     ) {
         deadline?.cancel()
-        let item = DispatchWorkItem { [self] in respond(response()) }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            expired(self)
+        }
         deadline = item
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
     }
@@ -87,10 +95,11 @@ final class HTTPConnection: @unchecked Sendable {
             return
         }
         finished = true
-        deadline?.cancel()
+        startDeadline(after: timeouts.send) { $0.connection.forceCancel() }
         connection.send(
             content: response.serialized(),
             completion: .contentProcessed { [self] error in
+                deadline?.cancel()
                 response.delivery?.finish(error == nil ? .whole : .partial)
                 connection.cancel()
                 hold?.end()

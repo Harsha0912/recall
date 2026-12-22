@@ -9,11 +9,61 @@ extension MomentStore {
 }
 
 extension VideoStore {
+    package func showingOnlyProvenApps() -> VideoStore {
+        VideoStore(database: database, hidden: hidden, coverage: coverage, provesApp: true)
+    }
+
     func shownSQL() throws -> String {
         guard !hidden.isEmpty else { return "1" }
         let shown = try HiddenFunction.shownSQL(hidden, table: "m.", alsoAt: "frames.captured_at")
-        return "EXISTS (SELECT 1 FROM moments AS m "
+        let linked =
+            "EXISTS (SELECT 1 FROM moments AS m "
             + "WHERE m.rowid = frames.moment_rowid AND \(shown))"
+        guard provesApp else { return linked }
+        return try "\(linked) AND (\(anyAppIsShownSQL()) OR (\(provenAppSQL())))"
+    }
+
+    private func anyAppIsShownSQL() throws -> String {
+        guard hidden.hosts.isEmpty else { return "0" }
+        let allowance = PendingMediaRows.momentLinkAllowance
+        return try HiddenFunction.shownSQL(
+            hidden,
+            bundleID: "NULL",
+            url: "NULL",
+            from: "frames.captured_at - \(allowance)",
+            through: "frames.captured_at + \(allowance)"
+        )
+    }
+
+    private func provenAppSQL() throws -> String {
+        let allowance = PendingMediaRows.momentLinkAllowance
+        let limit = MomentStore.onScreenLimit
+        let at = "frames.captured_at"
+        let shown = try "(" + HiddenFunction.shownSQL(hidden, table: "s.", alsoAt: at) + ")"
+        let justRead = """
+            coalesce((SELECT \(shown) AND (\(at) <= s.timestamp + \(allowance)
+                OR \(at) BETWEEN s.updated_at AND s.updated_at + \(allowance))
+            FROM moments AS s WHERE s.timestamp <= \(at)
+            ORDER BY s.timestamp DESC LIMIT 1), 0)
+            """
+        let hiddenNearby = """
+            coalesce(s.updated_at, s.timestamp) >= \(at) - \(allowance) AND NOT \(shown)
+            """
+        let nothingHiddenNearby = """
+            NOT EXISTS (SELECT 1 FROM moments AS s
+            WHERE s.timestamp BETWEEN \(at) - \(limit) AND \(at) + \(allowance)
+                AND \(hiddenNearby))
+            AND NOT EXISTS (SELECT 1 FROM (SELECT rowid AS rowid, * FROM moments
+                WHERE timestamp <= \(at) ORDER BY timestamp DESC LIMIT 2) AS s
+            WHERE \(hiddenNearby))
+            """
+        let nextIsShown = """
+            NOT EXISTS (SELECT 1 FROM moments AS s
+            WHERE s.timestamp = (SELECT min(timestamp) FROM moments
+                    WHERE timestamp > \(at) AND timestamp <= \(at) + \(limit))
+                AND NOT \(shown))
+            """
+        return [justRead, nothingHiddenNearby, nextIsShown].joined(separator: " AND ")
     }
 }
 
@@ -36,6 +86,32 @@ enum HiddenFunction {
     static func shownSQL(_ filter: ShareFilter, table: String, alsoAt: String? = nil) throws
         -> String
     {
+        func shown(from start: String, through end: String) throws -> String {
+            try shownSQL(
+                filter,
+                bundleID: "\(table)bundle_id",
+                url: "\(table)url",
+                from: start,
+                through: end
+            )
+        }
+        let linked = try shown(
+            from: "\(table)timestamp",
+            through: "coalesce(\(table)updated_at, \(table)timestamp)"
+        )
+        guard !filter.isEmpty else { return linked }
+        let copies = copiesSQL(filter, table: table)
+        guard let alsoAt, !filter.intervals.isEmpty else { return "(\(linked)\(copies))" }
+        return try "(\(linked) AND " + shown(from: alsoAt, through: alsoAt) + "\(copies))"
+    }
+
+    static func shownSQL(
+        _ filter: ShareFilter,
+        bundleID: String,
+        url: String,
+        from start: String,
+        through end: String
+    ) throws -> String {
         guard !filter.isEmpty else { return "1" }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -43,11 +119,7 @@ enum HiddenFunction {
         plain.windowCopies = nil
         let rules = String(decoding: try encoder.encode(plain), as: UTF8.self)
         let quoted = rules.replacingOccurrences(of: "'", with: "''")
-        let prefix = "NOT \(name)('\(quoted)', \(table)bundle_id, \(table)url, "
-        let shown = prefix + "\(table)timestamp, coalesce(\(table)updated_at, \(table)timestamp))"
-        let copies = copiesSQL(filter, table: table)
-        guard let alsoAt, !filter.intervals.isEmpty else { return "(\(shown)\(copies))" }
-        return "(\(shown) AND " + prefix + "\(alsoAt), \(alsoAt))\(copies))"
+        return "NOT \(name)('\(quoted)', \(bundleID), \(url), \(start), \(end))"
     }
 
     private static func copiesSQL(_ filter: ShareFilter, table: String) -> String {

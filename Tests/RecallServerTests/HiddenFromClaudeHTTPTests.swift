@@ -74,15 +74,15 @@ private func seedFrames(_ test: TestServer) throws -> [Int64] {
     )
     let segmentID = try #require(segment.id)
     let moments = try test.database.moments.moments(rowIDs: Array(1...10))
-    let apps = ["com.apple.Safari", "com.apple.Notes", "none"]
-    return try apps.enumerated().map { index, bundleID in
+    let apps = [("com.apple.Safari", -1_199.0), ("com.apple.Notes", -599.0), ("none", -300.0)]
+    return try apps.map { bundleID, offset in
         let rowID = moments.first { $0.value.bundleID == bundleID }?.key
         let frame = try test.database.video.insertFrame(
             FrameRecord(
-                capturedAt: test.now.addingTimeInterval(Double(index) * 100 - 500),
+                capturedAt: test.now.addingTimeInterval(offset),
                 displayID: 1,
                 videoSegmentID: segmentID,
-                offsetMilliseconds: index * 100_000,
+                offsetMilliseconds: Int((offset + 1_800) * 1_000),
                 momentRowID: rowID
             )
         )
@@ -171,6 +171,19 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     let test = try await TestServer.start()
     defer { test.stop() }
     let start = test.now.addingTimeInterval(-1_100)
+    for second in stride(from: 0.0, to: 8, by: 2) {
+        try test.database.moments.insert(
+            Moment(
+                timestamp: start + second,
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Budget sheet",
+                url: "https://example.com/budget",
+                text: "budget row \(Int(second))",
+                source: .accessibility
+            )
+        )
+    }
     let times = await test.seedVideo(start: start)
     try #require(times.count == 4)
     let page = try await pageToken(test)
@@ -409,6 +422,16 @@ func timedHideReloadsAllExistingReaders(removedEarly: Bool) async throws {
     if removedEarly {
         try removeRule(at: test.now.addingTimeInterval(-450))
     }
+    try test.database.moments.insert(
+        Moment(
+            timestamp: test.now.addingTimeInterval(-590),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Groceries",
+            text: "milk eggs bread and butter",
+            source: .accessibility
+        )
+    )
     for (age, title, text) in [
         (425.0, "Ferry schedule", "harbor timetable"), (100.0, "Trip notebook", "itinerary sketch"),
     ] {

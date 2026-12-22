@@ -86,11 +86,13 @@ struct MarkedScreenImageTests {
             trust: fixture.trust,
             origin: VisualCoverageOrigin(),
             locked: { false },
-            limits: VisualFixture.limits
+            limits: VisualFixture.limits,
+            clock: { clock }
         )
         fixture.trust.access.update { $0 = .full(UUID()) }
-        let connection = try gate.attest(VisualFixture.evidence(registration: fixture.registration))
-            .get()
+        let connection = try gate.attest(
+            VisualFixture.evidence(registration: fixture.registration, observedAt: clock)
+        ).get()
         let channel = VisualChannel(gate: gate, connection: connection)
         let server = VisualRelay(
             server: MCPServer(queries: fixture.queries(), visual: channel),

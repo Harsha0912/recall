@@ -246,6 +246,11 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
     let hidden = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(hidden.map(\.capturedAt) == [at(5), at(105), at(150)])
     #expect(hidden.allSatisfy { $0.displayID == 2 })
+    func proven() throws -> [Date] {
+        try database.hiding(filter).video.showingOnlyProvenApps().frames(from: at(0), to: at(200))
+            .filter { $0.displayID == 1 }.map(\.capturedAt)
+    }
+    #expect(try proven().isEmpty)
     for wrong in [
         WindowCopyRange(after: row - 1, through: row - 1, newest: copy),
         WindowCopyRange(after: row - 1, through: row, newest: UUID()),
@@ -259,6 +264,7 @@ private func videos(_ database: RecallDatabase) throws -> [String] {
     #expect(try database.showsWindowCopy(row: row, under: filter))
     let shared = try database.hiding(filter).video.frames(from: at(0), to: at(200))
     #expect(shared.count == 5)
+    #expect(try proven() == [at(110)])
     #expect(try titles(database.hiding(filter)) == ["work", "copy", "next"])
     filter.bundleIDs.append(OwnApp.bundleID)
     #expect(try titles(database.hiding(filter)) == ["work", "next"])
