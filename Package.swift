@@ -111,6 +111,8 @@ let package = Package(
             path: "Tests/RecallUpdateProbe"
         ),
 
+        .target(name: "RecallTestFolders", path: "Tests/RecallTestFolders"),
+
         .target(
             name: "RecallProcessTestSupport",
             path: "Tests/RecallProcessTestSupport"
@@ -118,7 +120,10 @@ let package = Package(
 
         .target(
             name: "RecallTestSupport",
-            dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
+            dependencies: [
+                "RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings",
+                "RecallTestFolders",
+            ],
             path: "Tests/RecallTestSupport"
         ),
 
@@ -137,6 +142,7 @@ let package = Package(
             name: "RecallStorageTests",
             dependencies: [
                 "RecallStorage", "RecallCore", "RecallProcessTestSupport", "RecallTestHelper",
+                "RecallTestFolders",
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
             ]
         ),
@@ -144,30 +150,31 @@ let package = Package(
             name: "RecallScreenTests",
             dependencies: [
                 "RecallScreen", "RecallCore", "RecallStorage", "RecallProcessTestSupport",
+                "RecallTestFolders",
             ]
         ),
         .testTarget(
             name: "RecallAudioTests",
             dependencies: [
-                "RecallAudio", "RecallCore", "RecallStorage",
+                "RecallAudio", "RecallCore", "RecallStorage", "RecallTestFolders",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
         .testTarget(
             name: "RecallEmbeddingsTests",
             dependencies: [
-                "RecallEmbeddings", "RecallTestSupport",
+                "RecallEmbeddings", "RecallTestSupport", "RecallTestFolders",
                 .product(name: "Embeddings", package: "swift-embeddings"),
                 .product(name: "Safetensors", package: "swift-safetensors"),
             ]
         ),
-        .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive"]),
+        .testTarget(name: "RecallDriveTests", dependencies: ["RecallDrive", "RecallTestFolders"]),
         .testTarget(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
                 "RecallEmbeddings", "RecallDrive", "RecallProcessTestSupport", "RecallTestSupport",
-                "RecallUpdateProbe", "RecallTestHelper",
+                "RecallUpdateProbe", "RecallTestHelper", "RecallTestFolders",
             ]
         ),
         .testTarget(
@@ -175,17 +182,21 @@ let package = Package(
             dependencies: [
                 "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
                 "RecallEmbeddings", "RecallProcessTestSupport", "RecallTestSupport",
+                "RecallTestFolders",
             ]
         ),
         .testTarget(
             name: "RecallCLITests",
-            dependencies: ["RecallCLI", "RecallKit", "RecallCore", "RecallProcessTestSupport"]
+            dependencies: [
+                "RecallCLI", "RecallKit", "RecallCore", "RecallProcessTestSupport",
+                "RecallTestFolders",
+            ]
         ),
         .testTarget(
             name: "RecallAppTests",
             dependencies: [
                 "RecallApp", "RecallKit", "RecallCore", "RecallProcessTestSupport",
-                "RecallTestSupport",
+                "RecallTestSupport", "RecallTestFolders",
             ]
         ),
     ]
