@@ -33,9 +33,9 @@ public struct RetentionReport: Equatable, Sendable {
     public func limitNote(calendar: Calendar = .current, locale: Locale = .current) -> String? {
         guard let budget, let note = budget.deletionNote(calendar: calendar, locale: locale)
         else { return nil }
-        let isLow = policy.fitsFreeSpace && budget.budget < policy.budgetBytes ?? 0
-        return note + " To keep more, \(isLow ? "free up space or " : "")set a higher limit in "
-            + "config.json."
+        let gigabytes = (max(budget.after, budget.budget) + 999_999_999) / 1_000_000_000
+        return note + " To keep more, \(budget.keepsHistory ? "free up space, or " : "")"
+            + "set storage.budgetGB above \(gigabytes) in config.json and reopen Recall."
     }
 
     public var summary: String {

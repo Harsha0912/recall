@@ -95,7 +95,7 @@ public struct RetentionJob: Sendable {
         report.localOnly = local.expired?.removed ?? report.localOnly
         report.fileErrors += local.errors
         if dryRun {
-            report.budget = storageBudget(now: now)?.dryRun(
+            report.budget = storageBudget()?.dryRun(
                 now: now,
                 leaving: StorageBudget.Leaving(
                     video: report.videoSegments,
@@ -120,7 +120,7 @@ public struct RetentionJob: Sendable {
                 report.fileErrors.append("\(name): \(error)")
             }
         }
-        report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
+        report.budget = storageBudget()?.enforce(now: now, keepsMedia: keepsMedia)
         return report
     }
 
@@ -142,42 +142,32 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func storageBudget(now: Date) -> StorageBudget? {
-        limits(now: now).map { limits in
-            StorageBudget(
-                database: database,
-                mediaFolder: mediaFolder,
-                budget: limits.history,
-                backupBudget: limits.backups,
-                deletesOldText: policy.deletesOldTextWhenFull
+    private func storageBudget() -> StorageBudget? {
+        guard let budgetBytes = policy.budgetBytes else { return nil }
+        var budget = StorageBudget(
+            database: database,
+            mediaFolder: mediaFolder,
+            budget: budgetBytes,
+            deletesOldText: policy.deletesOldTextWhenFull
+        )
+        if policy.fitsFreeSpace {
+            budget.lowSpace = LowSpaceLimit(
+                policy: policy,
+                free: freeSpace(mediaFolder.dataDirectory),
+                lastUsed: lastCleanup.flatMap { $0.used > 0 ? $0.used : nil },
+                recorded: recordedSinceLastCleanup()
             )
         }
+        return budget
     }
 
-    private func limits(now: Date) -> (history: Int64, backups: Int64)? {
-        guard let budget = policy.budgetBytes else { return nil }
-        guard policy.fitsFreeSpace,
-            let used = try? StorageUsage.measure(
-                dataDirectory: mediaFolder.dataDirectory,
-                database: database,
-                now: now,
-                growth: false
-            ).sizes.total
-        else { return (budget, budget) }
-        let free = freeSpace(mediaFolder.dataDirectory)
-        return (
-            policy.limit(used: used, free: free, added: added(to: used)) ?? budget,
-            policy.budget(used: used, free: free) ?? budget
-        )
-    }
-
-    private func added(to used: Int64) -> Int64 {
-        guard let lastCleanup, lastCleanup.used > 0,
+    private func recordedSinceLastCleanup() -> Int64 {
+        guard let lastCleanup,
             let recent = try? database.recentRows(
                 since: lastCleanup.at.addingTimeInterval(-Self.longestRecording)
             )
         else { return 0 }
-        return max(0, min(used - lastCleanup.used, recent.videoBytes + recent.audioBytes))
+        return recent.videoBytes + recent.audioBytes
     }
 
     static func deletionEnd(cutoff: Date, spans: [(start: Date, end: Date)]) -> Date {

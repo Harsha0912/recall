@@ -31,7 +31,9 @@ public struct RetentionSchedule: Equatable, Sendable {
     }
 
     public mutating func finished(_ report: RetentionReport, startedAt date: Date) {
-        guard let budget = report.budget, budget.errors.isEmpty, budget.after > 0 else { return }
+        guard let budget = report.budget, budget.after > 0,
+            budget.errors.isEmpty || mark == nil
+        else { return }
         mark = CleanupMark(at: date, used: min(budget.after, budget.budget))
     }
 }

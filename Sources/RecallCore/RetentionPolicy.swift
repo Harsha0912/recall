@@ -38,7 +38,7 @@ public struct RetentionPolicy: Equatable, Sendable {
 
     public func keepsHistory(used: Int64, free: Int64?) -> Bool {
         guard let budgetBytes, let fitted = budget(used: used, free: free) else { return false }
-        return fitted < budgetBytes && fitted < used
+        return used <= budgetBytes && fitted < used
     }
 
     public static func resolve(config: RecallConfig, hardware: HardwareTier) -> RetentionPolicy {

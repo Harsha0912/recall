@@ -39,6 +39,7 @@ private func config(from json: String) throws -> RecallConfig {
     #expect(policy.limit(used: used, free: nil, added: 400) == 20_000_000_000)
     #expect(policy.keepsHistory(used: used, free: 1_000_000_000))
     #expect(!policy.keepsHistory(used: used, free: 500_000_000_000))
+    #expect(!policy.keepsHistory(used: 30_000_000_000, free: 0))
 }
 
 @Test func theStorageSettingsSetTheBudgetAndTheTextRule() throws {

@@ -12,4 +12,4 @@ Apple's "Optimize Mac Storage" also keys off free space, and users say they cann
 
 If free space cannot be read, the tier budget is used, as before. The budget is checked when the retention job runs, at launch and every 6 hours, so a disk that fills faster than that is not caught in between.
 
-Code: `RetentionPolicy.budget(used:free:)`, `RetentionJob.limits(now:)`. Tests: `withoutABudgetSettingTheBudgetShrinksToAQuarterOfTheRoomRecallHas`, `theRetentionRunFitsTheBudgetToFreeDiskSpace`.
+Code: `RetentionPolicy.budget(used:free:)`, `RetentionJob.storageBudget()`. Tests: `withoutABudgetSettingTheBudgetShrinksToAQuarterOfTheRoomRecallHas`, `theRetentionRunFitsTheBudgetToFreeDiskSpace`.

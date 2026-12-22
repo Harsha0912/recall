@@ -82,7 +82,9 @@ struct StatusCommand: ParsableCommand {
             print(line)
         }
         if policy.keepsHistory(used: usage.sizes.total, free: free) {
-            print("Low on space:  Recall keeps its history and stops growing until there is room.")
+            print(
+                "Low on space:  Recall stops growing. It deletes only as much old history as it adds."
+            )
         }
         for line in StorageNotes.lines(in: directory, purgePending: purgePending) {
             print(line)

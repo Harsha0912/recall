@@ -36,6 +36,8 @@ public struct BudgetPlan: Equatable, Sendable {
     public var needsText = false
     public var textCutoff: Date
     public var shortfall: BudgetShortfall?
+    var keepsHistory = false
+    var textExcess: Int64 = 0
 
     public var isOver: Bool { sizes.total > budget }
 
@@ -70,6 +72,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var errors: [String] = []
     public var backups: [String] = []
     public var newestDeleted: Date?
+    public var keepsHistory = false
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -87,11 +90,8 @@ public struct BudgetReport: Equatable, Sendable {
             "\(backups.count) database \(backups.count == 1 ? "copy" : "copies") from before "
             + "an upgrade"
         guard before > budget else {
-            let gone =
-                backups.isEmpty
-                ? "" : " \(dryRun ? "Would delete" : "Deleted") \(copies) to free up space."
             return "Disk use \(Bytes.text(before)) is within the \(Bytes.text(budget)) budget."
-                + gone + failures
+                + failures
         }
         let over = "Disk use \(Bytes.text(before)) is over the \(Bytes.text(budget)) budget."
         if let shortfall {
@@ -122,7 +122,7 @@ public struct BudgetReport: Equatable, Sendable {
         let line =
             over + " Deleted " + deleted.joined(separator: ", ")
             + ", oldest first, now \(Bytes.text(after))."
-        guard isOver else { return line + failures }
+        guard isOver, !keepsHistory else { return line + failures }
         return line + " Still over budget." + failures
     }
 
@@ -140,6 +140,13 @@ public struct BudgetReport: Equatable, Sendable {
             + "\(newestDeleted.formatted(style)) and earlier."
     }
 
+    mutating func follow(_ plan: BudgetPlan) {
+        budget = plan.budget
+        after = plan.sizes.total
+        shortfall = plan.shortfall
+        keepsHistory = plan.keepsHistory
+    }
+
     mutating func noteDeleted(_ date: Date) {
         newestDeleted = max(newestDeleted ?? date, date)
     }
@@ -149,26 +156,37 @@ public struct BudgetReport: Equatable, Sendable {
     }
 }
 
+struct LowSpaceLimit: Sendable {
+    let policy: RetentionPolicy
+    let free: Int64?
+    let lastUsed: Int64?
+    let recorded: Int64
+
+    func limit(used: Int64) -> Int64? {
+        policy.limit(used: used, free: free, added: min(used - (lastUsed ?? used), recorded))
+    }
+
+    func fitted(used: Int64) -> Int64? { policy.budget(used: used, free: free) }
+}
+
 public struct StorageBudget: Sendable {
     public static let newestKept: TimeInterval = 24 * 60 * 60
 
     let database: RecallDatabase
     let mediaFolder: MediaFolder
     let budget: Int64
-    let backupBudget: Int64
     let deletesOldText: Bool
+    var lowSpace: LowSpaceLimit?
 
     public init(
         database: RecallDatabase,
         mediaFolder: MediaFolder,
         budget: Int64,
-        backupBudget: Int64? = nil,
         deletesOldText: Bool
     ) {
         self.database = database
         self.mediaFolder = mediaFolder
         self.budget = budget
-        self.backupBudget = min(budget, backupBudget ?? budget)
         self.deletesOldText = deletesOldText
     }
 
@@ -189,12 +207,14 @@ public struct StorageBudget: Sendable {
         )
         sizes.audio = max(0, sizes.audio - goneHere.audio.reduce(0) { $0 + Int64($1.bytes) })
         let keepAfter = now.addingTimeInterval(-Self.newestKept)
+        let limit = lowSpace?.limit(used: sizes.total) ?? budget
         var plan = BudgetPlan(
-            budget: budget,
+            budget: limit,
             sizes: sizes,
             deletesOldText: deletesOldText,
             textCutoff: try textCutoff(keepAfter: keepAfter)
         )
+        plan.keepsHistory = limit < budget
         guard plan.isOver else { return plan }
         let goneVideo = Set(gone.video.compactMap(\.id))
         let goneAudio = Set(gone.audio.compactMap(\.id))
@@ -208,15 +228,18 @@ public struct StorageBudget: Sendable {
             .sorted { $0.endedAt < $1.endedAt }
         let audio = try database.audioSegments.transcribedSegments(endedBy: keepAfter)
             .filter { !goneAudio.contains($0.id ?? -1) && isOnThisMac($0.file) }
-        let excess = sizes.total - budget
+        let excess = sizes.total - limit
         let visualBytes = visual.reduce(0) { $0 + $1.bytes }
         let mediaBytes = visualBytes + Self.bytes(audio)
         if mediaBytes >= excess {
-            let chosen = Self.prefix(of: visual, covering: excess, bytes: \.bytes)
+            let whole = plan.keepsHistory
+            let chosen = Self.prefix(of: visual, covering: excess, whole: whole, bytes: \.bytes)
             plan.choose(chosen, among: local, keepAfter: keepAfter)
             let rest = excess - chosen.reduce(0) { $0 + $1.bytes }
-            if rest > 0 {
-                plan.audioSegments = Self.prefix(of: audio, covering: rest) { Int64($0.bytes) }
+            if rest > 0, chosen.count == visual.count {
+                plan.audioSegments = Self.prefix(of: audio, covering: rest, whole: whole) {
+                    Int64($0.bytes)
+                }
             }
             return plan
         }
@@ -232,6 +255,7 @@ public struct StorageBudget: Sendable {
         plan.choose(visual, among: local, keepAfter: keepAfter)
         plan.audioSegments = audio
         plan.needsText = true
+        plan.textExcess = excess - mediaBytes
         return plan
     }
 
@@ -245,14 +269,13 @@ public struct StorageBudget: Sendable {
         do {
             var plan = try plan(now: now, sizes: settled(now: now), leaving: Leaving())
             report.before = plan.sizes.total
-            if plan.sizes.total > backupBudget, plan.sizes.backups > 0 {
+            if deletesBackups(plan) {
                 let backups = DatabaseUpgrade.removeAllBackups(in: mediaFolder.dataDirectory)
                 report.backups = backups.removed
                 report.errors += backups.errors
                 plan = try self.plan(now: now, sizes: settled(now: now), leaving: Leaving())
             }
-            report.after = plan.sizes.total
-            report.shortfall = plan.shortfall
+            report.follow(plan)
             guard plan.isOver, plan.shortfall == nil else { return report }
             if keepsMedia {
                 let held = !plan.videoSegments.isEmpty || !plan.audioSegments.isEmpty
@@ -268,9 +291,10 @@ public struct StorageBudget: Sendable {
             try deleteVideo(plan.videoSegments, into: &report)
             try deleteAudio(plan.audioSegments, into: &report)
             var sizes = try settled(now: now)
-            if plan.needsText, sizes.total > budget {
+            if plan.needsText, sizes.total > plan.budget {
+                let over = sizes.total - plan.budget
                 try deleteOldestText(
-                    over: sizes.total - budget,
+                    over: plan.keepsHistory ? min(over, plan.textExcess) : over,
                     before: plan.textCutoff,
                     sizes: sizes,
                     into: &report
@@ -296,14 +320,13 @@ public struct StorageBudget: Sendable {
             let measured = try measure(now: now)
             var plan = try plan(now: now, sizes: measured, leaving: gone)
             report.before = plan.sizes.total
-            if plan.sizes.total > backupBudget, plan.sizes.backups > 0 {
+            if deletesBackups(plan) {
                 report.backups = DatabaseUpgrade.backups(in: mediaFolder.dataDirectory).map(\.name)
                 var sizes = measured
                 sizes.backups = 0
                 plan = try self.plan(now: now, sizes: sizes, leaving: gone)
             }
-            report.after = plan.sizes.total
-            report.shortfall = plan.shortfall
+            report.follow(plan)
             report.videoSegments = plan.videoSegments
             report.localOnly = plan.localOnly.count
             report.audioSegments = plan.audioSegments
@@ -312,6 +335,11 @@ public struct StorageBudget: Sendable {
             report.errors.append("\(error)")
         }
         return report
+    }
+
+    private func deletesBackups(_ plan: BudgetPlan) -> Bool {
+        let used = plan.sizes.total
+        return used > lowSpace?.fitted(used: used) ?? budget && plan.sizes.backups > 0
     }
 
     private func settled(now: Date) throws -> StoreSizes {
@@ -448,12 +476,16 @@ public struct StorageBudget: Sendable {
         }
     }
 
-    static func prefix<Item>(of items: [Item], covering excess: Int64, bytes: (Item) -> Int64)
-        -> [Item]
-    {
+    static func prefix<Item>(
+        of items: [Item],
+        covering excess: Int64,
+        whole: Bool = false,
+        bytes: (Item) -> Int64
+    ) -> [Item] {
         var chosen: [Item] = []
         var freed: Int64 = 0
         for item in items where freed < excess {
+            if whole, freed + bytes(item) > excess { break }
             chosen.append(item)
             freed += bytes(item)
         }

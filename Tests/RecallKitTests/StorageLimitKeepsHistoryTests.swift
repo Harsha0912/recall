@@ -124,15 +124,20 @@ private struct History {
         _ policy: RetentionPolicy = automatic(),
         at hours: Double = 0,
         after mark: CleanupMark? = nil,
-        free: Int64?
+        dryRun: Bool = false,
+        free: Int64?,
+        meanwhile: @escaping @Sendable () -> Void = {}
     ) throws -> RetentionReport {
         try RetentionJob(
             database: database,
             mediaFolder: media,
             policy: policy,
             lastCleanup: mark,
-            freeSpace: { _ in free }
-        ).run(now: date(hours))
+            freeSpace: { _ in
+                meanwhile()
+                return free
+            }
+        ).run(now: date(hours), dryRun: dryRun)
     }
 
     @discardableResult
@@ -212,12 +217,12 @@ func aLowDiskDoesNotDeleteTheHistoryAlreadyThere(freeGB: Int64) throws {
             added += 1
         }
         try history.clean(&schedule, at: Double(run * 6), free: gigabyte)
-        #expect(try history.used() <= used + history.pieceBytes / 10)
+        #expect(try history.used() <= used + history.pieceBytes * 11 / 10)
     }
 
     let lost = before.subtracting(try history.videoFiles()).count
     #expect(before.count == 88)
-    #expect(lost >= added && lost <= added + 4)
+    #expect(lost == added || lost == added - 1)
 }
 
 @Test func textThatCannotBeDeletedDoesNotCostTheVideo() throws {
@@ -238,8 +243,7 @@ func aLowDiskDoesNotDeleteTheHistoryAlreadyThere(freeGB: Int64) throws {
 
     try history.clean(&schedule, at: 6, free: gigabyte)
 
-    let lost = Int64(before.subtracting(try history.videoFiles()).count) * history.pieceBytes
-    #expect(lost <= added + history.pieceBytes)
+    #expect(try history.videoFiles() == before)
     #expect(try history.textCount() == 113)
 }
 
@@ -300,7 +304,7 @@ func aLimitSetByHandIsFollowedWhateverTheFreeSpace(freeGB: Int64) throws {
     #expect(try history.videoFiles() == before)
 }
 
-@Test(arguments: [(0.0, 0), (40, 0), (-40, 17)])
+@Test(arguments: [(0.0, 0), (40, 0), (-40, 16)])
 func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int) throws {
     let history = try History(videoPerDay: 2_800_000_000, days: 11)
     defer { history.remove() }
@@ -351,6 +355,68 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     report.budget = BudgetReport(budget: 80, before: 95, after: 95, deletesOldText: false)
     schedule.finished(report, startedAt: later)
     #expect(schedule.mark == CleanupMark(at: later, used: 80))
+
+    var stuck = RetentionSchedule()
+    report.budget?.errors = ["an old copy could not be deleted"]
+    stuck.finished(report, startedAt: first)
+    #expect(stuck.mark == CleanupMark(at: first, used: 80))
+}
+
+@Test func whatIsWrittenDuringACleanupCostsNothing() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+
+    for start in 0..<3 {
+        try history.clean(at: Double(start), free: gigabyte) {
+            try? history.addVideo(at: Double(start) - 0.5)
+        }
+    }
+
+    #expect(before.isSubset(of: try history.videoFiles()))
+}
+
+@Test func aSizeReadTooSmallCostsNothing() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    let before = try history.videoFiles()
+    let folders = Set(
+        try before.map { try history.media.url(for: $0).deletingLastPathComponent().path }
+    )
+    @Sendable func allow(_ permissions: Int) {
+        for folder in folders {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: permissions],
+                ofItemAtPath: folder
+            )
+        }
+    }
+    let whole = try history.used()
+    allow(0)
+    defer { allow(0o700) }
+    #expect(try history.used() < whole / 2)
+
+    try history.clean(free: gigabyte) { allow(0o700) }
+
+    #expect(try history.videoFiles() == before)
+}
+
+@Test func aBigImportOrAClockChangeCostsNoMoreThanWasRecorded() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    for piece in 0..<20 { try history.addVideo(at: -30.5 - Double(piece)) }
+    try history.addVideo(at: 5)
+    let imported = try history.videoFiles()
+
+    try history.clean(&schedule, at: 6, free: gigabyte)
+    #expect(imported.subtracting(try history.videoFiles()).count == 1)
+
+    let kept = try history.videoFiles()
+    let turnedBack = CleanupMark(at: history.date(-200), used: try history.used())
+    try history.clean(at: 6, after: turnedBack, free: gigabyte)
+    #expect(try history.videoFiles() == kept)
 }
 
 @Test func upgradeCopiesStillGoFirstOnALowDisk() throws {
@@ -378,21 +444,71 @@ func aWrongMarkCostsNoMoreThanWasRecordedSince(markedAt hours: Double, lost: Int
     func note(_ report: RetentionReport) -> String? {
         report.limitNote(calendar: calendar, locale: Locale(identifier: "en_US"))
     }
-    func expected(_ report: RetentionReport, _ advice: String) throws -> String {
+    func expected(_ report: RetentionReport, _ advice: String, above: Int) throws -> String {
         let newest = try #require(report.budget?.videoSegments.map(\.startedAt).max())
         let day = calendar.component(.day, from: newest)
         return "Recall reached its storage limit and deleted video from January \(day) and "
-            + "earlier. To keep more, \(advice) in config.json."
+            + "earlier. To keep more, \(advice)set storage.budgetGB above \(above) in "
+            + "config.json and reopen Recall."
     }
 
     var schedule = RetentionSchedule()
     #expect(note(try history.clean(&schedule, at: 0, free: gigabyte)) == nil)
     for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
     let low = try history.clean(&schedule, at: 6, free: gigabyte)
-    #expect(try note(low) == expected(low, "free up space or set a higher limit"))
+    #expect(try note(low) == expected(low, "free up space, or ", above: 37))
 
     let byHand = try history.clean(policy(20), at: 6, free: gigabyte)
-    #expect(try note(byHand) == expected(byHand, "set a higher limit"))
+    #expect(try note(byHand) == expected(byHand, "", above: 20))
+}
+
+@Test func theNoteNamesSoundAndTextAndStaysAwayWithoutADeletion() throws {
+    let day = Date(timeIntervalSince1970: 1_800_000_000)
+    var report = RetentionReport(policy: automatic(), dryRun: false)
+    report.budget = BudgetReport(budget: 90, before: 95, after: 95, deletesOldText: true)
+    #expect(report.limitNote() == nil)
+
+    report.videoSegments = [
+        VideoSegment(
+            displayID: 1,
+            file: "a",
+            startedAt: day,
+            endedAt: day,
+            bytes: 1,
+            width: 2,
+            height: 2
+        )
+    ]
+    #expect(report.limitNote() == nil)
+
+    report.budget?.newestDeleted = day
+    report.budget?.audioSegments = [
+        AudioSegment(stream: .mic, file: "b", startedAt: day, endedAt: day, bytes: 1)
+    ]
+    #expect(report.limitNote()?.contains("deleted sound from") == true)
+    report.budget?.textRecords = 1
+    #expect(report.limitNote()?.contains("deleted sound and text from") == true)
+    report.budget?.videoSegments = report.videoSegments
+    #expect(report.limitNote()?.contains("deleted video, sound and text from") == true)
+    report.budget?.dryRun = true
+    #expect(report.limitNote() == nil)
+}
+
+@Test func aDryRunSaysWhatACleanupWithTheSameMarkDeletes() throws {
+    let history = try History(videoPerDay: 2_800_000_000, days: 11)
+    defer { history.remove() }
+    var schedule = RetentionSchedule()
+    try history.clean(&schedule, at: 0, free: gigabyte)
+    for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
+
+    var mark = try #require(schedule.mark)
+    mark.used -= 100_000_000
+
+    let planned = try history.clean(at: 6, after: mark, dryRun: true, free: gigabyte)
+    let done = try history.clean(at: 6, after: mark, free: gigabyte)
+
+    #expect(planned.budget?.videoSegments.map(\.file) == done.budget?.videoSegments.map(\.file))
+    #expect(done.budget?.videoSegments.count == 4)
 }
 
 @Test func manyRestartsOnAFullDiskDeleteNothingMore() throws {
