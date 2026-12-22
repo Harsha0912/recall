@@ -83,8 +83,8 @@ private func config(from json: String) throws -> RecallConfig {
     (#"{"visualRecord": {"resolutionScale": 50}}"#, "visualRecord.resolutionScale is 50"),
     (#"{"visualRecord": {"maxFramesPerSecond": 0}}"#, "maxFramesPerSecond is 0"),
     (#"{"audio": {"retentionDays": 0}}"#, "audio.retentionDays is 0"),
-    (#"{"transcriptionTier": "huge"}"#, "transcriptionTier one of auto"),
-    (#"{"visualRecord": true}"#, "visualRecord and audio objects"),
+    (#"{"transcriptionTier": "huge"}"#, "transcriptionTier must be \"auto\""),
+    (#"{"visualRecord": true}"#, "visualRecord must be a group"),
 ])
 func badMediaSettingsAreClearErrors(json: String, expectedText: String) {
     do {

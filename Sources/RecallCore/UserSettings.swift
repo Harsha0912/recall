@@ -86,7 +86,7 @@ public struct UserSettings: Equatable, Codable, Sendable {
         aiHiddenIntervals =
             try container.decodeIfPresent([AppHideInterval].self, forKey: .aiHiddenIntervals) ?? []
         guard aiHiddenIntervals.allSatisfy({ !$0.bundleID.isEmpty && $0.start < $0.end }) else {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(at: [CodingKeys.aiHiddenIntervals.rawValue])
         }
         claudeHiddenHosts =
             try container.decodeIfPresent([String].self, forKey: .claudeHiddenHosts) ?? []
@@ -130,9 +130,27 @@ public struct UserSettings: Equatable, Codable, Sendable {
         }
         do {
             return try JSONDecoder().decode(UserSettings.self, from: data)
+        } catch let error as UserSettingsError {
+            throw error
         } catch {
-            throw UserSettingsError.wrongType
+            throw UserSettingsError.wrongType(at: wrongSetting(in: fields))
         }
+    }
+
+    private static func wrongSetting(in fields: [String: Any]) -> [String] {
+        func isWrong(_ part: [String: Any]) -> Bool {
+            guard JSONSerialization.isValidJSONObject(part),
+                let data = try? JSONSerialization.data(withJSONObject: part)
+            else { return true }
+            return (try? JSONDecoder().decode(UserSettings.self, from: data)) == nil
+        }
+        for key in CodingKeys.allCases.map(\.rawValue) {
+            guard let value = fields[key], isWrong([key: value]) else { continue }
+            let group = value as? [String: Any] ?? [:]
+            let name = group.keys.sorted().first { isWrong([key: [$0: group[$0] as Any]]) }
+            return [key] + [name].compactMap { $0 }
+        }
+        return []
     }
 
     private static func checkKeys(_ fields: [String: Any], allowed: [String], prefix: String)

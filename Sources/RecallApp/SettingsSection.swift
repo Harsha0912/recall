@@ -194,6 +194,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     button("Sign in to Google Drive again…", .signInToGoogleDrive)
                 }
                 if let note = drive.note { entries.append(.info(note)) }
+                if drive.details != nil { button("Copy Details", .copyGoogleDriveDetails) }
             }
             if let note = state.driveCopiesNote { entries.append(.info(note)) }
             if let backup = state.fullBackup {
@@ -233,6 +234,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let issue = state.searchShortcutIssue { entries.append(.info(issue)) }
             if let note = state.googleDrive?.note { entries.append(.info(note)) }
+            if state.googleDrive?.details != nil {
+                button("Copy Details", .copyGoogleDriveDetails)
+            }
             if state.backupRemovalPending {
                 entries.append(.info("An old database copy may still contain deleted history."))
                 entries.append(.info("Resolve the old copy before updating Recall."))

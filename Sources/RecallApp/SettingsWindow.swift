@@ -296,14 +296,14 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 0) {
                 if model.page != nil {
                     SettingsBackButton(
                         place: SettingsSection.cloudApps.rawValue,
                         action: model.closePage
                     )
                 } else if let back {
-                    SettingsBackButton(place: "Search", action: back)
+                    SettingsBackButton.toSearch(back)
                 }
                 Spacer(minLength: 0)
             }
@@ -610,17 +610,22 @@ struct SettingsIcon: View {
     }
 }
 
-private struct SettingsBackButton: View {
+struct SettingsBackButton: View {
     let place: String
+    var title: String?
     let action: () -> Void
     @State private var hovered = false
+
+    static func toSearch(_ action: @escaping () -> Void) -> SettingsBackButton {
+        SettingsBackButton(place: "Search", title: "Back to Search", action: action)
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                     .frame(width: 20)
-                Text(place)
+                Text(title ?? place).lineLimit(1)
             }
             .padding(.horizontal, 7)
             .frame(height: PanelMetrics.control)

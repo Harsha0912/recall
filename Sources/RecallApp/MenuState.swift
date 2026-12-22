@@ -297,7 +297,40 @@ struct MenuState: Equatable {
 struct GoogleDriveStatus: Equatable {
     var isOn: Bool
     var needsSignIn = false
+    var asksToSignIn = false
     var note: String?
+    var details: String?
+
+    static let signInAgain =
+        "Sign in to Google Drive again to play recordings that are only there, and to remove copies "
+        + "of recordings you delete."
+    static let cannotReachDrive =
+        "This version of Recall can’t reach Google Drive. It can’t play recordings that are only "
+        + "there, or remove copies of recordings you delete."
+
+    static func current(
+        isOn: Bool,
+        canReachDrive: Bool = true,
+        isSignedIn: Bool,
+        asksToSignIn: Bool = false,
+        note: String? = nil,
+        details: String? = nil
+    ) -> GoogleDriveStatus {
+        let asks = isOn && canReachDrive && asksToSignIn
+        let needsSignIn = asks || isOn && canReachDrive && !isSignedIn
+        let usual = needsSignIn ? signInAgain : canReachDrive ? nil : cannotReachDrive
+        return GoogleDriveStatus(
+            isOn: isOn,
+            needsSignIn: needsSignIn,
+            asksToSignIn: asks,
+            note: note ?? usual,
+            details: details
+        )
+    }
+
+    var copyText: String? {
+        details.map { [note, $0].compactMap { $0 }.joined(separator: "\n\n") }
+    }
 }
 
 struct AppUpdateMenuState: Equatable {

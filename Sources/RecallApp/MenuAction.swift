@@ -48,6 +48,7 @@ enum MenuAction: Equatable {
     case toggleScreenImages
     case toggleGoogleDrive
     case signInToGoogleDrive
+    case copyGoogleDriveDetails
     case connectGoogleDrive
     case openPrivacyPolicy
     case toggleFullBackup
