@@ -51,9 +51,12 @@ extension AppDelegate {
             alert.informativeText = "\(unchecked)"
         } catch {
             logger.error("Could not save the screen sharing filter")
-            alert.alertStyle = .critical
-            alert.messageText = "Recall could not save config.json"
-            alert.informativeText = "\(error)"
+            ProblemAlert.show(
+                "Recall could not save that change",
+                message: ProblemAlert.advice(for: error),
+                details: "\(error)"
+            )
+            return
         }
         alert.addButton(withTitle: "OK")
         NSApp.activate()

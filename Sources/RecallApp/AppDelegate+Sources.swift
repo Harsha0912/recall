@@ -21,10 +21,14 @@ extension AppDelegate {
         )
         let gate = awayGate
         let isAway: @Sendable () -> Bool = { gate.isAway }
+        let pause = SavedPause(control: controller.control)
+        let isPaused: @Sendable () -> Bool = { pause.isPaused }
         let screenText = ScreenTextSource(
             pipeline: pipeline,
             interval: context.config.captureInterval,
             isAway: isAway,
+            isPaused: isPaused,
+            changes: pause.changes,
             secondsSinceInput: { ScreenTextSource.secondsSinceLastInput() },
             onReport: { [weak self] report in
                 Task { @MainActor in self?.handle(report) }
@@ -33,12 +37,13 @@ extension AppDelegate {
         let recorders = LiveSources.standard(
             context: context,
             screenText: screenText,
-            isAway: isAway,
-            audioAway: gate.audioCheck,
+            isAway: { gate.isAway || pause.isPaused },
+            audioAway: { gate.stopsAudio || pause.isPaused },
             audioEpoch: { gate.audioEpoch },
             savedControl: { [control = controller.control] in
                 control.currentOrPaused()
             },
+            isPaused: isPaused,
             frames: frames,
             liveCoverage: coverage
         ).map { source -> any StatusSource in
@@ -46,7 +51,12 @@ extension AppDelegate {
             guard let recorder = source as? any CaptureSource else { return source }
             return AwayAwareSource(wrapping: recorder, gate: gate)
         }
-        let ownWindows = OwnWindowRecorder(context: context, isAway: isAway)
+        let ownWindows = OwnWindowRecorder(
+            context: context,
+            isAway: isAway,
+            isPaused: isPaused,
+            changes: pause.changes
+        )
         ownWindowScene.attach(to: searchPanel)
         ownWindowScene.recorder = ownWindows
         let meaning = MeaningSetup(tier: context.tier)

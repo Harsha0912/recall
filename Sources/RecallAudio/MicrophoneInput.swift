@@ -3,18 +3,27 @@ import CoreAudio
 import os
 
 final class MicrophoneInput: AudioInput, @unchecked Sendable {
-    private let lock = NSRecursiveLock()
+    let lock = NSRecursiveLock()
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
     private var starts = 0
     private let listenerQueue = DispatchQueue(label: "io.github.harsha0912.recall.audio-input")
-    private var batcher: AudioSampleBatcher?
+    private let batcher = OSAllocatedUnfairLock<AudioSampleBatcher?>(initialState: nil)
 
     private let isAway: @Sendable () -> Bool
+    private let isPaused: @Sendable () -> Bool
 
-    init(isAway: @escaping @Sendable () -> Bool) {
+    init(
+        isAway: @escaping @Sendable () -> Bool,
+        isPaused: @escaping @Sendable () -> Bool = { false }
+    ) {
         self.isAway = isAway
+        self.isPaused = isPaused
+    }
+
+    func savePermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: false) { [isPaused] in !isPaused() }
     }
 
     func permission() -> AudioPermission {
@@ -83,7 +92,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
                     )
                 )
             }
-            self.batcher = batcher
+            self.batcher.withLock { $0 = batcher }
             observer = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
@@ -95,7 +104,7 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             } catch {
                 input.removeTap(onBus: 0)
                 removeObserver()
-                self.batcher = nil
+                self.batcher.withLock { $0 = nil }
                 throw error
             }
             batcher.started()
@@ -113,11 +122,11 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
     }
 
     func savingNothing() -> String? {
-        lock.withLock { batcher }?.deliveryIssue()
+        batcher.withLock { $0 }?.deliveryIssue()
     }
 
     func discardHeld() {
-        lock.withLock { batcher?.discard() }
+        batcher.withLock { $0 }?.discard()
     }
 
     private static func select(_ id: AudioDeviceID, on input: AVAudioInputNode) -> Bool {
@@ -177,8 +186,11 @@ final class MicrophoneInput: AudioInput, @unchecked Sendable {
             engine.stop()
             self.engine = nil
         }
-        batcher?.close()
-        batcher = nil
+        let closing = batcher.withLock { current in
+            defer { current = nil }
+            return current
+        }
+        closing?.close()
     }
 
     private func removeObserver() {

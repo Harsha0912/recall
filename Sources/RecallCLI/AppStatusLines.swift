@@ -74,7 +74,7 @@ enum AppStatusLines {
             if let stillStopping = lifecycle.stillStopping, !stillStopping.isEmpty {
                 lines.append(
                     "  Still stopping: \(stillStopping.joined(separator: ", ")) "
-                        + "(stop did not finish within \(Int(LiveSources.stopTimeout)) s)"
+                        + "(no answer within \(Int(LiveSources.stopTimeout)) s)"
                 )
             }
             if let lockCheck = lifecycle.lockCheck {

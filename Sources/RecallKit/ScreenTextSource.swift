@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallScreen
+import os
 
 public actor ScreenTextSource: CaptureSource {
     public enum Report: Sendable {
@@ -18,8 +19,10 @@ public actor ScreenTextSource: CaptureSource {
     private let interval: TimeInterval
     private let isTrusted: @Sendable () -> Bool
     private let isAway: @Sendable () -> Bool
+    private let isPaused: @Sendable () -> Bool
     private let secondsSinceInput: @Sendable () -> TimeInterval
     private let onReport: @Sendable (Report) -> Void
+    private nonisolated let discards: OSAllocatedUnfairLock<Int>
     private var task: Task<Void, Never>?
     private var paused = false
     private var lastDiscard: Date?
@@ -32,19 +35,32 @@ public actor ScreenTextSource: CaptureSource {
         interval: TimeInterval,
         isTrusted: @escaping @Sendable () -> Bool = { AccessibilityReader.isTrusted },
         isAway: @escaping @Sendable () -> Bool = { false },
+        isPaused: @escaping @Sendable () -> Bool = { false },
+        changes: SwitchChanges = .none,
         secondsSinceInput: @escaping @Sendable () -> TimeInterval = { 0 },
         onReport: @escaping @Sendable (Report) -> Void = { _ in }
     ) {
+        let discards = OSAllocatedUnfairLock(initialState: 0)
+        self.discards = discards
+        pipeline.maySave = { !isPaused() }
+        pipeline.changes = changes
+        pipeline.discards = { discards.withLock { $0 } }
         self.pipeline = pipeline
         self.interval = interval
         self.isTrusted = isTrusted
         self.isAway = isAway
+        self.isPaused = isPaused
         self.secondsSinceInput = secondsSinceInput
         self.onReport = onReport
     }
 
     public func start() async throws {
-        momentCount = try pipeline.momentCount()
+        do {
+            momentCount = try pipeline.momentCount()
+        } catch {
+            onReport(.failed("\(error)"))
+            throw error
+        }
         task?.cancel()
         task = Task { await self.runLoop() }
     }
@@ -74,6 +90,7 @@ public actor ScreenTextSource: CaptureSource {
     private func finishHeld() {
         do {
             try pipeline.finishHeld()
+        } catch is CancellationError {
         } catch {
             onReport(.failed(String(describing: error)))
         }
@@ -94,7 +111,12 @@ public actor ScreenTextSource: CaptureSource {
         return ["\(note), \(ocrMoments) \(ocrMoments == 1 ? "moment" : "moments") saved"] + extra
     }
 
-    public func discardBuffered() async {
+    public nonisolated func discardBuffered() async {
+        discards.withLock { $0 += 1 }
+        await forgetWhatWasRead()
+    }
+
+    private func forgetWhatWasRead() {
         pipeline.forgetLastSaved()
         if let count = try? pipeline.momentCount() {
             momentCount = count
@@ -110,7 +132,7 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     private func captureUnlessBlocked() -> Report {
-        if paused || isAway() {
+        if paused || isPaused() || isAway() {
             finishHeld()
             pipeline.ocr?.reset()
             return .paused

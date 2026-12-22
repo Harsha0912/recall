@@ -30,6 +30,7 @@ struct SystemAudioRig {
         ledger: AudioHoldLedger = AudioHoldLedger(write: { _ in }),
         keepsSilence: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         isAway: @escaping @Sendable () -> Bool = { false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -43,6 +44,7 @@ struct SystemAudioRig {
         input = SystemAudioInput(
             silencedApps: { await survey.answer() },
             source: source,
+            savedControl: savedControl,
             windowEvents: windowEvents,
             runningApps: { source.listed + alsoRunning },
             now: { clock.instant },

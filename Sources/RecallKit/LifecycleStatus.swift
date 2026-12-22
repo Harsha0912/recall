@@ -20,9 +20,12 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
         asleep: Bool,
         away: [AwayReason],
         control: RecordingState,
-        visualRecordAllowed: Bool
+        visualRecordAllowed: Bool,
+        trouble: SourceTrouble = [],
+        pausing: Bool = false
     ) -> SubsystemStates {
         let awayLine = "away (\(away.map(\.rawValue).joined(separator: ", ")))"
+        let paused = pausing ? "pausing" : "paused"
         if asleep {
             return SubsystemStates(
                 capture: "asleep",
@@ -32,7 +35,8 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
             )
         }
         guard let running, running == wanted else {
-            let moving = wanted ? "starting" : "stopping"
+            let starting = control.paused ? paused : "starting"
+            let moving = wanted ? starting : "stopping"
             return SubsystemStates(capture: moving, video: moving, audio: moving, indexer: moving)
         }
         if !running {
@@ -44,13 +48,18 @@ public struct SubsystemStates: Codable, Equatable, Sendable {
             )
         }
         let sessionAway = away.contains { $0.stopsAudio }
-        let screenBlock: String? = control.paused ? "paused" : (away.isEmpty ? nil : awayLine)
-        let audioBlock: String? = control.paused ? "paused" : (sessionAway ? awayLine : nil)
+        let screenBlock: String? = control.paused ? paused : (away.isEmpty ? nil : awayLine)
+        let audioBlock: String? = control.paused ? paused : (sessionAway ? awayLine : nil)
         let pixelsOn = visualRecordAllowed && control.visualRecordEnabled
+        let missing = "not recording"
+        let video = trouble.contains(.video) ? missing : "recording"
+        let microphone = trouble.contains(.microphone) ? missing : "on"
+        let system = trouble.contains(.systemAudio) ? missing : "on"
         return SubsystemStates(
-            capture: screenBlock ?? "recording",
-            video: screenBlock ?? (pixelsOn ? "recording" : "off"),
-            audio: audioBlock ?? "mic on, system audio \(control.callMode ? "on" : "off")",
+            capture: screenBlock ?? (trouble.contains(.screenText) ? missing : "recording"),
+            video: screenBlock ?? (pixelsOn ? video : "off"),
+            audio: audioBlock
+                ?? "mic \(microphone), system audio \(control.callMode ? system : "off")",
             indexer: sessionAway ? awayLine : "running"
         )
     }

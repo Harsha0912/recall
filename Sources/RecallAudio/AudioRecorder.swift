@@ -19,6 +19,7 @@ public actor AudioRecorder: CaptureSource {
     private var queue: ChunkQueue?
     private var sleepObserver: SleepWakeObserver?
     private var startCount = 0
+    private var updates = 0
     private var streamsOn: Set<AudioStream> = []
     private var meetingEnd:
         (segments: Set<AudioSegment.Identity>, report: @Sendable (Bool) -> Void)?
@@ -35,7 +36,8 @@ public actor AudioRecorder: CaptureSource {
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
-        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) }
+        savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
+        isPaused: @escaping @Sendable () -> Bool = { false }
     ) {
         let excludedApps = context.config.exclusions.bundleIDs
         let silenced = silencedApps ?? { AudioSilence(bundleIDs: excludedApps) }
@@ -43,7 +45,7 @@ public actor AudioRecorder: CaptureSource {
             context: context,
             chunkHandler: chunkHandler,
             inputs: [
-                .mic: MicrophoneInput(isAway: isAway),
+                .mic: MicrophoneInput(isAway: isAway, isPaused: isPaused),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
@@ -306,45 +308,62 @@ public actor AudioRecorder: CaptureSource {
         }
     }
 
+    private func dropWaiting(in queue: ChunkQueue) async {
+        let dropped = await queue.dropWaiting()
+        saver.delete(segments: dropped)
+        if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
+            meetingEnd.report(false)
+        }
+        saver.forgetMicEnd()
+    }
+
     private func update() async {
         systemInput?.meeting.setSuspended(
             state.isStopped || asleep || (!started && startCount > 0),
             discarding: state.paused
         )
+        updates += 1
+        let order = updates
+        let request = saveGate.discardRequests
         var ended = false
-        for recorder in recorders {
-            if recorder.stream == .system, let meeting = systemInput?.meeting {
-                let phase = await recorder.phase
-                if manualDrain != nil {
-                    if !state.paused { continue }
-                } else if meeting.isManual, !state.callMode, !state.paused, phase == .recording {
-                    manualDrain = Task { await drainManual(recorder, meeting: meeting) }
-                    continue
+        await withTaskGroup(of: Void.self) { group in
+            for recorder in recorders {
+                if recorder.stream == .system, let meeting = systemInput?.meeting {
+                    let phase = await recorder.phase
+                    if manualDrain != nil {
+                        if !state.paused { continue }
+                    } else if meeting.isManual, !state.callMode, !state.paused, phase == .recording
+                    {
+                        manualDrain = Task { await drainManual(recorder, meeting: meeting) }
+                        continue
+                    } else {
+                        meeting.useManual(state.callMode)
+                    }
+                }
+                if let queue = activeQueue(for: recorder.stream) {
+                    streamsOn.insert(recorder.stream)
+                    group.addTask {
+                        await recorder.turnOn(sendingTo: queue, answering: request, order: order)
+                    }
                 } else {
-                    meeting.useManual(state.callMode)
+                    if streamsOn.remove(recorder.stream) != nil { ended = true }
+                    let discards =
+                        recorder.stream == .system && systemInput?.meeting.isManual == false
+                        && systemInput?.meeting.isEnding == false
+                    let keeps = !state.paused && !discards
+                    group.addTask {
+                        await recorder.turnOff(
+                            keepingOpenChunk: keeps,
+                            answering: request,
+                            order: order
+                        )
+                    }
                 }
             }
-            if let queue = activeQueue(for: recorder.stream) {
-                streamsOn.insert(recorder.stream)
-                await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
-            } else {
-                if streamsOn.remove(recorder.stream) != nil { ended = true }
-                let discards =
-                    recorder.stream == .system && systemInput?.meeting.isManual == false
-                    && systemInput?.meeting.isEnding == false
-                await recorder.turnOff(
-                    keepingOpenChunk: !state.paused && !discards,
-                    answering: saveGate.discardRequests
-                )
-            }
+            if state.paused, let queue { await dropWaiting(in: queue) }
         }
         if state.paused, let queue {
-            let dropped = await queue.dropWaiting()
-            saver.delete(segments: dropped)
-            if let meetingEnd, !meetingEnd.segments.isDisjoint(with: dropped) {
-                meetingEnd.report(false)
-            }
-            saver.forgetMicEnd()
+            await dropWaiting(in: queue)
         } else {
             saver.finishDeletes()
         }

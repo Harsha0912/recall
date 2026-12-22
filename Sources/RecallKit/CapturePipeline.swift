@@ -10,6 +10,11 @@ public final class CapturePipeline {
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
+    var maySave: () -> Bool = { true }
+    var discards: () -> Int = { 0 }
+    var changes = SwitchChanges.none
+    private var stampAtRead: FileStamp?
+    private var answeredDiscards = 0
     private let shortestUpdateGap: TimeInterval
     private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
@@ -47,8 +52,29 @@ public final class CapturePipeline {
         self.shortestUpdateGap = shortestUpdateGap
     }
 
+    private var mayKeepRead: Bool { maySave() && changes.stamp() == stampAtRead }
+
+    private var isDiscarded: Bool { discards() != answeredDiscards }
+
     @discardableResult
     public func captureOnce() throws -> CaptureOutcome {
+        if isDiscarded { forgetLastSaved() }
+        stampAtRead = changes.stamp()
+        guard maySave() else { return .nothingOnScreen }
+        do {
+            return try readOnce()
+        } catch is CancellationError {
+            pendingSecrets = nil
+            ocr?.leaveWindow()
+            return .nothingOnScreen
+        }
+    }
+
+    private func save(_ moment: Moment) throws {
+        try store.saving(if: { mayKeepRead && !isDiscarded }) { try store.insert(moment) }
+    }
+
+    private func readOnce() throws -> CaptureOutcome {
         let next: ScreenSnapshot?
         do {
             next = try provider.snapshot()
@@ -84,6 +110,10 @@ public final class CapturePipeline {
             return .nothingOnScreen
         }
         let fingerprint = ChangeDetector.fingerprint(of: snapshot)
+        guard mayKeepRead else {
+            ocr?.leaveWindow()
+            return .nothingOnScreen
+        }
         guard fingerprint != changeDetector.lastFingerprint else {
             guard let base = heldBase else { return .unchanged }
             if withinGap(snapshot, since: base) { return .held }
@@ -108,6 +138,11 @@ public final class CapturePipeline {
         }
         let found = redacted.secrets.flatMap(Self.lines(of:))
         pendingSecrets = (Self.window(of: snapshot), found + carried.filter { !found.contains($0) })
+        guard mayKeepRead else {
+            pendingSecrets = nil
+            ocr?.leaveWindow()
+            return .nothingOnScreen
+        }
         guard let last = lastSaved, last.moment.source == source,
             let kind = MomentMerge.kind(
                 lastSaved: last.snapshot,
@@ -116,7 +151,7 @@ public final class CapturePipeline {
             )
         else {
             try flushHeld()
-            try store.insert(moment)
+            try save(moment)
             remember(moment, from: snapshot, fingerprint: fingerprint, onlyNewLines: false)
             return .saved(moment)
         }
@@ -134,7 +169,7 @@ public final class CapturePipeline {
             if hold {
                 heldBase = base
             } else {
-                guard try persist(grown) else { return .unchanged }
+                guard try persist(grown, if: { mayKeepRead }) else { return .unchanged }
             }
             remember(
                 grown,
@@ -149,7 +184,7 @@ public final class CapturePipeline {
         var rest = moment
         rest.text = added
         try flushHeld()
-        try store.insert(rest)
+        try save(rest)
         remember(
             rest,
             from: snapshot,
@@ -166,6 +201,7 @@ public final class CapturePipeline {
     }
 
     func finishHeld() throws {
+        if isDiscarded { forgetLastSaved() }
         guard heldBase != nil else { return }
         if try flushHeld() != nil { resetMerge() }
     }
@@ -176,13 +212,20 @@ public final class CapturePipeline {
         return try persist(moment) ? moment : nil
     }
 
-    private func persist(_ moment: Moment) throws -> Bool {
+    private func persist(
+        _ moment: Moment,
+        if isAllowed: () -> Bool = { true }
+    ) throws -> Bool {
         do {
-            let saved = try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
+            let saved = try store.saving(if: { isAllowed() && !isDiscarded }) {
+                try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
+            }
             heldBase = nil
             if !saved { resetMerge() }
             return saved
         } catch let error where heldBase != nil && BusyRetry.isBusy(error) {
+            throw error
+        } catch let error where error is CancellationError && !isDiscarded {
             throw error
         } catch {
             resetMerge()
@@ -268,6 +311,7 @@ public final class CapturePipeline {
     }
 
     public func forgetLastSaved() {
+        answeredDiscards = discards()
         lastSecrets = nil
         pendingSecrets = nil
         resetMerge()

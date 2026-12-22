@@ -276,11 +276,14 @@ extension MenuState {
                 let end = line.range(of: ", system ")?.lowerBound ?? line.endIndex
                 return line.hasPrefix("Audio: mic waiting to retry")
                     || line.hasPrefix("Audio: mic saving nothing")
+                    || line.hasPrefix("Audio: mic not answering")
                     || line[..<end].contains(", last save failed:")
             }
             if control.recordsScreenPixels && line.hasPrefix("Visual record: ") {
                 return line.hasPrefix("Visual record: stopped")
                     || line.hasPrefix("Visual record: failed to start")
+                    || line.hasPrefix("Visual record: not answering")
+                    || line.hasPrefix("Visual record: stop still running")
                     || line.contains(", last failure:")
             }
             if line.hasPrefix("Transcription: ") {
@@ -290,7 +293,10 @@ extension MenuState {
             }
             return line.hasPrefix("Screen text: error:")
                 || line.hasPrefix("Screen text: failed to start")
+                || line.hasPrefix("Screen text: not answering")
+                || line.hasPrefix("Screen text: stop still running")
                 || line.hasPrefix("Audio: failed to start")
+                || line.hasPrefix("Audio: not answering")
                 || line.hasPrefix("Audio: stop still running")
         }
     }
@@ -305,6 +311,7 @@ extension MenuState {
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
         case .asleep: "Paused While Asleep"
         case .away: "Paused While Locked"
+        case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
         default: stateLine
         }
     }

@@ -42,6 +42,8 @@ public actor FrameRecorder: CaptureSource {
     var discardedUntil: ContinuousClock.Instant?
     var discardCount = 0
     var bufferDiscards = 0
+    var closingDiscards = 0
+    var deletes = 0
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
     var localOnlyDisplays: Set<UInt32> = []
@@ -195,9 +197,13 @@ public actor FrameRecorder: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         let changedAt = now()
-        if state.paused && !self.state.paused && videoGap.hold != nil {
-            bufferDiscards += 1
-            discardOpenSegments()
+        if state.paused && !self.state.paused {
+            if videoGap.hold != nil {
+                bufferDiscards += 1
+                discardOpenSegments()
+            } else {
+                dropOpenSegments()
+            }
         }
         self.state = state
         let reason = stopReason
@@ -260,6 +266,7 @@ public actor FrameRecorder: CaptureSource {
     public func discardBuffered() async {
         liveCoverage?.forgetStops()
         bufferDiscards += 1
+        deletes += 1
         discardedUntil = .now
         recentFrames?.forgetAll()
         discardOpenSegments()
