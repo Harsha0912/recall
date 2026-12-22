@@ -302,6 +302,25 @@ func thePanelNeverCoversTheListsOnAnyDisplay(settings: CGRect) {
 }
 
 @MainActor
+@Test func aSecondDropGetsItsOwnTime() {
+    let desk = Desk()
+    let list = NSPoint(x: 800, y: 600)
+    desk.guide.open(.accessibility)
+    desk.pass(0.1)
+    desk.guide.model?.dragBegan()
+    desk.guide.dragEnded(accepted: true, at: list)
+    desk.pass(PermissionGuide.dropPatience - 5)
+    desk.guide.model?.dragBegan()
+    desk.time += 10
+    desk.guide.dragEnded(accepted: true, at: list)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.pass(PermissionGuide.dropPatience - 1)
+    #expect(desk.guide.model?.stage == .dropped)
+    desk.pass(2)
+    #expect(desk.guide.model?.stage == .steps)
+}
+
+@MainActor
 @Test func aTemporaryCopyIsNeverOfferedForDragging() {
     let desk = Desk(isTemporary: true)
     desk.guide.open(.accessibility)
