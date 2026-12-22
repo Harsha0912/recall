@@ -142,10 +142,42 @@ public enum PendingMediaRows {
         return removed
     }
 
-    private static func deletionFiles(under root: URL, writtenSince start: Date, before end: Date)
-        throws
-        -> (paths: [String], recent: Set<String>, locked: Set<String>)
-    {
+    typealias DeletionFiles = (paths: [String], recent: Set<String>, locked: Set<String>)
+
+    static func deletionFiles(
+        under root: URL,
+        writtenSince start: Date,
+        before end: Date,
+        relistings: Int = 5,
+        names: (URL) throws -> [String] = {
+            try FileManager.default.contentsOfDirectory(atPath: $0.path)
+        }
+    ) throws -> DeletionFiles {
+        var entry = stat()
+        if lstat(root.path, &entry) != 0 && errno == ENOENT { return ([], [], []) }
+        var left = relistings
+        while true {
+            do {
+                return try listing(under: root, writtenSince: start, before: end, names)
+            } catch let error where left > 0 && isMissing(error) {
+                left -= 1
+            }
+        }
+    }
+
+    private static func isMissing(_ error: any Error) -> Bool {
+        switch error {
+        case CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile, POSIXError.ENOENT: true
+        default: false
+        }
+    }
+
+    private static func listing(
+        under root: URL,
+        writtenSince start: Date,
+        before end: Date,
+        _ names: (URL) throws -> [String]
+    ) throws -> DeletionFiles {
         var paths: [String] = []
         var recent: Set<String> = []
         var locked: Set<String> = []
@@ -155,14 +187,11 @@ public enum PendingMediaRows {
             let url = path.isEmpty ? root : root.appendingPathComponent(path, isDirectory: false)
             var entry = stat()
             guard lstat(url.path, &entry) == 0 else {
-                let code = errno
-                if path.isEmpty && code == ENOENT { return ([], [], []) }
-                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             let kind = entry.st_mode & S_IFMT
             if kind == S_IFDIR {
-                let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-                for name in names {
+                for name in try names(url) {
                     remaining.append(path.isEmpty ? name : "\(path)/\(name)")
                 }
             } else if path.isEmpty {
