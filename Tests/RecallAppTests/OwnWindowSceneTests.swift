@@ -294,6 +294,19 @@ private final class ClosedRemote: RemoteSetupModel {
 }
 
 @MainActor
+@Test func recordingMoreAddsTheStatusPageButNotItsLiveLinesAsText() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.diagnostics)
+    shown.state.sourceLines = ["Screen text: 41 saved"]
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
+    #expect(view.title == "Settings: Status" && view.text.contains(shown.state.stateLine))
+    shown.state.sourceLines = ["Screen text: 42 saved"]
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == view)
+}
+
+@MainActor
 @Test func recordingMoreNeverAddsApprovalsOrRemoteMCP() throws {
     let model = SearchPanelModel()
     let shown = settings(.cloudApps)
@@ -352,6 +365,18 @@ private final class ClosedRemote: RemoteSetupModel {
     scene.setMarking(true)
     #expect(try await becomes(true))
     panel.model?.settings?.section = .hiddenApps
+    #expect(!windows.isApproved(id))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(!windows.isApproved(id))
+    panel.model?.settings?.section = .general
+    #expect(try await becomes(true))
+    panel.model?.settings?.section = .diagnostics
+    #expect(!windows.isApproved(id))
+    control.ownWindowsMore = true
+    scene.follow(control)
+    #expect(try await becomes(true))
+    control.ownWindowsMore = false
+    scene.follow(control)
     #expect(!windows.isApproved(id))
     try await Task.sleep(for: .milliseconds(100))
     #expect(!windows.isApproved(id))
