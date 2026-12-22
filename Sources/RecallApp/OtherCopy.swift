@@ -8,14 +8,17 @@ struct OtherCopy: Equatable {
     static func find(running: URL, folders: [URL]) -> Self? {
         let running = DownloadAdvice.plain(running)
         guard let mine = RecallCopy(at: running) else { return nil }
-        let places = folders.map { DownloadAdvice.plain($0.appending(path: "Recall.app")) }
+        let isInstalled = folders.contains {
+            DownloadAdvice.plain($0) == DownloadAdvice.plain(running.deletingLastPathComponent())
+        }
         let other =
-            places
+            folders
+            .map { DownloadAdvice.plain($0.appending(path: "Recall.app")) }
             .filter { $0 != running }
             .compactMap { RecallCopy(at: $0) }
             .first
         return other.map {
-            OtherCopy(mine: mine, other: $0, isMineInstalled: places.contains(running))
+            OtherCopy(mine: mine, other: $0, isMineInstalled: isInstalled)
         }
     }
 
@@ -35,10 +38,12 @@ struct OtherCopy: Equatable {
             case .newer where !isMineInstalled:
                 "The other one is newer. Quit Recall and open that one. macOS may ask for "
                     + "permissions again."
-            case .older where !isMineInstalled, .unknown where !isMineInstalled:
-                "The one open now isn’t in an Applications folder. Quit Recall and open the other "
-                    + "one. Or, to keep this one, quit Recall, drag it into the other one’s "
-                    + "folder and choose Replace."
+            case .older where !isMineInstalled:
+                "This one is newer, but it isn’t in an Applications folder. To keep it, quit "
+                    + "Recall, drag it into the other one’s folder and choose Replace."
+            case .unknown where !isMineInstalled:
+                "Recall can’t tell which one is newer. The one open now isn’t in an Applications "
+                    + "folder, so quit Recall and open the other one."
             case .newer:
                 "The other one is newer. To switch, quit Recall, move this older copy to the "
                     + "Trash and open the other one. macOS may ask for permissions again."

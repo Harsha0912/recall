@@ -110,13 +110,32 @@ struct OtherCopyTests {
         let folders = Folders()
         defer { folders.remove() }
         let stray = try folders.put(folders.root.appending(path: "Elsewhere"), version: "1.0.1")
-        for version in ["1.0.0", "1.0.1", "1.0.2"] {
-            try folders.put(folders.main, version: version)
+        for (version, schema) in [("1.0.0", 10), ("1.0.1", 10), ("1.0.2", 10), ("1.0.2", nil)]
+            as [(String, Int?)]
+        {
+            try folders.put(folders.main, version: version, schema: schema)
             let text = try #require(folders.find(running: stray)).text(home: folders.home)
             #expect(!text.contains("Trash"))
-            #expect(text.contains("Quit Recall and open"))
-            #expect(text.contains("choose Replace") == (version != "1.0.2"))
+            #expect(text.contains("choose Replace") == (version == "1.0.0"))
+            #expect(
+                text.contains("open the other one") || text.contains("open that one")
+                    || version == "1.0.0"
+            )
         }
+    }
+
+    @Test func aRenamedCopyInApplicationsCountsAsInstalled() throws {
+        let folders = Folders()
+        defer { folders.remove() }
+        try folders.put(folders.main)
+        let renamed = folders.main.appending(path: "Recall 2.app", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(
+            at: folders.main.appending(path: "Recall.app"),
+            to: renamed
+        )
+        let found = try #require(folders.find(running: renamed))
+        #expect(found.isMineInstalled)
+        #expect(!found.text(home: folders.home).contains("isn’t in an Applications folder"))
     }
 
     @Test func aHigherVersionAloneDoesNotMakeACopyNewer() throws {
