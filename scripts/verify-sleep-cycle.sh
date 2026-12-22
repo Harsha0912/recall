@@ -62,6 +62,7 @@ if ! write_cycle_settings 2>/dev/null; then
 fi
 printf '%s\n' '{"skipped":["accessibility","screenRecording","microphone"]}' \
     >"$data_dir/onboarding.json" || exit 1
+printf '%s\n' '{"paused":true,"visualRecordEnabled":true}' >"$data_dir/control.json" || exit 1
 if "$recall" resume >/dev/null 2>&1; then
     report PASS "setup marked done and recording resumed"
 else

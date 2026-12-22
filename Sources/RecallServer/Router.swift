@@ -9,9 +9,33 @@ struct Router: Sendable {
     var now: @Sendable () -> Date = { Date() }
 
     func respond(to request: HTTPRequest) async -> HTTPResponse {
-        var response = await route(request)
+        var response: HTTPResponse
+        if historyMoved(for: request) {
+            response = refusal(of: request) ?? .error(.historyMoved)
+        } else {
+            response = await route(request)
+            if response.status != 403, historyMoved(for: request) {
+                response = .error(.historyMoved)
+            }
+        }
         response.headers.merge(requestGuard.corsHeaders(for: request)) { _, cors in cors }
         return response
+    }
+
+    private func refusal(of request: HTTPRequest) -> HTTPResponse? {
+        do {
+            _ = try requestGuard.authorize(request, needsToken: false)
+            return nil
+        } catch {
+            return .error(error as? APIError ?? .unauthorized)
+        }
+    }
+
+    private func historyMoved(for request: HTTPRequest) -> Bool {
+        guard request.method != "OPTIONS", request.path != "/v1/health",
+            request.path == "/mcp" || request.path.hasPrefix("/v1/")
+        else { return false }
+        return !queries.database.isInPlace
     }
 
     private func route(_ request: HTTPRequest) async -> HTTPResponse {
@@ -33,9 +57,9 @@ struct Router: Sendable {
                 return await mcpResponse(request.body)
             case ("GET", "/v1/recording"):
                 try parameters.requireOnly([])
-                return .json(queries.recordingControl.currentOrPaused())
+                return .json(queries.recordingControl.currentOrPaused().reported)
             case ("POST", "/v1/control"):
-                return .json(try queries.control(body: request.body))
+                return .json(try queries.control(body: request.body).reported)
             default:
                 break
             }

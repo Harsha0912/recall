@@ -43,6 +43,9 @@ BUNDLE_SUFFIXES = (".app", ".framework", ".xpc", ".appex", ".bundle", ".plugin")
 VERIFICATION_KEYS = ("RecallVerificationOnly", "RecallVerificationRevision")
 CHANNEL_KEYS = ("RecallUpdateChannel", "RecallUpdateReviewKey", "RecallUpdateSequence")
 DRIVE_KEYS = ("RecallGoogleClientID", "RecallGoogleClientSecret")
+RELEASE_VALUES = Path(__file__).resolve().parent / "release-values.sh"
+RELEASE_FEED = "https://github.com/Harsha0912/recall/releases/latest/download/appcast.xml"
+LICENSES_HEADING = "Recall and the software it includes\n"
 SPARKLE_REQUIRED = {"SUFeedURL": str, "SUPublicEDKey": str, "SUVerifyUpdateBeforeExtraction": bool, "SURequireSignedFeed": bool}
 SPARKLE_OPT_IN = ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate")
 FEED_FAILURE_EXPIRY = "SUSignedFeedFailureExpirationInterval"
@@ -343,6 +346,16 @@ def code_signatures(tools, items, timestamped):
     return found
 
 
+def check_licenses(app):
+    path = app / "Contents" / "Resources" / "Licenses.txt"
+    try:
+        text = path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else ""
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if not text.startswith(LICENSES_HEADING):
+        refuse("licenses", "the app has no license notices for the software it includes; build it with scripts/build-app.sh")
+
+
 def bundle_facts(app, revision, publish_drive_client):
     info = read_plist(app / "Contents" / "Info.plist", "info-plist")
     if info.get("CFBundleIdentifier") != BUNDLE_ID or info.get("CFBundleExecutable") != EXECUTABLE:
@@ -377,6 +390,25 @@ def bundle_facts(app, revision, publish_drive_client):
             "drive": drive, "sparkle": sparkle}
 
 
+def check_release_values(facts):
+    values = dict(re.findall(r'^(RELEASE_[A-Z_]+)="([^"]*)"$', RELEASE_VALUES.read_text(encoding="utf-8"), re.MULTILINE))
+    if values.get("RELEASE_DECIDED") != "yes":
+        refuse("release-values", "the values in scripts/release-values.sh aren't decided yet; pass --practice for a practice release")
+    info = facts["info"]
+    expected = {
+        "RELEASE_VERSION": facts["version"], "RELEASE_MINIMUM_MACOS": facts["minimum"],
+        "RELEASE_FEED_PUBLIC_KEY": info["SUPublicEDKey"], "RELEASE_GOOGLE_DRIVE": "on" if facts["drive"] else "off",
+    }
+    for name, built in expected.items():
+        if values.get(name) != built:
+            refuse("release-values", f"{name} is {values.get(name) or 'missing'}, but the app was built with {built}")
+    if info["SUFeedURL"] != RELEASE_FEED:
+        refuse("release-values", f"the app gets its updates from {info['SUFeedURL']}, not from {RELEASE_FEED}")
+    key = base64.b64decode(info["SUPublicEDKey"])
+    if len(set(key)) < 16 or all(byte < 128 for byte in key):
+        refuse("release-values", "the update key is a made-up one")
+
+
 def secure_feed(text):
     try:
         url = urlsplit(text)
@@ -395,7 +427,7 @@ def public_key(text):
 
 def sparkle_facts(app, info):
     if not any(k.startswith("SU") for k in info):
-        refuse("updates", "a public build must include the signed update feed; build with RECALL_SHIPPING=1 and RECALL_FEED_PUBLIC_KEY")
+        refuse("updates", "a public build must include the signed update feed; set scripts/release-values.sh and build with RECALL_SHIPPING=1")
     for key, kind in SPARKLE_REQUIRED.items():
         if not isinstance(info.get(key), kind):
             refuse("updates", f"{key} is missing or invalid")
@@ -429,6 +461,7 @@ def preflight(tools, app, revision, publish_drive_client):
         if real == installed or installed in real.parents:
             refuse("input", "use the signed build product, not an installed copy")
     facts = bundle_facts(real, revision, publish_drive_client)
+    check_licenses(real)
     machos, items = inventory(real)
     check_machos(tools, machos, version_tuple(facts["minimum"], "minimum-os"))
     check_private_paths(tools, real)
@@ -761,6 +794,10 @@ def release(tools, args):
     previous = sequence_args(tools, args)
     print("==> Checking the signed build")
     facts = preflight(tools, Path(args.app).absolute(), args.revision, args.publish_drive_client)
+    if args.practice:
+        print("==> PRACTICE: not checked against scripts/release-values.sh, never publish this")
+    else:
+        check_release_values(facts)
     input_sig = facts["signed"][-1][1]
     if args.cdhash and args.cdhash.lower() != input_sig["cdhash"]:
         refuse("cdhash", f"the build's cdhash is {input_sig['cdhash']}, not the reviewed {args.cdhash.lower()}")
@@ -888,6 +925,7 @@ def parser():
             add_sequence(command)
             command.add_argument("--cdhash")
             command.add_argument("--resign", action="store_true")
+            command.add_argument("--practice", action="store_true")
     check = sub.add_parser("verify")
     check.add_argument("folder")
     follows = sub.add_parser("sequence")

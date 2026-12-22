@@ -12,6 +12,7 @@ enum NewInstall {
         UserSettings.fileName, "media",
     ]
 
+    @discardableResult
     static func prepare(
         _ controller: AppController,
         record: OnboardingRecord?,
@@ -20,12 +21,14 @@ enum NewInstall {
             home: FileManager.default.homeDirectoryForCurrentUser
         ),
         isTest: Bool = NewInstall.isTest()
-    ) {
+    ) -> Bool {
         let folder = controller.control.dataDirectory
         let isNew = !isTest && record == nil && isUnused(folder) && isUnused(legacyFolder)
-        controller.pauseIfFirstLaunch(record: record)
-        guard isNew, state(of: controller.control.fileURL) == .present else { return }
-        loginItem.enableByDefault()
+        let pauseSaved = controller.pauseIfFirstLaunch(record: record)
+        if isNew, pauseSaved, state(of: controller.control.fileURL) == .present {
+            loginItem.enableByDefault()
+        }
+        return pauseSaved
     }
 
     static func isTest(

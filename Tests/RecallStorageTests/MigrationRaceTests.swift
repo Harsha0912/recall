@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -61,7 +62,7 @@ private func makeDatabase(atVersion version: Int, in data: URL, key: Data) throw
     let results = try await withThrowingTaskGroup(of: Int.self) { group in
         for _ in 0..<2 {
             group.addTask {
-                try await onGCDThread {
+                try await onOwnThread {
                     let connection = try Database(url: url, key: key)
                     try Schema.migrate(connection)
                     return try Schema.version(of: connection)

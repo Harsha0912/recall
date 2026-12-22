@@ -35,15 +35,20 @@ extension AppDelegate {
                 refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
+        case .openSettings:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            if searchPanel.hasCoveredPage {
+                remoteAccess.show()
+            } else {
+                showSettings(.first)
+            }
         case .settings(let section):
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            if section == .first, searchPanel.hasCoveredPage {
-                remoteAccess.show()
-            } else {
-                showSettings(section)
-            }
+            showSettings(section)
         case .chooseUpdates:
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
@@ -149,7 +154,12 @@ extension AppDelegate {
             logger.log("switches: \(String(describing: change), privacy: .public)")
         } catch {
             logger.error("could not save switches: \(String(describing: error), privacy: .public)")
-            DeleteDialogs.showControlProblem(error)
+            if (error as? RecordingControlError)?.isPausedAnyway == true {
+                NSApp.activate()
+                UnsavedPause.alert(until: controller.state.pausedUntil).runModal()
+            } else {
+                DeleteDialogs.showControlProblem(error)
+            }
         }
     }
 

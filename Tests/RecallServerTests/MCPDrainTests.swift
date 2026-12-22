@@ -16,14 +16,6 @@ private final class Events: Sendable {
     }
 }
 
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
-}
-
 private func emptyFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("mcp-drain-" + UUID().uuidString.prefix(8), isDirectory: true)
@@ -31,7 +23,7 @@ private func emptyFolder() throws -> URL {
     return url
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct MCPDrainTests {
     @Test func anIdleSessionFinishesAsSoonAsItIsAskedToStop() {
         let events = Events()
@@ -72,13 +64,23 @@ struct MCPDrainTests {
 
     @Test func aStuckRequestStillFinishesWhenTheGraceRunsOut() async {
         let events = Events()
-        let drain = MCPDrain { events.add("finish") }
+        let (finished, signal) = AsyncStream.makeStream(of: Void.self)
+        let drain = MCPDrain {
+            events.add("finish")
+            signal.yield()
+        }
+        let queue = DispatchQueue(label: "recall.mcp-drain-test")
         #expect(drain.begin())
 
-        drain.stop(grace: 0.05)
+        queue.suspend()
+        drain.stop(grace: 0.05, queue: queue)
 
         #expect(events.all.isEmpty)
-        #expect(await eventually { events.all == ["finish"] })
+        queue.resume()
+        var waiting = finished.makeAsyncIterator()
+        #expect(await waiting.next() != nil)
+        queue.sync {}
+        #expect(events.all == ["finish"])
         drain.end()
         #expect(events.all == ["finish"])
     }

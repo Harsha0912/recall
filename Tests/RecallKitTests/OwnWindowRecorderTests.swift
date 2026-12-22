@@ -1091,7 +1091,10 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
 
 @Test func theChoiceIsOffByDefaultAndForOlderOrDamagedFiles() throws {
     #expect(RecordingState().ownWindows == .off)
-    for json in ["{}", #"{"ownWindows": "sometimes"}"#, #"{"ownWindows": 1, "paused": false}"#] {
+    for json in [
+        #"{"paused": false}"#, #"{"ownWindows": "sometimes", "paused": false}"#,
+        #"{"ownWindows": 1, "paused": false}"#,
+    ] {
         let state = try JSONDecoder().decode(RecordingState.self, from: Data(json.utf8))
         #expect(state.ownWindows == .off)
         #expect(!state.paused)
@@ -1111,7 +1114,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
     #expect(!RecordingState().ownWindowsMore)
     for json in ["{}", #"{"ownWindowsMore": "yes"}"#, #"{"ownWindowsMore": 2, "paused": false}"#] {
         let state = try JSONDecoder().decode(RecordingState.self, from: Data(json.utf8))
-        #expect(!state.ownWindowsMore && !state.paused)
+        #expect(!state.ownWindowsMore && state.paused == !json.contains("paused"))
     }
     var state = RecordingState()
     let before = try JSONEncoder().encode(state).count

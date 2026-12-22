@@ -48,7 +48,7 @@ enum ProblemAlert {
             return
                 "Recall couldn’t read control.json in its data folder, so it stays paused until that’s fixed. "
                 + "Quit Recall from its menu. Make sure the file is an ordinary file you can open, "
-                + "holding only {\"paused\": true, \"visualRecordEnabled\": false}. "
+                + "holding only {\"paused\": true}. "
                 + "Then open Recall again and choose your switches before you resume. "
                 + "Don’t delete it, because it holds your recording switches."
         case let error as ServerStartError where error.portInUse:
@@ -78,7 +78,8 @@ enum ProblemAlert {
     }
 
     nonisolated private static let tryAgain =
-        "Try again. If it keeps happening, quit Recall and open it again."
+        "Try again. If it keeps happening, look at the Recall menu. "
+        + "Unless it says “Pause Not Saved”, quit Recall and open it again."
 
     nonisolated private static let outOfSpace =
         "This Mac is out of storage space. Free some up, then try again."

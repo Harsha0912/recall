@@ -18,7 +18,7 @@ private func decoded(_ text: String) throws -> RecordingState {
     #expect(state.visualTrial == .off)
     #expect(RecordingState.unreadable.visualTrial == .off)
     #expect(try encoded(state)["visualTrial"] == nil)
-    #expect(try decoded(#"{"paused": false}"#) == state)
+    #expect(try decoded(#"{"paused": false, "visualRecordEnabled": true}"#) == state)
 }
 
 @Test func eachTrialSwitchTurnsOnAlone() throws {
@@ -46,14 +46,16 @@ private func decoded(_ text: String) throws -> RecordingState {
 }
 
 @Test func aDamagedTrialReadsAsOffWithoutPausing() throws {
-    for text in [
-        #"{"visualTrial": true}"#,
-        #"{"visualTrial": {"steadySampling": "yes"}}"#,
-        #"{"visualTrial": {"steadySampling": false, "keepUnreadAddressLocally": 1}}"#,
-        #"{"visualTrial": {}}"#,
-        #"{"visualTrial": null}"#,
+    for trial in [
+        "true",
+        #"{"steadySampling": "yes"}"#,
+        #"{"steadySampling": false, "keepUnreadAddressLocally": 1}"#,
+        "{}",
+        "null",
     ] {
-        let state = try decoded(text)
+        let state = try decoded(
+            #"{"paused": false, "visualRecordEnabled": true, "visualTrial": \#(trial)}"#
+        )
         #expect(state.visualTrial == .off)
         #expect(!state.paused)
         #expect(state == RecordingState())

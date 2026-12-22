@@ -511,6 +511,7 @@ private func riggedInPlace(
             let workspace = oldFixture.root.deletingLastPathComponent()
                 .appendingPathComponent("workspace", isDirectory: true)
             try #require(mkdir(workspace.path, 0o700) == 0)
+            try RecordingControl(dataDirectory: workspace).write(RecordingState())
             let installed = workspace.appendingPathComponent("Current.app", isDirectory: true)
             try FileManager.default.copyItem(at: oldFixture.root, to: installed)
             let identity = UpdateIdentity(check: signed)

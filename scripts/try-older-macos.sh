@@ -120,7 +120,7 @@ import sys;sys.path.insert(0,'scripts');import disk_image as d
 open('$p/disk/'+d.SETTINGS,'wb').write(d.finder_settings('Recall 1.0.0'))"
 xcrun swift scripts/make-install-picture.swift "$p/disk/.background.tiff" 2>&1 | head -3
 hdiutil create -quiet -volname "Recall 1.0.0" -srcfolder "$p/disk" -fs HFS+ -format UDZO "$HOME/Downloads/Recall.dmg"; ls -l "$HOME/Downloads/Recall.dmg" | cut -c1-60
-osascript -e 'tell application "Finder" to activate'; fopen "$HOME/Downloads/Recall.dmg"; see 8 01-disk; [ -d "/Volumes/Recall 1.0.0/Recall.app" ] || { echo "NOT MOUNTED BY FINDER, trying open"; open "$HOME/Downloads/Recall.dmg"; see 8 01-disk; }; need "/Volumes/Recall 1.0.0/Recall.app"
+open "$HOME/Downloads/Recall.dmg"; see 8 01-disk; need "/Volumes/Recall 1.0.0/Recall.app"
 echo "== 2 OPENED FROM THE DISK INSTEAD OF COPIED"; for v in DATA_DIR:data MODELS_DIR:models; do launchctl setenv "RECALL_${v%%:*}" "$p/first/${v##*:}"; done; launchctl setenv RECALL_KEYCHAIN_SERVICE "oldermac.first.$$"
 fopen "/Volumes/Recall 1.0.0/Recall.app"; see 8 02-from-disk; pid=$(pgrep -nx RecallApp); [ -n "$pid" ] && "$p/ui" tree "$pid" | head -12 && "$p/ui" press "$pid" "Close This Copy"; sleep 3; pkill -x RecallApp
 echo "== 3 COPIED TO APPLICATIONS"; s=$(date +%s); osascript -e 'with timeout of 120 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/Recall 1.0.0/Recall.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout' 2>&1 | cut -c1-120; echo "  COPY_SECONDS $(($(date +%s)-s))"; hdiutil detach -quiet "/Volumes/Recall 1.0.0"; need /Applications/Recall.app

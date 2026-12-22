@@ -17,6 +17,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
+    private var firstPauseSaved = true
     var onAction: (MenuAction) -> Void = { _ in }
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
@@ -40,7 +41,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         guard returns || moved || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
-        NewInstall.prepare(controller, record: record)
+        firstPauseSaved = NewInstall.prepare(controller, record: record)
         let opened = PermissionReturn.isOpenedByPerson(
             previous: previous,
             build: controller.state.buildStamp,
@@ -165,23 +166,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return false
     }
 
+    private func announceProblem() {
+        guard let error = model?.startError else { return }
+        AccessibilityNotification.Announcement(error).post()
+    }
+
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
         let startRecording = startRecording && !model.keepsRecording
         if startRecording {
-            guard model.startRecording(in: dataDirectory) else {
-                if let error = model.startError {
-                    AccessibilityNotification.Announcement(error).post()
-                }
-                return
-            }
+            guard model.startRecording(in: dataDirectory) else { return announceProblem() }
         } else {
-            try? OnboardingRecord.afterClosing(
-                missing: model.missing,
-                moved: model.hasMoved,
-                wasSkipped: model.wasSkipped,
-                isRelease: SignedUpdateIdentity.isRelease
-            )?.save(in: dataDirectory)
+            guard model.skip(firstPauseSaved: firstPauseSaved, in: dataDirectory) else {
+                return announceProblem()
+            }
         }
         model.stopPolling()
         self.model = nil

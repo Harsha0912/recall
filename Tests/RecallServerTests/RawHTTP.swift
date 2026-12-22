@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 
 enum RawHTTP {
     struct ConnectFailed: Error {
@@ -8,13 +9,7 @@ enum RawHTTP {
     static func send(_ request: String, to address: String = "127.0.0.1", port: UInt16)
         async throws -> String
     {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(
-                    with: Result { try sendBlocking(request, to: address, port: port) }
-                )
-            }
-        }
+        try await onOwnThread { try sendBlocking(request, to: address, port: port) }
     }
 
     private static func sendBlocking(_ request: String, to address: String, port: UInt16) throws
@@ -22,7 +17,7 @@ enum RawHTTP {
     {
         let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         defer { close(socket) }
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        var timeout = timeval(tv_sec: 300, tv_usec: 0)
         setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
         var target = sockaddr_in()

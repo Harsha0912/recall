@@ -2,6 +2,10 @@ import Foundation
 import RecallStorage
 
 public struct RecentDeleter: Sendable {
+    package static let olderCopiesNote =
+        "Recall also deletes any copies of your history it made on this Mac before an upgrade, "
+        + "no matter how old they are."
+
     private let database: RecallDatabase
     private let mediaFolder: MediaFolder
     private let playbackFolder: URL
@@ -104,7 +108,7 @@ public struct DeletionReport: Equatable, Sendable {
             let count = records.backups.count
             note +=
                 " Also deleted \(count) database \(count == 1 ? "copy" : "copies") from before "
-                + "an upgrade, because a copy still holds what you deleted."
+                + "an upgrade."
         }
         if !records.backupErrors.isEmpty {
             if listingErrors {

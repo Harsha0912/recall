@@ -27,6 +27,7 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if let notice = state.lostChoiceNotice { entries.append(notice) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,
@@ -84,9 +85,7 @@ enum MenuModel {
                             [
                                 .button(
                                     MenuButton(
-                                        title: offer.endpoint.app == .zoom
-                                            ? "Mark Microphone Notes"
-                                            : "Allow This App’s Audio During Call",
+                                        title: offer.menuTitle,
                                         action: .replyToMeeting(offer, true)
                                     )
                                 ),
@@ -223,7 +222,7 @@ enum MenuModel {
             .button(
                 MenuButton(
                     title: "Settings…",
-                    action: .settings(.first),
+                    action: .openSettings,
                     isEnabled: !state.isAway && !state.isAsleep
                 )
             ),
@@ -332,6 +331,28 @@ extension MenuState {
         case .away: "Paused While Locked"
         case .paused where closingNote != nil: "Pausing • Still Closing a Recorder"
         default: stateLine
+        }
+    }
+
+    var lostChoiceNotice: MenuEntry? {
+        if control.pauseIsUnsaved { return .info(UnsavedPause.notice) }
+        return switch (control.pauseIsUnknown, control.videoIsUnknown) {
+        case (false, false): nil
+        case (true, false): .info("Paused because your saved choice was lost")
+        case (true, true):
+            .button(
+                MenuButton(
+                    title: "Paused, Screen Video Off: Saved Choices Lost…",
+                    action: .settings(.recording)
+                )
+            )
+        case (false, true):
+            .button(
+                MenuButton(
+                    title: "Screen Video Is Off: Saved Choice Lost…",
+                    action: .settings(.recording)
+                )
+            )
         }
     }
 

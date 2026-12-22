@@ -21,7 +21,22 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (glyph, words) = Self.picture(for: state)
+        let (shape, picture) = Self.picture(for: state)
+        let videoIsLost = state.control.videoIsUnknown
+        let glyph = shape == .recording && videoIsLost ? .needsPermission : shape
+        let words =
+            switch shape {
+            case .paused where state.control.pauseIsUnsaved:
+                String(picture.dropLast())
+                    + ", but the pause isn’t saved. A restart may not keep it."
+            case .paused where state.control.pauseIsUnknown && videoIsLost:
+                "Recall is paused and screen video is off because your saved choices were lost."
+            case .paused where state.control.pauseIsUnknown:
+                "Recall is paused because your saved choice was lost."
+            case .recording where videoIsLost, .paused where videoIsLost:
+                picture + " Screen video is off because your saved choice was lost."
+            default: picture
+            }
         let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,

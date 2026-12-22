@@ -107,7 +107,7 @@ RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
-The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
 In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
@@ -149,7 +149,7 @@ The menu bar icon is an arch, open at the bottom, like the one in Recall’s log
 | A dot | Recording |
 | Two bars | Paused by you |
 | A padlock | Paused because the screen is locked |
-| `!` | Needs the Accessibility permission |
+| `!` | Needs the Accessibility permission, or is recording without screen video because your saved choice was lost |
 | An X | Stopped with an error |
 | Three small dots | Starting |
 
@@ -219,7 +219,8 @@ Call Mode, Copy Context, Pin This Window and Replay have no global shortcut unle
 On macOS 14.2 or later, open **Settings… > Calls & Sound > Meeting notes**. Each app starts at **Off**. Choose **Ask me** to see a small offer when an app may be joining a call. **Skip** dismisses the offer for that meeting. The same choice is available from the menu bar while the offer is open.
 
 - **Microsoft Teams and Webex** can add system audio from the selected app after Recall detects a call. In the offer, choose **Take Notes** for one call. For future calls without a prompt, choose **Always during detected calls** for that app in **Settings… > Calls & Sound > Meeting notes**. This can include other windows, alerts and people in that app. Get consent first.
-- **Zoom** can mark a range of your existing microphone transcript when you accept. It cannot turn on system audio. Browser meetings and other apps have no automatic option.
+- **Zoom** asks every time. When you accept, Recall marks a range of your microphone transcript. Once it detects a call, it also adds Zoom's sound, so the other people are included. This can include Zoom's other windows and alerts. If the call can't be confirmed, or Zoom is excluded or hidden from AI apps, the notes use only your microphone and the review says so. If Zoom's sound stops partway, the notes carry on with your microphone and the review says other people may be missing.
+- **Google Meet** works in Chrome and Safari, and needs the Accessibility permission. When a call starts, Recall asks each time. When you accept, it marks a range of your existing microphone transcript. The other people aren't included yet, unless your microphone hears them, because macOS can't separate one tab's sound from the rest of the browser. To recognize a call, Recall checks the address of the page showing in each browser window, and in Safari the page's buttons, only while the browser uses the microphone. It never saves that address for this. If you exclude the browser or `meet.google.com`, or hide them from AI apps, Recall reads no page for this and makes no offer. It skips private windows before reading their address. Your answer counts for one room. If Recall sees a different Meet room, the notes end and it asks again. It can't see a room in a background tab. It tries to wait until you join, but this has not been tried with a real Meet call, and an offer could appear in the lobby. In Safari it recognizes a call only when Meet is in English. Keep the call's tab in front until the offer appears. Other browsers, other browser meetings and other apps have no automatic option.
 
 Detection uses local audio activity and call signals. It can miss meetings or mistake a device check for one. It waits for an active recording and a confirmed unlocked session. On some Macs this may require a normal lock and unlock while Recall is running. If the signal becomes uncertain, a permission expires, or the session is interrupted, automatic meeting audio stops. This may leave gaps. When a call ends, Recall saves what was said up to the last time it confirmed the call. Pausing, locking or choosing **Stop Meeting Notes** discards the unsaved end instead. If the end could not be saved, the review says its coverage is incomplete. Manual Call Mode has its own broader scope and pauses automatic detection.
 
@@ -229,7 +230,7 @@ Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review L
 
 ## Delete recent history
 
-The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
+The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
@@ -250,7 +251,7 @@ When Google Drive backup is on, deleting audio or video queues removal of matchi
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
-After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
+After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach. With a large history this can take ten seconds or more. Part of that time is Recall waiting for the drive to really store the changes, which helps protect your history in a power cut.
 
 Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
 
@@ -372,7 +373,7 @@ On the heavy tier, Recall checks each stretch of speech again when the stretch e
 
 Transcripts go through the same masking as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
 
-If the model cannot download, or the Mac is offline, the audio stays saved and `recall transcribe --pending` catches up later.
+If the Mac is offline before the model has downloaded, the audio stays saved. While recording continues, Recall tries again by itself, after a minute at first and then less often, up to every 10 minutes. After Recall reopens, or if the model cannot load for another reason, it tries again with the next speech. `recall transcribe --pending` also catches up.
 
 ### Test audio from a terminal
 
@@ -1052,7 +1053,7 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, or takes more than 5 seconds to, every chunk with sound is kept.
 - A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. SQLite builds the new copy in an encrypted temporary file instead of in memory, and deletes it when the rewrite ends. Saving and searching in the app wait until the rewrite is done. If it is stopped or runs out of disk space, nothing is lost and it starts again the next time the app starts. The same happens if another program keeps reading the database for more than about five minutes after the rewrite. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
-- A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
+- A delete rewrites the whole search index in small steps. On a Mac busy with other work, that took about 10 to 14 seconds with 44,000 made-up moments (255 MB). Saving can wait a few seconds while the rows are removed. The time grows with the size of your history.
 
 ## Contributing
 
@@ -1060,4 +1061,4 @@ See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers
 
 ## License
 
-MIT. See LICENSE.
+MIT. See LICENSE. The licenses of the software Recall includes are in `Recall.app/Contents/Resources/Licenses.txt`.

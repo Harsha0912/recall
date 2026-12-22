@@ -347,7 +347,7 @@ struct OnboardingAccess: Equatable {
     static func screenQuestion(
         on version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     ) -> String? {
-        guard version.majorVersion == 15 else { return nil }
+        guard version.majorVersion >= 15 else { return nil }
         return "macOS may ask if Recall can “bypass the system private window picker”. "
             + "The question comes from macOS. Choose Allow to record your screen and system audio."
     }

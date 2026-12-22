@@ -56,7 +56,7 @@ Limits you should know before you rely on it:
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Calls & Sound**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Teams, Webex and Zoom can add their app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed, and Google Meet always does. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
@@ -134,7 +134,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 ```
 
 - **Opt-in**: `"audio": {"multilingual": true}` switches to a model for 25 European languages, weaker in English.
-- If the model cannot download, audio stays saved and `recall transcribe --pending` catches up later.
+- If the Mac is offline before the model has downloaded, audio stays saved and Recall tries again by itself while recording. `recall transcribe --pending` also catches up.
 
 ## AI apps and MCP
 

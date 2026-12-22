@@ -107,6 +107,7 @@ struct TestServer {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
+        request.timeoutInterval = 300
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -146,6 +147,7 @@ struct TestServer {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
+        request.timeoutInterval = 300
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

@@ -9,8 +9,7 @@ extension RecallDatabase {
         keyStore: KeyStore = KeychainKeyStore(),
         upgrade: DatabaseUpgrade = .printing
     ) throws -> RecallDatabase? {
-        let hidden = try ConfigFile.load(dataDirectory: directory).claudeHidden
         let database = try openExisting(in: directory, keyStore: keyStore, upgrade: upgrade)
-        return database?.hiding(hidden)
+        return try database?.hiding(ConfigFile.load(dataDirectory: directory).claudeHidden)
     }
 }

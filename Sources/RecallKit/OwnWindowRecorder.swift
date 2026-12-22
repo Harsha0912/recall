@@ -23,7 +23,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var view: OwnWindowView
         var token: UUID
         var since: Date
-        var stamp: FileStamp?
+        var stamp: SwitchStamp?
         var more: Bool
     }
 
@@ -357,7 +357,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private func insertIfAllowed(
         _ showing: Showing,
         at time: Date,
-        stamp: FileStamp?
+        stamp: SwitchStamp?
     ) throws -> Bool {
         let view = showing.view
         let token = showing.token

@@ -53,18 +53,24 @@ extension AppDelegate {
                 else { return false }
                 return AudioCapture(controller.state).recording.contains(.mic)
             },
+            access: { [weak self] in
+                guard let context = self?.context else { return { nil } }
+                return { MeetingAccess(context) }
+            },
             save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            addsSound: { [weak self] endpoint in
+                guard let context = self?.context, CGPreflightScreenCaptureAccess() else {
+                    return false
+                }
+                return MeetingAccess.soundSource(of: endpoint, in: context) != nil
+            },
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
-                    meetingDetectionAvailable,
-                    endpoint.app != .zoom, CGPreflightScreenCaptureAccess(),
-                    SystemAudioExclusions.processIDs(
-                        running: [(processID: endpoint.pid, bundleID: endpoint.app.bundleID)],
-                        silenced: context.config.exclusions.effectiveBundleIDs
-                    ).isEmpty
+                    meetingDetectionAvailable, CGPreflightScreenCaptureAccess(),
+                    let bundleID = MeetingAccess.soundSource(of: endpoint, in: context)
                 else { return false }
                 return audio.updateMeetingAudio(
-                    bundleID: endpoint.app.bundleID,
+                    bundleID: bundleID,
                     pid: endpoint.pid,
                     continuing: continuing
                 )
@@ -76,6 +82,17 @@ extension AppDelegate {
                     return {}
                 }
                 return audio.finishMeetingAudio(report: report)
+            },
+            finishMicrophone: { [weak self] start, end, report in
+                guard let self, let audio = statusItem.audio, let context else {
+                    report(false)
+                    return {}
+                }
+                let database = context.database
+                let wait = Task.detached(priority: .utility) {
+                    report(await audio.writesMicrophone(from: start, until: end, in: database))
+                }
+                return { wait.cancel() }
             }
         )
         monitor.onStatus = { [weak self, weak monitor] status in
@@ -103,7 +120,11 @@ extension AppDelegate {
             context: context,
             start: review.start,
             end: review.end,
+            noticed: review.noticed,
             app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
+            soundCameLate: review.soundCameLate,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },

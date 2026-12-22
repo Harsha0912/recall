@@ -12,6 +12,10 @@ private let secret = Float(0.25)
 private let other = Float(0.5)
 private let plain = Float(0.75)
 private let quiet = Float(0.875)
+private let modelErrors: [TranscriptionError] = [
+    .modelUnavailable(model: "test", reason: "offline"),
+    .modelUnreachable(model: "test", reason: "offline"),
+]
 
 private actor Words: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
@@ -68,7 +72,7 @@ private struct Stored: StoredAudioReader {
             case 5: quiet
             case 10: cue
             case 11: answer
-            case 12: plain
+            case 12, 16: plain
             default: other
             }
         return Array(repeating: level, count: 16_000)
@@ -80,6 +84,23 @@ enum MissingWords: String, CaseIterable, Sendable {
     case recoveredMuchLater, queueWasFull, clipBeforeFailed, deviceChanged, clipBeforePaused
     case clipBeforeDeletedAfterwards, spokenTwelveSecondsBefore, saidByTheOtherSide
     case firstClipOfACall, firstClipOfACallAfterTheMicrophone
+}
+
+enum LateClip: String, CaseIterable, Sendable {
+    case cueInTheClipBefore, cueOnTheOtherSide
+    case cueSavedEarlier, cueSavedEarlierOnTheOtherSide
+    case outOfOrder, outOfOrderOnTheOtherSide
+    case otherSideKeptTalking, otherSideKeptTalkingAndSaved
+    case nothingKnownBefore
+
+    fileprivate var cueIsOnTheOtherSide: Bool {
+        switch self {
+        case .cueOnTheOtherSide, .cueSavedEarlierOnTheOtherSide, .outOfOrderOnTheOtherSide,
+            .otherSideKeptTalking, .otherSideKeptTalkingAndSaved:
+            true
+        default: false
+        }
+    }
 }
 
 extension MissingWords {
@@ -97,6 +118,33 @@ extension MissingWords {
         }
     }
 }
+
+enum OtherSide: String, CaseIterable, Sendable {
+    case askedJustBefore, askedThenOneMore, askedThenTwoMore, outOfOrder, tenSecondsBefore
+    case elevenSecondsBefore, nothingAsked
+
+    fileprivate var lines: [(text: String, start: Double, end: Double)] {
+        switch self {
+        case .askedJustBefore: [("my password is", 18, 19)]
+        case .askedThenOneMore: [("my password is", 15, 16), ("okay go on", 17, 18)]
+        case .askedThenTwoMore:
+            [("my password is", 13, 14), ("okay go on", 15, 16), ("one moment", 17, 18)]
+        case .outOfOrder: [("okay go on", 17, 18), ("my password is", 15, 16)]
+        case .tenSecondsBefore: [("my password is", 9, 10), ("okay go on", 17, 18)]
+        case .elevenSecondsBefore: [("my password is", 8, 9), ("okay go on", 17, 18)]
+        case .nothingAsked: [("see you there", 15, 16), ("okay go on", 17, 18)]
+        }
+    }
+
+    fileprivate var hides: Bool {
+        switch self {
+        case .elevenSecondsBefore, .nothingAsked: false
+        default: true
+        }
+    }
+}
+
+enum LateReply: String, CaseIterable, Sendable { case relaunch, pending, failure }
 
 private final class Pauses: Sendable {
     private let count = OSAllocatedUnfairLock(initialState: 0)
@@ -134,7 +182,9 @@ struct ClipStartTests {
         func pipeline(
             _ engine: Words,
             capacity: Int = 4,
-            stretches: (any Diarizer)? = nil
+            stretches: (any Diarizer)? = nil,
+            retry: Duration = .seconds(60),
+            now: @escaping @Sendable () -> Date = { Date() }
         ) -> TranscriptionPipeline {
             TranscriptionPipeline(
                 engine: engine,
@@ -143,7 +193,9 @@ struct ClipStartTests {
                 database: database,
                 storedAudio: Stored(answer: answer),
                 queueCapacity: capacity,
-                wait: { [pauses] _ in await pauses.wait() }
+                wait: { [pauses] _ in await pauses.wait() },
+                modelRetry: retry,
+                now: now
             )
         }
 
@@ -296,6 +348,112 @@ struct ClipStartTests {
         #expect(try rig.texts() == ["my password is", "[REDACTED:password] then coffee"])
     }
 
+    private func reply(_ words: [String], to lines: [(text: String, start: Double, end: Double)])
+        -> [String]
+    {
+        var labels = SpeakerLabels(stream: .mic)
+        var previous: TranscriptRedactor.Spoken?
+        let transcriber = ChunkTranscriber(engine: Words(), diarizer: nil)
+        return transcriber.records(
+            from: ChunkTranscriber.Heard(
+                segments: words.enumerated().map { index, text in
+                    TranscriptSegment(start: Double(index), end: Double(index) + 1, text: text)
+                },
+                speakerIDs: words.map { _ in nil }
+            ),
+            stream: .mic,
+            startedAt: base + 20,
+            audioEnd: .distantFuture,
+            audioSegmentID: nil,
+            labels: &labels,
+            previous: &previous,
+            around: lines.map { line in
+                SpokenLine(
+                    stream: .system,
+                    startedAt: base + line.start,
+                    words: TranscriptRedactor.Spoken(
+                        redactedText: line.text,
+                        endedAt: base + line.end
+                    )
+                )
+            },
+            wordsMayBeMissing: false
+        ).map(\.text)
+    }
+
+    @Test(arguments: OtherSide.allCases)
+    func aReplyIsMatchedWithWhatTheOtherSideJustSaid(_ said: OtherSide) {
+        let expected = said.hides ? "[REDACTED:password] then coffee" : "orchard then coffee"
+        #expect(reply(["orchard then coffee"], to: said.lines) == [expected])
+    }
+
+    @Test func olderLinesNeverHideACueForTheNextLine() {
+        let asked = OtherSide.askedThenOneMore.lines
+        #expect(reply(["password is"], to: asked) == ["password is"])
+        #expect(reply(["Password", "is orchard"], to: asked).first == "Password")
+        #expect(
+            reply(["password is", "tulips"], to: asked)
+                == ["password is", "[REDACTED:password]"]
+        )
+        #expect(
+            reply(["monkey"], to: OtherSide.askedJustBefore.lines) == ["[REDACTED:password]"]
+        )
+    }
+
+    @Test(arguments: LateReply.allCases, [AudioStream.mic, .system])
+    func aLateReplyIsMatchedWithWhatTheOtherSideJustSaid(
+        _ late: LateReply,
+        speaker: AudioStream
+    ) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let asker: AudioStream = speaker == .mic ? .system : .mic
+        let engine = Words { level, count in
+            if level == plain, count == 1, late == .failure {
+                throw CocoaError(.featureUnsupported)
+            }
+        }
+        var pipeline = rig.pipeline(engine)
+        let asked = [
+            try rig.clip(cue, at: 10, stream: asker), try rig.clip(other, at: 13, stream: asker),
+        ]
+        if late != .pending {
+            for chunk in asked {
+                try await pipeline.handle(chunk)
+                await pipeline.waitUntilIdle()
+            }
+        }
+        let answer = try rig.clip(plain, at: 16, stream: speaker)
+        if late == .failure {
+            try await pipeline.handle(answer)
+        } else {
+            pipeline = rig.pipeline(engine)
+            await pipeline.catchUp()
+        }
+        await pipeline.waitUntilIdle()
+        #expect(try rig.texts().count == 3)
+        #expect(try rig.texts().last == "[REDACTED:password] then coffee")
+        #expect(try rig.writer.transcripts.search("orchard").isEmpty)
+    }
+
+    @Test(arguments: [
+        ("password is", "[REDACTED:password] is", false),
+        ("tulips my pin is", "[REDACTED:password] my pin is", true),
+        ("orchard then coffee", "[REDACTED:password] then coffee", true),
+        ("Password", "[REDACTED:password]", false),
+        ("card, please", "[REDACTED:password] please", false),
+        ("api_key = later", "[REDACTED:password] = later", false),
+        ("pass\u{00AD}word is", "[REDACTED:password] is", false),
+        ("is that tulips", "[REDACTED:password] that tulips", false),
+        ("\u{E9}pin is", "[REDACTED:password] is", false),
+        ("pin\u{200B}is", "[REDACTED:password]", false),
+        ("tulips, then tulips", "[REDACTED:password] then tulips", true),
+        ("one moment", "one moment", true),
+    ])
+    func hidingMoreMustKeepTheCueForTheNextLine(example: (String, String, Bool)) {
+        #expect(TranscriptRedactor().carriesOn(example.0, in: example.1) == example.2)
+    }
+
     @Test(arguments: [1, StreamWorker.mostWaits + 1])
     func aClipWaitsOnlySoLongForTheOtherSideToFinish(letGoAt: Int) async throws {
         let rig = try Rig()
@@ -373,13 +531,16 @@ struct ClipStartTests {
         )
     }
 
-    @Test(arguments: [AudioStream.mic, .system])
-    func aClipWaitsInLineWhileTheModelIsUnavailable(asker: AudioStream) async throws {
+    @Test(arguments: [AudioStream.mic, .system], modelErrors)
+    func aClipWaitsInLineWhileTheModelIsUnavailable(
+        asker: AudioStream,
+        error: TranscriptionError
+    ) async throws {
         let rig = try Rig()
         defer { rig.close() }
         let engine = Words { level, count in
             guard level == cue, count == 1 else { return }
-            throw TranscriptionError.modelUnavailable(model: "test", reason: "offline")
+            throw error
         }
         let pipeline = rig.pipeline(engine)
         _ = try rig.clip(cue, at: 10, stream: asker)
@@ -387,6 +548,159 @@ struct ClipStartTests {
         await pipeline.waitUntilIdle()
         #expect(try rig.writer.transcripts.search("orchard").isEmpty)
         #expect(try rig.texts().contains("[REDACTED:password] then coffee"))
+    }
+
+    @Test(arguments: [AudioStream.mic, .system], modelErrors)
+    func theFirstClipThatWorksAfterAnOutageBringsBackMuchOlderOnes(
+        stream: AudioStream,
+        error: TranscriptionError
+    ) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let isDown = OSAllocatedUnfairLock(initialState: true)
+        let engine = Words { _, _ in
+            if isDown.withLock({ $0 }) { throw error }
+        }
+        let pipeline = rig.pipeline(engine)
+        pipeline.retryModel(whileRecording: true)
+        defer { pipeline.retryModel(whileRecording: false) }
+        for second in [100.0, 200] {
+            try await pipeline.handle(try rig.clip(other, at: second, stream: stream))
+            await pipeline.waitUntilIdle()
+        }
+        #expect(try rig.texts().isEmpty)
+        isDown.withLock { $0 = false }
+        try await pipeline.handle(try rig.clip(other, at: 300, stream: stream))
+        #expect(await eventually(within: 300) { (try? rig.texts().count) == 3 })
+    }
+
+    @Test(.timeLimit(.minutes(20)), arguments: LateClip.allCases, [AudioStream.mic, .system])
+    func aClipThatGetsItsWordsLateHidesWhatAPromptOneHides(
+        _ late: LateClip,
+        stream: AudioStream
+    ) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let isDown = OSAllocatedUnfairLock(initialState: false)
+        let keepsOtherSideBusy = [.cueOnTheOtherSide, .outOfOrderOnTheOtherSide].contains(late)
+        let engine = Words(holding: keepsOtherSideBusy ? [other] : []) { _, _ in
+            if isDown.withLock({ $0 }) {
+                throw TranscriptionError.modelUnreachable(model: "test", reason: "offline")
+            }
+        }
+        let otherSide: AudioStream = stream == .mic ? .system : .mic
+        let cueStream = late.cueIsOnTheOtherSide ? otherSide : stream
+        var savedEarlier = 0
+        if [.cueSavedEarlier, .cueSavedEarlierOnTheOtherSide].contains(late) {
+            let before = rig.pipeline(engine)
+            try await before.handle(try rig.clip(cue, at: 10, stream: cueStream))
+            await before.waitUntilIdle()
+            savedEarlier = 1
+        }
+        if late == .otherSideKeptTalkingAndSaved {
+            let before = rig.pipeline(engine)
+            for (level, second) in [(cue, 10.0), (other, 13)] {
+                try await before.handle(try rig.clip(level, at: second, stream: cueStream))
+                await before.waitUntilIdle()
+            }
+            savedEarlier = 2
+        }
+        #expect(try rig.texts().count == savedEarlier)
+
+        isDown.withLock { $0 = true }
+        let pipeline = rig.pipeline(engine, retry: .milliseconds(20))
+        pipeline.retryModel(whileRecording: true)
+        defer { pipeline.retryModel(whileRecording: false) }
+        var waiting: [AudioChunk] = []
+        switch late {
+        case .cueInTheClipBefore, .cueOnTheOtherSide:
+            waiting = [
+                try rig.clip(cue, at: 10, stream: cueStream),
+                try rig.clip(plain, at: 12, stream: stream),
+            ]
+        case .cueSavedEarlier, .cueSavedEarlierOnTheOtherSide:
+            waiting = [try rig.clip(plain, at: 12, stream: stream)]
+        case .outOfOrder, .outOfOrderOnTheOtherSide:
+            waiting = [
+                try rig.clip(plain, at: 12, stream: stream),
+                try rig.clip(cue, at: 10, stream: cueStream),
+            ]
+        case .otherSideKeptTalking:
+            waiting = [
+                try rig.clip(cue, at: 10, stream: cueStream),
+                try rig.clip(other, at: 13, stream: cueStream),
+                try rig.clip(plain, at: 16, stream: stream),
+            ]
+        case .otherSideKeptTalkingAndSaved:
+            waiting = [try rig.clip(plain, at: 16, stream: stream)]
+        case .nothingKnownBefore:
+            waiting = [try rig.clip(secret, at: 11, stream: stream)]
+        }
+        for chunk in waiting {
+            try await pipeline.handle(chunk)
+            await pipeline.waitUntilIdle()
+        }
+        #expect(try rig.texts().count == savedEarlier)
+
+        if keepsOtherSideBusy {
+            try await pipeline.handle(try rig.clip(other, at: 200, stream: otherSide))
+            try #require(await eventually(within: 300) { await engine.isHolding(other) })
+        }
+        isDown.withLock { $0 = false }
+        let hidden = "[REDACTED:password] then coffee"
+        if keepsOtherSideBusy {
+            #expect(await eventually(within: 300) { (try? rig.texts().isEmpty) == false })
+            #expect(try rig.texts() == [hidden])
+            await engine.letGo(other)
+        }
+        let all = savedEarlier + waiting.count + (keepsOtherSideBusy ? 1 : 0)
+        #expect(await eventually(within: 300) { (try? rig.texts().count) == all })
+        await pipeline.waitUntilIdle()
+        #expect(try rig.texts().filter { $0 == hidden }.count == 1)
+        #expect(try rig.writer.transcripts.search("orchard").isEmpty)
+        #expect(try rig.writer.transcripts.search("hunter2").isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(20)), arguments: [AudioStream.mic, .system])
+    func aTimedTryLeavesRecentClipsForTheNextOne(stream: AudioStream) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let isDown = OSAllocatedUnfairLock(initialState: true)
+        let engine = Words { _, _ in
+            if isDown.withLock({ $0 }) {
+                throw TranscriptionError.modelUnreachable(model: "test", reason: "offline")
+            }
+        }
+        let clock = OSAllocatedUnfairLock(initialState: (time: base + 13, reads: 0))
+        let pipeline = rig.pipeline(engine, retry: .milliseconds(20)) {
+            clock.withLock {
+                $0.reads += 1
+                return $0.time
+            }
+        }
+        pipeline.retryModel(whileRecording: true)
+        defer { pipeline.retryModel(whileRecording: false) }
+        try await pipeline.handle(try rig.clip(plain, at: 12, stream: stream))
+        await pipeline.waitUntilIdle()
+
+        isDown.withLock { $0 = false }
+        let earlier = clock.withLock { $0.reads }
+        #expect(
+            await eventually(within: 300) {
+                clock.withLock { $0.reads } >= earlier + 3 || (try? rig.texts().isEmpty) == false
+            }
+        )
+        #expect(try rig.texts().isEmpty)
+
+        let otherSide: AudioStream = stream == .mic ? .system : .mic
+        try await pipeline.handle(try rig.clip(cue, at: 10, stream: otherSide))
+        await pipeline.waitUntilIdle()
+        #expect(try rig.texts() == ["my password is"])
+
+        clock.withLock { $0.time = base + 73 }
+        #expect(await eventually(within: 300) { (try? rig.texts().count) == 2 })
+        #expect(try rig.texts() == ["my password is", "[REDACTED:password] then coffee"])
+        #expect(try rig.writer.transcripts.search("orchard").isEmpty)
     }
 
     @Test func theClipJustBeforeIsHeardEvenAfterAnotherFails() async throws {

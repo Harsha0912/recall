@@ -344,17 +344,27 @@ struct OnboardingGuidanceTests {
         #expect(actions == [.settings(.permissions)])
     }
 
-    @Test func theFinishScreenExplainsTheScreenQuestionOnlyOnMacOS15() throws {
+    @Test func setupExplainsTheScreenQuestionFromMacOS15On() throws {
         func question(_ major: Int) -> String? {
             OnboardingAccess.screenQuestion(
                 on: OperatingSystemVersion(majorVersion: major, minorVersion: 8, patchVersion: 3)
             )
         }
         #expect(question(14) == nil)
-        #expect(question(26) == nil)
         let sentence = try #require(question(15))
+        #expect(question(26) == sentence)
         #expect(sentence.contains("“bypass the system private window picker”"))
         #expect(sentence.contains("comes from macOS"))
+        func note(_ state: PermissionState, _ question: String?) -> String? {
+            OnboardingStep(
+                permission: .screenRecording,
+                state: state,
+                screenQuestion: question
+            ).note
+        }
+        #expect(note(.granted, sentence) == sentence)
+        #expect(note(.granted, nil) == nil)
+        #expect(note(.denied, sentence)?.hasPrefix("Turn on Recall in the first list.") == true)
         func shown(_ access: OnboardingAccess, _ question: String?) -> String {
             text(
                 in: host(

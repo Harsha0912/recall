@@ -585,6 +585,10 @@ import Testing
     let test = try await TestServer.start()
     defer { test.stop() }
 
+    let (_, unknown) = try await test.get("/v1/recording")
+    #expect(unknown?["paused"] as? Bool == true)
+    #expect(unknown?["visualRecordEnabled"] as? Bool == false)
+    try test.queries.recordingControl.write(RecordingState())
     let (before, json) = try await test.get("/v1/recording")
     try test.queries.recordingControl.update { $0.paused = true }
     let (_, paused) = try await test.get("/v1/recording")
@@ -617,6 +621,7 @@ import Testing
     defer { test.stop() }
     let control = test.queries.recordingControl
     let body = Data(#"{"paused": true, "callMode": true}"#.utf8)
+    try control.write(RecordingState())
 
     try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 5) {
         #expect(throws: APIError.self) { try test.queries.control(body: body) }
@@ -629,6 +634,7 @@ import Testing
 func badControlBodiesAre400s(body: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
+    try test.queries.recordingControl.write(RecordingState())
 
     let (status, _) = try await test.send(
         "/v1/control",

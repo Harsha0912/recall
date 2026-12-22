@@ -124,11 +124,12 @@ enum ServerSetup {
     }
 
     static func server(dataDirectory: URL, config: RecallConfig) throws -> HTTPServer {
-        HTTPServer(
-            queries: try queries(dataDirectory: dataDirectory),
+        let queries = try queries(dataDirectory: dataDirectory)
+        return HTTPServer(
+            queries: queries,
             dataDirectory: dataDirectory,
             allowedOrigins: config.server.allowedOrigins ?? [],
-            claudeHidden: config.claudeHidden
+            claudeHidden: try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
         )
     }
 
