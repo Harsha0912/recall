@@ -427,7 +427,7 @@ def public_key(text):
 
 def sparkle_facts(app, info):
     if not any(k.startswith("SU") for k in info):
-        refuse("updates", "a public build must include the signed update feed; build with RECALL_SHIPPING=1 and RECALL_FEED_PUBLIC_KEY")
+        refuse("updates", "a public build must include the signed update feed; set scripts/release-values.sh and build with RECALL_SHIPPING=1")
     for key, kind in SPARKLE_REQUIRED.items():
         if not isinstance(info.get(key), kind):
             refuse("updates", f"{key} is missing or invalid")
