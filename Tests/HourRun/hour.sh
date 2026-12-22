@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-[ $# = 3 ] || { echo "Usage: Tests/HourRun/hour.sh COMMIT PLAN WORK_FOLDER, plans: smoke short again why speech full full-r"; exit 2; }
+[ $# = 3 ] || [ $# = 4 ] || { echo "Usage: Tests/HourRun/hour.sh COMMIT PLAN WORK_FOLDER, plans: smoke short again why speech full full-r, or with a fourth COMMIT_BEFORE: pair pair-r count"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 plan=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,6 +10,16 @@ echo "START $(date +%s) CPUS $(sysctl -n hw.ncpu) MEM_GB $(($(sysctl -n hw.memsi
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" || finish 20
 cd "$work/app" || finish 20
 git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
+if [ $# = 4 ]; then
+    git cat-file -e "$4^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$4" || finish 21
+    git -c advice.detachedHead=false checkout -q --detach "$4" || finish 21
+    RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; finish 23; }
+    mkdir -p "$work/before" && cp -R build/Recall.app "$work/before/Recall.app" || finish 23
+    /usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-hour "$work/before/Recall.app/Contents/Info.plist"
+    /usr/bin/codesign --force --sign - --identifier test.example.recall-hour --preserve-metadata=entitlements,flags,runtime "$work/before/Recall.app" 2>&1 | tail -1
+    /usr/bin/codesign --verify --deep --strict "$work/before/Recall.app" || finish 24
+    echo "BEFORE $(git rev-parse HEAD)"
+fi
 git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
 echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD)"
 began=$(date +%s)

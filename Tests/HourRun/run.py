@@ -5,6 +5,7 @@ sys.path.insert(0, str(HERE.parents[1] / "scripts"))
 from measure_resources import RUSAGE_INFO_V6, RusageInfoV6, TICKS_TO_SECONDS, libproc
 
 work, app, commit, plan = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+APPS = {"after": app, "before": work / "before/Recall.app"}
 HOUR = str(work / "hour")
 BLOCKS = [("write", 12), ("web", 12), ("terminal", 8), ("switch", 8), ("still", 5), ("nobody", 5), ("call", 10)]
 SYSTEM = {"replayd", "WindowServer", "coreaudiod", "tccd", "launchservicesd", "VTEncoderXPCService", "ControlCenter", "systemstatusd", "aned", "audioaccessoryd", "audiomxd", "runningboardd", "lsd"}
@@ -37,7 +38,7 @@ def ps():
 
 
 def group(path):
-    if path.removeprefix("/private").startswith(str(app).removeprefix("/private")):
+    if any(path.removeprefix("/private").startswith(str(one).removeprefix("/private")) for one in APPS.values()):
         return "Recall:" + path.rsplit("/", 1)[-1]
     return path.rsplit("/", 1)[-1].strip("()")
 
@@ -290,6 +291,8 @@ def measure(arm, index, block, length, base):
 
 
 def session(arm, index, minutes):
+    global app
+    app = APPS.get(arm, APPS["after"])
     say(f"ARM {arm} {index} at {int(time.time())}")
     before = set(ps())
     server, base, script, note = stage
@@ -318,6 +321,9 @@ whole = lambda block, weight: weight * 60
 smoke = lambda block, weight: 60 if block == "nobody" else 25
 talk = lambda block, weight: {"call": 300, "nobody": 160}.get(block, 90)
 PLANS = {
+    "pair": [(arm, short) for arm in ("before", "after", "after", "before")],
+    "pair-r": [(arm, short) for arm in ("after", "before", "before", "after")],
+    "count": [("after", whole)],
     "speech": [(arm, talk) for arm in ("none", "sound", "default", "default", "sound", "none")],
     "smoke": [("default", smoke), ("sound", smoke), ("steady", smoke), ("none", smoke)],
     "short": [(arm, short) for arm in ("none", "default", "sound", "steady", "steady", "sound", "default", "none")],
