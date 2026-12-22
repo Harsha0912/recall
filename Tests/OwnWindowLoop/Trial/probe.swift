@@ -13,6 +13,22 @@ func finish(_ words: String) -> Never {
     exit(0)
 }
 
+func hasQuestion() -> Bool {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+        .contains { $0[kCGWindowOwnerName as String] as? String == "UserNotificationCenter" }
+}
+
+@MainActor func readQuestion() async {
+    guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+    for window in content.windows where window.owningApplication?.applicationName == "UserNotificationCenter" {
+        let settings = SCStreamConfiguration()
+        settings.width = Int(window.frame.width) * 2
+        settings.height = Int(window.frame.height) * 2
+        let picture = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: settings)
+        print("PROBE \(how) QUESTION \(window.frame) says: \(picture.map(words) ?? "unreadable")")
+    }
+}
+
 final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     var frames = 0
     var last: CGImage?
@@ -36,6 +52,9 @@ func words(in picture: CGImage) -> String {
 print("PROBE \(how) process \(getpid()) parent \(getppid()) session \(getsid(0)) screen permission \(CGPreflightScreenCaptureAccess()) accessibility \(AXIsProcessTrusted()) posting \(CGPreflightPostEventAccess())")
 guard CGPreflightScreenCaptureAccess() else { finish("NO screen permission, nothing recorded, nobody asked") }
 
+if hasQuestion() {
+    print("PROBE \(how) a question was there before this program recorded anything")
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 700, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
@@ -44,6 +63,7 @@ let label = NSTextField(labelWithString: "COPPER LANTERN \(how.uppercased())")
 label.font = .boldSystemFont(ofSize: 40)
 label.frame = NSRect(x: 20, y: 120, width: 660, height: 60)
 window.contentView?.addSubview(label)
+window.level = .floating
 window.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 let receiver = Receiver()
@@ -69,15 +89,18 @@ Task { @MainActor in
             try await Task.sleep(for: .seconds(3))
             try await stream.stopCapture()
             let read = receiver.last.map(words) ?? ""
+            print("PROBE \(how) \(name) question on screen \(hasQuestion())")
             print("PROBE \(how) \(name) pictures \(receiver.frames) shows the window \(read.contains("COPPER LANTERN"))")
         }
+        await readQuestion()
         finish("recorded")
     } catch {
         finish("NO, failed: \(error)")
     }
 }
 Task { @MainActor in
-    try? await Task.sleep(for: .seconds(40))
+    try? await Task.sleep(for: .seconds(35))
+    await readQuestion()
     finish("NO, still waiting after 40 seconds")
 }
 app.run()
