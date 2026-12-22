@@ -1,0 +1,259 @@
+import Darwin
+import Foundation
+import RecallCore
+import RecallEmbeddings
+import RecallKit
+
+@testable import RecallServer
+@testable import RecallStorage
+
+struct ContestKeys: KeyStore, Sendable {
+    func readKey(named name: KeyName) throws -> Data? {
+        Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })
+    }
+    func addKey(_ key: Data, named name: KeyName) throws -> Bool { false }
+}
+
+struct HistoryRow: Decodable {
+    let t: String
+    let at, until: TimeInterval
+    let app, title, url, stream, who, m: String?
+    let text: String
+}
+
+struct AskedQuestion: Decodable {
+    let id, q: String
+}
+
+struct Outcome: Encodable {
+    let id: String
+    let ms: Double
+    let reply: String
+    let hits: [[Double]]
+    let warned: Bool
+}
+
+enum Gauge {
+    static func footprint() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    static func peak() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
+        )
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.ledger_phys_footprint_peak) / 1_048_576 : 0
+    }
+}
+
+func milliseconds(since start: ContinuousClock.Instant) -> Double {
+    ((ContinuousClock.now - start) / .milliseconds(1) * 100).rounded() / 100
+}
+
+func meaningModel(_ name: String) -> EmbeddingModel {
+    name == "big" ? .bgeSmallEnglish : .potionBase8M
+}
+
+@available(macOS 15.0, *)
+func engine(_ name: String, models: URL) async throws -> HuggingFaceEmbeddingEngine {
+    let folder = ModelFolder(root: models)
+    let model = meaningModel(name)
+    if !folder.isDownloaded(model) { try await folder.download(model) }
+    let engine = HuggingFaceEmbeddingEngine(model: model, folder: folder)
+    try await engine.prepare()
+    return engine
+}
+
+@available(macOS 15.0, *)
+func load(_ history: URL, into folder: URL, model: String, models: URL) async throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let database = try RecallDatabase.open(in: folder, keyStore: ContestKeys())
+    let decoder = JSONDecoder()
+    var clock = ContinuousClock.now
+    guard let file = fopen(history.path, "r") else { fatalError("no history") }
+    defer { fclose(file) }
+    var buffer: UnsafeMutablePointer<CChar>?
+    var capacity = 0
+    defer { free(buffer) }
+    var newest = 0.0
+    var finished = false
+    while !finished {
+        try database.inTransaction {
+            for _ in 0..<2_000 {
+                let length = getline(&buffer, &capacity, file)
+                guard length > 0, let line = buffer else {
+                    finished = true
+                    return
+                }
+                let row = try decoder.decode(HistoryRow.self, from: Data(bytes: line, count: length))
+                let start = Date(timeIntervalSince1970: row.at)
+                let end = Date(timeIntervalSince1970: row.until)
+                newest = max(newest, row.until)
+                if row.t == "s" {
+                    try database.moments.insert(
+                        Moment(
+                            timestamp: start,
+                            appName: row.app ?? "",
+                            bundleID: "contest." + (row.app ?? "none"),
+                            windowTitle: row.title ?? "",
+                            url: row.url,
+                            text: row.text,
+                            source: .accessibility,
+                            updatedAt: end
+                        )
+                    )
+                } else {
+                    try database.transcripts.insert(
+                        TranscriptRecord(
+                            stream: row.stream == "mic" ? .mic : .system,
+                            startedAt: start,
+                            endedAt: end,
+                            speaker: row.who,
+                            text: row.text
+                        )
+                    )
+                }
+            }
+        }
+    }
+    print("LOAD ms", milliseconds(since: clock))
+    clock = .now
+    let settled = Date(timeIntervalSince1970: newest + 7 * 86_400)
+    let made = try await EmbeddingIndexer(
+        database: database,
+        engine: try await engine(model, models: models),
+        battery: .never
+    ).indexAll(now: { settled })
+    print("INDEX ms", milliseconds(since: clock), "rows", made)
+    let counts = try database.embeddings.counts(model: meaningModel(model).id)
+    print("ROWS", try database.moments.count(), try database.transcripts.count())
+    print("INDEXED", counts.indexedMoments, counts.indexedTranscripts)
+    try database.database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    let bytes = try database.databaseBytes()
+    print("BYTES text", bytes.text, "vectors", bytes.vectors)
+}
+
+@available(macOS 15.0, *)
+func ask(
+    _ way: String,
+    in folder: URL,
+    questions: URL,
+    output: URL,
+    model: String,
+    models: URL
+) async throws {
+    let database = try RecallDatabase.open(in: folder, keyStore: ContestKeys())
+    let engine = try await engine(model, models: models)
+    let search = ServiceSearch(database: database, engine: engine)
+    let queries = RecallQueries(
+        database: database,
+        searcher: search,
+        control: RecordingControl(dataDirectory: folder),
+        dataDirectory: folder
+    )
+    let server = MCPServer(queries: queries)
+    let statement = try database.database.prepare("SELECT max(timestamp) FROM moments")
+    _ = try statement.step()
+    let now = statement.date(at: 0).addingTimeInterval(60)
+    let clock = AskTool.Clock(now: now, zone: .gmt)
+    let asked = try JSONDecoder().decode([AskedQuestion].self, from: Data(contentsOf: questions))
+    let encoder = JSONEncoder()
+    var lines = Data()
+    let rest = Gauge.footprint()
+    for question in asked {
+        var hits: [[Double]] = []
+        var reply = ""
+        var warned = false
+        let start = ContinuousClock.now
+        if way == "rank" || way == "keyword" {
+            var request = SearchRequest(
+                query: question.q,
+                mode: way == "rank" ? .hybrid : .keyword,
+                limit: 10
+            )
+            request.groupsRepeatedSpeech = true
+            let response = try await search.localSearch(request)
+            warned = response.note == SearchService.weakMatchNote
+            hits = response.items.map { item in
+                switch item.source {
+                case .screen(let moment):
+                    [moment.timestamp.timeIntervalSince1970, 0]
+                case .audio(let record):
+                    [record.startedAt.timeIntervalSince1970, 1]
+                }
+            }
+        } else {
+            var arguments: [String: Any] = ["q": question.q]
+            switch way {
+            case "search": break
+            case "full": arguments["limit"] = 20
+            case "five": arguments["limit"] = 5
+            case "evidence": arguments["format"] = "evidence"
+            case "ask": break
+            default: fatalError("way \(way)")
+            }
+            let body: [String: Any] = [
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": ["name": way == "ask" ? "ask" : "search", "arguments": arguments],
+            ]
+            let message = try JSONSerialization.data(withJSONObject: body)
+            let answer = await AskTool.$clock.withValue(clock) { await server.handle(message) }
+            let value = try JSONDecoder().decode(JSONValue.self, from: answer ?? Data())
+            guard case .array(let content)? = value.objectValue?["result"]?.objectValue?["content"],
+                let text = content.first?.objectValue?["text"]?.stringValue
+            else { fatalError("no reply \(way)") }
+            if value.objectValue?["result"]?.objectValue?["isError"] == .bool(true) {
+                fatalError("error reply \(way) \(text.prefix(200))")
+            }
+            reply = text
+        }
+        let outcome = Outcome(
+            id: question.id,
+            ms: milliseconds(since: start),
+            reply: reply,
+            hits: hits,
+            warned: warned
+        )
+        lines.append(try encoder.encode(outcome))
+        lines.append(10)
+    }
+    try lines.write(to: output)
+    print("ASKED", way, asked.count, "restMB", Int(rest), "peakMB", Int(Gauge.peak()))
+}
+
+guard #available(macOS 15.0, *) else { fatalError("macOS 15") }
+setvbuf(stdout, nil, _IOLBF, 0)
+let words = CommandLine.arguments
+func path(_ index: Int) -> URL { URL(fileURLWithPath: words[index]) }
+switch words.count > 1 ? words[1] : "" {
+case "load":
+    try await load(path(2), into: path(3), model: words[4], models: path(5))
+case "ask":
+    try await ask(
+        words[2],
+        in: path(3),
+        questions: path(4),
+        output: path(5),
+        model: words[6],
+        models: path(7)
+    )
+default:
+    print("usage: SearchContest load HISTORY FOLDER MODEL MODELS")
+    print("       SearchContest ask WAY FOLDER QUESTIONS OUTPUT MODEL MODELS")
+    exit(2)
+}

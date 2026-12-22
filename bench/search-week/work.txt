@@ -1,0 +1,60 @@
+# billing: invoice, refund, subscription, statement, payment run, ledger, receipt, balance, currency, discount, dunning, proration
+So the invoice export drops the tax column whenever the customer is in Norway. | Invoice export omits the tax column for Norwegian customers | why is VAT missing from bills sent to Scandinavia | invoice tax Sweden | invoice export Norway
+We agreed refunds over two hundred need a second person to approve them. | Refunds above 200 require a second approver | who has to sign off when we give a lot of money back | large refund manager | refunds second approver
+The dunning emails go out on day three, day seven and day fourteen. | Dunning schedule: day 3, day 7, day 14 | when do we nag people whose card failed | dunning reminder weekly | dunning emails fourteen
+# search: ranking, index, tokenizer, relevance, snippet, synonyms, recall set, shard, query log, spelling
+The nightly reindex collides with the backup window at two in the morning. | Nightly reindex overlaps the 02:00 backup window | what makes the database slow in the middle of the night | reindex backup noon | nightly reindex backup
+Synonyms are only applied to titles, never to the body text. | Synonym expansion applies to titles only, body text is excluded | why doesn't sofa find articles about couches | synonyms headings | synonyms titles body
+Shard seven is twice the size of all the others because of the Lisbon tenant. | Shard 7 holds twice the documents of other shards (Lisbon tenant) | which customer is making one partition huge | shard Madrid | shard seven Lisbon
+# onboarding: welcome tour, checklist, signup, activation, invite, workspace, permission, template, sample data, walkthrough
+Half of the new signups quit at the calendar permission screen. | 51% of new signups abandon at the calendar permission step | where do people give up when they first install it | signups contacts permission | signups calendar permission
+Let's replace the welcome tour with a three item checklist. | Proposal: swap the welcome tour for a three-item checklist | what are we putting in place of the introduction slides | welcome tour video | welcome tour checklist
+Invites expire after nine days and nobody knows why it's nine. | Workspace invites expire after 9 days | how long can a coworker wait before joining | invite expires week | invites expire nine
+# mobile: tablet, gesture, notification, offline, sync, battery, keyboard, camera, build number, store review
+The tablet layout breaks when you rotate it with the keyboard open. | Tablet layout breaks on rotation while the keyboard is open | iPad screen gets messed up when turned sideways while typing | tablet rotate landscape | tablet rotation keyboard
+The store rejected build ninety one because of the camera description text. | Store review rejected build 91: camera usage description missing | why did Apple refuse our last upload | store rejected microphone | store rejected camera
+Offline edits are kept for thirty days and then silently thrown away. | Offline edits are discarded after 30 days without warning | how long before unsynced changes disappear | offline edits lost month | offline edits thirty
+# hiring: candidate, interview, resume, offer, referral, scorecard, recruiter, panel, take home, onsite
+Priyanka asked to move her onsite to the second week of January. | Priyanka S. onsite moved to the second week of January | who wanted their in person interview pushed back | Priyanka onsite February | Priyanka onsite January
+The take home exercise takes people six hours, not the two we promise. | Take-home exercise averages 6 hours against the promised 2 | is our homework assignment too long for applicants | take home four hours | take home exercise six
+We're dropping the whiteboard round and adding a pairing session. | Interview loop change: whiteboard round removed, pairing session added | what replaced drawing algorithms at the board | whiteboard replaced debugging | whiteboard pairing session
+# security: audit, token rotation, vault, access review, phishing, certificate, firewall, badge, incident, encryption
+The wildcard certificate for staging runs out on the ninth of February. | Staging wildcard certificate expires 9 February | when does the test site stop being trusted by browsers | certificate staging renewal | wildcard certificate February
+Two former contractors still had access to the finance folder. | Access review: two former contractors retain finance folder access | did anyone who left still see the money documents | contractors payroll folder | contractors finance folder
+The phishing test fooled eleven people, mostly in sales. | Phishing simulation: 11 clicked, most from sales | how many employees fell for the fake email | phishing marketing | phishing sales eleven
+# analytics: dashboard, funnel, cohort, retention, metric, segment, experiment, sample size, baseline, forecast
+The retention chart counts weekend users twice. | Retention chart double counts weekend users | why do the Saturday numbers look too good | retention weekday twice | retention weekend twice
+Experiment forty two was stopped early, so don't quote its result. | Experiment 42 stopped early, result not valid | which test result should nobody repeat | experiment stopped winner | experiment stopped early
+Marketing wants the funnel split by country before the board meeting. | Request: funnel split by country before the board meeting | what did the growth folks need for the directors | funnel split region | funnel split country
+# design: palette, spacing, icon set, prototype, contrast, typeface, mockup, component, tooltip, empty state
+The grey on grey labels fail the contrast check. | Contrast check failed: grey labels on grey background | which text is too faint for people with poor eyesight | grey buttons contrast | grey labels contrast
+Tomas drew an otter for the empty state and everybody loved it. | Empty state illustration: otter by Tomas | what animal appears when there is nothing to show | empty state beaver | empty state otter
+We picked the rounder typeface because the old one looked cramped on small screens. | Typeface decision: rounder cut, old one cramped on small screens | why did we change the lettering | typeface narrow small | typeface rounder cramped
+# support: ticket, backlog, macro, escalation, first reply, satisfaction, chatbot, outage note, queue, handover
+First reply time doubled since we turned the chatbot on. | First reply time doubled after the chatbot launch | is the robot making customers wait longer | reply time halved chatbot | reply time chatbot
+The Glasgow school keeps losing its timetable after every update. | Escalation: Glasgow school loses its timetable after each update | which education client has data vanish when we ship | Glasgow college schedule | Glasgow school timetable
+Escalations go to Beatriz while Owen is away until the twentieth. | Escalation cover: Beatriz until the 20th while Owen is away | who handles angry clients during the holiday | escalations Owen Marta | escalations Beatriz Owen
+# infrastructure: deploy, container, cluster, latency, cache, load balancer, region, rollback, disk, queue depth
+The cache was serving yesterday's prices for about four hours. | Incident: cache served stale prices for four hours | why did shoppers see old amounts | cache wrong discounts | cache yesterday prices
+We'll move the image service to the Frankfurt region in spring. | Image service moves to the Frankfurt region in spring | where in Germany are the pictures going to be hosted | image service Berlin | image service Frankfurt
+The rollback took fifty minutes because nobody had the runbook open. | Rollback took 50 minutes, runbook not at hand | what slowed us down undoing the bad release | rollback instructions hour | rollback fifty runbook
+# legal: contract, clause, retention policy, vendor, liability, signature, addendum, consent, amendment, archive
+The Kowalski contract renews by itself unless we cancel by March first. | Kowalski contract auto-renews unless cancelled by 1 March | which agreement locks us in again if we forget | Kowalski contract April | Kowalski contract March
+Legal wants the liability cap lowered to one year of fees. | Liability cap: legal asks for one year of fees | how much could we owe at most if something goes wrong | liability cap two years | liability cap fees
+The consent banner has to appear before any tracking starts in Austria. | Austria: consent banner must appear before tracking starts | do we need to ask permission before measuring visitors in Vienna | consent banner Germany | consent banner Austria
+# events: venue, catering, keynote, booth, badge printer, sponsor, agenda, travel, speaker list, livestream
+The venue in Porto only holds eighty people, not a hundred and twenty. | Porto venue capacity is 80, not 120 | how many guests fit in the Portuguese hall | Porto venue hundred | Porto venue eighty
+Catering needs the vegetarian numbers by Wednesday noon. | Catering deadline: vegetarian count by Wednesday noon | when must we tell the kitchen who doesn't eat meat | catering vegan Thursday | catering vegetarian Wednesday
+Ines will give the keynote because Marcus lost his voice. | Keynote: Ines replaces Marcus (lost voice) | who is speaking instead of the sick presenter | keynote Marcus flight | keynote Ines Marcus
+# hardware: sensor, firmware, enclosure, prototype board, solder, supplier, shipment, calibration, antenna, charger
+The humidity sensor reads eight percent too high after a reboot. | Humidity sensor reads 8% high after reboot | why is the moisture value wrong when we restart it | temperature sensor reboot | humidity sensor reboot
+The new enclosures are stuck in customs in Rotterdam. | Enclosure shipment held at customs in Rotterdam | where did our cases get blocked | enclosures customs Hamburg | enclosures customs Rotterdam
+Swap the charger supplier, a third of the last batch hums. | Charger supplier change: a third of the last batch hums | which part makes an annoying noise | charger batch smells | charger supplier hums
+# writing: newsletter, headline, draft, glossary, style guide, release note, tutorial, screenshot, translation, editor
+The French translation says free of charge where we meant sugar free. | French translation error: "free of charge" should read sugar free | what embarrassing mistake is in the Paris version | French translation gluten | French translation sugar
+The style guide says never write please in an error message. | Style guide: never use "please" in error messages | are we allowed to be polite when something breaks | style guide sorry error | style guide please error
+The newsletter with the bicycle headline got the most clicks this year. | Best newsletter of the year: bicycle headline | which mailing did readers open the most | newsletter train headline | newsletter bicycle headline
+# planning: roadmap, milestone, estimate, dependency, quarter, capacity, sprint, retrospective, scope, launch date
+The launch slips to the week after Easter because of the payments audit. | Launch moved to the week after Easter (payments audit) | why are we shipping later than we said | launch slips Christmas audit | launch Easter audit
+We only have capacity for two of the five projects next quarter. | Capacity next quarter: two of five projects | how many things can we really take on this spring | capacity three projects | capacity two projects quarter
+Retrospectives move to Tuesdays so the Denver people can join. | Retrospective now Tuesdays so Denver can join | which day do we look back on what went wrong | retrospective Boulder Monday | retrospective Tuesdays Denver
