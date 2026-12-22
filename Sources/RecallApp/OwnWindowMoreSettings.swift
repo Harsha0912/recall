@@ -12,7 +12,8 @@ enum OwnWindowMore {
     private static let earlierRecordings: String? =
         "Earlier recordings of Recall itself. Each new recording has its own time limit, normally up to 7 days, so what it shows can stay after the original is gone, and longer if you open it again."
 
-    private static let statusPage: String? = nil
+    private static let statusPage: String? =
+        "The Status page, which can name apps Recall left out of the video."
 
     private static let hiddenPage: String? = nil
 

@@ -155,7 +155,7 @@ final class OwnWindowScene {
         case .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer:
             true
         case .diagnostics:
-            false
+            more
         case .hiddenApps:
             false
         case .cloudApps:
@@ -179,7 +179,9 @@ final class OwnWindowScene {
                 "\(OwnWindowRecording.settingsTitle): \(settings.state.control.ownWindows.title)"
             )
         }
-        for entry in settings.entries {
+        let entries: [MenuEntry] =
+            section == .diagnostics ? [.info(settings.state.stateLine)] : settings.entries
+        for entry in entries {
             switch entry {
             case .info(let text): lines.append(text)
             case .button(let button):
