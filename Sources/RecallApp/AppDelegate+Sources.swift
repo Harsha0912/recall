@@ -43,10 +43,9 @@ extension AppDelegate {
             frames: frames,
             liveCoverage: coverage
         )
-        let pictures = standard.compactMap { $0 as? FrameRecorder }.first
-        quietWatch.use(
-            limits: .standard(captureInterval: context.config.captureInterval),
-            pictures: pictures.map { recorder in { recorder.picturesReceived } }
+        quietWatch.follow(
+            standard.compactMap { $0 as? FrameRecorder }.first,
+            captureInterval: context.config.captureInterval
         )
         let recorders = standard.map { source -> any StatusSource in
             if let audio = source as? AudioRecorder { statusItem.audio = audio }

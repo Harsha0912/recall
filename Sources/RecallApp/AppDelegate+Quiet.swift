@@ -23,3 +23,14 @@ extension AppDelegate {
         controller.update { $0.quietStop = stop }
     }
 }
+
+extension QuietWatch {
+    func follow(_ recorder: FrameRecorder?, captureInterval: TimeInterval) {
+        let limits = Limits.standard(captureInterval: captureInterval)
+        guard let recorder else {
+            use(limits: limits, pictures: nil)
+            return
+        }
+        use(limits: limits, pictures: { recorder.picturesReceived })
+    }
+}
