@@ -70,6 +70,7 @@ public struct RetentionJob: Sendable {
                     try database.moments.delete(from: .distantPast, to: textCutoff)
                     + database.transcripts.delete(from: .distantPast, to: textCutoff)
                 try database.pins.delete(from: .distantPast, to: textCutoff)
+                if report.textRecords > 0 { database.markPurgePending() }
             }
             return report
         }
@@ -89,7 +90,7 @@ public struct RetentionJob: Sendable {
             return report
         }
         let purged = (try? database.purgeDeletedContent(textDeleted: report.textRecords > 0))
-        if report.textRecords > 0, purged != true {
+        if report.textRecords > 0, purged != true, !database.hasPendingPurge {
             database.markPurgePending()
         }
         deleteFiles(of: &report)
