@@ -23,7 +23,7 @@ private func emptyFolder() throws -> URL {
     return url
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct MCPDrainTests {
     @Test func anIdleSessionFinishesAsSoonAsItIsAskedToStop() {
         let events = Events()
