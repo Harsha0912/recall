@@ -29,6 +29,16 @@ private func stopped(_ part: QuietStop.Part) -> MenuState {
     #expect(stopped(.answering).menuStatus == "Recording Limited")
 }
 
+@Test func notLookingIsSaidBeforeAMissingMicrophone() {
+    var state = stopped(.looking)
+    state.sourceLines = ["Audio: mic needs Microphone permission"]
+    #expect(state.menuStatus == "Not Reading the Screen")
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    state.quietStop?.part = .answering
+    #expect(state.menuStatus == "Microphone Access Needed")
+    #expect(state.menuWarning?.action == .settings(.permissions))
+}
+
 @Test func aQuietStopIsNeverShownWhilePausedLockedOrAsleep() {
     var paused = stopped(.looking)
     paused.control.paused = true
