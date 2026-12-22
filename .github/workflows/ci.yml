@@ -124,15 +124,30 @@ jobs:
         run: scripts/ci.sh legacy
 
   package:
-    if: github.event_name == 'push'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 35
+    outputs:
+      tree: ${{ steps.files.outputs.tree }}
+      reused: ${{ steps.tested.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - name: Record which files are tested
+        id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether these exact files already passed
+        id: tested
+        if: github.event_name == 'push'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -IB scripts/ci_tested.py
+
       - name: Restore the build folder
+        if: steps.tested.outputs.run == ''
         uses: actions/cache/restore@v6
         with:
           path: .build
@@ -140,21 +155,10 @@ jobs:
           restore-keys: |
             spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
 
-      - name: Build
-        timeout-minutes: 20
-        run: scripts/ci.sh build
-
-      - name: Build Recall.app
-        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
-
-      - name: Test packaged MCP over stdio
-        run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
-
-      - name: Save the build folder
-        uses: actions/cache/save@v6
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+      - name: Build and test Recall.app
+        if: steps.tested.outputs.run == ''
+        timeout-minutes: 30
+        run: scripts/ci.sh package
 
   build-lint-test:
     if: always()
@@ -164,26 +168,23 @@ jobs:
     steps:
       - name: Require every part to have passed
         env:
-          EVENT: ${{ github.event_name }}
           MAIN_AND_APP: ${{ needs.main-and-app.result }}
           QUICK_AND_SERIAL: ${{ needs.quick-and-serial.result }}
           PACKAGE: ${{ needs.package.result }}
           FIRST_TREE: ${{ needs.main-and-app.outputs.tree }}
           SECOND_TREE: ${{ needs.quick-and-serial.outputs.tree }}
+          THIRD_TREE: ${{ needs.package.outputs.tree }}
           FIRST_REUSED: ${{ needs.main-and-app.outputs.reused }}
           SECOND_REUSED: ${{ needs.quick-and-serial.outputs.reused }}
+          THIRD_REUSED: ${{ needs.package.outputs.reused }}
           RUNS: ${{ github.server_url }}/${{ github.repository }}/actions/runs
         run: |
           echo "main-and-app: $MAIN_AND_APP, quick-and-serial: $QUICK_AND_SERIAL, package: $PACKAGE"
-          wanted=success
-          if [[ "$EVENT" == pull_request ]]; then
-            wanted=skipped
-          fi
-          if [[ "$MAIN_AND_APP" != success || "$QUICK_AND_SERIAL" != success || "$PACKAGE" != "$wanted" ]]; then
+          if [[ "$MAIN_AND_APP" != success || "$QUICK_AND_SERIAL" != success || "$PACKAGE" != success ]]; then
             echo "::error::A part of this check failed, was cancelled or didn't run."
             exit 1
           fi
-          if [[ ! "$FIRST_TREE" =~ ^[0-9a-f]{40}$ || "$FIRST_TREE" != "$SECOND_TREE" ]]; then
+          if [[ ! "$FIRST_TREE" =~ ^[0-9a-f]{40}$ || "$FIRST_TREE" != "$SECOND_TREE" || "$FIRST_TREE" != "$THIRD_TREE" ]]; then
             echo "::error::The parts didn't test the same files."
             exit 1
           fi
@@ -198,6 +199,7 @@ jobs:
           }
           report main-and-app "$FIRST_REUSED"
           report quick-and-serial "$SECOND_REUSED"
+          report package "$THIRD_REUSED"
 
       - name: Record the tested files
         if: github.event_name == 'pull_request'

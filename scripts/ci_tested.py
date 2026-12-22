@@ -7,7 +7,7 @@ import urllib.request
 
 API = "https://api.github.com/"
 WORKFLOW = ".github/workflows/ci.yml"
-PARTS = {"main-and-app", "quick-and-serial", "build-lint-test"}
+PARTS = {"main-and-app", "quick-and-serial", "package", "build-lint-test"}
 
 
 def fetch(path, token=None):
@@ -48,12 +48,13 @@ def tested_run(get, repo, commit, tree):
                 continue
             jobs = get(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]
             passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
-            others = {job["name"] for job in jobs if job["conclusion"] != "success"}
-            if not PARTS <= passed or others - {"package"}:
+            if passed != PARTS or len(jobs) != len(PARTS):
                 continue
             name = f"tested-{tree}"
             found = get(f"repos/{repo}/actions/runs/{run['id']}/artifacts?name={name}")
             for artifact in found["artifacts"]:
+                if artifact["expired"]:
+                    continue
                 if artifact["name"] == name and artifact["workflow_run"]["id"] == run["id"]:
                     return run["id"]
     return None

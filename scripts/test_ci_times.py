@@ -128,6 +128,20 @@ class Times(unittest.TestCase):
             "Package.resolved",
         )
 
+    def test_the_app_build_after_a_recorded_test_build_still_sees_what_changed(self):
+        self.write("Sources/Screen/screen.swift", LONG + "two")
+        kept = (
+            "Sources/Core/core.swift",
+            "Sources/Other/other.swift",
+            "Tests/Helper/helper.swift",
+            "Tests/OtherTests/tests.swift",
+            "Package.swift",
+            "Package.resolved",
+        )
+        self.assert_kept(*kept)
+        self.assertEqual(self.run_script("save").returncode, 0)
+        self.assert_kept(*kept)
+
     def test_a_page_change_reaches_its_module_and_tests_only(self):
         self.write("Sources/App/Page/index.html", LONG + "two")
         self.assert_kept(

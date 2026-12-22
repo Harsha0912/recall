@@ -69,6 +69,7 @@ quick() {
   scripts/check-no-comments.sh
   scripts/check-no-comments.sh --self-test
   /usr/bin/python3 -IB scripts/test_ci_tested.py
+  /usr/bin/python3 -IB scripts/test_ci_package.py
   /usr/bin/python3 -IB scripts/test_ci_times.py
   /usr/bin/python3 -IB scripts/test_verify_screen_images.py
   swift format lint --strict scripts/visual_loop/Pattern.swift scripts/visual_loop/Cleanup.swift
@@ -138,6 +139,14 @@ mcp() {
   /usr/bin/python3 scripts/test_mcp_stdio.py "$(swift build --show-bin-path)/recall"
 }
 
+package() {
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    /usr/bin/python3 -IB scripts/ci_times.py restore
+  fi
+  RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+  /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
+}
+
 run_part() {
   case "$1" in
     groups) print_groups ;;
@@ -148,6 +157,7 @@ run_part() {
     legacy) legacy_group ;;
     app) app_group ;;
     mcp) mcp ;;
+    package) package ;;
     tests)
       build
       main_group
@@ -163,7 +173,7 @@ run_part() {
 }
 
 if (( $# == 0 )); then
-  echo "usage: scripts/ci.sh groups|quick|build|main|serial|legacy|app|mcp|tests ..." >&2
+  echo "usage: scripts/ci.sh groups|quick|build|main|serial|legacy|app|mcp|package|tests ..." >&2
   exit 64
 fi
 for part in "$@"; do

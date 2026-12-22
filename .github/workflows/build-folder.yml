@@ -1,0 +1,40 @@
+name: Build folder
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-folder
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build
+        run: scripts/ci.sh build
+
+      - name: Build and test Recall.app
+        run: scripts/ci.sh package
+
+      - name: Save the build folder
+        uses: actions/cache/save@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}

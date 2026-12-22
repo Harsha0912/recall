@@ -34,9 +34,9 @@ JOBS = [
     {"name": "main-and-app", "conclusion": "success"},
     {"name": "quick-and-serial", "conclusion": "success"},
     {"name": "build-lint-test", "conclusion": "success"},
-    {"name": "package", "conclusion": "skipped"},
+    {"name": "package", "conclusion": "success"},
 ]
-ARTIFACT = {"name": f"tested-{TREE}", "workflow_run": {"id": 7}}
+ARTIFACT = {"name": f"tested-{TREE}", "expired": False, "workflow_run": {"id": 7}}
 
 
 class Tested(unittest.TestCase):
@@ -98,11 +98,32 @@ class Tested(unittest.TestCase):
         self.assertIsNone(self.run_id())
 
     def test_every_part_must_have_passed(self):
-        for part in range(3):
+        for part in range(4):
             for conclusion in ("failure", "cancelled", "skipped", "timed_out", None):
                 self.jobs = copy.deepcopy(JOBS)
                 self.jobs[part]["conclusion"] = conclusion
                 self.assertIsNone(self.run_id(), self.jobs[part])
+
+    def test_a_missing_app_result_runs_everything(self):
+        self.jobs = [job for job in JOBS if job["name"] != "package"]
+        self.assertIsNone(self.run_id())
+
+    def test_a_check_from_before_the_app_was_built_there_runs_everything(self):
+        self.jobs = [
+            {**job, "conclusion": "skipped"} if job["name"] == "package" else job for job in JOBS
+        ]
+        self.assertIsNone(self.run_id())
+
+    def test_an_expired_record_runs_everything(self):
+        self.artifacts = [{**ARTIFACT, "expired": True}]
+        self.assertIsNone(self.run_id())
+
+    def test_an_unknown_job_runs_everything(self):
+        for conclusion in ("success", "failure", "skipped"):
+            self.jobs = [*copy.deepcopy(JOBS), {"name": "other", "conclusion": conclusion}]
+            self.assertIsNone(self.run_id(), conclusion)
+        self.jobs = [*copy.deepcopy(JOBS), {"name": "package", "conclusion": "failure"}]
+        self.assertIsNone(self.run_id())
 
     def history(self, records):
         def get(path):
@@ -115,7 +136,7 @@ class Tested(unittest.TestCase):
                 return {"jobs": JOBS}
             return {
                 "artifacts": [
-                    {"name": f"tested-{tree}", "workflow_run": {"id": run_id}}
+                    {"name": f"tested-{tree}", "expired": False, "workflow_run": {"id": run_id}}
                     for run, tree in records
                     if run["id"] == run_id
                 ]
