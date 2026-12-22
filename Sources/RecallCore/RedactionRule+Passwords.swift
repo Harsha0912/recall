@@ -111,7 +111,10 @@ extension RedactionRule {
         secretGroup: 1,
         isSecret: { SecretChecks.digitCount($0) >= 3 }
     ).requiringLabel(
-        LabelCue("pin"), LabelCue("security", "code"), LabelCue("cvv"), LabelCue("cvc"),
+        LabelCue("pin"),
+        LabelCue("security", "code"),
+        LabelCue("cvv"),
+        LabelCue("cvc"),
         LabelCue("csc")
     )
 

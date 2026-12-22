@@ -430,7 +430,9 @@ private final class FakeClock {
 }
 
 @Test func lengthCheckAgreesWithCountingEveryCharacter() {
-    let texts = ["", "a", "ab\r\nc", "e\u{301}e\u{301}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}!"]
+    let texts = [
+        "", "a", "ab\r\nc", "e\u{301}e\u{301}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}!",
+    ]
     for text in texts {
         for limit in -2...8 {
             #expect(TextWalker.isLonger(text, than: limit) == (text.count > limit))

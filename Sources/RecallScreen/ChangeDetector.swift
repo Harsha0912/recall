@@ -39,7 +39,8 @@ public struct ChangeDetector: Sendable {
         return one.withUTF8 { left in
             other.withUTF8 { right in
                 left.count == right.count
-                    && (left.isEmpty || memcmp(left.baseAddress, right.baseAddress, left.count) == 0)
+                    && (left.isEmpty
+                        || memcmp(left.baseAddress, right.baseAddress, left.count) == 0)
             }
         }
     }
