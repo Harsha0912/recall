@@ -986,7 +986,7 @@ private let day = backupDay
 
     @Test func aBackupWaitsForAnUnfinishedScrub() async throws {
         let old = try OldMac()
-        old.database.markPurgePending()
+        try old.database.markPurgePending()
         await #expect(throws: HistoryBackupError.deletionUnfinished) {
             _ = try await old.backup().run()
         }
