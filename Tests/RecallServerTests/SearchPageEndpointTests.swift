@@ -5,19 +5,21 @@ import Testing
 
 @testable import RecallServer
 
-@Test(arguments: [
-    "/v1/apps", "/v1/speakers", "/v1/search/modes", "/v1/frames", "/v1/frame?id=1",
-    "/v1/frame?id=1&display=1", "/v1/context?at=1h", "/v1/recording",
-])
-func theSearchPageEndpointsNeedTheToken(path: String) async throws {
+@Test func theSearchPageEndpointsNeedTheToken() async throws {
+    let paths = [
+        "/v1/apps", "/v1/speakers", "/v1/search/modes", "/v1/frames", "/v1/frame?id=1",
+        "/v1/frame?id=1&display=1", "/v1/context?at=1h", "/v1/recording",
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let missing = try await test.send(path)
-    let wrong = try await test.send(path, token: String(repeating: "0", count: 64))
+    for path in paths {
+        let missing = try await test.send(path)
+        let wrong = try await test.send(path, token: String(repeating: "0", count: 64))
 
-    #expect(missing.status == 401)
-    #expect(wrong.status == 401)
+        #expect(missing.status == 401, "\(path)")
+        #expect(wrong.status == 401, "\(path)")
+    }
 }
 
 @Test func appsAndSpeakersListWhatWasSeenNewestFirst() async throws {
@@ -99,35 +101,37 @@ func theSearchPageEndpointsNeedTheToken(path: String) async throws {
     #expect(moment?["text"] as? String == "a reply that kept growing")
 }
 
-@Test(arguments: [
-    ("/v1/apps?limit=0", "limit must be"),
-    ("/v1/apps?app=x", "Unknown parameter app"),
-    ("/v1/search/modes?q=x", "Unknown parameter q"),
-    ("/v1/context", "at is required"),
-    ("/v1/context?at=soon", "Cannot read at=soon"),
-    ("/v1/context?at=1h&span=0", "span must be"),
-    ("/v1/frames?since=1h&until=2h", "since must be before until"),
-    ("/v1/frames?display=main", "display must be"),
-    ("/v1/frame", "Pass either id"),
-    ("/v1/frame?id=1&at=1h", "Pass either id"),
-    ("/v1/frame?id=abc", "id must be"),
-    ("/v1/frame?id=-4", "id must be"),
-    ("/v1/frame?id=1&display=main", "display must be"),
-    ("/v1/frame?id=1&display=-1", "display must be"),
-    ("/v1/frame?id=1&display=4294967296", "display must be"),
-    ("/v1/frame?id=1&display=", "display must be"),
-    ("/v1/frame?at=1h&display=main", "display must be"),
-    ("/v1/frame?at=1h&display=", "display must be"),
-])
-func badSearchPageInputIsA400(path: String, expectedText: String) async throws {
+@Test func badSearchPageInputIsA400() async throws {
+    let cases = [
+        ("/v1/apps?limit=0", "limit must be"),
+        ("/v1/apps?app=x", "Unknown parameter app"),
+        ("/v1/search/modes?q=x", "Unknown parameter q"),
+        ("/v1/context", "at is required"),
+        ("/v1/context?at=soon", "Cannot read at=soon"),
+        ("/v1/context?at=1h&span=0", "span must be"),
+        ("/v1/frames?since=1h&until=2h", "since must be before until"),
+        ("/v1/frames?display=main", "display must be"),
+        ("/v1/frame", "Pass either id"),
+        ("/v1/frame?id=1&at=1h", "Pass either id"),
+        ("/v1/frame?id=abc", "id must be"),
+        ("/v1/frame?id=-4", "id must be"),
+        ("/v1/frame?id=1&display=main", "display must be"),
+        ("/v1/frame?id=1&display=-1", "display must be"),
+        ("/v1/frame?id=1&display=4294967296", "display must be"),
+        ("/v1/frame?id=1&display=", "display must be"),
+        ("/v1/frame?at=1h&display=main", "display must be"),
+        ("/v1/frame?at=1h&display=", "display must be"),
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let (status, json) = try await test.get(path)
+    for (path, expectedText) in cases {
+        let (status, json) = try await test.get(path)
 
-    #expect(status == 400)
-    let text = (json?["error"] as? [String: Any])?["message"] as? String ?? ""
-    #expect(text.contains(expectedText), "\(text)")
+        #expect(status == 400, "\(path)")
+        let text = (json?["error"] as? [String: Any])?["message"] as? String ?? ""
+        #expect(text.contains(expectedText), "\(path): \(text)")
+    }
 }
 
 @Test func theFrameEndpointReturnsAPictureOfASeededSegment() async throws {
