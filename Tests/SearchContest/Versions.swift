@@ -54,6 +54,14 @@ func taken(_ lists: [[[Double]]]) -> [[Double]] {
 }
 
 extension Doors {
+    func each(_ question: AskedQuestion) async throws -> [[Double]] {
+        var hits: [[Double]] = []
+        for (list, text) in ([question.q] + (question.versions ?? [])).enumerated() {
+            hits += try await apps(text, 20).map { $0 + [Double(list)] }
+        }
+        return hits
+    }
+
     func merged(_ way: String, _ question: AskedQuestion) async throws -> [[Double]] {
         let versions = question.versions ?? []
         if way == "apart" {
