@@ -62,7 +62,7 @@ func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
     }
     #expect(
         status.tooltip
-            == "Microphone Access Needed. System audio needs attention. Check Settings → Diagnostics."
+            == "Microphone Access Needed. System audio needs attention. Check Settings → Status."
     )
 }
 
