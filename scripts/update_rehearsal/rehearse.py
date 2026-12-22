@@ -59,6 +59,7 @@ def build(work):
          '        .eligible(team: "REHEARSAL0")')
     edit("Sources/RecallApp/UpdateAvailability.swift", 'url.scheme?.lowercased() == "https"', 'url.scheme == "http"')
     edit("Sources/RecallCLI/RecallCommand.swift", "            VersionCommand.self,\n", "            VersionCommand.self,\n            RehearsalCommand.self,\n")
+    edit("scripts/build-app.sh", "check_release_values Sources/RecallCore/RecallVersion.swift\n", "")
     shutil.copy(HERE / "Seed.swift", ROOT / "Sources/RecallCLI/RehearsalCommand.swift")
     git = ["git", "-C", ROOT, "-c", "user.name=Rehearsal", "-c", "user.email=rehearsal@recall.invalid"]
     run(*git, "add", "-A")
