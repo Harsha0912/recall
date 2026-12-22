@@ -580,6 +580,25 @@ private final class DragStage {
         #expect(markedRows(stage.marks).isEmpty)
     }
 
+    @Test func aNewListStartsAtTheTopOrAtThePickedRowAndAsksForMoreAgain() async throws {
+        let stage = DragStage(count: 40)
+        defer { stage.close() }
+        let early = SearchRequest(query: "plan", mode: .keyword, limit: 40)
+        let full = SearchRequest(query: "plan", mode: .hybrid, limit: 40)
+        stage.rows.update(query: "plan", cursor: 0, completed: early)
+        try await stage.settle()
+        let reached = stage.reached.count
+
+        stage.rows.update(query: "plan", cursor: 0, completed: full)
+        #expect(stage.offset == 0)
+        try await stage.settle()
+        #expect(stage.reached.count == reached + 1)
+
+        stage.rows.update(query: "plan b", cursor: 30, completed: SearchRequest(query: "plan b"))
+        #expect(stage.offset > 0)
+        #expect(stage.lastVisibleRow >= 30)
+    }
+
     @Test func rowsAreExposedToAccessibilityWithSelectionAndActions() throws {
         let stage = DragStage(count: 30)
         defer { stage.close() }

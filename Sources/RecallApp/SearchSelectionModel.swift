@@ -51,6 +51,7 @@ final class SearchSelectionModel: ObservableObject {
     }
     let changes = PassthroughSubject<Void, Never>()
     var viewport: CGFloat?
+    var placed: CGFloat?
     var viewportHeight: CGFloat?
     private(set) var topRequests = 0
     private(set) var barHeld = false
@@ -92,6 +93,10 @@ final class SearchSelectionModel: ObservableObject {
             rejected += dropped.changed
         }
     }
+
+    func startOver() { scope = nil }
+
+    func isPlaced(_ viewport: CGFloat) -> Bool { viewport < 1 || viewport == placed }
 
     func settle(items: [SearchItem], scope request: SearchRequest) {
         sync(items: items, scope: request)
@@ -239,6 +244,7 @@ final class SearchSelectionModel: ObservableObject {
         rejected = 0
         forgetWithdrawn()
         viewport = nil
+        placed = nil
         settled()
         apply(SearchSelection())
     }

@@ -494,7 +494,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         }
         let marks = model.marks
         guard flags.isEmpty else {
-            guard model.detail == nil, !model.loading, !model.items.isEmpty else { return false }
+            guard model.detail == nil, !model.searching, !model.items.isEmpty else { return false }
             switch (code, flags) {
             case (125, .shift), (126, .shift):
                 guard marks.phase == .idle else { return true }
@@ -514,7 +514,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
                 player.cancelSound()
             } else if model.detail != nil {
                 model.back()
-            } else if model.loading || !marks.escape() {
+            } else if model.searching || !marks.escape() {
                 dismiss(restore: true)
             }
         case 125, 126:
@@ -567,6 +567,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         closing?.settings?.closePage()
         closing?.closeTimeline()
         closing?.pictures?.clear()
+        closing?.stopSearching()
         canAccess = nil
         defer { windowChanged() }
         keepOpen.on = false
