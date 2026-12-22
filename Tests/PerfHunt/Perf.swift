@@ -45,6 +45,8 @@ struct Perf {
         case "serve", "serveanswers", "serveload", "servegone", "serveplans":
             try await Serve.run(arguments[1], folder)
         case "loss": try await Loss.run(folder)
+        case "stop": try await Stop.run(folder)
+        case "holds": try await Stop.holds(folder)
         case "full":
             try Full(folder: folder, hours: Double(arguments[3])!, journal: arguments[4]).run()
         case "ui": await PerfWindow(folder).run()

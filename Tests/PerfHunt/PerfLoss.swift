@@ -261,6 +261,8 @@ final class LossWaits: @unchecked Sendable {
 
     func add(_ value: Double) { lock.withLock { seconds.append(value) } }
 
+    var longest: Double { lock.withLock { seconds.max() ?? 0 } }
+
     var line: String {
         lock.withLock {
             let sorted = seconds.sorted()
