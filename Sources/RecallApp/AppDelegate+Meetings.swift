@@ -55,14 +55,12 @@ extension AppDelegate {
             },
             access: { [weak self] in
                 guard let context = self?.context else { return { nil } }
-                return {
-                    guard let hidden = try? TimelineLocalScreen.hidden(in: context) else {
-                        return nil
-                    }
-                    return MeetingAccess(exclusions: context.config.exclusions, hidden: hidden)
-                }
+                return { MeetingAccess(context) }
             },
             save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            addsSound: { [weak self] app in
+                self?.context.flatMap { MeetingAccess($0) }?.hears(app) == true
+            },
             renew: { [weak self] endpoint, continuing in
                 guard let self, let context, let audio = statusItem.audio,
                     meetingDetectionAvailable,
@@ -71,7 +69,9 @@ extension AppDelegate {
                     SystemAudioExclusions.processIDs(
                         running: [(processID: endpoint.pid, bundleID: bundleID)],
                         silenced: context.config.exclusions.effectiveBundleIDs
-                    ).isEmpty
+                    ).isEmpty,
+                    !endpoint.app.asksEveryTime
+                        || MeetingAccess(context)?.hears(endpoint.app) == true
                 else { return false }
                 return audio.updateMeetingAudio(
                     bundleID: bundleID,
@@ -126,6 +126,8 @@ extension AppDelegate {
             end: review.end,
             noticed: review.noticed,
             app: review.app,
+            microphoneOnly: review.microphoneOnly,
+            soundLost: review.soundLost,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },
