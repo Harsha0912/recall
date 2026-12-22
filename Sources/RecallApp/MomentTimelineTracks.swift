@@ -243,6 +243,14 @@ struct MomentTimelineTracks: View {
         seek(target)
     }
 
+    static func isPatterned(
+        _ source: TimelineSource,
+        hasPictures: Bool,
+        silent: Set<TimelineSource>
+    ) -> Bool {
+        source.track == .screen ? !hasPictures : silent.contains(source)
+    }
+
     private func draw(in context: inout GraphicsContext, viewport: TimelineViewport) {
         let layout = viewport.content
         let shift = viewport.shift
@@ -325,8 +333,9 @@ struct MomentTimelineTracks: View {
                     height: Self.lane
                 )
                 let path = Path(roundedRect: rect, cornerRadius: 3)
-                if silent.contains(period.source) {
-                    hatch(rect, from: lower, color: track.color.opacity(0.6), in: &context)
+                if Self.isPatterned(period.source, hasPictures: !frames.isEmpty, silent: silent) {
+                    let anchor = track == .screen ? origin : lower
+                    hatch(rect, from: anchor, color: track.color.opacity(0.6), in: &context)
                     context.stroke(
                         path,
                         with: .color(track.color),

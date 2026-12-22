@@ -186,6 +186,21 @@ final class SearchPanelModel: ObservableObject {
             || request.kind != .all || request.mode != .hybrid
     }
 
+    var noMatchAdvice: String {
+        var filters: [String] = []
+        if period != .all { filters.append(period.rawValue) }
+        if request.kind != .all { filters.append(request.kind.rawValue.capitalized) }
+        if let app = request.app { filters.append(app) }
+        if let speaker = request.speaker { filters.append(speaker) }
+        if request.phrase { filters.append("Phrase") }
+        guard !filters.isEmpty else { return note ?? "Try different or fewer words." }
+        let advice =
+            filters.count == 1
+            ? "The \(filters[0]) filter is on. Try without it."
+            : "These filters are on: \(filters.formatted(.list(type: .and))). Try without them."
+        return [advice, note].compactMap { $0 }.joined(separator: " ")
+    }
+
     var listTitle: String {
         if request.phrase { return "Phrase matches · Previews may omit words" }
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

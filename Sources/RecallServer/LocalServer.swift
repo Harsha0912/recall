@@ -14,11 +14,13 @@ public actor LocalServer: CaptureSource {
     private let server: HTTPServer
     private let retryWait: @Sendable (TimeInterval) async throws -> Void
     private let beforeListening: @Sendable () async -> Void
+    private let now: @Sendable () -> ContinuousClock.Instant
     private static let offStatus =
         "off. In the Recall menu, choose Settings… > Advanced > Local Server, or run `recall server on`"
     private var status = LocalServer.offStatus
     private var wanted = false
     private var failures = 0
+    private var listeningSince: ContinuousClock.Instant?
     private var retryTask: Task<Void, Never>?
     private var pendingListen: Task<UInt16, any Error>?
     private let attempts = AttemptCounter()
@@ -30,12 +32,14 @@ public actor LocalServer: CaptureSource {
         retryWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
             try await Task.sleep(for: .seconds($0))
         },
-        beforeListening: @escaping @Sendable () async -> Void = {}
+        beforeListening: @escaping @Sendable () async -> Void = {},
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         settings = context.config.server
         isEnabled = settings.isEnabled
         self.retryWait = retryWait
         self.beforeListening = beforeListening
+        self.now = now
         let queries = RecallQueries(
             database: context.database,
             searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
@@ -60,6 +64,7 @@ public actor LocalServer: CaptureSource {
     public func stop() async {
         wanted = false
         attempts.advance()
+        listeningSince = nil
         retryTask?.cancel()
         retryTask = nil
         server.stop()
@@ -74,10 +79,9 @@ public actor LocalServer: CaptureSource {
         if enabled {
             isEnabled = true
             begin()
+            let attempt = attempts.current
             do {
-                if let port = try await open() {
-                    status = "listening on \(RecallServer.bindAddress):\(port)"
-                }
+                if let port = try await open() { listening(on: port, attempt: attempt) }
             } catch {
                 wanted = false
                 status = "could not start: \(error)"
@@ -132,9 +136,13 @@ public actor LocalServer: CaptureSource {
             _ = try? await pendingListen.value
         }
         guard wanted, attempt == attempts.current else { return nil }
+        let onFailure: @Sendable (ServerStartError) -> Void = { [weak self] error in
+            Task { await self?.listenerFailed(error, attempt: attempt) }
+        }
         let opening = Task { [server, attempts, beforeListening, port = settings.resolvedPort] in
             await beforeListening()
-            let bound = try await server.start(port: UInt16(port))
+            guard attempts.current == attempt else { throw CancellationError() }
+            let bound = try await server.start(port: UInt16(port), onFailure: onFailure)
             guard attempts.current == attempt else {
                 server.stop()
                 throw CancellationError()
@@ -153,22 +161,40 @@ public actor LocalServer: CaptureSource {
         let attempt = attempts.current
         do {
             guard let port = try await open() else { return }
-            failures = 0
-            status = "listening on \(RecallServer.bindAddress):\(port)"
+            listening(on: port, attempt: attempt)
         } catch {
             guard wanted, attempt == attempts.current else { return }
-            failures += 1
-            let delay = Self.retryDelay(afterFailures: failures)
-            status =
-                "could not listen on port \(settings.resolvedPort) (\(error)), "
-                + "trying again in \(Int(delay.rounded(.up))) s"
-            let wait = retryWait
-            retryTask?.cancel()
-            retryTask = Task { [weak self] in
-                try? await wait(delay)
-                guard !Task.isCancelled else { return }
-                await self?.listen()
-            }
+            retryLater("could not listen on port \(settings.resolvedPort) (\(error))")
+        }
+    }
+
+    private func listening(on port: UInt16, attempt: Int) {
+        guard wanted, attempt == attempts.current else { return }
+        listeningSince = now()
+        status = "listening on \(RecallServer.bindAddress):\(port)"
+        if let error = server.lastLoss {
+            listenerFailed(error, attempt: attempt)
+        }
+    }
+
+    private func listenerFailed(_ error: ServerStartError, attempt: Int) {
+        guard wanted, attempt == attempts.current, let since = listeningSince, !server.isListening
+        else { return }
+        listeningSince = nil
+        if now() - since >= .seconds(Self.longestRetry) { failures = 0 }
+        retryLater("stopped listening on port \(error.port) (\(error.underlying))")
+    }
+
+    private func retryLater(_ problem: String) {
+        failures += 1
+        let delay = Self.retryDelay(afterFailures: failures)
+        status = "\(problem), trying again in \(Int(delay.rounded(.up))) s"
+        let wait = retryWait
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await wait(delay)
+            guard !Task.isCancelled else { return }
+            await self?.listen()
         }
     }
 }

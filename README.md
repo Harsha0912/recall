@@ -790,7 +790,7 @@ If you prefer a browser, run `recall ui` with the local server on (see "Server a
 recall ui              # open the page from the server in Recall.app
 recall ui --serve      # run a server in this terminal and open the page; Control-C stops it
 recall ui --no-open    # print the link instead of opening the browser
-recall ui --at "2h ago"  # open with the time filter 30 minutes either side of that moment
+recall ui --at "2h ago"  # open that moment, with the time filter 30 minutes either side
 ```
 
 `--at` takes the same times as `since` and `until`: ISO 8601 such as `2026-12-14T09:30:00Z`, a date, `2h ago`, a clock time such as `14:05`, or Unix seconds. Claude is told to suggest `recall ui --at` with a search hit's or timeline entry's time when you want to see that moment.
@@ -803,13 +803,13 @@ The page has one search box and these filters:
 - When: any time, the last hour, today, yesterday, the last 7 days, or a custom from and to.
 - Kind (screen, audio or both), app, and speaker. The app and speaker lists hold what Recall has seen.
 
-Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. Press `/` outside a text field or list to jump to the search box.
+Before you search, the page shows where you left off, the last 5 places you worked in the past two hours, and the web searches Recall saw in the last day. Click a window to see the screen and what was said at that moment, or a search to search your history for it. A page opened with `--at` shows that moment straight away, beside up to 5 windows from the 30 minutes either side and when each was first seen in that time. Press `/` outside a text field or list to jump to the search box.
 
 Results come grouped by day. Each shows the time, the app or speaker, the window title and page address when there is one, and a few words with the match marked. Use the up and down arrows to move between results and Enter to open one.
 
 An open result shows:
 
-- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a visual record for that time, the page says so.
+- The screen at that moment, from the visual record, with Previous and Next buttons and a slider over the frames five minutes either side. Next to each frame is the screen text saved nearest it. Without a picture near that time, the page says so and shows the saved screen text. If the nearest picture shows a different moment, the page shows the text for the time you opened as well.
 - What was said a minute either side, with speaker labels. For an audio result, its own line is highlighted.
 
 Everything stays on this Mac. The page is plain HTML, CSS and JavaScript shipped inside Recall.app. It loads no fonts, scripts or anything else from the internet, and it only talks to the server on 127.0.0.1.

@@ -131,7 +131,7 @@ extension AppDelegate {
             logger.log("switches: \(String(describing: change), privacy: .public)")
         } catch {
             logger.error("could not save switches: \(String(describing: error), privacy: .public)")
-            DeleteDialogs.showResult("Could not change the switch: \(error)", failed: true)
+            DeleteDialogs.showControlProblem(error)
         }
     }
 
