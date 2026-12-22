@@ -96,6 +96,10 @@ public enum ClaudeStatusFile {
         dataDirectory.appendingPathComponent(fileName)
     }
 
+    package static func encoded(_ status: ClaudeStatus) throws -> Data {
+        try AppStatusFile.encoded(status)
+    }
+
     public static func write(_ status: ClaudeStatus, in dataDirectory: URL) throws {
         try AppStatusFile.writeJSON(status, to: url(in: dataDirectory))
     }

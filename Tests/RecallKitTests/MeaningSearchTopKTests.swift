@@ -158,8 +158,6 @@ struct MeaningSearchTopKTests {
         }
         let search = MeaningSearch(store: database.embeddings, model: model)
         let everything = VectorFilter(since: .distantPast)
-        #expect(database.embeddings.canScanDirectly(VectorFilter()))
-        #expect(!database.embeddings.canScanDirectly(everything))
         for limit in [0, 1, 3, 20, 59, 60, 200] {
             let straight = try search.nearestMoments(
                 to: [1],
@@ -290,8 +288,6 @@ struct MeaningSearchTopKTests {
         let hidden = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
         let search = MeaningSearch(store: hidden.embeddings, model: model)
 
-        #expect(database.embeddings.canScanDirectly(VectorFilter()))
-        #expect(!hidden.embeddings.canScanDirectly(VectorFilter()))
         #expect(
             try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 1)
                 == [.init(ownerID: 1, chunk: 0, similarity: 1)]
@@ -365,6 +361,187 @@ struct MeaningSearchTopKTests {
                     filter: VectorFilter(since: .distantPast),
                     limit: 10
                 )
+        )
+    }
+
+    @Test func aStraightScanWithHideRulesFindsExactlyWhatAFilteredOneDoes() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        var random = SeededGenerator(seed: 0xFEED)
+        let count = 900
+        for index in 0..<count {
+            let app = ["Notes", "Vault", "Safari", "Vault", "Recall"][index % 5]
+            let moment = Moment(
+                timestamp: MeaningFixture.start.addingTimeInterval(Double(index) * 60),
+                appName: app,
+                bundleID: app == "Recall"
+                    ? OwnApp.bundleID : "com.example.\(app.lowercased())",
+                windowTitle: "Page",
+                url: app == "Safari"
+                    ? "https://\(index % 8 == 2 ? "bank" : "news").example/\(index)" : nil,
+                text: "moment \(index)",
+                source: .accessibility,
+                updatedAt: MeaningFixture.start.addingTimeInterval(Double(index) * 60 + 30)
+            )
+            try database.moments.insert(moment)
+        }
+        try database.inTransaction {
+            for index in 0..<3_000 {
+                let row = 1 + Int.random(in: 0..<count, using: &random)
+                let raised: Float = row % 4 == 2 ? 20 : 0
+                let score = Float(Int.random(in: -9...9, using: &random)) + raised
+                try link(score, to: row, chunk: index, in: database)
+            }
+        }
+        let start = MeaningFixture.start
+        let rules = [
+            ShareFilter(bundleIDs: ["com.example.vault"], hosts: []),
+            ShareFilter(bundleIDs: [], hosts: ["bank.example"]),
+            ShareFilter(bundleIDs: ["com.example.vault", "com.example.notes"], hosts: ["example"]),
+            ShareFilter(
+                bundleIDs: [],
+                hosts: [],
+                intervals: [
+                    .init(
+                        bundleID: "com.example.notes",
+                        start: start.addingTimeInterval(6_000),
+                        end: start.addingTimeInterval(30_000)
+                    )
+                ]
+            ),
+        ]
+        for rule in rules {
+            let view = database.hiding(rule)
+            let search = MeaningSearch(store: view.embeddings, model: model)
+            for limit in [0, 1, 10, 30, 120, 400, 1_000] {
+                let straight = try search.nearestMoments(
+                    to: [1],
+                    filter: VectorFilter(),
+                    limit: limit
+                )
+                let filtered = try search.nearestMoments(
+                    to: [1],
+                    filter: VectorFilter(since: .distantPast),
+                    limit: limit
+                )
+                #expect(straight == filtered)
+            }
+        }
+    }
+
+    @Test(arguments: [999, 1_000, 1_001])
+    func howManyAreHiddenNeverShowsInWhichLimitsStartAgain(hidden: Int) throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        try database.inTransaction {
+            for index in 0..<hidden + 400 {
+                try fixture.addMoment(
+                    "moment \(index)",
+                    app: index < hidden ? "Vault" : "Notes",
+                    minutes: Double(index)
+                )
+            }
+            for row in 1...hidden + 400 {
+                try link(Float(-row), to: row, chunk: 0, in: database)
+            }
+        }
+        let view = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+        let search = MeaningSearch(store: view.embeddings, model: model)
+        for limit in [1, 2, 30, 59, 60, 100, 299, 300] {
+            let straight = try search.nearestDirectly(
+                .moment,
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
+            #expect((straight == nil) == (hidden > 1_000))
+            let found = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: limit)
+            #expect(found.map(\.ownerID) == (1...limit).map { Int64(hidden + $0) })
+            #expect(straight == nil || straight == found)
+        }
+        for limit in [301, 400, 5_000, Int.max] {
+            #expect(
+                try search.nearestDirectly(
+                    .moment,
+                    to: [1],
+                    filter: VectorFilter(),
+                    limit: limit
+                ) == nil
+            )
+            #expect(
+                try search.nearestMoments(to: [1], filter: VectorFilter(), limit: limit).count
+                    == min(limit, 400)
+            )
+        }
+    }
+
+    @Test func rightAnswersUnderHideRulesComeFromTheStraightScan() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        try fixture.addMoment("shown", app: "Notes")
+        try fixture.addMoment("kept back", app: "Vault")
+        try fixture.addMoment("also shown", app: "Notes")
+        for row in 1...3 { try link(Float(row), to: row, chunk: 0, in: database) }
+        let view = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+        let search = MeaningSearch(store: view.embeddings, model: model)
+
+        let found = try search.nearestDirectly(
+            .moment,
+            to: [1],
+            filter: VectorFilter(),
+            limit: 5
+        )
+        #expect(found?.map(\.ownerID) == [3, 1])
+
+        let during = try search.nearestDirectly(
+            .moment,
+            to: [1],
+            filter: VectorFilter(),
+            limit: 5
+        ) {
+            _ = try database.moments.delete(
+                from: MeaningFixture.start,
+                to: MeaningFixture.start.addingTimeInterval(1)
+            )
+        }
+        #expect(during == nil)
+    }
+
+    @Test func recallsOwnWindowsStayOutUnderHideRulesEvenWhenTheyMayBeShared() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        try fixture.addMoment("original", app: "Notes")
+        let copy = Moment(
+            timestamp: MeaningFixture.start.addingTimeInterval(60),
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "Quick Search",
+            text: "copy",
+            source: .accessibility
+        )
+        try database.moments.insert(copy)
+        for row in 1...2 { try link(Float(row), to: row, chunk: 0, in: database) }
+        var rule = ShareFilter(bundleIDs: ["com.example.vault"], hosts: [])
+        rule.windowCopies = WindowCopyRange(after: 1, through: 2, newest: copy.id)
+        let search = MeaningSearch(store: database.hiding(rule).embeddings, model: model)
+
+        let straight = try search.nearestDirectly(
+            .moment,
+            to: [1],
+            filter: VectorFilter(),
+            limit: 5
+        )
+        #expect(straight?.map(\.ownerID) == [1])
+        #expect(
+            try search.nearestMoments(
+                to: [1],
+                filter: VectorFilter(since: .distantPast),
+                limit: 5
+            ).map(\.ownerID) == [1]
         )
     }
 

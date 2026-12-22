@@ -12,8 +12,26 @@ struct PauseCommand: ParsableCommand {
     @OptionGroup var data: DataOptions
 
     func run() throws {
-        let state = try RecordingControl(dataDirectory: data.directory).update { $0.paused = true }
+        let state: RecordingState
+        do {
+            state = try RecordingControl(dataDirectory: data.directory).update { $0.paused = true }
+        } catch {
+            throw PauseNotSaved(cause: error)
+        }
         print(ControlLine.lines(in: data.directory, state: state).joined(separator: "\n"))
+    }
+}
+
+struct PauseNotSaved: Error, CustomStringConvertible {
+    let cause: any Error
+
+    var description: String {
+        guard let error = cause as? RecordingControlError else {
+            return "Could not pause Recall, so it may still be recording. "
+                + cause.localizedDescription
+        }
+        guard error.isUnsavedChange else { return "Could not save the pause. \(error)" }
+        return "Could not pause Recall, so it may still be recording. \(error)"
     }
 }
 

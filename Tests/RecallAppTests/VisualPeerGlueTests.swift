@@ -222,6 +222,33 @@ struct VisualPeerGlueTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aChangedHistoryIsExplainedAndItsPictureIsNotSent(duringTheRequest: Bool) async throws {
+        let attempt = UUID()
+        let image = try imageReply(attempt)
+        let explained = Data("moved".utf8)
+        let live = OSAllocatedUnfairLock(initialState: duringTheRequest)
+        let withheld = OSAllocatedUnfairLock(initialState: [UUID]())
+        let session = VisualPeerSession(
+            serve: { _ in
+                live.withLock { $0 = false }
+                return image
+            },
+            live: { live.withLock { $0 } },
+            close: { Issue.record("The explanation could not be sent.") },
+            end: {},
+            releases: VisualReleases(),
+            settle: { found, outcome in
+                #expect(outcome == .nothing)
+                withheld.withLock { $0.append(found) }
+            },
+            historyMoved: { _ in explained }
+        )
+        let fetch = Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.utf8)
+        #expect(await session.handle(fetch) == explained)
+        #expect(withheld.withLock { $0 } == (duringTheRequest ? [attempt] : []))
+    }
+
     private func glue(
         _ trust: Trust,
         served: OSAllocatedUnfairLock<Int>,

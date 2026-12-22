@@ -211,7 +211,7 @@ final class StatusMenuRenderer: NSObject {
             case .pinFrontWindow: line.image = image("pin")
             case .control(.pause): line.image = image("pause")
             case .control(.resume): line.image = image("play")
-            case .settings(.first), .chooseUpdates: line.image = image("gearshape")
+            case .openSettings, .chooseUpdates: line.image = image("gearshape")
             case .settings, .explainOtherCopy:
                 line.image = image("exclamationmark.triangle")
             case .retry: line.image = image("arrow.clockwise")

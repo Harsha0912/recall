@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -65,6 +66,54 @@ func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
             "Microphone Access Needed. System audio needs attention. Check Settings → "
         )
     )
+}
+
+@Test func aLostScreenVideoChoiceShowsWhileRecallRecords() throws {
+    func lost(_ saved: String) throws -> MenuState {
+        var state = MenuState()
+        state.lastTick = .recording
+        state.control = try JSONDecoder().decode(RecordingState.self, from: Data(saved.utf8))
+        return state
+    }
+    let off = "creen video is off because your saved choice"
+    var recording = try lost(#"{"paused": false}"#)
+    #expect(recording.lostChoiceNotice != nil)
+    #expect(StatusIconModel(state: recording).glyph == .needsPermission)
+    #expect(StatusIconModel(state: recording).tooltip.hasPrefix("Recall is recording. S" + off))
+    recording.control.visualRecordEnabled = false
+    #expect(recording.lostChoiceNotice == nil)
+    #expect(StatusIconModel(state: recording).glyph == .recording)
+    #expect(StatusIconModel(state: recording).tooltip == "Recall is recording.")
+    for saved in [#"{"paused": true}"#, "{}"] {
+        let icon = StatusIconModel(state: try lost(saved))
+        #expect(icon.glyph == .paused)
+        #expect(icon.tooltip.contains(off))
+    }
+}
+
+@MainActor @Test func aLostScreenVideoChoiceCanBeKeptOffWithoutTurningItOn() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-keep-off-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    try Data(#"{"paused": false}"#.utf8).write(to: control.fileURL)
+    let controller = AppController(control: control)
+    func offersIt() -> Bool {
+        SettingsSection.recording.entries(for: controller.state).contains {
+            guard case .button(let button) = $0 else { return false }
+            return button.action == .control(.keepVisualRecordOff)
+        }
+    }
+    #expect(offersIt())
+    try controller.perform(.keepVisualRecordOff)
+    let saved = try JSONDecoder().decode(
+        RecordingState.self,
+        from: Data(contentsOf: control.fileURL)
+    )
+    #expect(!saved.visualRecordEnabled && !saved.videoIsUnknown && !saved.paused)
+    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(!offersIt())
 }
 
 @Test func callModeAddsAMarkAndSaysSo() {

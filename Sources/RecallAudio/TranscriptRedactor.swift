@@ -44,6 +44,39 @@ public struct TranscriptRedactor: Sendable {
         }
     }
 
+    func carriesOn(_ line: String, in hidden: String) -> Bool {
+        var kept = hidden.split(whereSeparator: \.isWhitespace)
+        return line.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            if let index = kept.firstIndex(of: word) {
+                kept.remove(at: index)
+                return true
+            }
+            return !Self.belongsToACue(word)
+        }
+    }
+
+    private static let cueParts = ["pass", "pwd", "key", "token", "secret", "mysql"]
+    private static let cueWords: Set<String> = [
+        "pin", "pincode", "pinnumber", "card", "cardnumber", "number", "code", "security",
+        "securitycode", "cvv", "cvv2", "cvc", "cvc2", "csc", "csc2", "is", "was", "bearer",
+        "basic", "authorization", "curl", "private",
+    ]
+
+    private static func belongsToACue(_ word: Substring) -> Bool {
+        let scalars = word.lowercased().unicodeScalars
+        let joined = scalars.filter { $0.properties.generalCategory != .format }
+        let apart = scalars.map { $0.properties.generalCategory == .format ? " " : $0 }
+        return [String.UnicodeScalarView(joined), String.UnicodeScalarView(apart)].contains {
+            let plain = String($0)
+            return plain.hasPrefix("-")
+                || plain.contains { ":=\u{FF1A}\u{FF1D}".contains($0) }
+                || cueParts.contains(where: plain.contains)
+                || plain.split { !$0.isASCII || !($0.isLetter || $0.isNumber) }.contains {
+                    cueWords.contains(String($0))
+                }
+        }
+    }
+
     func followsClosely(_ start: Date, after previous: Spoken?) -> Bool {
         guard let previous else { return false }
         return start.timeIntervalSince(previous.endedAt) <= Self.closeSeconds

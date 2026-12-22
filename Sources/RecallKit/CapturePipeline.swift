@@ -13,7 +13,7 @@ public final class CapturePipeline {
     var maySave: () -> Bool = { true }
     var discards: () -> Int = { 0 }
     var changes = SwitchChanges.none
-    private var stampAtRead: FileStamp?
+    private var stampAtRead: SwitchStamp?
     private var answeredDiscards = 0
     private let shortestUpdateGap: TimeInterval
     private var heldBase: Moment?

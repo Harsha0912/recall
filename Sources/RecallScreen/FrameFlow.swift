@@ -58,6 +58,7 @@ actor FrameFlow {
         self.plan = plan
         sync.started(on: displays, plan: plan)
         witness.streamShows(plan, on: displays, since: nil)
+        gate.filters.started(plan, on: displays)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -146,6 +147,7 @@ actor FrameFlow {
             }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.ownWindow = admitted.ownWindow
+            stamped.sight = admitted.sight
             stamped.front =
                 admitted.ownWindow != nil
                 ? nil
@@ -187,6 +189,8 @@ actor FrameFlow {
         ledger.surveyTook(now() - startedAt)
         var state = sync
         let witness = witness
+        let filters = gate.filters
+        filters.learn(target)
         witness.learn(target)
         let clock = now
         let outcome = await state.sync(
@@ -197,8 +201,14 @@ actor FrameFlow {
             exclusions: exclusions
         ) { display in
             witness.streamMayShow(target, on: display)
+            filters.changing(to: target, on: display)
             let applied = await apply(display)
-            if applied { witness.streamShows(target, on: [display], since: clock()) }
+            if applied {
+                witness.streamShows(target, on: [display], since: clock())
+                filters.changed(to: target, on: display, at: clock())
+            } else {
+                filters.failedToChange(on: display)
+            }
             return applied
         }
         guard current == session else { return Surveyed() }
@@ -208,10 +218,12 @@ actor FrameFlow {
         var tightened = false
         switch outcome {
         case .unchanged:
-            break
+            filters.settled(on: displays)
         case .adopted:
+            filters.settled(on: displays)
             plan = target
         case .applied(let tighter):
+            filters.settled(on: displays)
             tightened = tighter
             appliedAt = now()
             plan = target

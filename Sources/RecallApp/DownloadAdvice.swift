@@ -209,7 +209,8 @@ enum DownloadAdvice: Equatable {
         case .replace:
             return "This is the downloaded copy. Your own Recall is in \(place).\n\n"
                 + "1. Close this copy. Quit Recall if it’s open, with Quit & Close AI "
-                + "Connections if you use it with AI apps.\n"
+                + "Connections if you use it with AI apps. If its menu says “Pause Not Saved”, "
+                + "wait until that’s gone.\n"
                 + "2. Drag the downloaded Recall into that folder and choose Replace.\n"
                 + "3. Wait for the copy to finish.\(eject) \(open) Recall from that folder.\n\n"
                 + "Your history stays on this Mac."

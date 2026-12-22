@@ -16,6 +16,7 @@ private struct RemoteClient: VisualEndpoint {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = data
+        request.timeoutInterval = 300
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")

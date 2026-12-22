@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -31,15 +32,9 @@ private let insertSQL = """
     }
     committer.start()
 
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        DispatchQueue.global().async {
-            continuation.resume(
-                with: Result {
-                    try second.value.execute(insertSQL)
-                    committed.wait()
-                }
-            )
-        }
+    try await onOwnThread {
+        try second.value.execute(insertSQL)
+        committed.wait()
     }
     #expect(try database.open().count() == 2)
 }

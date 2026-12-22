@@ -62,7 +62,7 @@ public final class TestProcess: @unchecked Sendable {
 
     private static func write(_ input: Data, to handle: FileHandle) {
         _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             try? handle.write(contentsOf: input)
             try? handle.close()
         }

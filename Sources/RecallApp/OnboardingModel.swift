@@ -122,9 +122,7 @@ final class OnboardingModel {
         isRelease: Bool = SignedUpdateIdentity.isRelease
     ) -> Bool {
         do {
-            try OnboardingRecord(skipped: missing, isRelease: isRelease ? true : nil)
-                .save(in: dataDirectory)
-            _ = try RecordingControl(dataDirectory: dataDirectory).update { $0.paused = false }
+            try OnboardingChoice.start(skipped: missing, isRelease: isRelease, in: dataDirectory)
             startError = nil
             return true
         } catch {
@@ -134,6 +132,41 @@ final class OnboardingModel {
                 case false?: Self.startUnreadable
                 case nil: Self.startFailed
                 }
+            return false
+        }
+    }
+
+    static let skipFailed =
+        "Recall couldn’t save your choice. Setup stays open, and Recall isn’t recording. Check that "
+        + "this Mac has free disk space and that Recall can write to its data folder. Then choose "
+        + "Skip for now again."
+
+    static let skipUnreadable =
+        "Recall isn’t recording, because it couldn’t read its recording settings. Setup stays open. "
+        + "Choose Resume Recording in the Recall menu, which says how to fix them."
+
+    func skip(
+        firstPauseSaved: Bool,
+        in dataDirectory: URL,
+        isRelease: Bool = SignedUpdateIdentity.isRelease
+    ) -> Bool {
+        let record = OnboardingRecord.afterClosing(
+            missing: missing,
+            moved: hasMoved,
+            wasSkipped: wasSkipped,
+            isRelease: isRelease
+        )
+        do {
+            try OnboardingChoice.skip(
+                leaving: record,
+                firstPauseSaved: firstPauseSaved,
+                in: dataDirectory
+            )
+            startError = nil
+            return true
+        } catch {
+            let isUnreadable = (error as? RecordingControlError)?.isUnsavedChange == false
+            startError = isUnreadable ? Self.skipUnreadable : Self.skipFailed
             return false
         }
     }

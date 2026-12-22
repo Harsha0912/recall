@@ -13,6 +13,7 @@ public struct FillTicket: Equatable, Sendable {
     let visibility: CaptureVisibility
     public let requestedAt: ContinuousClock.Instant
     var ownWindow: UUID?
+    var sight = Sight.something
 
     func refusal(
         issuer: UUID,

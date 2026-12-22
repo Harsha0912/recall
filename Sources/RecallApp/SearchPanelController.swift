@@ -201,6 +201,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         window.hasShadow = true
         window.isRestorable = false
         window.hidesOnDeactivate = false
+        window.ignoresMouseEvents = false
         window.delegate = self
         window.keys = { [weak self] key, flags in self?.handle(key, flags) ?? false }
         window.suppressRepeat = { [weak self] code in self?.suppressRepeat(code) ?? false }

@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallServer
@@ -85,11 +86,7 @@ func theParserRejectsWhatItDoesNotSupport(text: String) {
     let tokens = try await withThrowingTaskGroup(of: String.self) { group in
         for _ in 0..<8 {
             group.addTask {
-                try await withCheckedThrowingContinuation { continuation in
-                    DispatchQueue.global().async {
-                        continuation.resume(with: Result { try token.loadOrCreate() })
-                    }
-                }
+                try await onOwnThread { try token.loadOrCreate() }
             }
         }
         return try await group.reduce(into: []) { $0.append($1) }
@@ -108,11 +105,7 @@ func theParserRejectsWhatItDoesNotSupport(text: String) {
     let tokens = try await withThrowingTaskGroup(of: String.self) { group in
         for _ in 0..<8 {
             group.addTask {
-                try await withCheckedThrowingContinuation { continuation in
-                    DispatchQueue.global().async {
-                        continuation.resume(with: Result { try token.rotate() })
-                    }
-                }
+                try await onOwnThread { try token.rotate() }
             }
         }
         return try await group.reduce(into: []) { $0.append($1) }

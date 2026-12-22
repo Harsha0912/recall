@@ -19,21 +19,33 @@ public struct RecordingControl: Sendable {
     }
 
     public func read() throws -> RecordingState {
-        try decode(contents())
+        guard let last = LastRecordingState.watched(fileURL) else { return try decode(contents()) }
+        return try last.follow { try recalled(contents(), from: $0) }
+    }
+
+    private func recalled(_ data: Data?, from last: RecordingState?) throws -> RecordingState {
+        guard data != nil else { return last ?? .notSaved }
+        return try decode(data).filled(from: last)
     }
 
     private func contents() throws -> Data? {
-        do {
-            return try Data(contentsOf: fileURL)
-        } catch CocoaError.fileReadNoSuchFile where controlIsMissing() {
-            return nil
-        } catch {
-            throw RecordingControlError(path: fileURL.path, reason: "\(error)")
+        var attempts = 3
+        while true {
+            attempts -= 1
+            do {
+                return try Data(contentsOf: fileURL)
+            } catch CocoaError.fileReadNoSuchFile where controlIsMissing() {
+                return nil
+            } catch CocoaError.fileReadNoSuchFile where attempts > 0 {
+                continue
+            } catch {
+                throw RecordingControlError(path: fileURL.path, reason: "\(error)")
+            }
         }
     }
 
     private func decode(_ data: Data?) throws -> RecordingState {
-        guard let data else { return RecordingState() }
+        guard let data else { return .notSaved }
         do {
             return try JSONDecoder().decode(RecordingState.self, from: data)
         } catch {
@@ -66,32 +78,124 @@ public struct RecordingControl: Sendable {
     func update(
         waitingUpTo lockWait: TimeInterval = Self.lockWait,
         reaching step: (SaveStep) -> Void,
+        onlyToRepair: Bool = false,
+        _ change: (inout RecordingState) -> Void
+    ) throws -> RecordingState {
+        do {
+            return try saveChange(
+                waitingUpTo: lockWait,
+                reaching: step,
+                onlyToRepair: onlyToRepair,
+                change
+            )
+        } catch {
+            if onlyToRepair { throw error }
+            return try keepUnsaved(change, after: error)
+        }
+    }
+
+    package var holdsUnsavedPause: Bool { LastRecordingState.watched(fileURL)?.hold != nil }
+
+    private var holdChanges: Int { LastRecordingState.watched(fileURL)?.holdChanges ?? 0 }
+
+    func stamp() -> SwitchStamp { SwitchStamp(file: fileStamp(), holdChanges: holdChanges) }
+
+    private func keepUnsaved(
+        _ change: (inout RecordingState) -> Void,
+        after error: any Error
+    ) throws -> RecordingState {
+        guard let last = LastRecordingState.watched(fileURL) else { throw error }
+        _ = try? read()
+        let onFile = last.state ?? .notSaved
+        var asked = onFile
+        asked.paused = false
+        change(&asked)
+        if asked.paused {
+            guard !onFile.keepsPause(until: asked.pausedUntil) else { throw error }
+            var wanted = last.hold.map { onFile.held(until: $0.until) } ?? asked
+            change(&wanted)
+            last.keepPaused(until: wanted.pausedUntil)
+            throw RecordingControlError(
+                path: fileURL.path,
+                reason: (error as? RecordingControlError)?.reason ?? error.localizedDescription,
+                isUnsavedChange: true,
+                isPausedAnyway: true
+            )
+        }
+        if let hold = last.hold {
+            var wanted = onFile.held(until: hold.until)
+            change(&wanted)
+            if !wanted.paused, wanted == onFile {
+                last.release(hold)
+                return onFile
+            }
+        }
+        throw error
+    }
+
+    private func saveChange(
+        waitingUpTo lockWait: TimeInterval,
+        reaching step: (SaveStep) -> Void,
+        onlyToRepair: Bool,
         _ change: (inout RecordingState) -> Void
     ) throws -> RecordingState {
         let asked = fileStamp()
         _ = try read()
+        let last = LastRecordingState.watched(fileURL)
+        let known = last?.state
+        let hold = last?.hold
         step(.waiting)
         let saved: Result<RecordingState, any Error>
         do {
             saved = try ProcessLock.withControlLock(in: dataDirectory, timeout: lockWait) {
-                Result { try save(change, since: asked, reaching: step) }
+                Result {
+                    try save(change, since: asked, reaching: step, onlyToRepair: onlyToRepair)
+                }
             }
         } catch {
+            if onlyToRepair { throw error }
             saved = Result { try save(change, since: asked, reaching: step, withoutLock: error) }
         }
-        return try saved.get()
+        let state = try saved.get().withSavedPause
+        _ = try? last?.follow(releasing: hold) {
+            try recalled(contents(), from: $0 == known ? state : $0)
+        }
+        return state
+    }
+
+    @discardableResult
+    func repair(reaching step: (SaveStep) -> Void = { _ in }) throws -> RecordingState {
+        try update(reaching: step, onlyToRepair: true) { _ in }
+    }
+
+    private func needsRepair() -> Bool {
+        guard let last = LastRecordingState.watched(fileURL),
+            FileManager.default.fileExists(atPath: dataDirectory.path)
+        else { return false }
+        if last.hold != nil { return true }
+        do {
+            let data = try contents()
+            return try recalled(data, from: last.state).knowsMore(than: decode(data))
+        } catch {
+            return false
+        }
     }
 
     private func save(
         _ change: (inout RecordingState) -> Void,
         since asked: FileStamp?,
         reaching step: (SaveStep) -> Void,
+        onlyToRepair: Bool = false,
         withoutLock lockError: (any Error)? = nil
     ) throws -> RecordingState {
         for _ in 0..<Self.saveAttempts {
             let stamp = fileStamp()
             let before = try contents()
-            let old = try decode(before)
+            let last = LastRecordingState.watched(fileURL)
+            let hold = last?.hold
+            let onFile = try recalled(before, from: last?.state)
+            let old = hold.map { onFile.held(until: $0.until) } ?? onFile
+            if onlyToRepair, hold == nil, try !old.knowsMore(than: decode(before)) { return old }
             var state = old
             change(&state)
             if state.recordsMore(than: old) {
@@ -102,7 +206,9 @@ public struct RecordingControl: Sendable {
             let staged = try stage(data)
             defer { unlink(staged.path) }
             step(.changed)
-            guard try contents() == before, fileStamp() == stamp else { continue }
+            guard try contents() == before, fileStamp() == stamp, last?.hold == hold else {
+                continue
+            }
             try replaceFile(with: staged)
             step(.saved)
             if try contents() == data { return state }
@@ -168,27 +274,45 @@ public struct RecordingControl: Sendable {
         every interval: TimeInterval = 0.5,
         onChange: @escaping @Sendable (RecordingState) -> Void
     ) -> RecordingObservation {
+        observe(every: interval, afterRead: {}, onChange: onChange)
+    }
+
+    func observe(
+        every interval: TimeInterval,
+        afterRead: @escaping @Sendable () -> Void,
+        onChange: @escaping @Sendable (RecordingState) -> Void
+    ) -> RecordingObservation {
         let timer = DispatchSource.makeTimerSource(
             queue: DispatchQueue(label: "io.github.harsha0912.recall.control")
         )
+        let last = LastRecordingState.watch(fileURL)
         var lastStamp = fileStamp()
-        let observation = RecordingObservation(timer: timer, initial: try? read())
+        var lastHoldChanges = holdChanges
+        var unrepaired = needsRepair()
+        let observation = RecordingObservation(timer: timer, last: last, initial: try? read())
         let latest = observation.latest
-        timer.schedule(
-            deadline: .now() + interval,
-            repeating: interval,
-            leeway: .milliseconds(Int(interval * 500))
-        )
+        let leeway = DispatchTimeInterval.milliseconds(Int(interval * 500))
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: leeway)
+        last.whenHeld(observation.id) {
+            timer.schedule(deadline: .now(), repeating: interval, leeway: leeway)
+        }
         timer.setEventHandler {
             let stamp = fileStamp()
+            let holds = holdChanges
             let previous = latest.withLock { value in
                 defer { value.retry = false }
                 return value
             }
-            guard stamp == nil || stamp != lastStamp || previous.state == nil || previous.retry
+            guard
+                stamp == nil || stamp != lastStamp || previous.state == nil || previous.retry
+                    || unrepaired || holdsUnsavedPause || holds != lastHoldChanges
             else { return }
             lastStamp = stamp
+            lastHoldChanges = holds
             let now = try? read()
+            afterRead()
+            unrepaired = needsRepair()
+            if unrepaired { _ = try? repair() }
             latest.withLock { $0.state = now }
             if now != previous.state || previous.retry {
                 onChange(now ?? .unreadable)
@@ -243,12 +367,15 @@ enum FileStamp: Equatable {
 
 public final class RecordingObservation: Sendable {
     private let timer: any DispatchSourceTimer
+    private let last: LastRecordingState
+    let id = UUID()
 
     package let initial: RecordingState
     fileprivate let latest: OSAllocatedUnfairLock<(state: RecordingState?, retry: Bool)>
 
-    init(timer: any DispatchSourceTimer, initial: RecordingState?) {
+    init(timer: any DispatchSourceTimer, last: LastRecordingState, initial: RecordingState?) {
         self.timer = timer
+        self.last = last
         self.initial = initial ?? .unreadable
         latest = OSAllocatedUnfairLock(initialState: (state: initial, retry: false))
     }
@@ -262,10 +389,12 @@ public final class RecordingObservation: Sendable {
     }
 
     public func cancel() {
+        last.whenHeld(id, nil)
         timer.cancel()
     }
 
     deinit {
+        last.whenHeld(id, nil)
         timer.cancel()
     }
 }
@@ -274,12 +403,17 @@ public struct RecordingControlError: Error, Equatable, CustomStringConvertible {
     public var path: String
     public var reason: String
     public var isUnsavedChange = false
+    public var isPausedAnyway = false
 
     public var description: String {
+        guard !isPausedAnyway else {
+            return "Recall is paused, but could not save that in \(path): \(reason) "
+                + "It keeps trying. Until then, a restart may not keep the pause."
+        }
         guard !isUnsavedChange else { return "Could not change \(path): \(reason)" }
         return "Cannot read \(path): \(reason) The Recall app stays paused until this is fixed. "
             + "Quit Recall from its menu. Make sure the file is an ordinary file you can open, "
-            + "holding only {\"paused\": true, \"visualRecordEnabled\": false}. Then open Recall "
+            + "holding only {\"paused\": true}. Then open Recall "
             + "again and choose your switches before you resume. "
             + "Do not delete it, because it holds your recording switches."
     }

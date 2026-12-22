@@ -339,6 +339,7 @@ private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
         let at = ISO8601DateFormatter().string(from: start.addingTimeInterval(0.4))
         let url = try #require(URL(string: "http://127.0.0.1:\(port)/v1/frame?at=\(at)"))
         var request = URLRequest(url: url)
+        request.timeoutInterval = 300
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         return (response as? HTTPURLResponse)?.statusCode ?? 0

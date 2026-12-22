@@ -24,7 +24,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         context: CaptureContext,
         start: Date,
         end: Date,
+        noticed: Date?,
         app: MeetingApp,
+        microphoneOnly: Bool,
+        soundLost: Bool,
+        soundCameLate: Bool,
         isIncomplete: @escaping @MainActor () -> Bool,
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -36,6 +40,10 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: range,
             app: app,
+            noticed: noticed,
+            microphoneOnly: microphoneOnly,
+            soundLost: soundLost,
+            soundCameLate: soundCameLate,
             isIncomplete: isIncomplete,
             canAccess: canAccess
         )
@@ -88,6 +96,10 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
 final class MeetingNotesModel: ObservableObject {
     let range: MeetingNotesRange
     let app: MeetingApp
+    private let noticed: Date?
+    let microphoneOnly: Bool
+    let soundLost: Bool
+    let soundCameLate: Bool
     @Published var draft = MeetingNotesDraft()
     private var edited = false
 
@@ -108,6 +120,8 @@ final class MeetingNotesModel: ObservableObject {
     private var canAccess: (@MainActor () -> Bool)?
     private let isIncomplete: @MainActor () -> Bool
     @Published private(set) var incomplete = false
+    @Published private(set) var endsMidSpeech = false
+    var missesTheEnd: Bool { incomplete || endsMidSpeech }
     static let incompleteNote = "Coverage is incomplete. The end of this call may be missing."
     private var task: Task<Void, Never>?
     private var generation = UUID()
@@ -116,6 +130,10 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        noticed: Date? = nil,
+        microphoneOnly: Bool = false,
+        soundLost: Bool = false,
+        soundCameLate: Bool = false,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
     ) {
@@ -124,6 +142,10 @@ final class MeetingNotesModel: ObservableObject {
         self.context = context
         self.range = range
         self.app = app
+        self.noticed = noticed
+        self.microphoneOnly = microphoneOnly
+        self.soundLost = soundLost
+        self.soundCameLate = soundCameLate
         self.canAccess = canAccess
     }
 
@@ -154,17 +176,19 @@ final class MeetingNotesModel: ObservableObject {
         if !edited { draft.notes = "" }
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, app] in
+        task = Task { [weak self, range, microphoneOnly, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
-                    app: app
+                    micOnly: microphoneOnly,
+                    noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
                     return
                 }
                 lines = preview.lines
+                endsMidSpeech = preview.endsMidSpeech
                 if edited && !previous.isSubset(of: Set(lines.compactMap(\.recordID))) {
                     feedback =
                         "Some quotes are no longer available. Review your edited draft before copying."
@@ -172,7 +196,7 @@ final class MeetingNotesModel: ObservableObject {
                 if !edited {
                     draft.notes = MeetingHighlights.draft(
                         lines: preview.lines,
-                        partial: preview.partial || incomplete
+                        partial: preview.partial || missesTheEnd
                     )
                 }
                 loading = false
@@ -224,9 +248,30 @@ final class MeetingNotesModel: ObservableObject {
         }
     }
 
+    var source: String {
+        guard microphoneOnly else {
+            return "Microphone and system audio may include unrelated speech."
+        }
+        let missing =
+            app == .meet
+            ? "Google Meet’s sound isn’t recorded yet" : "\(app.displayName)’s sound wasn’t added"
+        return
+            "Microphone only. \(missing), so other people may be missing. May include unrelated speech."
+    }
+
+    var gap: String {
+        if soundCameLate {
+            return
+                "Coverage is incomplete. \(app.displayName)’s sound was on for only part of this call, so other people may be missing."
+        }
+        return soundLost
+            ? "Coverage is incomplete. \(app.displayName)’s sound stopped during this call, so other people may be missing."
+            : Self.incompleteNote
+    }
+
     var contextText: String {
-        let text = draft.context(range: range, app: app)
-        return incomplete ? text + "\n" + Self.incompleteNote : text
+        let text = draft.context(range: range, micOnly: microphoneOnly)
+        return missesTheEnd ? text + "\n" + gap : text
     }
 
     func copy(notes: Bool) {
@@ -312,9 +357,7 @@ private struct MeetingNotesView: View {
                     .border(.secondary.opacity(0.3))
                 Text("Transcript preview").font(.headline)
                 Text(
-                    model.app == .zoom
-                        ? "Microphone only. May include unrelated speech."
-                        : "Microphone and system audio may include unrelated speech."
+                    model.source
                 )
                 .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
@@ -330,8 +373,8 @@ private struct MeetingNotesView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: 188)
-                if model.incomplete {
-                    Label(MeetingNotesModel.incompleteNote, systemImage: "exclamationmark.triangle")
+                if model.missesTheEnd {
+                    Label(model.gap, systemImage: "exclamationmark.triangle")
                         .font(.callout)
                 }
                 Text(model.status).font(.caption).foregroundStyle(.secondary)

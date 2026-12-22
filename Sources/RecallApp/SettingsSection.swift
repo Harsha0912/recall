@@ -113,6 +113,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     "When off, screen text is still saved, except from apps Recall can only read as a picture."
                 )
             )
+            if state.control.videoIsUnknown {
+                button("Keep Screen Video Off", .control(.keepVisualRecordOff))
+            }
             entries += Self.steadyTrialEntries(for: state)
             button(
                 "Keep Browser Video Without an Address",

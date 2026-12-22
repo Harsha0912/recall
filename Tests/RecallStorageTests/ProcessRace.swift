@@ -50,16 +50,6 @@ struct ProcessRace {
     }
 }
 
-func onGCDThread<Value: Sendable>(
-    _ work: @escaping @Sendable () throws -> Value
-) async throws -> Value {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            continuation.resume(with: Swift.Result { try work() })
-        }
-    }
-}
-
 func makeTemporaryFolder(_ name: String) throws -> URL {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-\(name)-\(UUID().uuidString)")

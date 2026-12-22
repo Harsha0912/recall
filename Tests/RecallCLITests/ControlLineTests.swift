@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallKit
 import RecallProcessTestSupport
 import Testing
@@ -11,8 +12,9 @@ private struct Folder {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-control-line-\(UUID().uuidString)")
 
-    init() throws {
+    init(savedSwitches: Bool = true) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if savedSwitches { try RecordingControl(dataDirectory: url).write(RecordingState()) }
     }
 
     func remove() { try? FileManager.default.removeItem(at: url) }
@@ -42,6 +44,10 @@ private struct Folder {
     }
 
     func recall(_ arguments: String...) async throws -> [String] {
+        try await recall(arguments)
+    }
+
+    func recall(_ arguments: [String]) async throws -> [String] {
         let result = try await runProcess(
             Bundle(for: Marker.self).bundleURL.deletingLastPathComponent()
                 .appendingPathComponent("recall"),
@@ -68,10 +74,10 @@ private func deadPID() async throws -> Int32 {
 }
 
 @Test func resumeDoesNotSayRecordingWhenRecallNeverRan() async throws {
-    let folder = try Folder()
+    let folder = try Folder(savedSwitches: false)
     defer { folder.remove() }
     let lines = try await folder.recall("resume")
-    #expect(lines.first == "not paused, call mode off, visual record on")
+    #expect(lines.first == "not paused, call mode off, visual record off")
     #expect(lines[1].contains("has not run") && lines[1].contains("Open Recall"))
     let switches = try await folder.switches()
     #expect(switches.hasPrefix("Switches:      not paused,"))
@@ -143,6 +149,7 @@ func resumeNamesAMissingAccessibilityPermission(state: AppStatus.State) async th
     let text = try await folder.recall("resume").joined(separator: "\n")
     #expect(text.hasPrefix("not paused,"))
     #expect(text.contains("may not be recording"))
+    #expect(text.contains("If it says Pause Not Saved, do not quit Recall"))
 }
 
 @Test func aProblemStaysVisibleAfterRecallGoesQuiet() async throws {
@@ -186,7 +193,7 @@ func otherRecordingIsMentionedOnlyWhenSomethingCanStillRecord(
 
 @Test(
     arguments: [
-        (.paused, nil, "is starting to record"), (.starting, nil, "is starting to record"),
+        (.paused, nil, "before you quit Recall"), (.starting, nil, "is starting to record"),
         (.paused, "screen locked", "is waiting (screen locked)"),
         (.error, "disk full", "reported a problem"),
     ] as [(AppStatus.State, String?, String)]
@@ -211,6 +218,54 @@ func resumeSaysWhatARunningRecallIsWaitingFor(
     let text = try await folder.recall("resume").joined(separator: "\n")
     #expect(text.hasPrefix("not paused,"))
     #expect(text.contains("Cannot tell"))
+}
+
+@Test func withoutSavedSwitchesStatusSaysPausedUntilSomeoneResumes() async throws {
+    let folder = try Folder(savedSwitches: false)
+    defer { folder.remove() }
+    try folder.write(.paused)
+    let before = try await folder.switches()
+    #expect(before.hasPrefix("Switches:      paused, call mode off, visual record off"))
+    #expect(try await folder.recall("resume").first?.hasPrefix("not paused,") == true)
+    #expect(try await folder.switches().hasPrefix("Switches:      not paused,"))
+}
+
+@Test(arguments: [["pause"], ["call-mode", "on"], ["call-mode", "off"]])
+func onlyResumeStartsRecordingWithoutSavedSwitches(command: [String]) async throws {
+    let folder = try Folder(savedSwitches: false)
+    defer { folder.remove() }
+    try folder.write(.paused)
+    let first = try #require(try await folder.recall(command).first)
+    #expect(first.hasPrefix("paused,") && first.hasSuffix("visual record off"))
+    #expect(try await folder.switches().hasPrefix("Switches:      paused,"))
+    #expect(try RecordingControl(dataDirectory: folder.url).read().paused)
+}
+
+@Test func aLostScreenVideoChoiceIsNamedUntilSomeoneChooses() async throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let file = RecordingControl(dataDirectory: folder.url).fileURL
+    try folder.write(.recording)
+    let line = "Screen video is off because no choice is saved for it."
+    for saved in [#"{"paused": true}"#, #"{"paused": false}"#] {
+        try Data(saved.utf8).write(to: file)
+        #expect(try await folder.switches().contains(line))
+    }
+    #expect(try await folder.recall("resume").contains { $0.hasPrefix(line) })
+    let config = folder.url.appendingPathComponent("config.json")
+    try Data(#"{"visualRecord": {"enabled": false}}"#.utf8).write(to: config)
+    #expect(try await !folder.recall("status").joined().contains(line))
+    try FileManager.default.removeItem(at: config)
+    #expect(try await folder.recall("status").joined().contains(line))
+    try RecordingControl(dataDirectory: folder.url).update { $0.visualRecordEnabled = false }
+    #expect(try await !folder.recall("status").joined().contains(line))
+}
+
+@Test func aFolderRecallNeverUsedHasNoLostScreenVideoChoice() async throws {
+    let folder = try Folder(savedSwitches: false)
+    defer { folder.remove() }
+    #expect(try await !folder.recall("resume").joined().contains("no choice is saved"))
+    #expect(try await !folder.recall("status").joined().contains("no choice is saved"))
 }
 
 @Test func pauseStaysOneLineWhateverRecallIsDoing() async throws {
