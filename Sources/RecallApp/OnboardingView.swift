@@ -12,53 +12,60 @@ struct OnboardingView: View {
     @State private var connecting = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
-            Text(
-                "Choose what to record. For searchable screen text, allow Accessibility. "
-                    + "You can use local search without an AI app."
-            )
-            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: PanelMetrics.edge) {
+            VStack(alignment: .leading, spacing: PanelMetrics.tight) {
+                Text("Welcome to Recall").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Choose what to record. Local search works without an AI app.")
+                    .foregroundStyle(.secondary)
+            }
 
-            ForEach(model.steps) { step in
-                OnboardingStepRow(step: step) {
-                    Task { await model.allow(step.permission) }
+            OnboardingCard {
+                ForEach(Array(model.steps.enumerated()), id: \.element.id) { index, step in
+                    if index > 0 { Divider() }
+                    OnboardingStepRow(step: step) {
+                        Task { await model.allow(step.permission) }
+                    }
                 }
             }
 
             if model.menuBarIconHidden {
                 Text(MenuBarHint.welcomeLine)
-                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
+                    .padding(PanelMetrics.gap)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
+                    .background(
+                        .yellow.opacity(0.18),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
             }
 
-            if let claudeCommand { connectClaude(claudeCommand) }
-
-            Toggle("Start Recall when I log in", isOn: startAtLogin)
-            if let message = model.loginItemMessage {
-                Text(message).font(.footnote).foregroundStyle(.secondary)
+            OnboardingCard {
+                Toggle(isOn: startAtLogin) {
+                    Text("Start Recall when I log in")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                if let message = model.loginItemMessage { SettingsNote(message) }
+                if let claudeCommand {
+                    Divider()
+                    connectClaude(claudeCommand)
+                }
             }
 
             privacySummary
 
-            HStack {
-                Text(
-                    "Skip for now leaves recording as it is. If paused, choose "
-                        + "Resume Recording in the Recall menu when you’re ready."
+            HStack(spacing: PanelMetrics.gap) {
+                SettingsNote(
+                    "Skipping leaves recording as it is. If it’s paused, choose Resume Recording in the Recall menu when you’re ready."
                 )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Skip for now", action: onSkip)
-                Button("Start recording", action: onFinish)
+                Button("Skip for Now", action: onSkip).fixedSize()
+                Button("Start Recording", action: onFinish)
                     .buttonStyle(.borderedProminent)
+                    .fixedSize()
             }
         }
-        .padding(24)
+        .padding(PanelMetrics.edge)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -70,10 +77,9 @@ struct OnboardingView: View {
     private func connectClaude(_ claudeCommand: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Connect to Claude Code (optional)").font(.headline)
+                Text("Connect to Claude Code (optional)")
                 Text(
-                    "Connect replaces your user-level Recall entry. Skip this if you already "
-                        + "have one. Claude Code can send results to its model provider."
+                    "Claude Code can send results to its model provider. Connecting replaces your user-level Recall entry, so skip this if you already have one."
                 )
                 if connected == false {
                     Text(
@@ -110,27 +116,36 @@ struct OnboardingView: View {
     }
 
     private var privacySummary: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Your privacy").font(.headline)
+        VStack(alignment: .leading, spacing: PanelMetrics.tight) {
+            Label("Your privacy", systemImage: "lock.fill").font(.headline)
             Text(
-                "Recall encrypts your history on this Mac with keys in Keychain. "
-                    + "Backups you set up separately can store copies elsewhere. "
-                    + "Compatible AI apps you connect can search your history and send "
-                    + "results to their providers."
+                "Your history is encrypted on this Mac, with keys in Keychain. AI apps you "
+                    + "connect can search it and send results to their providers. Backups you "
+                    + "set up separately can store copies elsewhere."
             )
-            Text("Use Pause Recording or Delete Recent in the Recall menu.")
             Text(
-                "To remove local history, choose Settings → Storage → Open Data Folder. "
-                    + "Close connected apps and stop other Recall commands. Choose Quit & Close "
-                    + "AI Connections. Once Recall quits, move the folder to the Trash. "
-                    + "Other copies may remain."
+                "Pause or delete recent history from the Recall menu. To remove all of it, "
+                    + "choose Settings → Storage → Open Data Folder. Close connected apps and "
+                    + "stop other Recall commands. Choose Quit & Close AI Connections. Once "
+                    + "Recall quits, move the folder to the Trash. Other copies may remain."
             )
         }
-        .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, PanelMetrics.gap)
+    }
+}
+
+struct OnboardingCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) { content }
+            .padding(PanelMetrics.gap)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                .quaternary.opacity(0.5),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
     }
 }
 
@@ -177,7 +192,7 @@ struct OnboardingDoneView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24)
+        .padding(PanelMetrics.edge)
         .frame(width: 560)
         .task {
             while !Task.isCancelled {
@@ -199,17 +214,21 @@ struct OnboardingStepRow: View {
                 .font(.title2)
                 .accessibilityLabel(step.isDone ? "Allowed" : "Not allowed yet")
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.title).font(.headline)
-                Text(step.why)
-                if let note = step.note {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                }
+                Text(step.title)
+                SettingsNote(
+                    [step.why, step.note].compactMap { $0 }.joined(
+                        separator: " "
+                    )
+                )
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(step.buttonTitle, action: onAllow)
-                .disabled(step.isDone)
-                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            if step.isDone {
+                Text(step.buttonTitle).accessibilityHidden(true)
+            } else {
+                Button(step.buttonTitle, action: onAllow)
+                    .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            }
         }
     }
 }
