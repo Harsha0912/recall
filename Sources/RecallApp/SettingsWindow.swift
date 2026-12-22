@@ -167,10 +167,16 @@ final class SettingsModel {
         }
     }
 
+    var shown: MenuState {
+        var shown = state
+        if let meetings { shown.meeting = meetings.status }
+        return shown
+    }
+
     var entries: [MenuEntry] { entries(in: section) }
 
     private func entries(in section: SettingsSection) -> [MenuEntry] {
-        var snapshot = state
+        var snapshot = shown
         snapshot.claudeLine = receipt
         if quickSearchShortcut != nil { snapshot.searchHotKey = nil }
         var entries = section.entries(for: snapshot)
@@ -362,6 +368,7 @@ struct SettingsView: View {
                     MeetingSettings(
                         controller: meetings,
                         manual: model.state.control.callMode,
+                        caption: model.shown.meetingCaption,
                         mark: model.mark,
                         review: { model.handle(.reviewMeeting($0)) }
                     )
