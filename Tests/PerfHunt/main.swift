@@ -58,6 +58,10 @@ case "gen":
     try PerfHistory.generate(in: place, days: Int(number(2, 90)), perDay: Int(number(3, 1_200)), live: 400)
 case "prefix":
     try PrefixRuns.run(words[1], limit: Int(number(2, 60)))
+case "once":
+    try OnceRuns.run(words[1], limit: Int(number(2, 60)))
+case "turns":
+    try await WaitRuns.turns()
 case "wait":
     try await WaitRuns.run()
 case "hold":
