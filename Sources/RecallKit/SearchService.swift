@@ -49,7 +49,10 @@ public struct SearchService: Sendable {
                 note = "Keyword search only. Meaning search failed."
             }
         }
-        let items = lists.fused(limit: request.limit)
+        let items = lists.fused(
+            limit: request.limit,
+            groupingSpeech: request.groupsRepeatedSpeech
+        )
         if note == nil, lists.onlyWeakMatches(items) {
             note = Self.weakMatchNote
         }

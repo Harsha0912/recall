@@ -69,6 +69,13 @@ final class VisualUser: @unchecked Sendable {
     let submissions = VisualLocks<[UUID]>([])
     let before = VisualLocks<(@Sendable (VisualPending) async -> Void)?>(nil)
     let gate = VisualLocks<VisualGate?>(nil)
+    let now = VisualLocks(ContinuousClock.now)
+    let held = VisualLocks<VisualLocks<Bool>?>(nil)
+    let withheld = VisualLocks<[Int64: VisualWithheld]>([:])
+    private let resting = VisualLocks<Set<UUID>>([])
+    private let previewing = VisualLocks(0)
+    private let stillPolls = VisualLocks(0)
+    private static let longestStall = 12_000
 
     init(queries: RecallQueries, origin: any VisualOrigin) {
         self.queries = queries
@@ -86,8 +93,33 @@ final class VisualUser: @unchecked Sendable {
         }
     }
 
+    func pause(_ duration: Duration, limits: VisualLimits) async throws {
+        if duration == limits.poll {
+            if held.value?.value == true {
+                now.update { $0 += limits.wait }
+            } else if isHoldingBack {
+                now.update { $0 += duration }
+            } else {
+                let polls = stillPolls.update { count in
+                    count += 1
+                    return count
+                }
+                if polls == Self.longestStall { Issue.record("The reviewer never finished.") }
+                if polls >= Self.longestStall { now.update { $0 += limits.wait } }
+            }
+        }
+        try await Task.sleep(for: duration)
+    }
+
+    private var isHoldingBack: Bool {
+        guard let gate = gate.value else { return true }
+        return resting.value.contains { gate.status(attempt: $0) == .awaiting }
+    }
+
     func eventually(_ condition: (VisualUser) -> Bool) async -> Bool {
-        for _ in 0..<400 where !condition(self) {
+        var idle = 0
+        for _ in 0..<Self.longestStall where idle < 400 && !condition(self) {
+            if previewing.value == 0 { idle += 1 }
             try? await Task.sleep(for: .milliseconds(5))
         }
         return condition(self)
@@ -98,7 +130,15 @@ final class VisualUser: @unchecked Sendable {
     }
 
     func review(_ pending: VisualPending) async {
+        resting.update { _ = $0.insert(pending.attempt) }
         await before.value?(pending)
+        resting.update { _ = $0.remove(pending.attempt) }
+        previewing.update { $0 += 1 }
+        defer {
+            resting.update { _ = $0.insert(pending.attempt) }
+            previewing.update { $0 -= 1 }
+            stillPolls.update { $0 = 0 }
+        }
         guard let gate = gate.value else { return }
         let wanted = plans.update { plans in
             pending.candidates.compactMap { id in plans.removeValue(forKey: id).map { (id, $0) } }
@@ -118,11 +158,16 @@ final class VisualUser: @unchecked Sendable {
                         sha256: String(repeating: "0", count: 64)
                     )
                 )
-            } else if case .success(let still) = await queries.visualPreview(
-                frameID: id,
-                origin: origin
-            ) {
-                stills.append(VisualApprovedStill(still))
+            } else {
+                switch await queries.visualPreview(frameID: id, origin: origin) {
+                case .success(let still):
+                    stills.append(VisualApprovedStill(still))
+                case .failure(let reason):
+                    withheld.update { $0[id] = reason }
+                    print("Screen preview of frame \(id) withheld: \(reason)")
+                    gate.previewUnavailable(pending.attempt)
+                    return
+                }
             }
         }
         guard !stills.isEmpty else {
@@ -259,7 +304,9 @@ struct VisualFixture {
             origin: origin,
             locked: { locked.value },
             limits: limits,
-            onEvent: { user.handle($0) }
+            onEvent: { user.handle($0) },
+            clock: { user.now.value },
+            pause: { try await user.pause($0, limits: limits) }
         )
         user.gate.update { $0 = gate }
         return VisualFixture(
@@ -310,7 +357,9 @@ struct VisualFixture {
     }
 
     func connect() throws -> VisualConnection {
-        try gate.attest(Self.evidence(registration: registration)).get()
+        try gate.attest(
+            Self.evidence(registration: registration, observedAt: user.now.value)
+        ).get()
     }
 
     static func media(

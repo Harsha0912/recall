@@ -42,7 +42,7 @@ struct ResultLists {
         lists.append(adjacent.isEmpty ? keys : adjacent + keys)
     }
 
-    func fused(limit: Int) -> [SearchItem] {
+    func fused(limit: Int, groupingSpeech: Bool = false) -> [SearchItem] {
         let ranked = RankFusion.fuse(lists).compactMap { entry -> SearchItem? in
             guard var item = items[entry.key] else { return nil }
             item.score = entry.score
@@ -50,7 +50,10 @@ struct ResultLists {
                 weakMatches.contains(entry.key) && !item.foundBy.contains(.keyword)
             return item
         }
-        return Array(Diversify.apply(ranked).prefix(limit))
+        let distinct = Diversify.apply(ranked)
+        return Array(
+            (groupingSpeech ? Diversify.groupSpeech(distinct) : distinct).prefix(limit)
+        )
     }
 
     private static func key(for source: SearchItem.Source) -> String {

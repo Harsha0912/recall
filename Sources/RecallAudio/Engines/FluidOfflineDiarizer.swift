@@ -4,6 +4,14 @@ import Foundation
 public actor FluidOfflineDiarizer: Diarizer {
     public static let modelName = "speaker diarization (offline)"
 
+    static let windowsPerBatch = 8
+
+    static var config: OfflineDiarizerConfig {
+        var config = OfflineDiarizerConfig.default
+        config.segmentation.batchSize = windowsPerBatch
+        return config
+    }
+
     private let progress: ModelProgressHandler?
     private var manager: SharedManager?
     private var lastFailure: (date: Date, error: TranscriptionError)?
@@ -47,7 +55,7 @@ public actor FluidOfflineDiarizer: Diarizer {
         }
         do {
             progress?(Self.modelName, 0)
-            let loaded = SharedManager(value: OfflineDiarizerManager(config: .default))
+            let loaded = SharedManager(value: OfflineDiarizerManager(config: Self.config))
             try await loaded.value.prepareModels()
             progress?(Self.modelName, 1)
             if let manager {

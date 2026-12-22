@@ -190,6 +190,6 @@ private func folder() throws -> URL {
             "mcp", "add", "--scope", "user", "recall-visual", "--", launch.command,
         ] + launch.arguments
     )
-    #expect(launch.claudeCommand.hasPrefix("claude mcp remove --scope user recall-visual"))
+    #expect(launch.claudeCommand.hasPrefix("claude mcp add --scope user recall-visual -- "))
     #expect(!launch.claudeCommand.contains("recall mcp"))
 }

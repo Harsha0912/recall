@@ -228,3 +228,47 @@ private let shippedRecall = URL(fileURLWithPath: "/Applications/Recall.app/Conte
     )
     #expect(try store.registration(for: .t3) == nil)
 }
+
+@Test func connectVisualLeavesADifferentClaudeEntryAndRegistersNothing() throws {
+    let root = try visualFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appendingPathComponent("home")
+    let data = root.appendingPathComponent("data")
+    for folder in [home, data] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+    let claude = home.appendingPathComponent("claude")
+    try Data("#!/bin/sh\ntouch \"$HOME/ran\"\n".utf8).write(to: claude)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+    let config = home.appendingPathComponent(".claude.json")
+    let custom = Data(#"{"mcpServers":{"recall-visual":{"command":"/mine","args":[]}}}"#.utf8)
+    try custom.write(to: config)
+    let command = try ConnectCommand.parse(["--visual", "--data-dir", data.path])
+
+    #expect(throws: ExitCode.self) {
+        try command.runVisual(
+            .claudeCode,
+            recall: shippedRecall,
+            relay: true,
+            path: home.path,
+            environment: ["HOME": home.path],
+            signedForImages: { true }
+        )
+    }
+
+    #expect(try FileManager.default.contentsOfDirectory(atPath: data.path).isEmpty)
+    #expect(try Data(contentsOf: config) == custom)
+    #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent("ran").path))
+}
+
+@Test func replaceIsOnlyForConnectingClaude() throws {
+    #expect(try ConnectCommand.parse(["--replace"]).replace)
+    #expect(try ConnectCommand.parse(["--visual", "--replace"]).replace)
+    #expect(try !ConnectCommand.parse([]).replace)
+    for refused in [
+        ["--client", "codex", "--replace"], ["--client", "t3", "--visual", "--replace"],
+        ["--visual", "--revoke", "--replace"],
+    ] {
+        #expect(throws: (any Error).self) { try ConnectCommand.parse(refused) }
+    }
+}

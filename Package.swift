@@ -148,7 +148,10 @@ let package = Package(
         ),
         .testTarget(
             name: "RecallAudioTests",
-            dependencies: ["RecallAudio", "RecallCore", "RecallStorage"]
+            dependencies: [
+                "RecallAudio", "RecallCore", "RecallStorage",
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ]
         ),
         .testTarget(
             name: "RecallEmbeddingsTests",

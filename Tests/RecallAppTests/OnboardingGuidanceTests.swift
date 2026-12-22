@@ -71,7 +71,7 @@ struct OnboardingGuidanceTests {
                 OnboardingView(
                     model: model,
                     claudeCommand: command,
-                    runConnect: { false },
+                    runConnect: { _ in .failed(1) },
                     onSkip: {},
                     onFinish: {}
                 )
@@ -84,7 +84,7 @@ struct OnboardingGuidanceTests {
             #expect(welcome.contains("Quit & Close AI Connections"))
             #expect(welcome.contains("Other copies may remain"))
             #expect(!welcome.contains("unless you connect Claude"))
-            #expect(welcome.contains("replaces your user-level Recall entry") == (command != nil))
+            #expect(welcome.contains("asks before replacing it") == (command != nil))
             if command != nil {
                 try press("Connect", in: window)
                 for _ in 0..<80 where !text(in: window).contains("Setup couldn’t finish") {
@@ -97,6 +97,106 @@ struct OnboardingGuidanceTests {
                 #expect(!failed.contains("Added to Claude Code"))
             }
         }
+    }
+
+    @Test func welcomeReplacesADifferentEntryOnlyAfterAsking() async throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-welcome-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data(#"{"mcpServers":{"recall":{"command":"/Tools/my-recall","args":["mcp"]}}}"#.utf8)
+            .write(to: home.appendingPathComponent(".claude.json"))
+        let entry = try #require(
+            try ClaudeEntry.saved("recall", environment: ["HOME": home.path])
+        )
+        let model = OnboardingModel(
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: {
+                PermissionReport(
+                    accessibility: .denied,
+                    screenRecording: .denied,
+                    microphone: .notAsked
+                )
+            },
+            ask: { _ in Issue.record("Unexpected permission request") },
+            openSettings: { _ in Issue.record("Unexpected settings change") }
+        )
+        let window = host(
+            OnboardingView(
+                model: model,
+                claudeCommand: "sample command",
+                runConnect: { $0 == entry ? .added : .different(entry) },
+                onSkip: {},
+                onFinish: {}
+            )
+        )
+        #expect(!text(in: window).contains("different Recall entry. Nothing"))
+        try press("Connect", in: window)
+        try await wait(for: "It runs /Tools/my-recall mcp.", in: window)
+        #expect(text(in: window).contains("Nothing was changed"))
+        #expect(!text(in: window).contains("sample command"))
+        try press("Replace Entry", in: window)
+        try await wait(for: "Added to Claude Code", in: window)
+        #expect(!text(in: window).contains("my-recall"))
+    }
+
+    @Test func theAppReplacesOnlyTheEntryItShowed() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall-app-connect-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let claude = home.appendingPathComponent("claude")
+        try Data("#!/bin/sh\ntouch \"$HOME/ran\"\nexit 1\n".utf8).write(to: claude)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        let environment = ["HOME": home.path, "PATH": home.path + ":/usr/bin:/bin"]
+        let setup = ClaudeSetup(
+            recall: URL(fileURLWithPath: "/Applications/Recall.app/Contents/MacOS/recall"),
+            dataDirectory: home
+        )
+        func save(_ command: String) throws -> ClaudeEntry {
+            try Data("{\"mcpServers\":{\"recall\":{\"command\":\"\(command)\"}}}".utf8)
+                .write(to: home.appendingPathComponent(".claude.json"))
+            return try #require(try ClaudeEntry.saved("recall", environment: environment))
+        }
+        let ran = home.appendingPathComponent("ran").path
+        let shown = try save("/first")
+        let current = try save("/second")
+
+        for reviewed in [nil, shown] {
+            #expect(
+                setup.connectFromApp(replacing: reviewed, environment: environment)
+                    == .different(current)
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: ran))
+        #expect(
+            setup.connectFromApp(replacing: current, environment: environment)
+                == .restored(1, copy: nil)
+        )
+        #expect(FileManager.default.fileExists(atPath: ran))
+    }
+
+    @Test func welcomeNotesSayWhereTheOldEntryIs() {
+        let copy = URL(fileURLWithPath: "/h/copy.json")
+        #expect(
+            ClaudeConnection.restored(1, copy: nil).welcomeNote.contains(
+                "your old one is still there"
+            )
+        )
+        #expect(ClaudeConnection.restored(0, copy: copy).welcomeNote.contains("in /h/copy.json"))
+        #expect(
+            ClaudeConnection.lost(1, copy: copy).welcomeNote.hasSuffix(
+                #"claude mcp add-json --scope user recall "$(cat '/h/copy.json')""#
+            )
+        )
+    }
+
+    private func wait(for words: String, in window: NSWindow) async throws {
+        for _ in 0..<80 where !text(in: window).contains(words) {
+            try await Task.sleep(for: .milliseconds(10))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        #expect(text(in: window).contains(words))
     }
 
     @Test func completionOpensTheGuideWithoutConnectingAClient() async throws {

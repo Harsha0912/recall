@@ -59,7 +59,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let deletes = buttons(submenu("Delete Recent", in: entries) ?? [])
     #expect(
         deletes.map(\.title) == [
-            "Last 5 minutes…", "Last 15 minutes…", "Last 1 hour…", "Last 24 hours…",
+            "Last 5 Minutes…", "Last 15 Minutes…", "Last Hour…", "Last 24 Hours…",
         ]
     )
     #expect(deletes.map(\.action) == MenuModel.deleteChoices.map { .deleteLast(minutes: $0) })
@@ -391,8 +391,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp remove --scope user recall 2>/dev/null; "
-            + "claude mcp add --scope user recall -- "
+            == "claude mcp add --scope user recall -- "
             + "'/Users/a b/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
 }
@@ -404,8 +403,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         setup.command
-            == "claude mcp remove --scope user recall 2>/dev/null; "
-            + "claude mcp add --scope user recall "
+            == "claude mcp add --scope user recall "
             + #"-e 'RECALL_DATA_DIR=/Volumes/it'\''s mine/Recall' "#
             + "-- '/Applications/Recall.app/Contents/MacOS/recall' mcp"
     )
@@ -497,13 +495,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(buttons(entries).first { $0.action == .openSearchPage }?.isEnabled == true)
     let details = infoLines(SettingsSection.diagnostics.entries(for: state))
     #expect(Array(details.suffix(state.sourceLines.count)) == state.sourceLines)
-    #expect(details.contains("Screen Recording Unavailable"))
+    #expect(details.contains("Screen Recording Access Needed"))
     #expect(details.contains("Shortcut conflict"))
     #expect(details.contains("Drive is full."))
     state.sourceLines.removeFirst()
     #expect(state.menuWarning?.action == .settings(.diagnostics))
     state.lastTick = .needsPermission
-    #expect(state.menuStatus == "Accessibility Unavailable")
+    #expect(state.menuStatus == "Accessibility Access Needed")
     #expect(state.menuWarning?.action == .settings(.permissions))
     state.openFailure = "synthetic failure"
     #expect(state.menuWarning?.action == .retry)
@@ -585,7 +583,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
 @Test(arguments: [
     (
-        "Audio: mic needs Microphone permission, system recording", "Microphone Unavailable",
+        "Audio: mic needs Microphone permission, system recording", "Microphone Access Needed",
         SettingsSection.permissions
     ),
     (

@@ -317,3 +317,51 @@ func unreadableBackupDirectoryReportsIncompleteDeletionAndRetries() throws {
     #expect(report.records.backups.isEmpty)
     #expect(!report.summary.contains("copy"))
 }
+
+@Test func deletingRemovesPlaybackCopiesLeftByEndedProcesses() throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    let playback = folder.appendingPathComponent("playback")
+    try FileManager.default.createDirectory(at: playback, withIntermediateDirectories: true)
+    let ended = playback.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mp4")
+    let running = playback.appendingPathComponent("\(getpid())_\(UUID().uuidString).mp4")
+    for url in [ended, running] { try Data([1]).write(to: url) }
+
+    let report = try RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder),
+        playbackFolder: playback
+    ).deleteLast(minutes: 5)
+
+    #expect(!FileManager.default.fileExists(atPath: ended.path))
+    #expect(FileManager.default.fileExists(atPath: running.path))
+    #expect(!report.hasFailures)
+}
+
+@Test(.enabled(if: geteuid() != 0))
+func aPlaybackCopyThatCannotBeRemovedIsReported() throws {
+    let folder = temporaryFolder()
+    let playback = folder.appendingPathComponent("playback")
+    let manager = FileManager.default
+    defer {
+        try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: playback.path)
+        try? manager.removeItem(at: folder)
+    }
+    let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+    try manager.createDirectory(at: playback, withIntermediateDirectories: true)
+    let ended = playback.appendingPathComponent("\(pid_t.max)_\(UUID().uuidString).mp4")
+    try Data([1]).write(to: ended)
+    let deleter = RecentDeleter(
+        database: database,
+        mediaFolder: MediaFolder(dataDirectory: folder),
+        playbackFolder: playback
+    )
+    try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: playback.path)
+
+    #expect(try deleter.deleteLast(minutes: 5).hasFailures)
+
+    try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: playback.path)
+    #expect(try !deleter.deleteLast(minutes: 5).hasFailures)
+    #expect(!manager.fileExists(atPath: ended.path))
+}

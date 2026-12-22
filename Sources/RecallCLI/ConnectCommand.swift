@@ -36,14 +36,26 @@ struct ConnectCommand: ParsableCommand {
     @Flag(
         help: ArgumentHelp(
             "With --visual, remove the screen image setup and refuse its sessions. "
-                + "For Codex, this removes the matching recall-visual entry and its tool settings."
+                + "This also removes Recall's own recall-visual entry from Claude Code, or the "
+                + "matching one and its tool settings from Codex. Other entries are left alone."
         )
     )
     var revoke = false
 
+    @Flag(
+        help: ArgumentHelp(
+            "Replace a different Recall entry that Claude Code already has. "
+                + "Without this, Recall shows what is there and leaves that entry alone."
+        )
+    )
+    var replace = false
+
     @OptionGroup var data: DataOptions
 
     func validate() throws {
+        if replace, client != .claude || revoke {
+            throw ValidationError("--replace works only when connecting --client claude.")
+        }
         if promptHook, visual {
             throw ValidationError("--prompt-hook does not apply to --visual.")
         }
@@ -90,25 +102,35 @@ struct ConnectCommand: ParsableCommand {
             print("Recall is configured. Start a new Codex session to use it.")
             return
         }
+        try connectClaude(recall: recall)
+    }
+
+    func connectClaude(
+        recall: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws {
         let setup = ClaudeSetup(recall: recall, dataDirectory: data.directory)
-        guard let claude = Self.findClaude(path: path) else {
+        guard let claude = Self.findClaude(path: environment["PATH"]) else {
             print("Claude Code's `claude` command is not on your PATH. Install Claude Code,")
             print("or run this yourself:")
             print(setup.command)
             throw ExitCode.failure
         }
-        print("Running: \(setup.command)")
         fflush(stdout)
-        let status = try setup.connect(using: claude)
-        guard status == 0 else {
-            print("`claude mcp add` failed. Its message above says why.")
-            throw ExitCode(status)
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let settings = ClaudeSetup.settingsFile(
-            home: home,
-            environment: ProcessInfo.processInfo.environment
+        let settings = ClaudeSetup.settingsFile(home: home, environment: environment)
+        let result = setup.connect(
+            using: claude,
+            environment: environment,
+            mayReplace: mayReplace
         )
+        switch result {
+        case .different, .unreadable:
+            turnOffPromptHook(in: settings)
+        case .added, .alreadyConnected, .failed, .restored, .lost:
+            break
+        }
+        try Self.report(result, name: ClaudeSetup.serverName, command: setup.command)
         do {
             try setup.installHook(in: settings, promptHook: promptHook)
             print("Added a SessionStart hook to \(settings.path), so each new session starts")
@@ -127,6 +149,7 @@ struct ConnectCommand: ParsableCommand {
         recall: URL,
         relay: Bool = Self.relayAvailable,
         path: String? = ProcessInfo.processInfo.environment["PATH"],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         signedForImages: () -> Bool = { (try? PeerPolicy.recall()) != nil }
     ) throws {
         let store = VisualRegistrations(dataDirectory: data.directory)
@@ -138,10 +161,13 @@ struct ConnectCommand: ParsableCommand {
             case .t3:
                 break
             case .claudeCode:
-                let claude = Self.findClaude(path: path)
-                if claude.flatMap({ try? VisualLaunch.disconnectClaude(using: $0) }) != 0 {
-                    print(Self.claudeLeftover)
-                }
+                let cleanup = VisualLaunch.disconnectClaude(
+                    using: Self.findClaude(path: path),
+                    recall: recall,
+                    dataDirectory: data.directory,
+                    environment: environment
+                )
+                print(Self.claudeCleanupNote(cleanup))
             case .codex:
                 print(Self.codexCleanupNote(codex.disconnectVisual(removed, path: path)))
             }
@@ -166,29 +192,121 @@ struct ConnectCommand: ParsableCommand {
                 registration: try store.register(kind, now: Date())
             )
         }
+        func isRecallEntry(_ entry: ClaudeEntry) -> Bool {
+            VisualLaunch.isRecallEntry(entry, recall: recall, dataDirectory: data.directory)
+        }
         switch kind {
         case .t3:
             let entry = try registeredLaunch().t3Entry
             print("Add this MCP server in T3 Code, scoped to one project:")
             print(entry)
         case .claudeCode:
+            let claude = Self.findClaude(path: path)
+            if claude != nil, !replace, try store.registration(for: kind) == nil {
+                try Self.requireNoEntry(
+                    named: VisualLaunch.serverName,
+                    environment: environment,
+                    except: isRecallEntry
+                )
+            }
             let launch = try registeredLaunch()
-            guard let claude = Self.findClaude(path: path) else {
+            guard let claude else {
                 print("Claude Code's `claude` command is not on your PATH. Run this yourself:")
                 print(launch.claudeCommand)
                 throw ExitCode.failure
             }
-            print("Running: \(launch.claudeCommand)")
             fflush(stdout)
-            let status = try launch.connectClaude(using: claude)
-            guard status == 0 else {
-                print("`claude mcp add` failed. Its message above says why.")
-                throw ExitCode(status)
-            }
+            try Self.report(
+                launch.connectClaude(
+                    using: claude,
+                    environment: environment,
+                    mayReplace: { isRecallEntry($0) || mayReplace($0) }
+                ),
+                name: VisualLaunch.serverName,
+                command: launch.claudeCommand
+            )
         case .codex:
             try codex.connectVisual(path: path, now: Date())
         }
         print(Self.visualNote(kind))
+    }
+
+    private func mayReplace(_ entry: ClaudeEntry) -> Bool {
+        guard replace else { return false }
+        print("Replacing the old entry. \(entry.summary) A copy stays next to Claude Code’s")
+        print("settings until the new one is confirmed.")
+        fflush(stdout)
+        return true
+    }
+
+    private func turnOffPromptHook(in settings: URL) {
+        guard !promptHook else {
+            print("The prompt hook wasn’t added.")
+            return
+        }
+        do {
+            guard try ClaudeSetup.removePromptHook(in: settings) else { return }
+            print("Turned off the Recall prompt hook in \(settings.path).")
+        } catch {
+            print("Could not check the Recall prompt hook in \(settings.path): \(error)")
+        }
+    }
+
+    static func requireNoEntry(
+        named name: String,
+        environment: [String: String],
+        except isAllowed: (ClaudeEntry) -> Bool
+    ) throws {
+        let found: ClaudeConnection
+        do {
+            guard let entry = try ClaudeEntry.saved(name, environment: environment),
+                !isAllowed(entry)
+            else { return }
+            found = .different(entry)
+        } catch {
+            found = .unreadable
+        }
+        try report(found, name: name, command: "")
+    }
+
+    static func report(_ result: ClaudeConnection, name: String, command: String) throws {
+        print(connectionNote(result, name: name, command: command))
+        switch result {
+        case .added, .alreadyConnected: return
+        case .different, .unreadable: throw ExitCode.failure
+        case .failed(let status), .restored(let status, _), .lost(let status, _):
+            throw ExitCode(status == 0 ? 1 : status)
+        }
+    }
+
+    static func connectionNote(_ result: ClaudeConnection, name: String, command: String)
+        -> String
+    {
+        switch result {
+        case .added:
+            return "Ran: \(command)"
+        case .alreadyConnected:
+            return "Claude Code already has this \(name) entry, so it was left as it is."
+        case .different(let entry):
+            return "Claude Code already has a different \(name) entry, so it was left alone. "
+                + "\(entry.summary)\nReview it with `claude mcp get \(name)`. "
+                + "To replace it, run this again with --replace."
+        case .unreadable:
+            return "Recall couldn’t read Claude Code’s settings to check for a \(name) entry, "
+                + "so it was left alone. Run `claude mcp get \(name)` to see what is wrong."
+        case .failed:
+            return "Claude Code couldn’t add the \(name) entry. Any message from it is above."
+        case .restored(_, let copy):
+            guard let copy else {
+                return "The \(name) entry couldn’t be replaced, so your old one is still there."
+            }
+            return "Claude Code’s \(name) entry isn’t the one Recall asked for. "
+                + "Your old one is saved in \(copy.path)."
+        case .lost(_, let copy):
+            return "Recall couldn’t confirm that Claude Code has a \(name) entry now. "
+                + "Your old entry is saved in \(copy.path). If it’s missing, put it back with:\n"
+                + ClaudeConnection.restoreCommand(name: name, copy: copy)
+        }
     }
 
     static let unsignedNote =
@@ -249,9 +367,24 @@ struct ConnectCommand: ParsableCommand {
         }
     }
 
-    static let claudeLeftover =
-        "If Claude Code still lists \(VisualLaunch.serverName), run: "
-        + "claude mcp remove --scope user \(VisualLaunch.serverName)"
+    static func claudeCleanupNote(_ cleanup: ClaudeRemoval) -> String {
+        let name = VisualLaunch.serverName
+        let removal = "`claude mcp remove --scope user \(name)`"
+        switch cleanup {
+        case .removed:
+            return "Removed \(name) from Claude Code."
+        case .notListed:
+            return "Claude Code has no \(name) entry for your user."
+        case .different(let entry):
+            return "Claude Code’s \(name) entry isn’t one this Recall set up, so it was left "
+                + "alone. \(entry.summary) Run \(removal) only if you no longer need it."
+        case .unreadable:
+            return "Recall couldn’t read Claude Code’s settings, so any \(name) entry was left "
+                + "alone. Check it with `claude mcp get \(name)`."
+        case .failed:
+            return "Recall couldn’t remove its \(name) entry from Claude Code. Run \(removal)."
+        }
+    }
 
     static func promptHookNote(_ added: Bool) -> String {
         if added {

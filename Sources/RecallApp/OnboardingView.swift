@@ -4,11 +4,11 @@ import SwiftUI
 struct OnboardingView: View {
     let model: OnboardingModel
     let claudeCommand: String?
-    let runConnect: @Sendable () async -> Bool
+    let runConnect: @Sendable (ClaudeEntry?) async -> ClaudeConnection
     let onSkip: () -> Void
     let onFinish: () -> Void
 
-    @State private var connected: Bool?
+    @State private var connection: ClaudeConnection?
     @State private var connecting = false
 
     var body: some View {
@@ -72,40 +72,50 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Connect to Claude Code (optional)").font(.headline)
                 Text(
-                    "Connect replaces your user-level Recall entry. Skip this if you already "
-                        + "have one. Claude Code can send results to its model provider."
+                    "If you already have a different Recall entry, Connect asks before "
+                        + "replacing it. Claude Code can send results to its model provider."
                 )
-                if connected == false {
-                    Text(
-                        "Setup couldn’t finish. For a new entry only, select the command "
-                            + "below, then Control-click and choose Copy for Terminal."
-                    )
-                    .foregroundStyle(.secondary)
+                if let connection {
+                    Text(connection.welcomeNote)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if case .different(let entry) = connection {
+                    Button("Replace Entry") { connect(replacing: entry) }
+                        .disabled(connecting)
+                        .padding(.vertical, 6)
+                }
+                if case .failed = connection {
                     Text(claudeCommand)
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
+                    Text("If the command succeeds, start a new Claude Code session.")
+                        .foregroundStyle(.secondary)
                 }
-                if let connected {
-                    Text(
-                        connected
-                            ? "Added to Claude Code. Start a new session. No answer checked yet."
-                            : "If the command succeeds, start a new Claude Code session."
-                    )
-                    .foregroundStyle(.secondary)
+                if connected {
                     Text("After setup, go to \(FirstSearchCheck.location).")
                         .foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(connected == true ? "Added" : "Connect") {
-                connecting = true
-                Task {
-                    connected = await runConnect()
-                    connecting = false
-                }
-            }
-            .disabled(connecting || connected == true)
+            Button(connected ? "Added" : "Connect") { connect(replacing: nil) }
+                .disabled(connecting || connected || lost)
+        }
+    }
+
+    private var connected: Bool { connection?.isConnected == true }
+
+    private var lost: Bool {
+        if case .lost = connection { return true }
+        return false
+    }
+
+    private func connect(replacing reviewed: ClaudeEntry?) {
+        connecting = true
+        Task {
+            connection = await runConnect(reviewed)
+            connecting = false
         }
     }
 
