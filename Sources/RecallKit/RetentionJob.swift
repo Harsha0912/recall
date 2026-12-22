@@ -52,7 +52,7 @@ public struct RetentionJob: Sendable {
 
     private func newestRecording(notAfter end: Date) throws -> Date? {
         let earlier = try EarlierHistory(database: database, folder: mediaFolder).recordings()
-            .map(\.ended).filter { $0 <= end }
+            .map(\.started).filter { $0 <= end }
         return try (earlier + [database.newestRecording(notAfter: end)].compactMap { $0 }).max()
     }
 

@@ -46,7 +46,7 @@ public struct OldRecordings: Equatable, Sendable {
         ].compactMap { $0 }
         let moved = movesToDrive ? media : []
         let deleted = movesToDrive ? others : media + others
-        if moved.isEmpty, deleted.isEmpty { return "nothing is past your limits yet" }
+        if moved.isEmpty, deleted.isEmpty { return "there’s nothing to clean up yet" }
         if moved.isEmpty {
             return "Recall can delete what’s past your limits: \(Self.joined(deleted))"
         }

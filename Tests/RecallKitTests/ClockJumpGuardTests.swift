@@ -869,6 +869,65 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
     #expect(lost.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
 }
 
+@Test func aRecordingCopiedWithoutItsDatesDoesNotHidePartOfTheJump() throws {
+    let history = try ClockHistory(ages: [])
+    defer { history.remove() }
+    let midnight = try #require(MediaFolder.end(ofDay: MediaFolder.day(of: history.at(-3))))
+    let newest = midnight + 1_800
+    try history.sound(newest)
+    let lost = try history.losingTheDatabase(copiedAt: newest + 4 * clockDay)
+    var app = history.app(on: lost.new)
+    let ran = try app.timer(clock: newest + 7.5 * clockDay)
+
+    #expect(!ran)
+    #expect(app.jump?.asks == true)
+}
+
+@Test func aNewHistoryBegunUnderAWrongDateLosesNothingOnceItIsRight() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let lost = try history.losingTheDatabase()
+    var app = history.app(on: lost.new)
+    try app.timer(clock: history.at(365))
+    #expect(app.jump?.asks == true)
+    try lost.new.moments.insert(
+        Moment(
+            timestamp: history.at(365) + 60,
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "Notes",
+            text: "made up text",
+            source: .accessibility
+        )
+    )
+    let ran = try app.timer(clock: history.truth + 3_600, after: 3_600)
+
+    #expect(ran)
+    #expect(app.jump == nil)
+    #expect(lost.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    #expect(try lost.new.moments.count() == 1)
+}
+
+@Test func aCheckThatFailsTrustsNoDate() throws {
+    let history = try ClockHistory(ages: [])
+    defer { history.remove() }
+    let dates = CleanupDates(dataDirectory: history.folder)
+    let steady = CleanupDates.Steady.now
+    func check(after passed: Double, newest: () throws -> Date?) throws -> DateJump? {
+        try dates.check(
+            now: history.at(365) + passed,
+            steady: steady + .seconds(passed),
+            asksAfter: 7 * clockDay,
+            newestRecording: { _ in try newest() }
+        )
+    }
+    #expect(throws: CocoaError.self) {
+        try check(after: 0) { throw CocoaError(.fileReadUnknown) }
+    }
+    #expect(!FileManager.default.fileExists(atPath: history.datesFile.path))
+    #expect(try check(after: 600) { history.truth }?.asks == true)
+}
+
 @Test func recordingsFromALostHistoryAskNothingWhenTheDateIsRight() throws {
     let history = try ClockHistory()
     defer { history.remove() }
@@ -894,7 +953,7 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
     #expect(!gone.isEmpty)
     #expect(old == OldRecordings(earlier: gone.count))
     #expect(old.sentence(movesToDrive: false).contains("from an earlier history"))
-    #expect(old.sentence(movesToDrive: true) == "nothing is past your limits yet")
+    #expect(old.sentence(movesToDrive: true) == "there’s nothing to clean up yet")
 }
 
 @Test func aHistoryOfOnlyPinsWaitsToo() throws {
@@ -958,14 +1017,20 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
         EncryptedFileStore.playbackFolder(for: history.folder).appendingPathComponent("a.mov"),
         changed: history.truth - 60
     )
+    let coverage = try history.file(
+        CoverageFiles(dataDirectory: history.folder).folder.root.appendingPathComponent("a.cov"),
+        changed: history.truth - 600
+    )
     let sweep = MediaSweep(
         database: history.database,
         mediaFolder: MediaFolder(dataDirectory: history.folder)
     )
     _ = try sweep.run(now: history.at(30), sparing: spared)
     #expect(FileManager.default.fileExists(atPath: playing.path))
+    #expect(FileManager.default.fileExists(atPath: coverage.path))
     _ = try sweep.run(now: history.at(30))
     #expect(!FileManager.default.fileExists(atPath: playing.path))
+    #expect(!FileManager.default.fileExists(atPath: coverage.path))
 }
 
 @Test func deletingByHandAndClearingItsFilesDoNotWait() throws {
@@ -1057,5 +1122,5 @@ func recordingsFromALostHistoryAreKeptWhenTheDateIsWrong(copied: Bool) throws {
             == "Recall can move what’s past your limits to Google Drive: 412 videos and "
             + "1,204 sound recordings, and delete 90,210 texts and 1 pin"
     )
-    #expect(OldRecordings().sentence(movesToDrive: true) == "nothing is past your limits yet")
+    #expect(OldRecordings().sentence(movesToDrive: true) == "there’s nothing to clean up yet")
 }

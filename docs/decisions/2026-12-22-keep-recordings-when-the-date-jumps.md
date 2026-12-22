@@ -27,7 +27,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 - **Leftover files are still cleared** during the wait, such as those a delete couldn't remove. Files from around the jump stay, because one of them may still be in use. That includes decrypted copies made for playing, and the clearing at launch.
 - **Delete Recent and `recall delete` don't wait.** They never look at the saved date.
 - **On a disk that's nearly full,** the first cleanup after the wait still deletes no more for space than Recall added since the last one.
-- **If a folder can't be read,** for example on a drive that isn't connected, recordings from an earlier history in it can't be counted. The number in Settings can then be too low.
+- **If a folder can't be read,** for example on a drive that isn't connected, recordings from an earlier history in it can't be counted. The number in Settings can then be too low. If the database and the saved dates are gone too, and the date is wrong, Recall can't notice the jump from them.
 
 ## The saved file
 
@@ -35,7 +35,7 @@ Everything Recall deletes by date or for space: the age limits, the storage limi
 
 Recall checks and saves the date 10 minutes after it opens, then once an hour. While it waits it checks every minute, and saves less often. After a restart, also one for a macOS update, it can't measure how long it was closed, so that time counts as a jump. A gap of up to 2 days is normal, and counts as waiting. A longer one is added to what the date is already ahead, also during a wait. So one wrong date after a real weekend off can't pass as time that was waited.
 
-- **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened, also one from an earlier history that this database doesn't list.
+- **Missing or damaged,** or more than 2 days ahead of the clock: Recall starts from the newest recording from before it was opened, also one from an earlier history that this database doesn't list. For those it uses the start of the recording, because a file copied without its dates only tells the day.
 - **From a newer version:** it reads the fields it knows.
 - **Can't be saved:** it waits in memory and tries again. If Recall also restarts and has already recorded under the wrong date, it can't notice the jump any more.
 - **An older Recall ran in between:** the expected date is old, so there may be one wait too many.

@@ -63,7 +63,7 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
             == "If the date is right, Recall can delete what’s past your limits: 412 videos, "
             + "1,204 sound recordings, 90,210 texts and 3 pins."
     )
-    #expect(DateJumpNote.choice(OldRecordings()).hasSuffix("nothing is past your limits yet."))
+    #expect(DateJumpNote.choice(OldRecordings()).hasSuffix("there’s nothing to clean up yet."))
     #expect(!DateJumpNote.choice(nil).contains(":"))
 }
 
