@@ -12,15 +12,18 @@ public struct SearchService: Sendable {
     private let database: RecallDatabase
     private let engine: (any EmbeddingEngine)?
     private let unavailableReason: String
+    private let repeatedLines: RepeatedLines
 
     public init(
         database: RecallDatabase,
         engine: (any EmbeddingEngine)?,
-        unavailableReason: String = "Meaning search is off."
+        unavailableReason: String = "Meaning search is off.",
+        repeatedLines: RepeatedLines = RepeatedLines()
     ) {
         self.database = database
         self.engine = engine
         self.unavailableReason = unavailableReason
+        self.repeatedLines = repeatedLines
     }
 
     public func search(_ request: SearchRequest) async throws -> SearchResponse {
@@ -122,9 +125,9 @@ public struct SearchService: Sendable {
         if request.searchesScreen {
             let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
-            let chrome = try EmbeddingIndexer.chromeByApp(
+            let chrome = try repeatedLines.byApp(
                 for: moments.values.filter { request.keeps($0) },
-                moments: database.moments
+                in: database
             )
             screens = matches.compactMap { match in
                 guard let moment = moments[match.ownerID], request.keeps(moment) else {
