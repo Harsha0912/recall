@@ -97,7 +97,7 @@ public actor SileroSpeechCheck: SpeechCheck, DetailedSpeechCheck {
         await withCheckedContinuation { continuation in
             waiting[id] = continuation
             Task {
-                try? await Task.sleep(for: patience)
+                try? await Task.sleep(for: patience * 1000)
                 waiting.removeValue(forKey: id)?.resume()
             }
         }
