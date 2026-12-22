@@ -28,7 +28,7 @@ enum DeleteDialogs {
         alert.informativeText =
             "Recall deletes the screen text, pins, transcripts, audio and video it saved "
             + "in the last \(span). A recording that only partly falls in "
-            + "that time is deleted whole. This cannot be undone."
+            + "that time is deleted whole. \(RecentDeleter.olderCopiesNote) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
