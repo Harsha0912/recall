@@ -106,6 +106,7 @@ public struct SearchService: Sendable {
             query: request.query,
             newerFirst: request.newerFirst,
             lastWordUnfinished: request.matchLastWordPrefix && !request.phrase,
+            realMatchesFirst: request.realMatchesFirst,
             now: request.askedAt ?? Date()
         )
         if note == nil, lists.onlyWeakMatches(items) {
@@ -127,6 +128,18 @@ public struct SearchService: Sendable {
                 query: words
             )
             lists.addUnranked(hits.newest.map { (.screen($0.moment), $0.snippet) })
+            let sources = (hits.best + hits.newest).map { SearchItem.Source.screen($0.moment) }
+            if missesWholeWords(sources, best: hits.best.count, for: request) {
+                let whole = try database.moments.search(
+                    request.query,
+                    limit: request.limit,
+                    app: request.app,
+                    since: request.since,
+                    until: request.until,
+                    mentioning: request.titleOrURLContains
+                )
+                lists.addUnranked(whole.map { (.screen($0.moment), $0.snippet) })
+            }
         }
         try Task.checkCancellation()
         if request.searchesAudio {
@@ -137,7 +150,35 @@ public struct SearchService: Sendable {
                 query: words
             )
             lists.addUnranked(hits.newest.map { (.audio($0.record), $0.snippet) })
+            let sources = (hits.best + hits.newest).map { SearchItem.Source.audio($0.record) }
+            if missesWholeWords(sources, best: hits.best.count, for: request) {
+                let whole = try database.transcripts.search(
+                    request.query,
+                    limit: request.limit,
+                    since: request.since,
+                    until: request.until,
+                    speaker: request.speaker
+                )
+                lists.addUnranked(whole.map { (.audio($0.record), $0.snippet) })
+            }
         }
+    }
+
+    private func missesWholeWords(
+        _ found: [SearchItem.Source],
+        best: Int,
+        for request: SearchRequest
+    ) -> Bool {
+        guard request.realMatchesFirst, request.matchLastWordPrefix, !request.phrase,
+            best == Self.candidates(for: request),
+            let word = NewerFirst.lastWord(of: request.query)
+        else { return false }
+        var whole = 0
+        for source in found where NewerFirst.has(word, in: source) {
+            whole += 1
+            if whole == request.limit { return false }
+        }
+        return true
     }
 
     private func screenHits(
