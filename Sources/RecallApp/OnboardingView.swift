@@ -11,6 +11,8 @@ struct OnboardingView: View {
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
     @Environment(\.colorScheme) private var colorScheme
+    @State private var contentHeight: CGFloat = 0
+    @State private var scrollHeight: CGFloat = 0
 
     var body: some View {
         if model.hasMoved { moved } else { welcome }
@@ -58,35 +60,66 @@ struct OnboardingView: View {
             if let summary = model.returnSummary {
                 Text(summary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(
-                "Choose what to record. For searchable screen text, allow Accessibility. "
-                    + "You can use local search without an AI app."
-            )
-            .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(
+                        "Choose what to record. For searchable screen text, allow Accessibility. "
+                            + "You can use local search without an AI app."
+                    )
+                    .foregroundStyle(.secondary)
 
-            ForEach(model.steps) { step in
-                OnboardingStepRow(step: step, note: step.note) {
-                    Task { await model.allow(step.permission) }
+                    ForEach(model.steps) { step in
+                        OnboardingStepRow(step: step, note: step.note) {
+                            Task { await model.allow(step.permission) }
+                        }
+                    }
+
+                    if model.menuBarIconHidden {
+                        Text(MenuBarHint.welcomeLine)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                .yellow.opacity(0.18),
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
+                    }
+
+                    if let claudeCommand { connectClaude(claudeCommand) }
+
+                    Toggle("Start Recall when I log in", isOn: startAtLogin)
+                    if let message = model.loginItemMessage {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+
+                    privacySummary
+                }
+                .frame(width: 512, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    contentHeight = $0
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                scrollHeight = $0
+            }
+            .padding(.trailing, -24)
+            .overlay(alignment: .bottom) {
+                if contentHeight > scrollHeight + 1 { Divider() }
+            }
 
-            if model.menuBarIconHidden {
-                Text(MenuBarHint.welcomeLine)
+            if let error = model.startError {
+                Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
+                    .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 8))
             }
-
-            if let claudeCommand { connectClaude(claudeCommand) }
-
-            Toggle("Start Recall when I log in", isOn: startAtLogin)
-            if let message = model.loginItemMessage {
-                Text(message).font(.footnote).foregroundStyle(.secondary)
-            }
-
-            privacySummary
 
             HStack {
                 Text(
@@ -104,6 +137,7 @@ struct OnboardingView: View {
         }
         .padding(24)
         .frame(width: 560)
+        .frame(maxHeight: model.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
     }
 

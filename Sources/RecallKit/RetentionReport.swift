@@ -12,6 +12,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var filesDeleted = 0
     public var fileErrors: [String] = []
     public var sweptFiles = 0
+    public var unreadRecordings = 0
     public var budget: BudgetReport?
     public var backups: [String] = []
     public var textRecords = 0
@@ -47,6 +48,11 @@ public struct RetentionReport: Equatable, Sendable {
         let removed =
             backups.isEmpty
             ? "" : " \(verb) \(backups.count) database backups older than \(backupDays) days."
-        return ages + kept + removed + (budget.map { " " + $0.summary } ?? "")
+        let unread =
+            unreadRecordings == 0
+            ? ""
+            : " Kept \(unreadRecordings) \(unreadRecordings == 1 ? "recording" : "recordings") "
+                + "that could not be read yet, to try again later."
+        return ages + kept + removed + unread + (budget.map { " " + $0.summary } ?? "")
     }
 }

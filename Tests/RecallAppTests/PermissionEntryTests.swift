@@ -364,3 +364,30 @@ private func guide(
     #expect(note(.screenRecording, .granted) == nil)
     #expect(note(.microphone, .denied) == nil)
 }
+
+@MainActor
+@Test(arguments: [true, false])
+func startingToRecordKeepsTheNoteThatThisCopyIsSigned(isRelease: Bool) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = OnboardingModel(
+        permissions: Permission.allCases,
+        check: {
+            PermissionReport(
+                accessibility: .denied,
+                screenRecording: .granted,
+                microphone: .granted
+            )
+        },
+        ask: { _ in },
+        openSettings: { _ in },
+        guide: { _ in },
+        endGuide: {}
+    )
+    #expect(model.startRecording(in: folder, isRelease: isRelease))
+    let expected = OnboardingRecord(
+        skipped: [.accessibility],
+        isRelease: isRelease ? true : nil
+    )
+    #expect(OnboardingRecord.load(from: folder) == expected)
+}

@@ -1,6 +1,10 @@
+import AppKit
 import Foundation
+import RecallCore
 import RecallKit
+import RecallStorage
 import RecallTestSupport
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -51,6 +55,19 @@ private func report(
     #expect(
         OnboardingRecord.shouldShow(record: record, report: report(.denied, .granted, .notAsked))
     )
+}
+
+@Test(arguments: [PermissionState.denied, .granted], [PermissionState.denied, .granted])
+func missingAccessibilityOpensTheWindowUnlessItWasSkipped(
+    screenRecording: PermissionState,
+    microphone: PermissionState
+) {
+    let current = report(.denied, screenRecording, microphone)
+    let others: [Permission] = [.screenRecording, .microphone]
+    #expect(OnboardingRecord.shouldShow(record: nil, report: current))
+    #expect(OnboardingRecord.shouldShow(record: OnboardingRecord(skipped: others), report: current))
+    let skipped = OnboardingRecord(skipped: others + [.accessibility])
+    #expect(!OnboardingRecord.shouldShow(record: skipped, report: current))
 }
 
 @Test func theRecordRoundTripsAndIsPrivate() throws {
@@ -190,4 +207,142 @@ private func report(
         model.loginItemMessage
             == "Recall couldn’t change this setting. \(refused.localizedDescription)"
     )
+}
+
+@MainActor
+private func welcome(hiddenIcon: Bool, maxHeight: CGFloat) -> OnboardingView {
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.denied, .denied, .notAsked) },
+        menuBarItemShown: { !hiddenIcon }
+    )
+    model.maxHeight = maxHeight
+    return OnboardingView(
+        model: model,
+        claudeCommand: "claude mcp add recall",
+        runConnect: { _ in .added },
+        onSkip: {},
+        onFinish: {}
+    )
+}
+
+@MainActor
+@Test(arguments: [false, true])
+func theWelcomeWindowFitsShortScreensAndStaysNaturalOnTallOnes(hiddenIcon: Bool) {
+    func height(_ limit: CGFloat) -> CGFloat {
+        NSHostingController(rootView: welcome(hiddenIcon: hiddenIcon, maxHeight: limit))
+            .sizeThatFits(in: CGSize(width: 560, height: 10_000)).height
+    }
+    let natural = height(.infinity)
+    #expect(natural > 500)
+    #expect(height(2_000) == natural)
+    for limit: CGFloat in [420, 560] {
+        #expect(height(limit) <= limit)
+        #expect(height(limit) > limit - 1)
+    }
+}
+
+@MainActor
+@Test func aGrowingWelcomeWindowStaysOnTheScreen() {
+    let visible = NSRect(x: 0, y: 70, width: 1_147, height: 640)
+    func moved(_ y: CGFloat, _ height: CGFloat) -> CGFloat {
+        OnboardingWindow.origin(
+            for: NSRect(x: 200, y: y, width: 560, height: height),
+            in: visible
+        ).y
+    }
+    #expect(moved(100, 500) == 100)
+    #expect(moved(20, 500) == 70)
+    #expect(moved(300, 500) == 210)
+    #expect(moved(20, 700) == 70)
+}
+
+@MainActor
+@Test(arguments: ["control", "record"])
+func startingSaysSoWhenItCannotSaveAndWorksOnRetry(blocked: String) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .denied, .granted) }
+    )
+    let target = blocked == "control" ? control.fileURL : OnboardingRecord.url(in: directory)
+    if blocked == "record" { _ = try control.update { $0.paused = true } }
+    try files.createDirectory(at: target, withIntermediateDirectories: true)
+    #expect(!model.startRecording(in: directory))
+    let expected =
+        blocked == "control" ? OnboardingModel.startUnreadable : OnboardingModel.startFailed
+    #expect(model.startError == expected)
+    if blocked == "record" { #expect(try control.read().paused) }
+
+    try files.removeItem(at: target)
+    _ = try control.update { $0.paused = true }
+    #expect(model.startRecording(in: directory))
+    #expect(model.startError == nil)
+    #expect(try !control.read().paused)
+    #expect(OnboardingRecord.load(from: directory)?.skipped == [.screenRecording])
+}
+
+@MainActor
+@Test func theWelcomeLimitLeavesRoomForTheTitleBar() {
+    let visible = NSRect(x: 0, y: 70, width: 1_147, height: 640)
+    let height = OnboardingWindow.contentHeight(in: visible)
+    #expect(height < 640)
+    #expect(height > 590)
+}
+
+@MainActor
+@Test func theWindowStaysInSetupWhenStartingCannotBeSaved() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try files.createDirectory(at: control.fileURL, withIntermediateDirectories: true)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) {} }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController === setup)
+    #expect(model.startError == OnboardingModel.startUnreadable)
+
+    try files.removeItem(at: control.fileURL)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    #expect(try !control.read().paused)
+    #expect(!window.isVisible)
+}
+
+@MainActor
+@Test func theWindowSaysSoWhenAnotherChangeRefusesTheStart() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true))
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) {} }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+
+    try ProcessLock.withControlLock(in: directory, timeout: 1) {
+        setup.rootView.onFinish()
+    }
+    #expect(window.contentViewController === setup)
+    #expect(model.startError == OnboardingModel.startRefused)
+    #expect(try control.read().paused)
+
+    setup.rootView.onFinish()
+    #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    #expect(try !control.read().paused)
 }

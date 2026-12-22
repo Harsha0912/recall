@@ -244,7 +244,9 @@ actor SearchPictureReader {
             return frames.min {
                 abs($0.capturedAt.timeIntervalSince(moment.timestamp))
                     < abs($1.capturedAt.timeIntervalSince(moment.timestamp))
-            }.map { TimelineFrame(record: $0, momentID: moment.id) }
+            }.map {
+                TimelineFrame(record: $0, momentID: moment.id, momentStart: moment.timestamp)
+            }
         case .audio(let record):
             guard record.endedAt > record.startedAt else { return nil }
             let screen = try await TimelineEvidence.screen(
