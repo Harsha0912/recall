@@ -78,6 +78,7 @@ struct ResultLists {
         query: String = "",
         newerFirst strength: Double = 0,
         lastWordUnfinished: Bool = false,
+        realMatchesFirst: Bool = false,
         now: Date = Date()
     ) -> [SearchItem] {
         let scores = RankFusion.fuse(lists)
@@ -98,7 +99,8 @@ struct ResultLists {
             strength: strength,
             now: now,
             lists: matches.contains { $0.foundBy.contains(.meaning) } ? 2 : 1,
-            lastWordUnfinished: lastWordUnfinished
+            lastWordUnfinished: lastWordUnfinished,
+            wholeWordsFirst: realMatchesFirst
         )
         let ranked = newer.ordered(matches) + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
@@ -107,7 +109,8 @@ struct ResultLists {
             grouped,
             query: query,
             limit: limit,
-            nearCopies: strength > 0
+            nearCopies: strength > 0,
+            joiningSimilar: realMatchesFirst
         ).map { item in
             guard item.snippet.isEmpty, let snippet = snippets[Self.key(for: item.source)] else {
                 return item
