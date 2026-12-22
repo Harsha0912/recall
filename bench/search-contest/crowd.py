@@ -7,9 +7,10 @@ import make_search_week as week
 DAY = 86_400
 RETURNS = (0, 0, 1, 1, 2, 3, 5, 8)
 KNOBS = {"returns": 1.0, "side": 0.3, "entries": 8, "menus": 24, "reach": 10, "preview": 0.6}
-KNOBS |= {"screens": 2_500, "speech": 800, "names": 48}
+KNOBS |= {"screens": 2_500, "speech": 800, "names": 48, "longer": 0}
 LIVES = {
     "busy1": {},
+    "longer1": {"longer": 1},
     "busy2": {"side": 0.12, "entries": 6},
     "busy3": {"side": 0.5, "entries": 12, "returns": 2.0},
 }

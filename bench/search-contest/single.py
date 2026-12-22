@@ -178,3 +178,16 @@ class Names:
             self.passing(f"{name} {word}", self.when(self.start, now - 60))
         kind = "name and a word, recent" if recent else "name and a word, older"
         self.asked("p", number, kind, f"{name} {word}" if number % 3 else f"{word} {name}", pages, pages[0], "recent" if recent else "older")
+
+    def longer(self):
+        self.rng = random.Random(f"longer {self.days} {len(self.rows)}")
+        kinds = ("name, only in old history", "name, last hour", "name, last day", "name, days ago", "common word, older weeks")
+        for number, question in enumerate([q for q in self.key if q["kind"] in kinds]):
+            word = question["q"].lower() + self.rng.choice(["hof", "stad", "berg", "worth", "gate"])
+            question["longer"] = word
+            recent = self.now - 2 * DAY
+            self.about(word, 5_000 + number, 0, self.when(recent, self.now - 300))
+            for _ in range(self.rng.randint(4, 12)):
+                self.said(word, self.when(recent, self.now - 30))
+            for _ in range(self.rng.randint(2, 6)):
+                self.passing(word, self.when(recent, self.now - 30))

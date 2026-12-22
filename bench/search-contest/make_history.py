@@ -269,6 +269,8 @@ def build(folder, days, seed, output, answers, busy_life=None, alone_seed=None):
             row["also"] = life.also[row["m"]]
         now = END - DAY + HOURS + 60
         alone = single.Names(alone_seed or seed, days, life.knobs["names"], END - days * DAY, now, life.clear, life.around, background)
+        if life.knobs["longer"]:
+            alone.longer()
         fixed += alone.rows
     fixed.sort(key=lambda row: row["at"])
     windows.sort()
