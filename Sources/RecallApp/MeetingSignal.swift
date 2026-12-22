@@ -25,7 +25,9 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
         }
     }
 
-    var usesMicrophoneOnly: Bool { self == .zoom || self == .meet }
+    var asksEveryTime: Bool { self == .zoom || self == .meet }
+
+    var usesMicrophoneOnly: Bool { self == .meet }
 
     var callAssertionName: String? {
         switch self {
@@ -47,6 +49,10 @@ nonisolated enum MeetingSignal: Equatable, Sendable {
     case uncertain
     case possible(MeetingEndpoint)
     case confirmed(MeetingEndpoint)
+
+    var unconfirmed: MeetingSignal {
+        if case .confirmed(let endpoint) = self { .possible(endpoint) } else { self }
+    }
 }
 
 nonisolated struct MeetingSignalProcess: Equatable, Sendable {
@@ -66,6 +72,8 @@ nonisolated struct MeetingSignalSnapshot: Equatable, Sendable {
     let processes: [MeetingSignalProcess]
     let assertions: [MeetingSignalAssertion]
     var meet = MeetCheck()
+    var zoomCalls: [MeetingEndpoint] = []
+    var zoomGap = false
 }
 
 nonisolated struct MeetingSignalReader: Sendable {
@@ -83,7 +91,9 @@ nonisolated struct MeetingSignalReader: Sendable {
         guard !enabled.isEmpty else { return .uncertain }
         let clock = ContinuousClock()
         let start = clock.now
-        guard let first = sample(enabled), let second = sample(enabled), first == second,
+        guard let first = sample(enabled), let second = sample(enabled),
+            first.processes == second.processes, first.assertions == second.assertions,
+            first.meet == second.meet, first.zoomGap == second.zoomGap,
             start.duration(to: clock.now) < .seconds(1)
         else { return .uncertain }
         let active = first.processes.filter { $0.input || $0.output }
@@ -94,6 +104,7 @@ nonisolated struct MeetingSignalReader: Sendable {
         }
         guard !candidates.isEmpty else {
             return active.isEmpty && callAssertions.isEmpty && !first.meet.isGap
+                && !first.zoomGap
                 ? .none : .uncertain
         }
         guard active.count == 1, let candidate = candidates.first else { return .uncertain }
@@ -103,7 +114,12 @@ nonisolated struct MeetingSignalReader: Sendable {
             else { return .uncertain }
             return .possible(call)
         }
-        guard let expected = endpoint.app.callAssertionName else { return .possible(endpoint) }
+        guard let expected = endpoint.app.callAssertionName else {
+            guard first.zoomCalls.count == 1, first.zoomCalls == second.zoomCalls,
+                let call = first.zoomCalls.first, call.pid == endpoint.pid, callAssertions.isEmpty
+            else { return .possible(endpoint) }
+            return .confirmed(call)
+        }
         guard !callAssertions.isEmpty else { return .possible(endpoint) }
         guard callAssertions.count == 1, let assertion = callAssertions.first,
             assertion.level == Int(kIOPMAssertionLevelOn),

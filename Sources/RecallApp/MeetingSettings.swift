@@ -25,13 +25,13 @@ struct MeetingSettings: View {
                     ) {
                         Text("Off").tag(MeetingPreference.off)
                         Text("Ask me").tag(MeetingPreference.ask)
-                        if !app.usesMicrophoneOnly {
+                        if !app.asksEveryTime {
                             Text("Always during detected calls").tag(MeetingPreference.always)
                         }
                     }
                 }
                 Text(
-                    "Teams and Webex can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom and Google Meet use only your microphone, so the other people aren’t included yet. Meet works in Chrome and Safari."
+                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time and uses only your microphone, so the other people aren’t included yet."
                 )
                 .foregroundStyle(.secondary)
                 Text(
