@@ -24,7 +24,12 @@ extension RecallDatabase {
         }
     }
 
-    func keepSafetyCopy(key: Data, now: Date, settled: () throws -> Void = {}) throws {
+    func keepSafetyCopy(
+        key: Data,
+        now: Date,
+        through staging: BackupStaging,
+        reached: (HistoryBackup.Step) throws -> Void = { _ in }
+    ) throws {
         guard !hasPendingPurge else { throw HistoryBackupError.deletionUnfinished }
         let (line, schema) = try Self.blamingThisMac {
             try database.locked {
@@ -35,31 +40,46 @@ extension RecallDatabase {
         let name =
             RecallDatabase.fileName + DatabaseUpgrade.backupInfix + DatabaseUpgrade.stamp(now)
         let target = directory.appendingPathComponent(name)
+        let draft = staging.url("safety-copy")
         let journal = URL(fileURLWithPath: fileURL.path + "-wal")
-        guard !FileManager.default.fileExists(atPath: target.path) else {
-            throw CocoaError(.fileWriteFileExists)
-        }
+        var isPlaced = false
         do {
             try Self.blamingThisMac {
                 try database.inTransaction {
-                    try Self.clone(fileURL, to: target)
+                    try Self.clone(fileURL, to: draft)
+                    try reached(.databaseCloned)
                     if FileManager.default.fileExists(atPath: journal.path) {
-                        try Self.clone(journal, to: URL(fileURLWithPath: target.path + "-wal"))
+                        try Self.clone(journal, to: URL(fileURLWithPath: draft.path + "-wal"))
                     }
-                    try Self.settle(target, key: key)
+                    try reached(.journalCloned)
+                    try Self.settle(draft, key: key)
+                    try DurableFile.sync(draft)
+                    try reached(.copySettled)
+                    guard renamex_np(draft.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    isPlaced = true
+                    try DurableFile.sync(directory)
                 }
-                try settled()
+                try reached(.copyPlaced)
                 let copy = try Database(url: target, key: key)
                 guard try Schema.version(of: copy) == schema else {
                     throw HistoryBackupError.incomplete
                 }
                 try Self.checkWhole(copy)
             }
-            try DurableFile.sync(target)
-            try DurableFile.sync(directory)
+            try reached(.copyChecked)
         } catch {
-            try? DatabaseUpgrade.removeBackup(named: name, in: directory)
+            if isPlaced { try? DatabaseUpgrade.removeBackup(named: name, in: directory) }
             throw error
+        }
+    }
+
+    func requireKey(_ key: Data) throws {
+        do {
+            _ = try Schema.version(of: Database(url: fileURL, key: key))
+        } catch StorageError.wrongKey {
+            throw HistoryBackupError.keysDoNotMatch
         }
     }
 

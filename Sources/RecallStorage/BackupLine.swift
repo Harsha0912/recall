@@ -95,11 +95,26 @@ struct BackupLine: Equatable, Sendable {
 }
 
 extension RecallDatabase {
-    func backupLine() throws -> BackupLine {
+    func backupLine(added: () throws -> Void = {}) throws -> BackupLine {
         try inTransaction {
             let line = try BackupLine.read(from: database)
             if let line, try line.place == BackupLine.place(of: fileURL) { return line }
-            return try startLine(after: line)
+            let started = try startLine(after: line)
+            try added()
+            return started
+        }
+    }
+
+    func removeBackupTables(dropped: () throws -> Void = {}) throws {
+        try inTransaction {
+            try database.execute(
+                """
+                DROP TABLE IF EXISTS backup_line;
+                DROP TABLE IF EXISTS backup_started;
+                DROP TABLE IF EXISTS backup_deletions;
+                """
+            )
+            try dropped()
         }
     }
 

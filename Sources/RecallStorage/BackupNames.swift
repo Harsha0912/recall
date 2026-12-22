@@ -12,7 +12,11 @@ struct BackupNames: Hashable, Sendable {
     let line: UUID
 
     init(owner fingerprint: Data, line: UUID) {
-        owner = Self.owner(fingerprint)
+        self.init(owner: Self.owner(fingerprint), line: line)
+    }
+
+    init(owner: String, line: UUID) {
+        self.owner = owner
         self.line = line
     }
 

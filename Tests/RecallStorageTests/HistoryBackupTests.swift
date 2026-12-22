@@ -688,7 +688,7 @@ private let day = backupDay
         let other = try RecallDatabase.open(in: old.folder, keyStore: old.keys)
         var deleted: DeletedRecords?
         #expect(throws: (any Error).self) {
-            try old.database.keepSafetyCopy(key: key, now: day) {
+            try old.keepSafetyCopy(key: key) {
                 deleted = try other.deleteRecords(from: day, to: .distantFuture)
             }
         }
@@ -715,7 +715,7 @@ private let day = backupDay
             ]
         }
         var seen: [Int64] = []
-        try old.database.keepSafetyCopy(key: key, now: day) { seen = try identity() }
+        try old.keepSafetyCopy(key: key) { seen = try identity() }
         #expect(try identity() == seen)
         let left = try FileManager.default.contentsOfDirectory(atPath: old.folder.path)
         #expect(left.filter { $0.hasPrefix(name) } == [name])
@@ -727,7 +727,7 @@ private let day = backupDay
         let old = try OldMac()
         let key = try RecoveryKeys(from: old.keys).database
         #expect(throws: BackupStop.self) {
-            try old.database.keepSafetyCopy(key: key, now: day) { throw BackupStop.now }
+            try old.keepSafetyCopy(key: key) { throw BackupStop.now }
         }
         #expect(DatabaseUpgrade.backups(in: old.folder).isEmpty)
     }
