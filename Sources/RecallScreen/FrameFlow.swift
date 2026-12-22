@@ -181,6 +181,7 @@ actor FrameFlow {
         startedAt: ContinuousClock.Instant,
         plan target: CaptureFilterPlan,
         displays: [UInt32],
+        listed: [UInt32: Int32] = [:],
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Surveyed {
         let current = session
@@ -192,6 +193,7 @@ actor FrameFlow {
         let outcome = await state.sync(
             to: target,
             displays: displays,
+            listed: listed,
             now: now(),
             gate: gate,
             exclusions: exclusions
