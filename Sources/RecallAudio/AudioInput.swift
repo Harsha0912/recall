@@ -97,6 +97,8 @@ protocol AudioInput: AnyObject, Sendable {
     func discardHeld()
 
     var isStillClosing: Bool { get }
+
+    func missed(_ samples: ArraySlice<Float>)
 }
 
 extension AudioInput {
@@ -143,6 +145,8 @@ extension AudioInput {
     func savingNothing() -> String? { nil }
 
     func discardHeld() {}
+
+    func missed(_ samples: ArraySlice<Float>) {}
 }
 
 enum AudioInputError: Error, CustomStringConvertible {
