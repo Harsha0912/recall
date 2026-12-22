@@ -15,6 +15,7 @@ struct Joined {
     let database: RecallDatabase
     let budget: Int
     let window: TimeInterval
+    static let slack: TimeInterval = 2
 
     func reply(_ found: SearchReply, query: String) throws -> String {
         let moments = grouped(found.results)
@@ -116,8 +117,9 @@ struct Joined {
             let text = "seen in \(hit.app ?? "") | \(hit.windowTitle ?? ""): \(hit.snippet)"
             seen.append((hit.startedAt, text))
         }
-        if seen.isEmpty, let screen = screens.min(by: {
-            abs($0.timestamp.timeIntervalSince(middle)) < abs($1.timestamp.timeIntervalSince(middle))
+        if seen.isEmpty, let screen = screens.last(where: {
+            $0.timestamp <= middle
+                && ($0.updatedAt ?? $0.timestamp).addingTimeInterval(Self.slack) >= middle
         }) {
             let body = AnswerLines.excerpt(of: screen.text, for: query) ?? Self.unusual(screen, screens)
             seen.append((screen.timestamp, "seen in \(screen.appName) | \(screen.windowTitle): \(body)"))

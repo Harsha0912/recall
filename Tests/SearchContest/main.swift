@@ -364,6 +364,8 @@ if #available(macOS 15.0, *) {
             model: words[6],
             models: path(7)
         )
+    case "safety":
+        try await safety(in: path(2))
     default:
         print("usage: SearchContest load HISTORY FOLDER MODEL MODELS")
         print("       SearchContest ask WAY FOLDER QUESTIONS OUTPUT MODEL MODELS")
