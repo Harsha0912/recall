@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import Testing
+import os
 
 @testable import RecallAudio
 
@@ -225,11 +226,13 @@ private func systemInput(
     refreshInterval: Duration? = nil,
     deadline: SurveyDeadline = SurveyDeadline(),
     sourceDeadline: SurveyDeadline = SurveyDeadline(),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) }
 ) -> SystemAudioInput {
     SystemAudioInput(
         silencedApps: { silence.current },
         source: source,
+        savedControl: savedControl,
         runningApps: { [caller, browser] },
         now: now,
         refreshInterval: refreshInterval,
@@ -267,6 +270,156 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SystemAudioRecoveryTests {
+    enum PauseMoment: CaseIterable, Sendable {
+        case never, savedWhileWaiting, whileWaiting, savedWhileStarting, whileStarting
+        case savedAfterTheStartTimedOut, afterTheStartTimedOut, afterALostStartWasReplaced
+
+        var stallsTheStart: Bool {
+            ![.never, .savedWhileWaiting, .whileWaiting].contains(self)
+        }
+
+        var timesOut: Bool {
+            [.savedAfterTheStartTimedOut, .afterTheStartTimedOut, .afterALostStartWasReplaced]
+                .contains(self)
+        }
+
+        var isOnlySaved: Bool {
+            [.savedWhileWaiting, .savedWhileStarting, .savedAfterTheStartTimedOut].contains(self)
+        }
+
+        var starts: Int {
+            switch self {
+            case .savedWhileWaiting, .whileWaiting: 1
+            case .afterALostStartWasReplaced: 3
+            default: 2
+            }
+        }
+    }
+
+    @Test(arguments: PauseMoment.allCases)
+    func aPauseWhileSoundIsComingBackStartsAndSavesNothing(_ moment: PauseMoment) async throws {
+        let context = try makeTestContext()
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let source = StallingSource(apps: [caller])
+        let deadline = TestTimer()
+        let retries = TestTimer()
+        let handler = CollectingHandler()
+        let control = OSAllocatedUnfairLock(initialState: RecordingState(callMode: true))
+        defer {
+            source.finishStarts()
+            deadline.setFiresAtOnce(true)
+            deadline.releaseAll()
+            retries.setFiresAtOnce(true)
+            retries.releaseAll()
+            try? FileManager.default.removeItem(at: context.dataDirectory)
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
+            now: { clock.instant },
+            savedControl: { control.withLock { $0 } }
+        )
+        let recorder = AudioRecorder(
+            context: context,
+            chunkHandler: handler,
+            inputs: [.system: input],
+            options: AudioRecorderOptions(streams: [.system], keepsSilence: true),
+            timing: RetryTiming(wait: { _ in await retries.wait() }),
+            workFolder: context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            now: { clock.instant }
+        )
+        try await recorder.start()
+        await recorder.apply(RecordingState(callMode: true))
+        try #require(source.startCount == 1)
+
+        source.interrupt()
+        try #require(
+            await eventually(within: 5) { await recorder.statusLine().contains("waiting to retry") }
+        )
+        let paused = RecordingState(paused: true, callMode: true)
+        if moment.stallsTheStart { source.stallNewStarts() }
+        if moment == .savedWhileWaiting || moment == .whileWaiting {
+            control.withLock { $0 = paused }
+        }
+        if moment == .whileWaiting { await recorder.apply(paused) }
+        retries.setFiresAtOnce(true)
+        retries.releaseAll()
+        if moment.stallsTheStart {
+            try #require(await eventually(within: 5) { source.waitingStarts == 1 })
+            retries.setFiresAtOnce(false)
+            if moment.timesOut {
+                deadline.setFiresAtOnce(true)
+                deadline.releaseAll()
+                try #require(
+                    await eventually(within: 5) {
+                        guard sourceIsOverdue(input) else { return false }
+                        return await recorder.statusLine().contains("waiting to retry")
+                    }
+                )
+                deadline.setFiresAtOnce(false)
+                clock.set(clock.wall(at: 21))
+            }
+            if moment == .afterALostStartWasReplaced {
+                source.answerNewCalls()
+                retries.setFiresAtOnce(true)
+                retries.releaseAll()
+                try #require(
+                    await eventually(within: 5) {
+                        await recorder.statusLine().contains("system recording")
+                    }
+                )
+                #expect(source.waitingStarts == 1)
+            }
+            control.withLock { $0 = paused }
+            if !moment.isOnlySaved { await recorder.apply(paused) }
+            if moment.timesOut { source.answerNewCalls() } else { source.finishStarts() }
+            retries.setFiresAtOnce(true)
+            retries.releaseAll()
+        }
+        if moment == .never {
+            try #require(
+                await eventually(within: 5) {
+                    await recorder.statusLine().contains("system recording")
+                }
+            )
+        } else {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+
+        try #require(source.startCount == moment.starts)
+        source.finishStarts()
+        #expect(await eventually(within: 5) { !sourceIsOverdue(input) })
+        let piece = AudioSamples(
+            samples: TestAudio.tone(seconds: 2),
+            startedAt: clock.now,
+            heardAt: clock.instant
+        )
+        for index in 0..<moment.starts { source.emit(piece, fromStart: index) }
+        #expect((input.heldSeconds > 0) == (moment == .never))
+        clock.set(clock.wall(at: 30))
+        await input.refreshFilter()
+        if moment == .never {
+            #expect(await eventually(within: 5) { await recorder.isHoldingAudio() })
+        } else {
+            await recorder.apply(paused)
+            #expect(
+                await eventually(within: 5) {
+                    await recorder.statusLine().contains("system off")
+                }
+            )
+        }
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        #expect(source.startCount == moment.starts)
+        #expect(handler.chunks.isEmpty == (moment != .never))
+        let saved = try context.database.audioSegments.segments(
+            from: .distantPast,
+            to: .distantFuture
+        )
+        #expect(saved.isEmpty == (moment != .never))
+    }
+
     @Test func aTimedOutSurveyKeepsOneWindowListingWaitingAndFailsClosed() async throws {
         let source = StallingSource(apps: [caller], answeringListings: 1)
         let input = systemInput(
