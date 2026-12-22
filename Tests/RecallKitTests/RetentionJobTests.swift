@@ -191,12 +191,12 @@ private struct RetentionFixture {
 @Test func retentionAlsoSweepsOldMediaFilesWithNoRow() throws {
     let fixture = try RetentionFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }
-    let path = try fixture.files.write(
-        Data("orphan".utf8),
+    let path = fixture.files.folder.newRelativePath(
         kind: .audio,
-        startedAt: fixture.now,
+        date: fixture.now,
         fileExtension: "m4a"
     )
+    try fixture.files.write(Data("orphan".utf8), at: path)
     let url = fixture.folder.appendingPathComponent(path)
     try FileManager.default.setAttributes(
         [.modificationDate: Date().addingTimeInterval(-3_600)],

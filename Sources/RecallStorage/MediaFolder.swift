@@ -65,6 +65,7 @@ public struct MediaFolder: Equatable, Sendable {
     }
 
     public func delete(_ relativePath: String) throws {
+        defer { UnsavedMedia.settle(relativePath) }
         _ = try PendingMediaRows.unlinkPending(url(for: relativePath))
     }
 
