@@ -10,6 +10,11 @@ extension AppDelegate {
         lookup: Result<LatestRecord, any Error>? = nil
     ) {
         guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
+        func present(_ question: () -> Void) {
+            guard lookup != nil else { return AskedWindow.asking(question) }
+            NSApp.activate()
+            question()
+        }
         let alert = NSAlert()
         do {
             let kept = try ConfigFile.setAppHide(
@@ -35,8 +40,8 @@ extension AppDelegate {
                 : "The current filter ends sooner. AI apps could see new screen data after it ends. Earlier protected screen data stays hidden."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: duration == nil ? "Remove Filter" : "Change Duration")
-            NSApp.activate()
-            if alert.runModal() == .alertSecondButtonReturn {
+            present {
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
                 setAppHide(app, duration: duration, replacing: change.rule)
             }
             return
@@ -51,16 +56,17 @@ extension AppDelegate {
             alert.informativeText = "\(unchecked)"
         } catch {
             logger.error("Could not save the screen sharing filter")
-            ProblemAlert.show(
-                "Recall could not save that change",
-                message: ProblemAlert.advice(for: error),
-                details: "\(error)"
-            )
+            present {
+                ProblemAlert.show(
+                    "Recall could not save that change",
+                    message: ProblemAlert.advice(for: error),
+                    details: "\(error)"
+                )
+            }
             return
         }
         alert.addButton(withTitle: "OK")
-        NSApp.activate()
-        alert.runModal()
+        present { alert.runModal() }
     }
 
     private func checkHistory(

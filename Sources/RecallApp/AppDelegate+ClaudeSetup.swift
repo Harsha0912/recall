@@ -18,8 +18,7 @@ extension AppDelegate {
         alert.accessoryView = command
         alert.addButton(withTitle: "Copy Command")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard AskedWindow.asking({ alert.runModal() }) == .alertFirstButtonReturn else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(setup.command, forType: .string)
     }

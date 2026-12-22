@@ -12,7 +12,7 @@ enum DeleteDialogs {
     }
 
     private static func prompt(minutes: Int) -> NSApplication.ModalResponse {
-        show(confirmationAlert(minutes: minutes))
+        AskedWindow.asking { show(confirmationAlert(minutes: minutes)) }
     }
 
     static func confirmationAlert(minutes: Int) -> NSAlert {
