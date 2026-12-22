@@ -317,14 +317,11 @@ def refused(step):
 
 
 def remembered(step):
-    step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
-    step("type silver", lambda: drive("type", 0.12, "silver compass"), 3, kind="silver", query="silver compass")
-    step("silver memory", lambda: drive("key", 36), 9, kind="silver memory", title="Opened memory")
-    step("closed", close, 2, kind="behind")
-    step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
-    step("type juniper", lambda: drive("type", 0.12, "juniper shelf"), 3, kind="juniper", query="juniper shelf")
-    step("juniper memory", lambda: drive("key", 36), 9, kind="juniper memory", title="Opened memory")
-    step("closed", close, 2, kind="behind")
+    for word, query in (("hazel", "hazel frame"), ("cedar", "cedar bench"), ("juniper", "juniper shelf")):
+        step("open", open_search, 1.2, kind="empty", title="Quick Search", repeats=True)
+        step("type " + word, lambda: drive("type", 0.12, query), 3, kind=word, query=query)
+        step(word + " memory", lambda: drive("key", 36), 8, kind=word + " memory", title="Opened memory")
+        step("closed", close, 2, kind="behind")
 
 
 def fetch(this, number):
@@ -398,6 +395,13 @@ def collect(this, number):
     if this["name"] == "refused" or this["name"].startswith("list-"):
         seen = [s["id"] for s in this["shots"] if "kestrel" in table.words(s)]
         saved = [m["title"] for m in this["moments"] if "kestrel" in m["text"].lower()]
+        for s in this["steps"]:
+            if s["name"].endswith("memory"):
+                word = s["kind"].split()[0]
+                truth = table.plain(" ".join((read.get("truths") or {}).get(s["name"]) or []))
+                near = [x for x in this["shots"] if table.during(s, x) and (x["windowOnly"] or table.nearest(x, this["steps"]) != "behind")]
+                text = [m for m in this["moments"] if m["title"] == "Opened memory" and word in m["text"].lower()]
+                printed.append(f"MEMORY {this['name']} {word}: right page {word in truth} other app visible {'kestrel' in truth} pictures {len(near)} with other app {sum('kestrel' in table.words(x) for x in near)} text saved {len(text)}")
         shown = any("kestrel" in table.plain(" ".join(v)) for v in (read.get("truths") or {}).values())
         printed.append(f"REFUSED {this['name']} {this['mode']} scene shows it {shown} pictures with it {len(seen)} texts with it {len(saved)}")
     return printed
@@ -430,8 +434,18 @@ try:
     notes.line("place|660|90|600|640")
     time.sleep(25)
     snap("secret-page")
+    if modes == ["lists"]:
+        for title in ("Birch stool", "Cedar bench", "Maple desk"):
+            notes.line(f"page|{title} plan|DDEEDD|{title.lower()} plan|Four legs and one long rail.|Sand it twice.")
+            time.sleep(10)
+        secret.process.stdin.close()
+        time.sleep(8)
+        for title in ("Linden clock", "Hazel frame", "Willow tray"):
+            notes.line(f"page|{title} plan|DDEEDD|{title.lower()} plan|Two corners and a glass front.|Hang it by the door.")
+            time.sleep(10)
     notes.line("place|90|90|1100|690")
-    secret.process.stdin.close()
+    if modes != ["lists"]:
+        secret.process.stdin.close()
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.")
     time.sleep(14)
     if modes != ["lists"]:
