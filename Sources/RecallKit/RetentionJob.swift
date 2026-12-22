@@ -28,6 +28,68 @@ public struct RetentionJob: Sendable {
         self.freeSpace = freeSpace
     }
 
+    public func dateJump(
+        by dates: CleanupDates,
+        now: Date,
+        steady: CleanupDates.Steady = .now,
+        tidies: Bool = false
+    ) throws -> DateJump? {
+        let jump = try dates.check(
+            now: now,
+            steady: steady,
+            asksAfter: policy.asksAfterJump,
+            newestRecording: newestRecording
+        )
+        if let jump, tidies {
+            _ = try? MediaSweep(
+                database: database,
+                mediaFolder: mediaFolder,
+                mediaFiles: mediaFiles
+            ).run(now: now, sparing: jump.spared)
+        }
+        return jump
+    }
+
+    private func newestRecording(notAfter end: Date) throws -> Date? {
+        let earlier = try EarlierHistory(database: database, folder: mediaFolder).recordings()
+            .map(\.started).filter { $0 <= end }
+        return try (earlier + [database.newestRecording(notAfter: end)].compactMap { $0 }).max()
+    }
+
+    public func oldRecordings(now: Date = Date()) throws -> OldRecordings {
+        let report = try run(now: now, dryRun: true)
+        let budget = report.budget
+        let videos = report.videoSegments.filter { isOnThisMac($0.file) }.count + report.localOnly
+        let sounds = report.audioSegments.filter { isOnThisMac($0.file) }.count
+        var old = OldRecordings(
+            videos: videos + (budget?.videoSegments.count ?? 0) + (budget?.localOnly ?? 0),
+            sounds: sounds + (budget?.audioSegments.count ?? 0),
+            texts: report.textRecords,
+            pins: try expiredPins(now: now),
+            databaseCopies: Set(report.backups + (budget?.backups ?? [])).count,
+            earlier: report.earlierExpired
+        )
+        if report.textRecords > 0, let days = policy.textDays {
+            old.texts += try database.windowCopyCount(
+                from: now.addingTimeInterval(-Double(days) * Self.day),
+                to: now.addingTimeInterval(-OwnWindowReview.copyLife(textDays: days))
+            )
+        }
+        old.olderText = budget?.needsText ?? false
+        return old
+    }
+
+    private func isOnThisMac(_ file: String) -> Bool {
+        (try? mediaFolder.url(for: file)).map {
+            FileManager.default.fileExists(atPath: $0.path)
+        } ?? false
+    }
+
+    private func expiredPins(now: Date) throws -> Int {
+        guard let days = policy.textDays else { return 0 }
+        return try database.pins.count(before: now.addingTimeInterval(-Double(days) * Self.day))
+    }
+
     public func run(
         now: Date = Date(),
         dryRun: Bool = false,
@@ -150,7 +212,7 @@ public struct RetentionJob: Sendable {
             }
         }
         _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
-        sweepLeftovers(into: &report)
+        sweepLeftovers(now: now, into: &report)
         for name in report.backups {
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -256,13 +318,13 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func sweepLeftovers(into report: inout RetentionReport) {
+    private func sweepLeftovers(now: Date, into report: inout RetentionReport) {
         do {
             let sweep = try MediaSweep(
                 database: database,
                 mediaFolder: mediaFolder,
                 mediaFiles: mediaFiles
-            ).run()
+            ).run(now: now)
             report.sweptFiles = sweep.removed
             report.unreadRecordings = sweep.unread
             report.fileErrors += sweep.errors
