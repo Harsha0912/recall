@@ -17,6 +17,7 @@ actor StreamRecorder {
     private let speechCheck: (any SpeechCheck)?
     private let previews: PreviewAudioGate
     private let saveGate: AudioSaveGate?
+    private let gaps: MicrophoneGaps?
     private let onLoss: @Sendable (ClosedRange<Date>) -> Void
     private let isAway: @Sendable () -> Bool
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -67,6 +68,7 @@ actor StreamRecorder {
         speechCheck: (any SpeechCheck)? = nil,
         previews: PreviewAudioGate = .shared,
         saveGate: AudioSaveGate? = nil,
+        gaps: MicrophoneGaps? = nil,
         onLoss: @escaping @Sendable (ClosedRange<Date>) -> Void = { _ in },
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool,
@@ -80,6 +82,7 @@ actor StreamRecorder {
         self.speechCheck = chunker.rules.gatesOnSpeech ? speechCheck : nil
         self.previews = previews
         self.saveGate = saveGate
+        self.gaps = gaps
         self.onLoss = onLoss
         self.reportsStreamCounts = reportsStreamCounts
         self.isAway = isAway
@@ -112,6 +115,7 @@ actor StreamRecorder {
         }
         offSince = nil
         wanted = true
+        gaps?.turnOn()
         if running || retryTask != nil, inputGeneration != input.bufferedGeneration {
             retryTask?.cancel()
             retryTask = nil
@@ -130,6 +134,7 @@ actor StreamRecorder {
         let keep = !answer(request) && wantsChunk
         if wanted, starting { offSince = now() }
         wanted = false
+        gaps?.turnOff()
         if !keep {
             discardOnStop = true
             discards += 1
@@ -275,9 +280,11 @@ actor StreamRecorder {
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
         let previews = self.previews
+        let gaps = self.gaps
         let isAway = self.isAway
         let stream = self.stream
         askedInputAt = now()
+        gaps?.starting(hasMicrophone: input.hasDevice())
         defer { askedInputAt = nil }
         do {
             try await input.start(
@@ -285,11 +292,16 @@ actor StreamRecorder {
                 isAway: isAway,
                 onSamples: { [weak input = self.input] batch in
                     guard !isAway() else {
+                        gaps?.away()
                         continuation.yield(nil)
                         return
                     }
-                    if batch.startsAfterGap { continuation.yield(nil) }
+                    if batch.startsAfterGap {
+                        gaps?.away()
+                        continuation.yield(nil)
+                    }
                     guard let excluded = previews.excludedParts(of: batch, in: stream) else {
+                        gaps?.hear(batch)
                         continuation.yield(batch)
                         return
                     }
@@ -307,6 +319,7 @@ actor StreamRecorder {
                             inGap = true
                         } else {
                             inGap = false
+                            gaps?.hear(part)
                             continuation.yield(
                                 AudioSamples(
                                     samples: Array(batch.samples[part.range]),

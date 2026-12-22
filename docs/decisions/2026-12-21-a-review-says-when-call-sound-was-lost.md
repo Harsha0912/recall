@@ -36,7 +36,7 @@ Keeping it would need a recovery note, which `meeting-audio-storage.md` rules ou
 
 ## Limits
 
-Gaps in microphone capture are not reported, such as a change of device, a restart of the microphone or a preview playing. Only lost clips are.
+Gaps in microphone capture are reported too. See [A review says when the microphone stopped](2026-12-22-a-review-says-when-the-microphone-stopped.md).
 
 A clip is matched to a call by its whole length, including up to a second before the speech and three seconds after it. A clip lost just outside a call can mark that call too.
 
