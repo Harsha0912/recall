@@ -194,7 +194,7 @@ package struct UpdateWayBack: Sendable {
         guard descriptor >= 0 else { throw Failure.choiceNotSaved }
         defer { unlink(probe.path) }
         let block = [UInt8](repeating: 1, count: 4_096)
-        let written = write(descriptor, block, block.count)
+        let written = Darwin.write(descriptor, block, block.count)
         let flushed = fsync(descriptor) == 0
         close(descriptor)
         guard written == block.count, flushed else { throw Failure.choiceNotSaved }
