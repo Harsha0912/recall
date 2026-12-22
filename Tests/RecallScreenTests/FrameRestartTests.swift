@@ -81,7 +81,8 @@ private func recorder(
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: failures) },
-        restartTiming: RestartTiming(first: 1, longest: 2, wait: restartGate.wait)
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: restartGate.wait),
+        ledger: ledgerWhereNoTimePasses()
     )
 }
 
@@ -166,7 +167,8 @@ private actor SlowStopSource: FrameSource {
         segmentDuration: 300,
         now: { moment(100) },
         makeEncoder: { FlakyEncoder(width: $0, height: $1, failures: FailureCount(0)) },
-        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait)
+        restartTiming: RestartTiming(first: 1, longest: 2, wait: RestartGate().wait),
+        ledger: ledgerWhereNoTimePasses()
     )
     try await frames.start()
     await source.stopByItself("the displays changed")
