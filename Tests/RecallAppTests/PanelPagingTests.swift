@@ -512,6 +512,24 @@ private func covered(_ item: SearchItem, by shown: [SearchItem]) -> Bool {
     #expect(page.items.map(\.rowKey) == Array(single.prefix(40)))
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func aLetterTypedAndDeletedStillLoadsMore() async throws {
+    let history = try await offMain { try PagingHistory() }
+    defer { history.clean() }
+    let model = SearchPanelModel()
+    await model.refresh(model.request, using: history.fixture.search)
+    #expect(model.showsMore)
+    model.reachedRow(35)
+    #expect(model.pageDemand != nil)
+
+    model.request.query = "l"
+    #expect(model.pageDemand == nil)
+    #expect(!model.showsMore)
+    model.request.query = ""
+
+    #expect(model.showsMore)
+    #expect(model.pageDemand != nil)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func panelLoadsMoreOnlyNearTheEndAndKeepsRowsInPlace()
     async throws
 {
