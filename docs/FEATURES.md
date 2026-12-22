@@ -55,13 +55,8 @@ Limits you should know before you rely on it:
 | System audio | Manual Call Mode or one supported meeting app during a detected call. Saved separately from the microphone | Screen & System Audio Recording |
 | Screen video | Encrypted HEVC video per display, by default when the picture changes | Screen & System Audio Recording |
 
-<<<<<<< b3e606c031bae153bd5869e192875c83ee7c7e83
-- Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Recording**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Recording**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Teams, Webex and Zoom can add their app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed, and Google Meet always does. Ask for consent. Unclear signals can stop notes early.
-=======
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Calls & Sound**. Locking the screen turns it off.
-- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex or Zoom. Only Teams and Webex can add app sound after confirmation. Zoom uses the existing microphone transcript. Ask for consent. Unclear signals can stop notes early.
->>>>>>> 30521597a481546981e8e71335b78e284aeaccd9
+- **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Teams, Webex and Zoom can add their app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed, and Google Meet always does. Ask for consent. Unclear signals can stop notes early.
 - After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.

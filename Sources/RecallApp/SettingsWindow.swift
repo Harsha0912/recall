@@ -323,14 +323,10 @@ struct SettingsView: View {
             .padding(.top, -PanelMetrics.tight * 2)
             .accessibilityLabel("Settings sections")
             .focused($sidebarFocused)
-<<<<<<< b3e606c031bae153bd5869e192875c83ee7c7e83
             .onAppear {
-                sidebarFocused = model.page == nil
-                Task { sidebarFocused = model.page == nil }
+                sidebarFocused = model.page == nil && !searchFocused
+                Task { sidebarFocused = model.page == nil && !searchFocused }
             }
-=======
-            .onAppear { sidebarFocused = model.page == nil && !searchFocused }
->>>>>>> 30521597a481546981e8e71335b78e284aeaccd9
         }
     }
 
@@ -348,14 +344,11 @@ struct SettingsView: View {
                     QuickSearchShortcutRow(shortcut: shortcut).marked(.quickSearch, model.mark)
                 }
             }
-<<<<<<< b3e606c031bae153bd5869e192875c83ee7c7e83
-            if model.section == .storage {
-                StorageSummary(measure: model.storage, limitNote: model.state.storageLimitNote)
-=======
             if model.section == .permissions { permissionRows }
             if model.section == .storage {
-                StorageSummary(measure: model.storage, mark: model.mark)
->>>>>>> 30521597a481546981e8e71335b78e284aeaccd9
+                StorageSummary(
+                    measure: model.storage, limitNote: model.state.storageLimitNote, mark: model.mark
+                )
             }
             ForEach(Array(model.groups.enumerated()), id: \.offset) { index, group in
                 section(group, first: index == 0)
