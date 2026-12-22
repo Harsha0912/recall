@@ -1,4 +1,5 @@
 import Foundation
+import RecallStorage
 
 extension StreamWorker {
     func finishStretch() async {
@@ -14,6 +15,12 @@ extension StreamWorker {
         dropQueue()
         earlyTranscripts.removeAll()
         stretch = nil
+        heardWords.keepCuesOnly(of: stream)
+    }
+
+    func leaveOutOfStretch(_ source: AudioSegment.Identity) {
+        stretch?.removeLast(source)
+        if stretch?.sources.isEmpty == true { stretch = nil }
     }
 
     func extendStretch(with chunk: AudioChunk) -> SpeechStretch? {

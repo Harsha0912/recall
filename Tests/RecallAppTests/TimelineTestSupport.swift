@@ -28,12 +28,13 @@ struct TimelineFixture {
         _ offset: TimeInterval,
         updated: TimeInterval? = nil,
         app: String = "Notes",
+        bundleID: String? = nil,
         text: String = "Synthetic planning notes"
     ) throws -> SearchItem {
         let moment = Moment(
             timestamp: start.addingTimeInterval(offset),
             appName: app,
-            bundleID: "test.\(app)",
+            bundleID: bundleID ?? "test.\(app)",
             windowTitle: "Synthetic",
             text: text,
             source: .accessibility,
@@ -147,7 +148,12 @@ struct TimelineFixture {
     }
 
     @discardableResult
-    func movie(_ offset: TimeInterval, first: UInt32, second: UInt32) async throws -> VideoSegment {
+    func movie(
+        _ offset: TimeInterval,
+        first: UInt32,
+        second: UInt32,
+        copies: [UUID] = []
+    ) async throws -> VideoSegment {
         let encoder = try SegmentEncoder(width: 320, height: 192)
         let wroteFirst = try await encoder.append(try Self.solid(first), at: 0)
         let wroteSecond = try await encoder.append(try Self.solid(second), at: 0.75)
@@ -165,7 +171,8 @@ struct TimelineFixture {
                 frames: [
                     KeptFrame(capturedAt: began, offsetMilliseconds: 0),
                     KeptFrame(capturedAt: began.addingTimeInterval(0.75), offsetMilliseconds: 750),
-                ]
+                ],
+                copies: copies
             )
         )
     }
