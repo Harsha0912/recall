@@ -11,6 +11,7 @@ struct MeaningSearch {
 
     let store: EmbeddingStore
     let model: String
+    var smallestPart = EmbeddingStore.smallestPart
 
     static func weakMatchFloor(model: String) -> Float? {
         switch model {
@@ -37,7 +38,9 @@ struct MeaningSearch {
         limit: Int
     ) throws -> [Match] {
         let bounded = filter.since != nil && filter.until != nil
-        let ranges = try bounded ? [] : store.vectorRows(kind, parts: Self.parts)
+        let ranges =
+            try bounded
+            ? [] : store.vectorRows(kind, parts: Self.parts, smallestPart: smallestPart)
         guard ranges.count > 1 else {
             return try scan(kind, nil, to: query, filter: filter, limit: limit) { false }
         }

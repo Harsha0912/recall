@@ -8,10 +8,15 @@ import Testing
 struct MeaningSearchTopKTests {
     private let model = "synthetic-top-k"
 
-    @Test func interleavedTranscriptChunksMatchAllOwners() throws {
+    @Test(arguments: [1, EmbeddingStore.smallestPart])
+    func interleavedTranscriptChunksMatchAllOwners(smallestPart: Int) throws {
         let fixture = try MeaningFixture()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
-        let search = MeaningSearch(store: fixture.database.embeddings, model: model)
+        let search = MeaningSearch(
+            store: fixture.database.embeddings,
+            model: model,
+            smallestPart: smallestPart
+        )
         let owners = try (0..<97).map { index in
             let record = try fixture.addTranscript("row \(index)", speaker: index < 2 ? "A" : "B")
             return try #require(record.id)
@@ -85,11 +90,12 @@ struct MeaningSearchTopKTests {
         }
     }
 
-    @Test func momentFiltersAndInvalidScoresPreserveTheFirstWinningChunk() throws {
+    @Test(arguments: [1, EmbeddingStore.smallestPart])
+    func momentFiltersAndInvalidScoresPreserveTheFirstWinningChunk(smallestPart: Int) throws {
         let fixture = try MeaningFixture()
         defer { try? FileManager.default.removeItem(at: fixture.folder) }
         let store = fixture.database.embeddings
-        let search = MeaningSearch(store: store, model: model)
+        let search = MeaningSearch(store: store, model: model, smallestPart: smallestPart)
         try fixture.addMoment("before", minutes: -1)
         try fixture.addMoment("winner")
         try fixture.addMoment("invalid")
@@ -121,5 +127,41 @@ struct MeaningSearchTopKTests {
         let all = try search.nearestMoments(to: [1], filter: VectorFilter(), limit: 1)
         let lastID = try #require(pending.first { $0.moment.text == "end" }?.rowID)
         #expect(all == [.init(ownerID: lastID, chunk: 0, similarity: .infinity)])
+    }
+
+    @Test func vectorsAreSplitIntoPartsThatCoverEveryRowOnce() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let store = fixture.database.embeddings
+        #expect(try store.vectorRows(.transcript, parts: 3).isEmpty)
+        let owner = try #require(try fixture.addTranscript("row").id)
+        let rows = (0..<100).map { StoredVector(ownerID: owner, chunk: $0, vector: [1]) }
+        try insert(rows[...], into: fixture.database)
+
+        let parts = try store.vectorRows(.transcript, parts: 3, smallestPart: 1)
+
+        #expect(parts.count == 3)
+        #expect(parts.flatMap(Array.init) == Array(1...100))
+        #expect(try store.vectorRows(.transcript, parts: 3) == [1...100])
+    }
+
+    @Test func aCancelledSearchStopsInEveryPart() async throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let owner = try #require(try fixture.addTranscript("row").id)
+        let rows = (0..<100).map { StoredVector(ownerID: owner, chunk: $0, vector: [1]) }
+        try insert(rows[...], into: fixture.database)
+        let search = MeaningSearch(
+            store: fixture.database.embeddings,
+            model: model,
+            smallestPart: 1
+        )
+
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try search.nearestTranscripts(to: [1], filter: VectorFilter(), limit: 5)
+        }
+
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 }

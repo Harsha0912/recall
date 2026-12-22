@@ -87,7 +87,11 @@ extension EmbeddingStore {
         )
     }
 
-    package func vectorRows(_ kind: EmbeddedKind, parts: Int) throws -> [ClosedRange<Int64>] {
+    package func vectorRows(
+        _ kind: EmbeddedKind,
+        parts: Int,
+        smallestPart: Int = smallestPart
+    ) throws -> [ClosedRange<Int64>] {
         let ends = try database.reading { database -> (first: Int64, last: Int64)? in
             let statement = try database.prepare(
                 "SELECT (SELECT min(rowid) FROM \(kind.table)), (SELECT max(rowid) FROM \(kind.table))"
@@ -96,13 +100,13 @@ extension EmbeddingStore {
             return (statement.int64(at: 0), statement.int64(at: 1))
         }
         guard let ends else { return [] }
-        let size = max(Int64(Self.smallestPart), (ends.last - ends.first) / Int64(parts) + 1)
+        let size = max(Int64(smallestPart), (ends.last - ends.first) / Int64(parts) + 1)
         return stride(from: ends.first, through: ends.last, by: Int64.Stride(size)).map {
             $0...min(ends.last, $0 + size - 1)
         }
     }
 
-    static let smallestPart = 8_192
+    package static let smallestPart = 8_192
 
     private func fitsOnePage(_ kind: EmbeddedKind, model: String, filter: VectorFilter) throws
         -> Bool
