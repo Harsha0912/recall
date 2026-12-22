@@ -59,9 +59,10 @@ struct PlainProblem: Equatable {
         }
         if isKeyDenied(error) {
             return PlainProblem(
-                what: "it needs its key in Keychain to open your history. Your history is safe.",
+                what: "it needs its key in Keychain to open your history. Nothing was deleted.",
                 help: (canRetry ? "Choose Retry in the Recall menu. " : "Open Recall again. ")
-                    + "When macOS asks, type your Mac’s login password and choose Always Allow."
+                    + "When macOS asks, type your Mac’s login password and choose Always Allow "
+                    + "if it’s offered."
             )
         }
         if has("Keychain error ") {
@@ -87,8 +88,8 @@ struct PlainProblem: Equatable {
         {
             return PlainProblem(
                 what: "macOS didn’t let it use a file it needs.",
-                help: "Check that Recall’s data folder is still there and that you can open it"
-                    + retry
+                help: "Check that you can open Recall’s data folder and that recall.db is "
+                    + "still in it" + retry
             )
         }
         if has("needs to upgrade its database and copies it") {
@@ -100,8 +101,8 @@ struct PlainProblem: Equatable {
         if database == 10 {
             return PlainProblem(
                 what: "it couldn’t read or save your history on this disk.",
-                help: "Check that the disk is connected and Recall’s data folder is still there"
-                    + retry
+                help: "Check that the disk is connected and recall.db is still in Recall’s "
+                    + "data folder" + retry
             )
         }
         if database == 11 || database == 26 || has("A saved moment could not be read back") {
@@ -143,6 +144,14 @@ extension MenuState {
             let problem = PlainProblem.known(error, canRetry: canRetryStartup)
         else { return error }
         return "\(problem.advice) Details: \(error)"
+    }
+
+    var keyDeniedAdvice: String? {
+        guard let openFailure, isKeyDenied,
+            let problem = PlainProblem.known(openFailure, canRetry: canRetryStartup)
+        else { return nil }
+        return "Recall stopped: \(problem.sentence) If you moved to a new Mac, check that your "
+            + "old data folder is in place first."
     }
 
     var isKeyDenied: Bool { openFailure.map(PlainProblem.isKeyDenied) == true }
