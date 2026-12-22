@@ -62,27 +62,29 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     #expect(screenResults.map { $0["app"] as? String } == ["Safari"])
 }
 
-@Test(arguments: [
-    ("/v1/search", "q is required"),
-    ("/v1/search?q=a&limit=0", "limit must be"),
-    ("/v1/search?q=a&lmit=5", "Unknown parameter lmit"),
-    ("/v1/search?q=a&kind=video", "kind must be one of"),
-    ("/v1/search?q=a&mode=meaning", "is not available now"),
-    ("/v1/search?q=a&since=soon", "Cannot read since=soon"),
-    ("/v1/timeline?since=2h&until=3h", "since must be before until"),
-    ("/v1/digest?date=../../etc", "date must look like"),
-    ("/v1/digest", "date is required"),
-    ("/v1/digest?date=2026-02-30", "date must be a real day"),
-])
-func badInputIsA400WithAClearMessage(path: String, expectedText: String) async throws {
+@Test func badInputIsA400WithAClearMessage() async throws {
+    let cases = [
+        ("/v1/search", "q is required"),
+        ("/v1/search?q=a&limit=0", "limit must be"),
+        ("/v1/search?q=a&lmit=5", "Unknown parameter lmit"),
+        ("/v1/search?q=a&kind=video", "kind must be one of"),
+        ("/v1/search?q=a&mode=meaning", "is not available now"),
+        ("/v1/search?q=a&since=soon", "Cannot read since=soon"),
+        ("/v1/timeline?since=2h&until=3h", "since must be before until"),
+        ("/v1/digest?date=../../etc", "date must look like"),
+        ("/v1/digest", "date is required"),
+        ("/v1/digest?date=2026-02-30", "date must be a real day"),
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let (status, json) = try await test.get(path)
+    for (path, expectedText) in cases {
+        let (status, json) = try await test.get(path)
 
-    #expect(status == 400)
-    let message = (json?["error"] as? [String: Any])?["message"] as? String ?? ""
-    #expect(message.contains(expectedText), "\(message)")
+        #expect(status == 400, "\(path)")
+        let message = (json?["error"] as? [String: Any])?["message"] as? String ?? ""
+        #expect(message.contains(expectedText), "\(path): \(message)")
+    }
 }
 
 @Test func timelineMergesScreenAndSpeechNewestFirst() async throws {
