@@ -4,6 +4,8 @@ An update waited for call mode and for meeting notes, but both are off until som
 
 When an update is ready to restart Recall, Recall now also asks macOS which apps use sound. It waits while Zoom, Teams, Webex or FaceTime uses the microphone or plays sound, and while a browser Recall knows, Slack, Discord, WhatsApp, Signal or Telegram uses the microphone. It checks again every few seconds. Update Now also checks at the end of its 10-second notice, and an automatic update checks once more just before it installs. Recall says "Waiting for your call to end." This also holds when the library failed to open.
 
+When a detected call ends, the update also waits until its last words are saved, or until Recall knows they can't be. If neither happens within three minutes, for example because the speech check is stuck, the update stops waiting. Quitting still drops words that aren't saved yet, as [the end of a call](2026-12-21-save-the-last-words-when-a-call-ends.md) explains.
+
 This needs no new permission. Nothing is recorded, saved or shared, and it doesn't turn meeting notes on.
 
 ## Why a list

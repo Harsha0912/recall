@@ -56,6 +56,7 @@ enum UpdateWait: Equatable, Sendable {
     static func app(
         callMode: Bool,
         onCall: @autoclosure () -> Bool,
+        savingCall: Bool,
         backupRemoval: Bool,
         libraryOpen: Bool,
         libraryFailed: Bool,
@@ -63,6 +64,7 @@ enum UpdateWait: Equatable, Sendable {
     ) -> UpdateWait? {
         if callMode { return .inCall }
         if onCall() { return .onCall }
+        if savingCall { return .held(.recording) }
         if backupRemoval { return .backupRemoval }
         guard libraryOpen else { return libraryFailed ? .startupFailed : .busy }
         return workIdle() ? nil : .busy
