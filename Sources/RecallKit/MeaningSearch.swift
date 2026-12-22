@@ -49,32 +49,18 @@ struct MeaningSearch {
     ) throws -> [Match]? {
         guard store.canScanDirectly(filter) else { return nil }
         let deletions = try store.deletions()
-        var shared: [Float] = []
-        if kind == .moment {
-            try store.forEachSharedVector { id, vector in
-                guard id >= 0 else { return }
-                let gap = Int(id) - shared.count
-                if gap > 0 { shared.append(contentsOf: repeatElement(.nan, count: gap)) }
-                shared.append(Self.similarity(vector, query))
-            }
-        }
         var matches = TopMatches(limit: limit)
-        try store.forEachChunk(kind, model: model) { stored in
-            let similarity: Float
-            if let id = stored.sharedID {
-                similarity = shared.indices.contains(Int(id)) ? shared[Int(id)] : .nan
-            } else {
-                similarity = Self.similarity(stored.vector ?? [], query)
+        try store.scoreChunks(
+            kind,
+            model: model,
+            score: { $0.count == query.count ? VectorMath.dot($0, query) : .nan },
+            into: { found in
+                matches.consider(
+                    Match(ownerID: found.ownerID, chunk: found.chunk, similarity: found.score)
+                )
             }
-            matches.consider(
-                Match(ownerID: stored.ownerID, chunk: stored.chunk, similarity: similarity)
-            )
-        }
+        )
         return try store.deletions() == deletions ? matches.top() : nil
-    }
-
-    private static func similarity(_ vector: [Float], _ query: [Float]) -> Float {
-        vector.count == query.count ? VectorMath.dot(vector, query) : .nan
     }
 
     private struct TopMatches {

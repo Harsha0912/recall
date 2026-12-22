@@ -99,6 +99,11 @@ final class Statement {
         return Data(bytes: bytes, count: count)
     }
 
+    func withBytes(at column: Int32, _ body: (UnsafeRawBufferPointer) -> Void) {
+        let count = Int(sqlite3_column_bytes(handle, column))
+        body(UnsafeRawBufferPointer(start: sqlite3_column_blob(handle, column), count: count))
+    }
+
     func double(at column: Int32) -> Double {
         sqlite3_column_double(handle, column)
     }

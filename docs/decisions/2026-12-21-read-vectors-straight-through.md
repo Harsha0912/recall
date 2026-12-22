@@ -2,10 +2,10 @@
 
 Meaning search compares the query with every stored vector. For each vector it also looked up the moment and the shared vector, three separate lookups per row, and SQLCipher takes a lock and often decrypts a page for each.
 
-When a search has no app, speaker, time or sharing filter, `MeaningSearch` now reads the shared vectors once, in the order they're stored, and keeps one score per vector. It then reads the list of chunks and picks the best ones. A vector that many moments share is scored once.
+When a search has no app, speaker, time or sharing filter, `MeaningSearch` now reads the shared vectors once, in the order they're stored, and keeps one score per vector. It then reads the list of chunks and picks the best ones. A vector that many moments share is scored once, and each one is scored where it's read instead of being copied out first.
 
 - **Same results.** The chunks are read in the same order as before, so ties fall the same way. A test compares it with the filtered scan, which still does every lookup.
 - **Changes during a search.** The scores belong to vector ids, which SQLite can reuse after a delete. If anything was deleted while the scan ran, it starts again the old way.
 - **Memory.** Four bytes per shared vector while the search runs, about 1 MB for 90 days.
 
-Reading in parallel on several connections was slower at 90 days. This SQLCipher build shares one page cache lock between all connections, and the readers mostly waited for it.
+Reading in parallel on several connections was slower at 90 days. All connections in one process share one page cache and its lock here. The readers waited for the lock, and a scan on one connection pushed the others' pages out of the cache.
