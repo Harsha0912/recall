@@ -35,6 +35,36 @@ public enum Diversify {
         return kept
     }
 
+    static func repeatsLast(_ items: [SearchItem], query: String, limit: Int) -> [SearchItem] {
+        let words = query.lowercased().split { !$0.isLetter && !$0.isNumber }
+            .filter { $0.count > 1 }.map(String.init)
+        guard !words.isEmpty else { return Array(items.prefix(limit)) }
+        var seen: Set<[String]> = []
+        var first: [SearchItem] = []
+        var repeats: [SearchItem] = []
+        for item in items {
+            guard first.count < limit else { break }
+            guard case .screen(let moment) = item.source else {
+                first.append(item)
+                continue
+            }
+            let lines = moment.text.lowercased().split(whereSeparator: \.isNewline)
+                .filter { line in words.contains { line.contains($0) } }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !lines.isEmpty else {
+                first.append(item)
+                continue
+            }
+            let evidence = [moment.appName, moment.windowTitle] + Set(lines).sorted()
+            if seen.insert(evidence).inserted {
+                first.append(item)
+            } else {
+                repeats.append(item)
+            }
+        }
+        return Array((first + repeats).prefix(limit))
+    }
+
     static func groupSpeech(_ items: [SearchItem]) -> [SearchItem] {
         var kept: [SearchItem] = []
         var speech: [String: [Int]] = [:]

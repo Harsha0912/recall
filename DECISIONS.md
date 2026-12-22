@@ -1120,7 +1120,7 @@ The comment strip moved these reasons out of the code. ARCHITECTURE.md, "Details
 - **Save before sleep.** Devices stop during sleep, and a chunk that spanned a night would also carry wrong times.
 - **The sound threshold is RMS 0.01, about -40 dBFS.** Quiet speech is louder, and a quiet room on a laptop microphone usually sits around -50 to -60 dB.
 - **Speech stretches are capped at 10 minutes.** bench/ measured the offline diarizer on 10-minute recordings.
-- **RRF uses k = 60.** The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
+- **RRF uses k = 60.** (Now 10, see `docs/decisions/2026-12-21-rank-half-remembered-searches.md`.) The value comes from Cormack, Clarke and Büttcher (2009). A larger k flattens the difference between ranks.
 - **Dependencies.** SQLCipher comes as a prebuilt framework, so nobody installs it with Homebrew. FluidAudio is pinned to the version bench/ measured with only the Diarizer trait, which leaves out text to speech and a prebuilt text normalizer, and only `RecallAudio/Engines` imports it. Embedding models download on first use, never at build time. `RecallKeychain` is its own module so storage code and its tests cannot reach the Keychain by accident.
 - **CI runs on every pull request, whatever its base.** Stacked pull requests get checked too. A new push to the same branch cancels the run still going.
 
