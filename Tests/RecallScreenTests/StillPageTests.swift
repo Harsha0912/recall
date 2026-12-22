@@ -54,6 +54,15 @@ private final class StillDisplay: CapturedDisplay, @unchecked Sendable {
     func picture(ownWindow: Bool) { lock.withLock { asked += 1 } }
 }
 
+private final class Away: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isOn: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 private let places: [UInt32: CGRect] = [
     1: CGRect(x: 0, y: 0, width: 1_000, height: 800),
     2: CGRect(x: 1_000, y: 0, width: 1_000, height: 800),
@@ -65,7 +74,8 @@ private struct Rig {
     let flow: FrameFlow
     let displays: [StillDisplay]
 
-    init(displays count: UInt32 = 1) async throws {
+    init(displays count: UInt32 = 1, away: @escaping @Sendable () -> Bool = { false }) async throws
+    {
         desk.open("Start")
         flow = FrameFlow(
             maxFramesPerSecond: 1,
@@ -76,7 +86,12 @@ private struct Rig {
             now: { [desk] in desk.time }
         )
         displays = (1...count).map(StillDisplay.init)
-        await source.beginFlow(flow, plan: desk.checked, displays: displays.map(\.displayID))
+        await source.beginFlow(
+            flow,
+            plan: desk.checked,
+            displays: displays.map(\.displayID),
+            arrival: ArrivalBlock(isBlocked: away)
+        )
         for display in displays { try await source.startDisplay(display) }
     }
 
@@ -119,6 +134,7 @@ private struct Rig {
     await rig.survey()
     await rig.ticks()
     #expect(rig.requests == [1])
+    #expect(rig.flow.ledger.snapshot.lines.first?.contains("0 released, 1 asked for") == true)
     let ticket = try #require(rig.flow.fillTicket(onDisplay: 1, at: places[1] ?? .zero))
     rig.frame(ticket: ticket)
     #expect(await rig.survey().count == 1)
@@ -134,6 +150,138 @@ private struct Rig {
     rig.desk.pass(.milliseconds(1_200))
     await rig.source.periodicRefresh(for: rig.flow, resting: false)
     #expect(rig.requests == [0])
+    await rig.ticks()
+    #expect(rig.requests == [1])
+}
+
+@Test func aNormalPictureThatComesFirstIsEnough() async throws {
+    let rig = try await Rig()
+    rig.desk.open("Board")
+    rig.frame()
+    await rig.survey()
+    rig.desk.pass(.milliseconds(500))
+    rig.frame()
+    await rig.ticks()
+    #expect(rig.requests == [0])
+    #expect(await rig.survey().count == 1)
+    await rig.ticks(10)
+    #expect(rig.requests == [0])
+}
+
+@Test func aPictureFromBeforeThePageOpenedIsNotEnough() async throws {
+    let rig = try await Rig()
+    rig.frame()
+    rig.desk.pass(.milliseconds(500))
+    rig.desk.open("Board")
+    rig.frame()
+    #expect(await rig.survey().count == 1)
+    await rig.ticks()
+    #expect(rig.requests == [1])
+}
+
+@Test func pagesOpenedQuicklyAfterEachOtherGetOnePictureForTheLast() async throws {
+    let rig = try await Rig()
+    for title in ["Board", "Garden", "Kitchen", "Attic"] {
+        rig.desk.open(title)
+        rig.frame()
+        rig.desk.pass(.milliseconds(700))
+        await rig.survey()
+        await rig.source.periodicRefresh(for: rig.flow, resting: false)
+    }
+    #expect(rig.requests == [0])
+    await rig.ticks()
+    #expect(rig.requests == [1])
+}
+
+@Test func aPictureOfAPageThatChangedMeanwhileIsDropped() async throws {
+    let rig = try await Rig()
+    rig.desk.open("Board")
+    rig.frame()
+    await rig.survey()
+    await rig.ticks()
+    let ticket = try #require(rig.flow.fillTicket(onDisplay: 1, at: places[1] ?? .zero))
+    rig.desk.open("Private Browsing")
+    rig.frame(ticket: ticket)
+    #expect(rig.flow.held.count == 0)
+    #expect(await rig.survey().isEmpty)
+}
+
+@Test func aPageThatNeverPassesTheCheckIsNeverAskedFor() async throws {
+    let rig = try await Rig()
+    rig.desk.open("Private Browsing")
+    rig.frame()
+    await rig.ticks(20)
+    #expect(rig.requests == [0])
+}
+
+@Test func aRequestThatBringsNothingIsRepeatedTwiceAtMost() async throws {
+    let rig = try await Rig()
+    rig.desk.open("Board")
+    rig.frame()
+    await rig.survey()
+    var after: [Int] = []
+    for _ in 0..<12 {
+        await rig.ticks()
+        after += rig.requests
+    }
+    #expect(after == [1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3])
+}
+
+@Test func aPageWhoseTitleKeepsChangingIsAskedForAtMostEveryFiveSeconds() async throws {
+    let rig = try await Rig()
+    for second in 0..<30 {
+        rig.desk.open("Timer \(second)")
+        rig.frame()
+        await rig.survey()
+        await rig.ticks()
+    }
+    #expect(rig.requests[0] <= 12)
+}
+
+@Test func nothingIsAskedForWhileThePersonIsAway() async throws {
+    let away = Away()
+    let rig = try await Rig(away: { away.isOn })
+    rig.desk.open("Board")
+    rig.frame()
+    await rig.survey()
+    away.isOn = true
+    await rig.ticks(5)
+    #expect(rig.requests == [0])
+    away.isOn = false
+    await rig.ticks()
+    #expect(rig.requests == [1])
+}
+
+@Test func nothingIsAskedForOnceRecordingStops() async throws {
+    let rig = try await Rig()
+    rig.desk.open("Board")
+    rig.frame()
+    await rig.survey()
+    await rig.source.stop()
+    await rig.ticks(5)
+    #expect(rig.requests == [0])
+    #expect(!rig.flow.takeMissedPicture(on: 1))
+}
+
+@Test func onlyTheDisplayThatMissedAPictureIsAsked() async throws {
+    let rig = try await Rig(displays: 2)
+    rig.desk.open("Notes", in: 201)
+    await rig.survey()
+    rig.desk.open("Board")
+    rig.frame(on: 1)
+    await rig.survey()
+    rig.frame(on: 2)
+    await rig.ticks()
+    #expect(rig.requests == [1, 0])
+}
+
+@Test func aNewWindowIsCheckedBeforeAPictureIsAskedFor() async throws {
+    let rig = try await Rig()
+    rig.frame()
+    rig.flow.windowAppeared(at: rig.desk.time)
+    await rig.ticks(3)
+    #expect(rig.requests == [0])
+    await rig.survey()
     await rig.ticks()
     #expect(rig.requests == [1])
 }
