@@ -16,3 +16,16 @@ import Testing
 func contextRejectsSpansItCannotRead(text: String) {
     #expect(throws: (any Error).self) { try ContextCommand.parse(["--last", text]) }
 }
+
+@Test func contextSaysItsLimitWhenAskedForTooMuch() throws {
+    for text in ["3d", "25h"] {
+        #expect {
+            try ContextCommand.parse(["--last", text])
+        } throws: { error in
+            let message = ContextCommand.message(for: error)
+            return message.contains("--last \(text) is too long") && message.contains("24h")
+        }
+    }
+    _ = try ContextCommand.parse(["--last", "24h"])
+    _ = try ContextCommand.parse(["--last", "1d"])
+}
