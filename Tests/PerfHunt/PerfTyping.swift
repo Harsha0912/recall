@@ -151,6 +151,32 @@ struct PerfTyping {
         } catch { print("SENTENCE failed \(error)") }
     }
 
+    func idle(until end: Double) async throws {
+        let live = PerfLive(folder)
+        func note(_ name: String) {
+            print(String(format: "IDLE\t%@\t%.1f MB", name as NSString, PerfMemory.now()))
+        }
+        note("started")
+        let (_, controller, model) = try open()
+        _ = await live.wait { !model.items.isEmpty }
+        note("opened")
+        for index in [5, 80, 300, 900, 30, 2_000] {
+            model.request.query = PerfText.words[index]
+            _ = await live.wait { model.completed == model.request }
+        }
+        note("searched")
+        controller.dismiss()
+        let start = ContinuousClock.now
+        for seconds in [5, 30, 70, 120, 300, 600, 1_200, 1_800, 2_400, 3_000, 3_600] {
+            let left = end - Date().timeIntervalSince1970
+            guard Double(seconds) - (ContinuousClock.now - start) / .seconds(1) < left else { break }
+            try await Task.sleep(until: start + .seconds(seconds), clock: .continuous)
+            note("\(seconds) s after closing")
+        }
+        _ = malloc_zone_pressure_relief(nil, 0)
+        note("free memory handed back")
+    }
+
     func film(to path: String) async throws {
         let live = PerfLive(folder)
         let (_, controller, model) = try open()

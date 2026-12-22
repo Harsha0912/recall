@@ -49,6 +49,7 @@ struct Perf {
         case "sentence":
             await PerfTyping(folder).measure()
             PerfMemory.report("sentence")
+        case "idle": try await PerfTyping(folder).idle(until: Double(arguments[3])!)
         case "film": try await PerfTyping(folder).film(to: arguments[3])
         case "live":
             await PerfLive(folder).run()
