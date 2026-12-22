@@ -517,6 +517,74 @@ func theBestMatchesAreTheSameAsBefore(query: String) throws {
     }
 }
 
+@Test(
+    arguments: [
+        "ottilie", "ott*", "ottilie fence", "ot* fence", "zoe", "the \"ottilie", "nothing",
+    ],
+    [false, true]
+)
+func readingInOnePassOrTwoFindsTheSame(query: String, phrase: Bool) throws {
+    let history = try NameHistory()
+    try history.ordinaryWeeks()
+    try history.pagesFromJustNow()
+    try history.page(["Ottilie secret"], title: "Private", app: "Vault", minutesAgo: 5)
+    for number in 0..<45 {
+        try history.page(
+            ["Zo\u{EB} and Ottilie: hello \(number)"],
+            title: number % 9 == 0 ? "Letters" : "Team",
+            app: "Chat",
+            minutesAgo: 50 - Double(number)
+        )
+        try history.fixture.addTranscript(
+            "Ottilie said \(number) about the fence",
+            speaker: number % 2 == 0 ? "me" : "speaker 2",
+            minutes: -40 + Double(number) / 2
+        )
+    }
+    let whole = history.fixture.database
+    let hiding = whole.hiding(ShareFilter(bundleIDs: ["com.example.vault"]))
+    let since = history.now.addingTimeInterval(-12 * 86_400)
+
+    for database in [whole, hiding] {
+        for (best, newest) in [(3, 2), (20, 10), (60, 20), (120, 40), (500, 40)] {
+            for filtered in [false, true] {
+                let pages = try [true, false].map { inOnePass in
+                    try database.moments.bestAndNewest(
+                        query,
+                        best: best,
+                        newest: newest,
+                        app: filtered ? "chat" : nil,
+                        since: filtered ? since : nil,
+                        until: filtered ? history.now : nil,
+                        mentioning: filtered ? ["group 1", "team"] : [],
+                        phrase: phrase,
+                        inOnePass: inOnePass
+                    )
+                }
+                let lines = try [true, false].map { inOnePass in
+                    try database.transcripts.bestAndNewest(
+                        query,
+                        best: best,
+                        newest: newest,
+                        since: filtered ? since : nil,
+                        until: filtered ? history.now : nil,
+                        speaker: filtered ? "ME" : nil,
+                        phrase: phrase,
+                        inOnePass: inOnePass
+                    )
+                }
+
+                #expect(pages[0].best == pages[1].best)
+                #expect(pages[0].newest == pages[1].newest)
+                #expect(lines[0].best == lines[1].best)
+                #expect(lines[0].newest == lines[1].newest)
+            }
+        }
+    }
+    let found = try whole.moments.bestAndNewest("ottilie", best: 20, newest: 10, inOnePass: false)
+    #expect(!found.newest.isEmpty)
+}
+
 @Test func theNewestListLeavesOutAHiddenSite() async throws {
     let history = try NameHistory()
     try history.ordinaryWeeks()
