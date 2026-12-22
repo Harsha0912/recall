@@ -670,7 +670,7 @@ The MCP server has ten tools: `get_current_context`, `search`, `ask`, an optiona
 
 ### Review a change with your agent
 
-Open **Settings → Shortcuts → Context time marker** and turn on **Enable time marker for this launch**. Choose **Single Tap** to mark with one quick press and release of Fn, or keep the **Double Tap** default. Recall remembers the gesture. Enable the marker again each time you launch Recall.
+Open **Settings → Shortcuts → Context time marker** and turn on **Enable time marker for this launch**. Choose **Single Tap** to mark with one quick press and release of Fn, or keep the **Double Tap** default. Recall remembers the gesture. Enable the marker again each time you launch Recall, unless it was still marking: then it goes on from the same start after a restart, an update or a crash, once recording is on. It doesn't if the mark is more than 12 hours old, starts in the future, or if you deleted recordings after it began. **Settings → Shortcuts** then says why.
 
 Use your Fn gesture to start. When the menu bar says **Marking**, try the change and describe what you see. Repeat the gesture to stop and copy. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording and sends nothing. With screen image sharing and a video trial on, copying the command can save the current video segment early. The saved segment may include frames before and after the marked interval. Pausing later leaves saved video in your history.
 

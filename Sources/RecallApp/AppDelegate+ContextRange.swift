@@ -59,10 +59,23 @@ extension AppDelegate {
             || ProcessInfo.processInfo.environment[TestHooks.environmentKey] == "1"
         let defaults = isolated ? nil : UserDefaults.standard
         let preference = "contextRangeFnGesture"
+        let store = ContextRangeStore(for: dataDirectory, defaults: defaults) { [logger] in
+            logger.log("\($0, privacy: .public)")
+        }
         let marker = ContextRangeController(
             input: ContextRangeMacInput(),
             savedMode: defaults?.string(forKey: preference),
             saveMode: { defaults?.set($0, forKey: preference) },
+            savedMark: store.start,
+            saveMark: { store.save($0) },
+            wasDeleted: { [weak self] start in
+                guard let self else { return true }
+                return OnboardingRecord.load(from: self.dataDirectory) == nil
+                    || ContextRangeStore.wasDeleted(
+                        since: start,
+                        lastDelete: self.controller.state.control.discardBuffersRequestedAt
+                    )
+            },
             availability: { [weak self] in
                 guard let self else { return .recordingUnavailable }
                 let session = self.lifecycleCoordinator.sessionEvidence
