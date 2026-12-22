@@ -10,7 +10,7 @@ import ScreenCaptureKit
 @testable import RecallScreen
 @testable import RecallStorage
 
-func clock(_ date: Date = Date()) -> String {
+func wallTime(_ date: Date = Date()) -> String {
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")
     format.dateFormat = "HH:mm:ss.S"
@@ -34,7 +34,7 @@ final class Meter: @unchecked Sendable {
             if let lastPiece, endedAt.timeIntervalSince(lastPiece) > 1 {
                 let gap = endedAt.timeIntervalSince(lastPiece)
                 totals["gap", default: 0] += gap
-                say("listen \(clock(endedAt)) \(name) no samples for \(f(gap))s")
+                say("listen \(wallTime(endedAt)) \(name) no samples for \(f(gap))s")
             }
             lastPiece = endedAt
             waiting += samples
@@ -50,7 +50,7 @@ final class Meter: @unchecked Sendable {
                 guard next != state else { continue }
                 let at = endedAt.addingTimeInterval(-Double(waiting.count) / 16_000)
                 say(
-                    "listen \(clock(at)) \(name) \(state) for \(f(at.timeIntervalSince(since)))s then \(next) kept \(f(kept, 4)) left_out \(f(left, 4)) peak \(f(Double(peak), 5))"
+                    "listen \(wallTime(at)) \(name) \(state) for \(f(at.timeIntervalSince(since)))s then \(next) kept \(f(kept, 4)) left_out \(f(left, 4)) peak \(f(Double(peak), 5))"
                 )
                 state = next
                 since = at
@@ -79,7 +79,7 @@ final class SpySource: SystemAudioSource, @unchecked Sendable {
     }
     func leavesOut(_ app: ListedApp, session: Int) -> Bool { real.leavesOut(app, session: session) }
     func stop(session: Int) async {
-        say("listen \(clock()) recall stops its capture")
+        say("listen \(wallTime()) recall stops its capture")
         await real.stop(session: session)
     }
 
@@ -90,7 +90,7 @@ final class SpySource: SystemAudioSource, @unchecked Sendable {
         onSamples: @escaping @Sendable (AudioSamples) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) async throws {
-        say("listen \(clock()) recall starts its capture, filter \(filter)")
+        say("listen \(wallTime()) recall starts its capture, filter \(filter)")
         try await real.start(
             session: session, filter: filter, authorized: authorized,
             onSamples: { [meter] piece in
@@ -98,20 +98,20 @@ final class SpySource: SystemAudioSource, @unchecked Sendable {
                 onSamples(piece)
             },
             onStop: { reason in
-                say("listen \(clock()) recall capture ended: \(reason)")
+                say("listen \(wallTime()) recall capture ended: \(reason)")
                 onStop(reason)
             }
         )
-        say("listen \(clock()) recall capture started")
+        say("listen \(wallTime()) recall capture started")
     }
 
     func update(session: Int, filter: SystemAudioFilter) async throws {
-        say("listen \(clock()) recall changes its filter to \(filter)")
+        say("listen \(wallTime()) recall changes its filter to \(filter)")
         do {
             try await real.update(session: session, filter: filter)
-            say("listen \(clock()) recall filter changed")
+            say("listen \(wallTime()) recall filter changed")
         } catch {
-            say("listen \(clock()) recall filter failed \(error)")
+            say("listen \(wallTime()) recall filter failed \(error)")
             throw error
         }
     }
@@ -160,26 +160,26 @@ final class PlainListener: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 false, onScreenWindowsOnly: false
             ),
             let display = content.displays.first
-        else { return say("listen \(clock()) \(name) got no list") }
+        else { return say("listen \(wallTime()) \(name) got no list") }
         let left = leavesOut
             ? content.applications.filter { $0.bundleIdentifier == ReturnRuns.leftOutApp } : []
-        let made = SCStream(
+        nonisolated(unsafe) let made = SCStream(
             filter: SCContentFilter(
                 display: display, excludingApplications: left, exceptingWindows: []
             ),
             configuration: ScreenCaptureAudioSource.configuration, delegate: self
         )
-        do {
-            try made.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-            try await made.startCapture()
+        try? made.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        let answer = await AnswerRuns.answered(10) { answer in
+            made.startCapture { answer(AnswerRuns.text($0)) }
+        }
+        if answer == "ok" {
             lock.withLock {
                 stream = made
                 stopped = false
             }
-            say("listen \(clock()) \(name) started, leaves out \(left.map(\.processID))")
-        } catch {
-            say("listen \(clock()) \(name) did not start: \(AnswerRuns.text(error))")
         }
+        say("listen \(wallTime()) \(name) start \(answer), leaves out \(left.map(\.processID))")
     }
 
     func stream(
@@ -196,7 +196,7 @@ final class PlainListener: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        say("listen \(clock()) \(name) ended: \(AnswerRuns.text(error))")
+        say("listen \(wallTime()) \(name) ended: \(AnswerRuns.text(error))")
         lock.withLock { stopped = true }
     }
 }
@@ -249,7 +249,7 @@ enum ListenRuns {
             for listener in listeners where listener.needsStart { await listener.start() }
             try await Task.sleep(for: .seconds(2))
             round += 1
-            if round % 60 == 0 { for one in listeners { say("listen \(clock()) \(one.meter.line())") } }
+            if round % 60 == 0 { for one in listeners { say("listen \(wallTime()) \(one.meter.line())") } }
         }
         for one in listeners { say("listen total \(one.meter.line())") }
     }
@@ -283,7 +283,7 @@ enum ListenRuns {
             },
             source: spy, windowEvents: BrowserWindowEvents(), outputWatch: CoreAudioOutputWatch(),
             reportsSurveyCounts: true,
-            logSurvey: { say("listen \(clock()) recall survey: \($0.prefix(200))") }
+            logSurvey: { say("listen \(wallTime()) recall survey: \($0.prefix(200))") }
         )
         let sound = AudioRecorder(
             context: context, chunkHandler: saved, inputs: [.system: input],
@@ -306,14 +306,14 @@ enum ListenRuns {
             )
             if now != last {
                 say(
-                    "listen \(clock()) status pictures: \(now.0) | sound: \(now.1) | replayd \(now.2) | \(now.3)"
+                    "listen \(wallTime()) status pictures: \(now.0) | sound: \(now.1) | replayd \(now.2) | \(now.3)"
                 )
                 last = now
             }
             if round % 120 == 0 {
-                say("listen \(clock()) \(spy.meter.line())")
-                say("listen \(clock()) \(saved.meter.line())")
-                for line in input.statusDetails() { say("listen \(clock()) detail \(line.prefix(420))") }
+                say("listen \(wallTime()) \(spy.meter.line())")
+                say("listen \(wallTime()) \(saved.meter.line())")
+                for line in input.statusDetails() { say("listen \(wallTime()) detail \(line.prefix(420))") }
             }
         }
         for source in [frames, sound] as [any CaptureSource] { await source.stop() }
