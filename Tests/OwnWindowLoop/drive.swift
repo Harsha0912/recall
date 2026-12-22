@@ -155,6 +155,17 @@ func answer(_ words: [String]) -> Any {
             if AXUIElementPerformAction(item, "AXPress" as CFString) == .success { return true }
         }
         return false
+    case "switch":
+        let wanted = words[1...].joined(separator: "\t")
+        let items = everything()
+        guard let label = items.first(where: { names($0).contains(wanted) }).flatMap(frame) else { return NSNull() }
+        let found = items.first { item in
+            guard ["AXCheckBox", "AXSwitch"].contains(string(item, "AXRole")) || string(item, "AXSubrole") == "AXSwitch",
+                let place = frame(item)
+            else { return false }
+            return abs(place.midY - label.midY) < 14
+        }
+        return rectangle(found.flatMap(frame))
     case "words":
         return Array(everything().flatMap(names).prefix(400)).map { String($0.prefix(200)) }
     case "menubar":

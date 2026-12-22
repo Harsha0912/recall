@@ -190,8 +190,11 @@ def enable_marker():
     if place:
         drive("click", place[0] + place[2] / 2, place[1] + place[3] / 2)
         time.sleep(1.2)
-    pressed = drive("press", "Enable time marker for this launch")
-    time.sleep(0.8)
+    pressed = drive("switch", "Enable time marker for this launch")
+    if pressed:
+        drive("click", pressed[0] + pressed[2] / 2, pressed[1] + pressed[3] / 2)
+    time.sleep(1)
+    note("marker says", [w for w in drive("words") or [] if "mark" in w.lower() or "Fn" in w][-6:])
     snap("marker-settings")
     if not pressed:
         note("no marker switch, words:", (drive("words") or [])[:60])
@@ -208,6 +211,7 @@ def enable_marker():
 
 
 def scene(name, how, script):
+    subprocess.run(["/usr/bin/killall", "NotificationCenter"], capture_output=True)
     mode(how)
     time.sleep(4)
     notes.line("page|Chat about the plan|FFFFFF|Chat about the plan|Morning: the draft looks fine.|Afternoon: call the printer.")
@@ -217,7 +221,7 @@ def scene(name, how, script):
     prefix = f"{len(result['scenes'])}-"
     here = {"area": None, "count": 0}
 
-    def step(title, action, dwell, kind="recall", both=True, **more):
+    def step(what, action, dwell, kind="recall", both=True, **more):
         start = time.time()
         action()
         time.sleep(dwell * 0.5)
@@ -229,7 +233,7 @@ def scene(name, how, script):
             pointer = [area[0] + 330 + 23 * (here["count"] % 9), area[1] + 170 + 19 * (here["count"] % 11)]
             drive("move", *pointer)
         time.sleep(dwell * 0.5)
-        shown = f"{len(this['steps'])} {title}"
+        shown = f"{len(this['steps'])} {what}"
         picture = snap(prefix + shown.replace(" ", "-"))
         bare = snap(prefix + shown.replace(" ", "-") + "-bare", False) if both and pointer else None
         this["steps"].append(dict(more, name=shown, kind=kind, began=start, ended=time.time(), panel=area, pointer=pointer, cursorPicture=picture, plainPicture=bare))
@@ -338,6 +342,8 @@ notes = secret = None
 marking = "whileMarking"
 try:
     settings([])
+    build = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.osversion"], capture_output=True, text=True).stdout.strip()
+    (data / "lock-check.json").write_text(json.dumps({"build": build, "learnedAt": stamp(began)[:19] + "Z"}))
     mode("0 late")
     launch("whileMarking")
     screen = drive("access")["display"]
