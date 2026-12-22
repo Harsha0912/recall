@@ -46,6 +46,9 @@ extension AppDelegate {
             guard let recorder = source as? any CaptureSource else { return source }
             return AwayAwareSource(wrapping: recorder, gate: gate)
         }
+        let ownWindows = OwnWindowRecorder(context: context, isAway: isAway)
+        ownWindowScene.attach(to: searchPanel)
+        ownWindowScene.recorder = ownWindows
         let meaning = MeaningSetup(tier: context.tier)
         let engine = meaning.engine()
         let search = ServiceSearch(
@@ -76,7 +79,8 @@ extension AppDelegate {
                 gate: gate
             ),
         ]
-        return LiveSources(sources: recorders + unwrapped) { [weak self] request in
+        let own: [any StatusSource] = [AwayAwareSource(wrapping: ownWindows, gate: gate)]
+        return LiveSources(sources: own + recorders + unwrapped) { [weak self] request in
             Task { @MainActor in self?.buffersDiscarded(at: request) }
         }
     }

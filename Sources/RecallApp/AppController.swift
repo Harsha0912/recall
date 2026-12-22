@@ -37,6 +37,8 @@ final class AppController {
             try save { $0.visualTrial.steadySampling.toggle() }
         case .toggleKeepUnreadAddressLocally:
             try save { $0.visualTrial.keepUnreadAddressLocally.toggle() }
+        case .recordOwnWindows(let choice):
+            try save { $0.ownWindows = choice }
         }
     }
 

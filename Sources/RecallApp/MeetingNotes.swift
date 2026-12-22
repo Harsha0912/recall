@@ -143,7 +143,7 @@ struct MeetingNotesPreview: Sendable {
             try observations.compactMap { moment -> DateInterval? in
                 try Task.checkCancellation()
                 let end = max(moment.timestamp, moment.updatedAt ?? moment.timestamp)
-                guard
+                guard !OwnApp.isRecall(moment.bundleID) || filter.hidesRecallItself,
                     filter.hides(
                         bundleID: moment.bundleID,
                         url: moment.url,

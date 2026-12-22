@@ -158,6 +158,7 @@ public final class MomentStore: @unchecked Sendable {
               AND (?5 IS NULL OR m.timestamp >= ?5)
               AND (?6 IS NULL OR m.timestamp < ?6)
               AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
+              AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
               AND \(shown)
             """
         let sql: String

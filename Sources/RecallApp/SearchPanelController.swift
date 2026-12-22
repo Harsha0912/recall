@@ -84,6 +84,7 @@ struct PanelPlaces {
 @MainActor
 final class SearchPanelController: NSObject, NSWindowDelegate {
     var openSettings: () -> Void = {}
+    var windowChanged: @MainActor () -> Void = {}
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
@@ -144,11 +145,15 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         canAccess: @escaping @MainActor (CaptureContext) -> Bool
     ) {
         guard let model = prepare(search: search, state: state, settings: settings) else { return }
-        settings?.pageChanged = { [weak self] in self?.place() }
+        settings?.pageChanged = { [weak self] in
+            self?.place()
+            self?.windowChanged()
+        }
         if window?.isKeyWindow == true { settings?.refresh() }
         place()
         if let window {
             present(window)
+            windowChanged()
             return
         }
         if let front = frontmost(),
@@ -165,6 +170,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         watch()
         place()
         present(window)
+        windowChanged()
     }
 
     private func makeWindow(
@@ -506,10 +512,12 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         model?.timeline?.player.opening?.cancel()
         if !onPage { current.level = .floating }
         model?.settings?.focused()
+        windowChanged()
     }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let current = notification.object as? NSWindow, current === window else { return }
+        defer { windowChanged() }
         model?.timeline?.player.opening?.cancel()
         model?.settings?.quickSearchShortcut?.cancel()
         guard !keepOpen.on, !onPage else { return }
@@ -524,6 +532,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
         closing?.settings?.closePage()
         closing?.closeTimeline()
         canAccess = nil
+        defer { windowChanged() }
         keepOpen.on = false
         for (center, token) in watchers { center.removeObserver(token) }
         watchers = []
