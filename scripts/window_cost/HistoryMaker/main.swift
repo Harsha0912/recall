@@ -239,6 +239,19 @@ func timeLaunchQueries(_ folder: URL) throws {
     for round in 1...3 {
         let database = try RecallDatabase.open(in: folder, keyStore: PerfKeys())
         let store = database.embeddings
+        if round == 1 {
+            let lookups = [
+                "DELETE FROM transcript_embeddings WHERE model NOT IN ('a', 'b')",
+                "DELETE FROM moment_embeddings WHERE model NOT IN ('a', 'b')",
+                "SELECT count(DISTINCT transcript_id) FROM transcript_embeddings WHERE model = 'a'",
+            ]
+            for lookup in lookups {
+                let plan = try database.database.prepare("EXPLAIN QUERY PLAN \(lookup)")
+                while try plan.step() {
+                    print("PLAN \(lookup.prefix(60)) => \(plan.string(at: 3) ?? "")")
+                }
+            }
+        }
         print("ROUND \(round)")
         try timed("moments.count") { "\(try database.moments.count())" }
         for kind in EmbeddedKind.allCases {
@@ -262,6 +275,15 @@ func timeLaunchQueries(_ folder: URL) throws {
             return ""
         }
         try timed("counts") { "\(try store.counts(model: model))" }
+        try timed("databaseBytes") { "\(try database.databaseBytes())" }
+        try timed("used pages only") {
+            func number(_ name: String) throws -> Int64 {
+                let row = try database.database.prepare("PRAGMA \(name)")
+                return try row.step() ? row.int64(at: 0) : 0
+            }
+            let used = try number("page_count") - number("freelist_count")
+            return "\(used * (try number("page_size")))"
+        }
         try timed("mediaFilePaths") { "\(try database.mediaFilePaths().count)" }
     }
 }
