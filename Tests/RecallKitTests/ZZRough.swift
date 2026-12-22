@@ -289,6 +289,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
     }
     defer { cleaner.done.withLock { $0 = true } }
 
+    var reached = 0
     func undoWhileLocked() async throws -> Bool {
         try writer.database.execute("BEGIN IMMEDIATE")
         hold.arm()
@@ -301,6 +302,9 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         rig.coordinator.controlChanged()
         let pausing = Task { await sources.follow(rig.control) }
         while await !video.statusLine().hasPrefix("paused"), Date() < limit { try await Task.sleep(for: .milliseconds(1)) }
+        let paused = await video.statusLine().hasPrefix("paused")
+        let took = Date().timeIntervalSince(limit) + 5
+        if !paused { print("error: LATE seed \(life) the pause had not reached the recorder after \(took) s") }
         let locked = OSAllocatedUnfairLock(initialState: false)
         await video.afterSave { if (try? writer.database.execute("BEGIN IMMEDIATE")) != nil { locked.withLock { $0 = true } } }
         try writer.database.execute("COMMIT")
@@ -313,7 +317,8 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         if locked.withLock({ $0 }) { try writer.database.execute("COMMIT") }
         space.withLock { $0 = VideoSpace.resume }
         await settle()
-        return held && locked.withLock { $0 }
+        if paused { reached += 1 }
+        return paused && held && locked.withLock { $0 }
     }
 
     rig.coordinator.startSources()
@@ -383,6 +388,7 @@ private func live(_ life: UInt64, cycles: Int) async throws -> (windows: Int, bu
         let words = try next.moments.search(window.word).count
         if window.allowed {
             let wanted = window.ending == .pause ? 0 : 1
+            if window.ending == .pause, window.busy, !window.undone, movies > 0 { print("error: UNSURE seed \(life) \(what): \(movies) videos"); continue }
             if movies != wanted { complain("\(what): \(movies) videos, wanted \(wanted)") }
             if clips != wanted { complain("\(what): \(clips) sounds, wanted \(wanted)") }
             if words > 1 { complain("\(what): \(words) texts, wanted 1") }

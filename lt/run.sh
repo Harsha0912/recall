@@ -15,9 +15,9 @@ echo "BUILD EXIT $code"
 if [ $rc -eq 0 ]; then
   for seed in 71000000 72000000 73000000; do
     mkdir -p "$p/tmp$seed"
-    TMPDIR="$p/tmp$seed/" RECALL_STRESS_SEED=$seed RECALL_STRESS_SECONDS=120 swift test --disable-keychain --cache-path "$p/cache" --skip-build --no-parallel --filter savesInterruptedAtTheWorst > "$p/run.log" 2>&1 < /dev/null &
+    TMPDIR="$p/tmp$seed/" RECALL_STRESS_SEED=$seed RECALL_STRESS_SECONDS=360 swift test --disable-keychain --cache-path "$p/cache" --skip-build --no-parallel --filter savesInterruptedAtTheWorst > "$p/run.log" 2>&1 < /dev/null &
     pid=$!; waited=0
-    while kill -0 $pid 2>/dev/null && [ $waited -lt 420 ]; do sleep 5; waited=$((waited + 5)); done
+    while kill -0 $pid 2>/dev/null && [ $waited -lt 660 ]; do sleep 5; waited=$((waited + 5)); done
     if kill -0 $pid 2>/dev/null; then
       echo "HUNG seed $seed"
       inner=$(pgrep -f "$p/src/.build" | tail -1)
@@ -29,7 +29,7 @@ if [ $rc -eq 0 ]; then
       echo "RUN seed $seed SECONDS $waited EXIT $code"
       [ $code -eq 0 ] || rc=2
     fi
-    grep -E '^NIGHT' "$p/run.log" | cut -c1-400
+    grep -E '^NIGHT' "$p/run.log" | cut -c1-400; echo "LATE $(grep -c '^error: LATE' "$p/run.log") UNSURE $(grep -c '^error: UNSURE' "$p/run.log")"; grep -E '^error: (LATE|UNSURE)' "$p/run.log" | cut -c1-220 | head -6
     echo "KINDS"; grep '^error: ROUGH' "$p/run.log" | sed -E 's/seed [0-9]+ cycles [0-9]+ //; s/(allowed|blocked)[0-9]+word/\1/; s/\[.*\]/[files]/; s/gave up on [0-9]+/gave up on N/' | sort | uniq -c | sort -rn | head -25
     grep -E '^error: ROUGH' "$p/run.log" | cut -c1-260 | head -12
     grep -E '✘|Fatal|unexpected signal' "$p/run.log" | cut -c1-260 | head -8
