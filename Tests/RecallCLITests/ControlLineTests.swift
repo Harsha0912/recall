@@ -149,6 +149,7 @@ func resumeNamesAMissingAccessibilityPermission(state: AppStatus.State) async th
     let text = try await folder.recall("resume").joined(separator: "\n")
     #expect(text.hasPrefix("not paused,"))
     #expect(text.contains("may not be recording"))
+    #expect(text.contains("If it says Pause Not Saved, do not quit Recall"))
 }
 
 @Test func aProblemStaysVisibleAfterRecallGoesQuiet() async throws {
@@ -192,7 +193,7 @@ func otherRecordingIsMentionedOnlyWhenSomethingCanStillRecord(
 
 @Test(
     arguments: [
-        (.paused, nil, "is starting to record"), (.starting, nil, "is starting to record"),
+        (.paused, nil, "before you quit Recall"), (.starting, nil, "is starting to record"),
         (.paused, "screen locked", "is waiting (screen locked)"),
         (.error, "disk full", "reported a problem"),
     ] as [(AppStatus.State, String?, String)]
@@ -238,6 +239,33 @@ func onlyResumeStartsRecordingWithoutSavedSwitches(command: [String]) async thro
     #expect(first.hasPrefix("paused,") && first.hasSuffix("visual record off"))
     #expect(try await folder.switches().hasPrefix("Switches:      paused,"))
     #expect(try RecordingControl(dataDirectory: folder.url).read().paused)
+}
+
+@Test func aLostScreenVideoChoiceIsNamedUntilSomeoneChooses() async throws {
+    let folder = try Folder()
+    defer { folder.remove() }
+    let file = RecordingControl(dataDirectory: folder.url).fileURL
+    try folder.write(.recording)
+    let line = "Screen video is off because no choice is saved for it."
+    for saved in [#"{"paused": true}"#, #"{"paused": false}"#] {
+        try Data(saved.utf8).write(to: file)
+        #expect(try await folder.switches().contains(line))
+    }
+    #expect(try await folder.recall("resume").contains { $0.hasPrefix(line) })
+    let config = folder.url.appendingPathComponent("config.json")
+    try Data(#"{"visualRecord": {"enabled": false}}"#.utf8).write(to: config)
+    #expect(try await !folder.recall("status").joined().contains(line))
+    try FileManager.default.removeItem(at: config)
+    #expect(try await folder.recall("status").joined().contains(line))
+    try RecordingControl(dataDirectory: folder.url).update { $0.visualRecordEnabled = false }
+    #expect(try await !folder.recall("status").joined().contains(line))
+}
+
+@Test func aFolderRecallNeverUsedHasNoLostScreenVideoChoice() async throws {
+    let folder = try Folder(savedSwitches: false)
+    defer { folder.remove() }
+    #expect(try await !folder.recall("resume").joined().contains("no choice is saved"))
+    #expect(try await !folder.recall("status").joined().contains("no choice is saved"))
 }
 
 @Test func pauseStaysOneLineWhateverRecallIsDoing() async throws {

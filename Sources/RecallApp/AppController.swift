@@ -37,6 +37,8 @@ final class AppController {
         case .toggleVisualRecord:
             let wanted = !state.control.visualRecordEnabled
             try save { $0.visualRecordEnabled = wanted }
+        case .keepVisualRecordOff:
+            try save { $0.visualRecordEnabled = false }
         case .toggleSteadySampling:
             let wanted = !state.control.visualTrial.steadySampling
             try save { $0.visualTrial.steadySampling = wanted }

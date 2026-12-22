@@ -40,3 +40,9 @@ On a full disk, for example. The app used to show an error and keep recording. N
 - If the app quits before it could save, the pause is lost. The menu says so beforehand.
 - An update doesn't restart Recall while a pause isn't saved, not even with Update Now. The updater says what it's waiting for.
 - Only a pause is held. Turning off call mode, screen video or recording Recall's own windows still shows an error if it can't be saved, and that switch stays on.
+
+## What Recall says about it
+
+- **Quitting can lose a pause that isn't saved,** so nothing suggests it without a warning. `recall status` can't see a held pause, and on a full disk the app can't report one. So it sends people to the Recall menu first, and says not to quit if the menu says "Pause Not Saved". The general problem alert does the same.
+- **If the screen video choice is lost,** the menu, the menu bar tooltip, `recall resume` and `recall status` all say so until someone chooses. An unsaved pause comes first in the menu and tooltip. The commands leave the line out before Recall's first launch, and when `config.json` turns video off. Settings > Recording then has a **Keep Screen Video Off** button too, so nobody has to turn video on first to keep it off. While Recall records, the menu bar icon shows its warning mark. While it's paused, the icon keeps its pause bars, because being paused matters more.
+- **The repair for a file that can't be read** is now just `{"paused": true}`. Writing screen video as off would look like someone's choice. Without it, Recall keeps video off and asks.
