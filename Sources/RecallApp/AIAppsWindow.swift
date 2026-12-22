@@ -62,8 +62,7 @@ final class AIAppsWindow: NSObject, NSWindowDelegate {
     func show() {
         opened = true
         fit(to: (window.screen ?? NSScreen.main)?.visibleFrame)
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        AskedWindow.show(window)
         visual?.open()
         Task { await model.detect() }
     }
