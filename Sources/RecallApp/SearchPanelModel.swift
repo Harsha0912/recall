@@ -46,6 +46,7 @@ final class SearchPanelModel: ObservableObject {
 
     func returnToSearch() {
         guard let settings else { return }
+        settings.closePage()
         settings.quickSearchShortcut?.cancel()
         searchStarted = true
         self.settings = nil

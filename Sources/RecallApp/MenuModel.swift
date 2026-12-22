@@ -184,7 +184,7 @@ enum MenuModel {
                     .button(
                         MenuButton(
                             title: "Choose How Recall Updates…",
-                            action: .settings(.general),
+                            action: .chooseUpdates,
                             isEnabled: reachable
                         )
                     )

@@ -21,7 +21,8 @@ extension AppDelegate {
         case .deleteLast(let minutes):
             deleteLast(minutes: minutes)
         case .remoteMCP:
-            guard !awayGate.isAway, !controller.state.isAsleep else { return }
+            guard remoteAccess.quitBlocked || (!awayGate.isAway && !controller.state.isAsleep)
+            else { return }
             remoteAccess.show()
         case .openAIApps:
             showAIApps()
@@ -38,26 +39,16 @@ extension AppDelegate {
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            let settings =
-                searchPanel.model?.settings
-                ?? SettingsModel(
-                    dataDirectory: dataDirectory,
-                    usage: { [dataDirectory] in
-                        (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
-                            .line
-                    },
-                    handle: { [weak self] in self?.handle($0) }
-                )
-            settings.hotKeys = statusWriter.hotKeys ?? []
-            settings.quickSearchShortcut = hotKeys.quickSearchShortcut
-            settings.contextRange = contextRange
-            settings.meetings = meetingPreferencesEnabled ? meetings : nil
-            if section == .general { checkLocalUpdate() }
-            settings.present(section, state: controller.state)
-            searchPanel.show(search: panelSearch, state: controller.state, settings: settings) {
-                [weak self] context in
-                self?.canAccess(context) == true
+            if section == .general, searchPanel.hasCoveredPage {
+                remoteAccess.show()
+            } else {
+                showSettings(section)
             }
+        case .chooseUpdates:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            showSettings(.general)
         case .openDataFolder:
             NSWorkspace.shared.open(dataDirectory)
         case .openSearchPage:
@@ -111,6 +102,33 @@ extension AppDelegate {
         case .quitClosingConnections:
             closesConnectionsOnQuit = true
             NSApp.terminate(nil)
+        }
+    }
+
+    func showSettings(_ section: SettingsSection, page: SettingsPage? = nil) {
+        let settings =
+            searchPanel.model?.settings
+            ?? SettingsModel(
+                dataDirectory: dataDirectory,
+                usage: { [dataDirectory] in
+                    (try? ClaudeStatusFile.read(in: dataDirectory))?.receiptToday(now: Date())?
+                        .line
+                },
+                handle: { [weak self] in self?.handle($0) }
+            )
+        settings.hotKeys = statusWriter.hotKeys ?? []
+        settings.quickSearchShortcut = hotKeys.quickSearchShortcut
+        settings.contextRange = contextRange
+        settings.meetings = meetingPreferencesEnabled ? meetings : nil
+        settings.remote = remoteAccess
+        if section == .general { checkLocalUpdate() }
+        if page == nil || settings.page != page {
+            settings.present(section, state: controller.state)
+        }
+        if page == .remoteMCP { settings.openRemote() }
+        searchPanel.show(search: panelSearch, state: controller.state, settings: settings) {
+            [weak self] context in
+            self?.canAccess(context) == true
         }
     }
 
