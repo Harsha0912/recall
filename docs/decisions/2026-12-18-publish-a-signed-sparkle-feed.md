@@ -99,17 +99,17 @@ latest release for the alias to move.
 ## The feed signing key
 
 The private EdDSA key lives only in the release operator's Keychain,
-under the dedicated account `io.github.harsha0912.recall.sparkle`.
+under the dedicated account `io.github.harsha0912.recall.updates`.
 Sparkle's default `ed25519` account is never used, so a key that another
 app shares cannot sign Recall's feed. Only the release operator sets
 this up, once, with Sparkle's own tool:
 
 ```sh
-generate_keys --account io.github.harsha0912.recall.sparkle
+generate_keys --account io.github.harsha0912.recall.updates
 ```
 
 It prints the public key for `RECALL_FEED_PUBLIC_KEY`.
-`generate_keys --account io.github.harsha0912.recall.sparkle -p` prints
+`generate_keys --account io.github.harsha0912.recall.updates -p` prints
 it again later. Right after setup, the operator exports one backup with
 `-x <file>`, keeps it offline and encrypted, and deletes the file. On a
 new Mac, `-f <file>` imports it under the same account. Workers, CI and
@@ -146,10 +146,10 @@ for `sign_update`. All of them appear in the 2.10.1 help.
 
 It copies the single `updates/Recall-*.zip` into a private folder and
 unpacks it to read the app's own `Info.plist`. It then runs Sparkle's
-`generate_appcast --account io.github.harsha0912.recall.sparkle` with
+`generate_appcast --account io.github.harsha0912.recall.updates` with
 the release's download prefix, no deltas and one version. If the feed
 comes back unsigned, it runs
-`sign_update --account io.github.harsha0912.recall.sparkle` on it. The
+`sign_update --account io.github.harsha0912.recall.updates` on it. The
 account is fixed in the script. It never passes a key file or a key
 string. Sparkle reads the private key from the operator's Keychain, and
 the script never sees it. The new `appcast.xml` is written only after

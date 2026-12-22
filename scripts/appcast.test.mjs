@@ -370,7 +370,7 @@ test("make-appcast.sh publishes only a feed that passes the offline check", (t) 
   const maker = fileURLToPath(new URL("./make-appcast.sh", import.meta.url));
   const resolved = JSON.parse(readFileSync(new URL("../Package.resolved", import.meta.url), "utf8"));
   const sparkleVersion = resolved.pins.find((pin) => pin.identity === "sparkle").state.version;
-  const account = "io.github.harsha0912.recall.sparkle";
+  const account = "io.github.harsha0912.recall.updates";
   const tools = join(folder, "sparkle", "bin");
   const release = join(folder, "release");
   const app = join(folder, "stage", "Recall.app", "Contents");
@@ -500,9 +500,9 @@ if (tool === "generate_appcast") {
     assert.equal(entry.url, "https://github.com/Harsha0912/recall/releases/download/v7.0.1/Recall-7.0.1.zip");
     checkArchive({ items: [entry] }, zipBytes, "Recall-7.0.1.zip", { publicKey: encodedKey, sha256: digest });
     const calls = readFileSync(join(tools, "calls"), "utf8").trim().split("\n");
-    assert.match(calls[0], /^generate_appcast --account io\.github\.harsha0912\.recall\.sparkle --download-url-prefix https:\/\/github\.com\/Harsha0912\/recall\/releases\/download\/v7\.0\.1\/ --maximum-deltas 0 --maximum-versions 1 -o /);
+    assert.match(calls[0], /^generate_appcast --account io\.github\.harsha0912\.recall\.updates --download-url-prefix https:\/\/github\.com\/Harsha0912\/recall\/releases\/download\/v7\.0\.1\/ --maximum-deltas 0 --maximum-versions 1 -o /);
     assert.equal(calls.length, mode === "unsigned" ? 2 : 1);
-    if (mode === "unsigned") assert.match(calls[1], /^sign_update --account io\.github\.harsha0912\.recall\.sparkle \S+appcast\.xml$/);
+    if (mode === "unsigned") assert.match(calls[1], /^sign_update --account io\.github\.harsha0912\.recall\.updates \S+appcast\.xml$/);
     for (const call of calls) {
       assert.equal(call.split(" ").filter((word) => word === "--account").length, 1);
       assert.ok(call.includes(`--account ${account} `), call);
