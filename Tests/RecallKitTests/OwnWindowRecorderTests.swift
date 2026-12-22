@@ -575,15 +575,8 @@ private final class StoppedClock: @unchecked Sendable {
     func move(by seconds: TimeInterval) { lock.withLock { time += seconds } }
 }
 
-private final class TestClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var offset: TimeInterval = 0
-    var now: Date { lock.withLock { Date().addingTimeInterval(offset) } }
-    func move(by seconds: TimeInterval) { lock.withLock { offset += seconds } }
-}
-
 @Test func aHiddenCopyStaysHiddenThroughClockChangesAndUnrelatedSaves() async throws {
-    let clock = TestClock()
+    let clock = StoppedClock()
     let rig = try Rig(clock: { clock.now })
     defer { rig.remove() }
     let vault: [String: Any] = ["claudeHiddenBundleIDs": ["com.example.Vault"]]
@@ -761,7 +754,7 @@ private func aMissingDamagedOrOldRulesFileKeepsCopiesHidden(_ state: RulesFile) 
 }
 
 @Test func movingTheClockBackWhileAWindowIsShownIsSafe() async throws {
-    let clock = TestClock()
+    let clock = StoppedClock()
     let rig = try Rig(clock: { clock.now })
     defer { rig.remove() }
     try await rig.start(.always)
