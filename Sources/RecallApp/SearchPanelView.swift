@@ -358,7 +358,7 @@ struct SearchPanelView: View {
             message("Search unavailable", error, "exclamationmark.circle") {
                 Button("Try Again", action: model.retry)
             }
-        } else if model.loading, model.items.isEmpty || model.isCleared {
+        } else if model.loading, model.items.isEmpty {
             Color.clear
         } else if model.items.isEmpty {
             if model.request.phrase
@@ -390,6 +390,9 @@ struct SearchPanelView: View {
             }
         } else {
             results
+                .opacity(model.isCleared ? 0 : 1)
+                .allowsHitTesting(!model.isCleared)
+                .accessibilityHidden(model.isCleared)
         }
     }
 
