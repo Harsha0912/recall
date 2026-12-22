@@ -25,7 +25,9 @@ final class OnboardingModel {
         check: @escaping () -> PermissionReport = { Permissions.current() },
         ask: @escaping (Permission) async -> Void = { await Permissions.request($0) },
         openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
-        guide: @escaping @MainActor (Permission) -> Void = { PermissionGuide.shared.open($0) },
+        guide: @escaping @MainActor (Permission) -> Void = { permission in
+            Task { await PermissionGuide.shared.begin(permission) }
+        },
         menuBarItemShown: @escaping () -> Bool? = { nil }
     ) {
         self.menuBarItemShown = menuBarItemShown
@@ -41,6 +43,7 @@ final class OnboardingModel {
     }
 
     var isReturning = false
+    var hasMoved = false
 
     var returnSummary: String? {
         guard isReturning else { return nil }
@@ -51,6 +54,16 @@ final class OnboardingModel {
         return left.isEmpty
             ? "\(on) Nothing is left to allow."
             : "\(on) Left to allow, if you want: \(left.formatted(.list(type: .and)))."
+    }
+
+    var movedLimit: String? {
+        let left = missing
+        return switch (left.contains(.screenRecording), left.contains(.accessibility)) {
+        case (true, true): "Until you do, Recall can’t record your screen or read its text."
+        case (true, false): "Until you do, Recall can’t record your screen."
+        case (false, true): "Until you do, Recall can’t read the text on your screen."
+        case (false, false): nil
+        }
     }
 
     var missing: [Permission] {

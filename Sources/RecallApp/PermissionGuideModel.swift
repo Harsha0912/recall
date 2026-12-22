@@ -6,7 +6,7 @@ import RecallKit
 @Observable
 final class PermissionGuideModel {
     enum Stage: Equatable {
-        case drag, dragging, dropped, steps, moveFirst
+        case drag, dragging, dropped, steps, moveFirst, removeFirst, reopen
     }
 
     let permission: Permission
@@ -22,7 +22,12 @@ final class PermissionGuideModel {
         stage = isTemporary ? .moveFirst : .drag
     }
 
-    var showsTile: Bool { stage == .drag || stage == .dragging || stage == .dropped }
+    var showsTile: Bool {
+        switch stage {
+        case .drag, .dragging, .dropped, .removeFirst: true
+        case .steps, .moveFirst, .reopen: false
+        }
+    }
     var showsArrow: Bool { stage == .drag }
 
     func dragBegan() {
@@ -45,12 +50,24 @@ final class PermissionGuideModel {
         stage = .drag
     }
 
+    func askToRemove() {
+        guard stage == .drag else { return }
+        stage = .removeFirst
+    }
+
+    func askToReopen() {
+        guard stage == .drag else { return }
+        stage = .reopen
+    }
+
     var title: String {
         switch stage {
         case .drag, .dragging: "Drag \(name) into the list \(direction)"
         case .dropped: "Check that \(name)’s switch is on"
         case .steps: "Add \(name) with the + button"
         case .moveFirst: "Move \(name) to Applications first"
+        case .removeFirst: "Remove the old \(name) first"
+        case .reopen: "Quit and reopen \(name)"
         }
     }
 
@@ -67,6 +84,11 @@ final class PermissionGuideModel {
         case .moveFirst:
             "This is a temporary copy. Quit it, drag \(name) into Applications and open it "
                 + "from there. Then allow access."
+        case .removeFirst:
+            "If \(name) is already in the list, select it and click −. Its switch can be on and "
+                + "still belong to your old copy. Then drag this \(name) into the list."
+        case .reopen:
+            "macOS already allows this. \(name) can use it after you quit and reopen it."
         }
     }
 

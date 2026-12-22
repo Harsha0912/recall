@@ -15,11 +15,15 @@ final class PermissionGuide {
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var bundle = Bundle.main.bundleURL
     var isTemporary: (URL) -> Bool = { PermissionGuideModel.isTemporary($0) }
+    var clearOldEntry: @Sendable (Permission) -> PermissionEntry.Outcome = {
+        PermissionEntry.live.clear($0)
+    }
     var schedules = true
 
     private(set) var model: PermissionGuideModel?
     private(set) var panel: PermissionGuidePanel?
     private(set) var placement: PermissionGuidePlacement?
+    private var clearing: Permission?
     private var timer: Timer?
     private var lastSettings: CGRect?
     private var lastSeen: TimeInterval = 0
@@ -49,6 +53,23 @@ final class PermissionGuide {
         lastMoved = -.infinity
         lastChecked = -.infinity
         schedule(after: 0.1)
+    }
+
+    func begin(_ permission: Permission) async {
+        guard Self.guided.contains(permission), !isGranted(permission), !isTemporary(bundle),
+            model?.permission != permission
+        else { return open(permission) }
+        guard clearing == nil else { return }
+        clearing = permission
+        let clear = clearOldEntry
+        let outcome = await Task.detached { clear(permission) }.value
+        clearing = nil
+        open(permission)
+        switch outcome {
+        case .cleared: break
+        case .alreadyAllowed: model?.askToReopen()
+        case .failed: model?.askToRemove()
+        }
     }
 
     func close() {

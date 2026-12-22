@@ -12,6 +12,37 @@ struct OnboardingView: View {
     @State private var connecting = false
 
     var body: some View {
+        if model.hasMoved { moved } else { welcome }
+    }
+
+    private var moved: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Allow access once more").font(.title2).bold()
+            Text(
+                "This Recall is signed in a new way, so macOS needs you to allow it again. "
+                    + "You do this once. Your history and settings are still here."
+            )
+            .foregroundStyle(.secondary)
+            if let limit = model.movedLimit {
+                Text(limit).font(.callout).bold()
+            }
+            ForEach(model.steps) { step in
+                OnboardingStepRow(step: step) {
+                    Task { await model.allow(step.permission) }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(model.missing.isEmpty ? "Done" : "Later", action: onSkip)
+                    .keyboardShortcut(model.missing.isEmpty ? .defaultAction : .cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var welcome: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
                 .font(.title2).bold()

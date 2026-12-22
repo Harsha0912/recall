@@ -305,10 +305,15 @@ struct SettingsView: View {
             ForEach(OnboardingStep.steps(for: permissions)) { step in
                 LabeledContent(step.title) {
                     Text(step.isDone ? "Granted" : "Not granted")
-                    Button("Review…") {
-                        PermissionGuide.shared.open(step.permission)
+                    if step.isDone || !PermissionGuide.guided.contains(step.permission) {
+                        Button("Review…") { PermissionGuide.shared.open(step.permission) }
+                            .accessibilityLabel("Review \(step.title) in System Settings")
+                    } else {
+                        Button("Allow…") {
+                            Task { await PermissionGuide.shared.begin(step.permission) }
+                        }
+                        .accessibilityLabel("Allow \(step.title)")
                     }
-                    .accessibilityLabel("Review \(step.title) in System Settings")
                 }
                 if !step.isDone, let note = step.note {
                     Text(note).foregroundStyle(.secondary).fixedSize(

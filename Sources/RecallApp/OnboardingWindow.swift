@@ -31,11 +31,12 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let record = OnboardingRecord.load(from: dataDirectory)
         let report = Permissions.current()
         let returns = PermissionReturn.current(previous: previous, record: record, report: report)
-        guard returns || OnboardingRecord.shouldShow(record: record, report: report) else {
+        let moved = PermissionReturn.hasMoved(previous: previous, record: record, report: report)
+        guard returns || moved || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
         controller.pauseIfFirstLaunch(record: record)
-        show(returning: returns)
+        show(returning: returns, moved: moved)
         return true
     }
 
@@ -46,7 +47,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    func show(returning: Bool = false) {
+    func show(returning: Bool = false, moved: Bool = false) {
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -66,7 +67,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Welcome to Recall"
+        window.title = moved ? "Recall" : "Welcome to Recall"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -74,10 +75,11 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         self.window = window
         self.model = model
         model.isReturning = returning
+        model.hasMoved = moved
         model.startPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        if returning { window.orderFrontRegardless() }
+        if returning || moved { window.orderFrontRegardless() }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

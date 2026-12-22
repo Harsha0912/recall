@@ -30,11 +30,12 @@ struct OnboardingStep: Identifiable, Equatable {
         }
     }
 
-    var buttonTitle: String {
+    @MainActor var buttonTitle: String {
         switch state {
         case .granted: "Allowed"
         case .notAsked: "Allow…"
-        case .denied: "Open System Settings…"
+        case .denied:
+            PermissionGuide.guided.contains(permission) ? "Allow…" : "Open System Settings…"
         }
     }
 

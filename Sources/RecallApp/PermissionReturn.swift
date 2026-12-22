@@ -18,6 +18,19 @@ enum PermissionReturn {
         return previous.screenRecording != .granted || (record == nil && isSettingsOpen)
     }
 
+    static func hasMoved(
+        previous: AppStatus?,
+        record: OnboardingRecord?,
+        report: PermissionReport,
+        isRelease: @autoclosure () -> Bool = SignedUpdateIdentity.isRelease
+    ) -> Bool {
+        guard record != nil, let previous, previous.isRelease != true else { return false }
+        let lost =
+            (previous.accessibilityTrusted && report.accessibility != .granted)
+            || (previous.screenRecording == .granted && report.screenRecording != .granted)
+        return lost && isRelease()
+    }
+
     @MainActor
     static func current(
         previous: AppStatus?,
