@@ -165,6 +165,7 @@ struct PerfTyping {
             _ = await live.wait { model.completed == model.request }
         }
         note("searched")
+        let search = model.search
         controller.dismiss()
         let start = ContinuousClock.now
         for seconds in [5, 30, 70, 120, 300, 600, 1_200, 1_800, 2_400, 3_000, 3_600] {
@@ -175,6 +176,7 @@ struct PerfTyping {
         }
         _ = malloc_zone_pressure_relief(nil, 0)
         note("free memory handed back")
+        withExtendedLifetime(search) {}
     }
 
     func film(to path: String) async throws {
