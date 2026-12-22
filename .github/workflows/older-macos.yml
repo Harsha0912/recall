@@ -1,0 +1,69 @@
+name: Older macOS
+
+on:
+  push:
+    branches: [test/older-macos]
+
+concurrency:
+  group: older-macos
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore the build folder
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}-
+
+      - name: Build Recall.app
+        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+
+      - name: Pack the app
+        run: ditto -c -k --keepParent build/Recall.app Recall-test-only.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  try:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+
+      - name: Unpack the app
+        run: mkdir unpacked && ditto -x -k Recall-test-only.zip unpacked
+
+      - name: Use the app
+        timeout-minutes: 20
+        run: scripts/try-older-macos.sh "$PWD/unpacked" "$PWD/pictures"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
