@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import RecallKit
 import Testing
@@ -69,4 +70,42 @@ private let inBar = CGRect(x: 1_200, y: 958, width: 30, height: 24)
         )
     )
     #expect(call.size.width > StatusIconImage.side)
+}
+
+@MainActor
+@Test func theMenuBarMarkIsAnArchOpenAtTheBottomAndEveryStateLooksDifferent() throws {
+    let side = Int(StatusIconImage.side)
+    var drawings: [[CGFloat]] = []
+    for glyph in StatusIconModel.Glyph.allCases {
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: side,
+                pixelsHigh: side,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        RecallMark.draw(glyph, in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        func ink(_ x: Int, _ y: Int) -> CGFloat { bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0 }
+        #expect(ink(9, 2) > 0.9)
+        #expect(ink(2, 9) > 0.9)
+        #expect(ink(15, 9) > 0.9)
+        #expect(ink(9, 16) == 0)
+        drawings.append((0..<side * side).map { ink($0 % side, $0 / side) })
+    }
+    for first in drawings.indices {
+        for second in drawings.indices where second < first {
+            let change = zip(drawings[first], drawings[second]).map { abs($0 - $1) }.reduce(0, +)
+            #expect(change > 6)
+        }
+    }
 }

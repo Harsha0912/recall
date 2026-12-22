@@ -13,7 +13,10 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text("Welcome to Recall").font(.title2).bold()
+            }
             Text(
                 "Choose what to record. For searchable screen text, allow Accessibility. "
                     + "You can use local search without an AI app."
