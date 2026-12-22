@@ -53,8 +53,22 @@ enum MarkerApp {
         } catch {
             say("marker \(window.title) tone \(tone) failed \(error)")
         }
+        nonisolated(unsafe) let playing = engine
+        nonisolated(unsafe) var rendered = 0.0
+        let opened = Date()
+        let changes = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil
+        ) { _ in
+            say("marker \(Int(tone)) \(Date().ISO8601Format()) configuration changed, running \(playing.isRunning)")
+        }
+        let look = Timer(timeInterval: 10, repeats: true) { _ in
+            let moved = phase - rendered
+            rendered = phase
+            say("marker \(Int(tone)) \(f(Date().timeIntervalSince(opened), 0))s running \(playing.isRunning) tone seconds \(f(moved / (2 * Double.pi * tone), 1))")
+        }
+        RunLoop.main.add(look, forMode: .common)
         app.run()
-        withExtendedLifetime((engine, window)) {}
+        withExtendedLifetime((engine, window, changes)) {}
     }
 }
 
@@ -159,6 +173,7 @@ enum ReturnRuns {
             await source.apply(state)
             try await source.start()
         }
+        say("return began \(opened.ISO8601Format())")
         let first = AnswerRuns.replayd()
         var restarted: Date?
         var last = ("", "")
