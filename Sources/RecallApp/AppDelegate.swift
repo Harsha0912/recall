@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var closesConnectionsOnQuit = false
     private var menuBarWatch = MenuBarItemWatch()
     private var housekeeping: Timer?
+    var appHideClock = AppHideClock()
     private var lastSourceRefresh: ContinuousClock.Instant?
     private weak var pendingFallbackRefresh: LiveSources?
 
