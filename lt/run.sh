@@ -116,6 +116,42 @@ if [ $rc -eq 0 ]; then
         echo COMPARE; for x in before after after before before after after before before after; do w $x engine; done
         echo SELF; for x in before again again before before again again before before again; do w $x engine; done
       fi;;
+    callprof)
+      voices
+      r call 1 2 "$p"/v*.aiff
+      for n in 1 2; do
+        "$b" light call 5 2 "$p"/v*.aiff < /dev/null > "$p/run.log" 2>&1 & pid=$!
+        sleep 40; /usr/bin/sample $pid 90 1 -file "$p/sample.txt" > /dev/null 2>&1; wait $pid
+        grep -E '^PERF call_end' "$p/run.log" | cut -c6-500
+        /usr/bin/python3 -I - "$p/sample.txt" <<'PY'
+import collections, re, sys
+idle = re.compile(r"mach_msg|__psynch|semaphore_wait|kevent|__workq_kernreturn|__ulock_wait|start_wqthread|nanosleep|__semwait|swtch_pri|_pthread_cond|mach_wait")
+stack, busy, own = [], collections.Counter(), collections.Counter()
+total = 0
+nodes = []
+for line in open(sys.argv[1], errors="replace"):
+    if line.startswith("Total number in stack"): break
+    m = re.match(r"^([ +!:|]*)(\d+) (.+?)  \(in ([^)]+)\)", line)
+    if m: nodes.append((len(m[1]), int(m[2]), m[3][:120], m[4]))
+for i, (depth, count, name, image) in enumerate(nodes):
+    while stack and stack[-1][0] >= depth: stack.pop()
+    kids = 0
+    for d, c, _, _ in nodes[i + 1:]:
+        if d <= depth: break
+        if d == min((x[0] for x in nodes[i + 1:i + 2]), default=0): kids += c
+    mine = max(0, count - kids)
+    stack.append((depth, name + " [" + image + "]"))
+    if mine and not idle.search(name):
+        total += mine
+        own[name + " [" + image + "]"] += mine
+        for n in {n for _, n in stack}: busy[n] += mine
+print("BUSY_SAMPLES", total)
+for n, c in busy.most_common(400):
+    if re.search(r"PerfHunt\]|CoreML|Audio|sqlite|SQL|Espresso|BNNS|MIL|crypto", n): print("INC", f"{100 * c / total:.1f}%", n)
+    if c < total * 0.012: break
+for n, c in own.most_common(25): print("OWN", f"{100 * c / total:.1f}%", n)
+PY
+      done;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff
