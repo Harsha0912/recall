@@ -12,6 +12,10 @@ private let secret = Float(0.25)
 private let other = Float(0.5)
 private let plain = Float(0.75)
 private let quiet = Float(0.875)
+private let modelErrors: [TranscriptionError] = [
+    .modelUnavailable(model: "test", reason: "offline"),
+    .modelUnreachable(model: "test", reason: "offline"),
+]
 
 private actor Words: TranscriptionEngine {
     nonisolated let tier = HardwareTier.light
@@ -373,13 +377,16 @@ struct ClipStartTests {
         )
     }
 
-    @Test(arguments: [AudioStream.mic, .system])
-    func aClipWaitsInLineWhileTheModelIsUnavailable(asker: AudioStream) async throws {
+    @Test(arguments: [AudioStream.mic, .system], modelErrors)
+    func aClipWaitsInLineWhileTheModelIsUnavailable(
+        asker: AudioStream,
+        error: TranscriptionError
+    ) async throws {
         let rig = try Rig()
         defer { rig.close() }
         let engine = Words { level, count in
             guard level == cue, count == 1 else { return }
-            throw TranscriptionError.modelUnavailable(model: "test", reason: "offline")
+            throw error
         }
         let pipeline = rig.pipeline(engine)
         _ = try rig.clip(cue, at: 10, stream: asker)
@@ -387,6 +394,28 @@ struct ClipStartTests {
         await pipeline.waitUntilIdle()
         #expect(try rig.writer.transcripts.search("orchard").isEmpty)
         #expect(try rig.texts().contains("[REDACTED:password] then coffee"))
+    }
+
+    @Test(arguments: [AudioStream.mic, .system], modelErrors)
+    func theFirstClipThatWorksAfterAnOutageBringsBackMuchOlderOnes(
+        stream: AudioStream,
+        error: TranscriptionError
+    ) async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let isDown = OSAllocatedUnfairLock(initialState: true)
+        let engine = Words { _, _ in
+            if isDown.withLock({ $0 }) { throw error }
+        }
+        let pipeline = rig.pipeline(engine)
+        for second in [100.0, 200] {
+            try await pipeline.handle(try rig.clip(other, at: second, stream: stream))
+            await pipeline.waitUntilIdle()
+        }
+        #expect(try rig.texts().isEmpty)
+        isDown.withLock { $0 = false }
+        try await pipeline.handle(try rig.clip(other, at: 300, stream: stream))
+        #expect(await eventually(within: 300) { (try? rig.texts().count) == 3 })
     }
 
     @Test func theClipJustBeforeIsHeardEvenAfterAnotherFails() async throws {

@@ -10,6 +10,7 @@ actor StreamWorker {
     let storedAudio: (any StoredAudioReader)?
     let relabeler: StretchRelabeler?
     private let capacity: Int
+    let modelRetry: ModelRetry
 
     var stretchGeneration = 0
     var labels: SpeakerLabels
@@ -52,7 +53,8 @@ actor StreamWorker {
         stretchDiarizer: (any Diarizer)?,
         capacity: Int,
         heardWords: HeardWords,
-        wait: @escaping @Sendable (TimeInterval) async -> Void
+        wait: @escaping @Sendable (TimeInterval) async -> Void,
+        modelRetry: ModelRetry
     ) {
         self.stream = stream
         self.transcriber = transcriber
@@ -64,6 +66,7 @@ actor StreamWorker {
         self.capacity = max(1, capacity)
         self.heardWords = heardWords
         self.wait = wait
+        self.modelRetry = modelRetry
         self.labels = SpeakerLabels(stream: stream)
     }
 
@@ -206,6 +209,7 @@ actor StreamWorker {
     ) async throws -> [TranscriptRecord] {
         let deletes = heardWords.deletes(of: stream)
         let heard = try await transcriber.listen(to: samples)
+        modelRetry.modelLoaded()
         let lines = transcriber.lines(from: heard, stream: stream, startedAt: startedAt)
         let clip = heardWords.hear(
             lines,
@@ -284,6 +288,15 @@ actor StreamWorker {
                 cue.map { SpokenLine(stream: stream, startedAt: line.startedAt, words: $0) }
             }
         )
+    }
+
+    func recordOnce(failure: String, segment: AudioSegment.Identity?) {
+        guard let segment, currentFailure?.segment == segment else {
+            record(failure: failure, segment: segment)
+            return
+        }
+        currentFailure = (segment, failure)
+        counts.lastError = failure
     }
 
     func record(failure: String, segment: AudioSegment.Identity? = nil) {

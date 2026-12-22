@@ -81,7 +81,16 @@ extension StreamWorker {
             return true
         } catch {
             modelFailure = Self.modelFailure(error)
-            record(failure: error.localizedDescription, segment: identity)
+            switch error {
+            case TranscriptionError.modelUnreachable:
+                recordOnce(failure: error.localizedDescription, segment: identity)
+                modelRetry.modelUnreachable()
+            case TranscriptionError.modelUnavailable:
+                record(failure: error.localizedDescription, segment: identity)
+                modelRetry.modelUnavailable()
+            default:
+                record(failure: error.localizedDescription, segment: identity)
+            }
             return false
         }
     }
