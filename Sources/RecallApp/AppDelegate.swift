@@ -124,10 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.searchShortcut = { [weak self] in self?.controller.state.searchHotKey }
         window.latestSeen = { [weak self] in await self?.latestSeen() }
         window.menuBarItemShown = { [weak self] in self?.controller.state.menuBarItemShown }
-        let opened = window.showIfNeeded(controller: controller, previous: previous)
-        if !opened && !AccessibilityReader.isTrusted {
-            AccessibilityReader.requestPermission()
-        }
+        window.showIfNeeded(controller: controller, previous: previous)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
