@@ -4,6 +4,7 @@ import RecallScreen
 setvbuf(stdout, nil, _IOLBF, 0)
 let words = Array(CommandLine.arguments.dropFirst())
 let verb = words.first ?? ""
+let launched = Date()
 
 func number(_ index: Int, _ fallback: Double) -> Double {
     words.count > index ? Double(words[index]) ?? fallback : fallback
@@ -70,3 +71,10 @@ default:
     print("unknown")
     exit(2)
 }
+
+try await Task.sleep(for: .seconds(3))
+let finally = Usage.of()
+say(
+    "sum \(verb): after_MB \(f(finally.footprint)) peak_MB \(f(finally.lifetimePeak)) cpu_s \(f(finally.cpu, 2)) "
+        + "wall_s \(f(Date().timeIntervalSince(launched)))"
+)
