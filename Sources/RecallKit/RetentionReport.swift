@@ -74,15 +74,12 @@ public struct RetentionReport: Equatable, Sendable {
         let removed =
             backups.isEmpty
             ? "" : " \(verb) \(backups.count) database backups older than \(backupDays) days."
-<<<<<<< 896eecde0819fab1353c06dc9452f04ced023e0c
         let unread =
             unreadRecordings == 0
             ? ""
             : " Kept \(unreadRecordings) \(unreadRecordings == 1 ? "recording" : "recordings") "
                 + "that could not be read yet, to try again later."
         return ages + kept + removed + unread + (budget.map { " " + $0.summary } ?? "")
-=======
-        return ages + kept + removed + (budget.map { " " + $0.summary } ?? "") + trouble
->>>>>>> 5f611b4675c7d7f0ed1df68bfbf11c0fc8ce332b
+            + trouble
     }
 }
