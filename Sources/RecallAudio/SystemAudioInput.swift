@@ -39,7 +39,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var appliedFilter: SystemAudioFilter?
     var lastAudibleFilter = SystemAudioFilter.hearingNothing
     var filterTask: Task<Void, Never>?
-    var updateInFlight = false
+    var updateCall: FilterUpdateCall?
+    var updatesBegun = 0
+    var updateInFlight: Bool { updateCall != nil }
     var needsFilterSurvey = false
     var blockedRestart: Task<Void, Never>?
     let waitForBlockedUpdate: @Sendable () async -> Void
@@ -340,6 +342,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             self.received($0, session: current, away: isAway())
         }
         let stopped: @Sendable (String) -> Void = { [weak self] in
+            self?.interrupted(session: current)
             self?.reportStop($0, session: current)
         }
         let authorized: @Sendable () -> Bool = { [weak self] in
@@ -383,6 +386,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let active = lock.withLock {
             guard session == current else { return false }
             sourceStarted = true
+            sourceCalls.answered()
             appliedFilter = effective
             lastAudibleFilter = effective
             selfExcludedSince = ownLeftOut ? surveyedAt : nil
@@ -411,6 +415,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         let retired = lock.withLock { () -> Retired? in
             guard expected == nil || session == expected else { return nil }
             session += 1
+            _ = sourceCalls.giveUp(at: now())
             if reportsSurveyCounts { surveyCounts = AudioSurveyCounts() }
             defer {
                 sessionAway = { true }
@@ -453,7 +458,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     private func abandonStart(session current: Int) {
         guard let next = endSession(matching: current)?.session else { return }
-        let call = lock.withLock { sourceCalls.beginOverdue() }
+        let call = lock.withLock { sourceCalls.beginOverdue(at: now()) }
         Task { [weak self, source] in
             await source.stop(session: next)
             self?.sourceCallEnded(call)
@@ -473,8 +478,18 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             defer { self?.sourceCallEnded(call) }
             try await work()
         }
-        if case .timedOut = outcome { lock.withLock { sourceCalls.passDeadline(call) } }
+        if case .timedOut = outcome {
+            lock.withLock { sourceCalls.passDeadline(call, at: now()) }
+        }
         return outcome
+    }
+
+    private func interrupted(session current: Int) {
+        lock.withLock {
+            guard session == current else { return }
+            surveyCalls.interrupted()
+            sourceCalls.interrupted()
+        }
     }
 
     private func sourceCallEnded(_ call: Int) {
@@ -574,10 +589,23 @@ struct SystemAudioNotResponding: Error, CustomStringConvertible {
     var description: String { "system audio capture did not respond" }
 }
 
+struct FilterUpdateCall {
+    static let patience: Duration = .seconds(45)
+
+    let id: Int
+    let session: Int
+    let began: ContinuousClock.Instant
+}
+
 struct OverdueCalls {
+    static let firstPatience: Duration = .seconds(20)
+    static let patienceAfterInterruption: Duration = .seconds(5)
+    static let longestPatience: Duration = .seconds(120)
+
     private var last = 0
     private var running: Set<Int> = []
-    private var overdue: Set<Int> = []
+    private var overdue: [Int: ContinuousClock.Instant] = [:]
+    private var patience = Self.firstPatience
 
     var anyOverdue: Bool { !overdue.isEmpty }
 
@@ -596,20 +624,36 @@ struct OverdueCalls {
         return true
     }
 
-    mutating func beginOverdue() -> Int {
+    mutating func beginOverdue(at now: ContinuousClock.Instant) -> Int {
         let call = next()
         running.insert(call)
-        overdue.insert(call)
+        overdue[call] = now
         return call
     }
 
-    mutating func passDeadline(_ call: Int) {
-        if running.contains(call) { overdue.insert(call) }
+    mutating func passDeadline(_ call: Int, at now: ContinuousClock.Instant) {
+        if running.contains(call) { overdue[call] = now }
     }
 
     mutating func end(_ call: Int) -> Bool {
         running.remove(call)
-        return overdue.remove(call) != nil && overdue.isEmpty
+        return overdue.removeValue(forKey: call) != nil && overdue.isEmpty
+    }
+
+    mutating func giveUp(at now: ContinuousClock.Instant) -> Bool {
+        guard let oldest = overdue.values.min(), now - oldest >= patience else { return false }
+        running.subtract(overdue.keys)
+        overdue.removeAll()
+        patience = min(patience * 2, Self.longestPatience)
+        return true
+    }
+
+    mutating func interrupted() {
+        patience = min(patience, Self.patienceAfterInterruption)
+    }
+
+    mutating func answered() {
+        patience = Self.firstPatience
     }
 }
 
