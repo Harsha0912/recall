@@ -707,16 +707,19 @@ private struct Rig {
     #expect(!hold.accepts(from: taken))
     #expect(hold.accepts(from: taken, checkedFrom: checked))
     #expect(!hold.accepts(from: taken, checkedFrom: start))
-    #expect(!hold.add(1, capturedAt: taken))
-    #expect(!hold.add(2, capturedAt: taken, checkedFrom: start))
-    #expect(hold.add(3, capturedAt: taken, checkedFrom: checked))
+    let kept = [
+        hold.add(1, capturedAt: taken),
+        hold.add(2, capturedAt: taken, checkedFrom: start),
+        hold.add(3, capturedAt: taken, checkedFrom: checked),
+    ]
+    #expect(kept == [false, false, true])
     let applied = start + .seconds(4)
-    #expect(hold.surveyFinished(startedAt: checked, appliedAt: applied, tightened: false) == [])
+    let early = hold.surveyFinished(startedAt: checked, appliedAt: applied, tightened: false)
+    #expect(early == [])
     #expect(hold.count == 1)
-    #expect(
-        hold.surveyFinished(startedAt: applied + .seconds(1), appliedAt: nil, tightened: false)
-            == [3]
-    )
+    let next = applied + .seconds(1)
+    let later = hold.surveyFinished(startedAt: next, appliedAt: nil, tightened: false)
+    #expect(later == [3])
 }
 
 @Test func aLaterWindowOrAHidingChangeStillDropsThatPicture() {
@@ -726,7 +729,8 @@ private struct Rig {
         hold.windowAppeared(at: start)
         let checked = start + .milliseconds(100)
         let taken = start + .milliseconds(400)
-        #expect(hold.add(1, capturedAt: taken, checkedFrom: checked))
+        let kept = hold.add(1, capturedAt: taken, checkedFrom: checked)
+        #expect(kept)
         if hides {
             let later = start + .seconds(1)
             _ = hold.surveyFinished(startedAt: later, appliedAt: later, tightened: true)
