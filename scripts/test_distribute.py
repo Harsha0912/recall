@@ -477,6 +477,17 @@ class Preflight(Base):
         code, _, err = self.check(app, "--publish-drive-client")
         self.assertEqual(code, 0, err)
 
+    def test_refuses_half_a_google_client(self):
+        whole = {"RecallGoogleClientID": "id", "RecallGoogleClientSecret": "secret"}
+        for key in whole:
+            for damaged in (None, "", " ", "se cret", 7):
+                with self.subTest(key=key, damaged=damaged):
+                    shutil.rmtree(self.root / "build" / "Recall.app", ignore_errors=True)
+                    app = self.app(info={name: value for name, value in {**whole, key: damaged}.items() if value is not None})
+                    code, _, err = self.check(app, "--publish-drive-client")
+                    self.assertEqual(code, 1)
+                    self.assertIn("damaged or incomplete Google client", err)
+
     def test_refuses_code_that_cannot_run_on_every_supported_mac(self):
         for guard, body in (("architecture", thin(0x01000007)), ("minimum-os", thin(minos=(15, 0))),
                             ("platform", thin(platform=6))):
