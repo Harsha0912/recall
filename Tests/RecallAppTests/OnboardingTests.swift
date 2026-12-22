@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import RecallKit
 import RecallTestSupport
+import SwiftUI
 import Testing
 
 @testable import RecallApp
@@ -179,4 +181,24 @@ private func report(
         model.loginItemMessage
             == "Recall couldn’t change this setting. \(refused.localizedDescription)"
     )
+}
+
+@MainActor
+@Test(arguments: [false, true])
+func olderCheck753WelcomeFitsAShortScreen(hiddenIcon: Bool) {
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.denied, .denied, .notAsked) },
+        menuBarItemShown: { !hiddenIcon }
+    )
+    let view = OnboardingView(
+        model: model,
+        claudeCommand: "claude mcp add recall",
+        runConnect: { _ in .added },
+        onSkip: {},
+        onFinish: {}
+    )
+    let height = NSHostingController(rootView: view)
+        .sizeThatFits(in: CGSize(width: 560, height: 10_000)).height
+    #expect(height + 28 <= 720, "welcome height \(height) hidden icon \(hiddenIcon)")
 }

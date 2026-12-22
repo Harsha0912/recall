@@ -201,6 +201,69 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     #expect(fresh.contains("Orchard inventory"))
 }
 
+private enum AddressFallback: CaseIterable {
+    case sameURL, hitLimit, failedURL
+}
+
+@Test(arguments: AddressFallback.allCases)
+private func uncertainAddressInvalidatesIdleBrowserTextEvenWhenTheURLMatches(
+    fallback: AddressFallback
+) {
+    let clock = FakeInputClock()
+    let instant = ContinuousClock.now
+    var reader = AccessibilityReader(
+        walker: TextWalker(limits: .standard, now: { instant }),
+        textReuse: makeReuse(clock)
+    )
+    if fallback == .hitLimit { reader.urlReader.maxNodes = 1 }
+    let url = "https://garden.example/board"
+    func read(_ body: FakeNode, documentFails: Bool = false) -> ScreenSnapshot {
+        let area = FakeNode(
+            role: "AXWebArea",
+            url: url,
+            children: [body],
+            urlFails: documentFails && fallback == .failedURL
+        )
+        let root = FakeNode(
+            role: "AXWindow",
+            document: url,
+            children: [area],
+            documentFails: documentFails
+        )
+        let page = ScreenSnapshot(
+            appName: "Browser",
+            bundleID: "com.google.Chrome",
+            windowTitle: "Board",
+            text: "",
+            capturedAt: clock.time,
+            isBrowser: true,
+            window: window("Board").place
+        )
+        let snapshot = reader.readContent(in: root, snapshot: page)
+        if !documentFails || fallback == .sameURL { #expect(snapshot.url == url) }
+        return snapshot
+    }
+
+    #expect(read(.text("Original board")).text == "Original board")
+    clock.time += 4
+    let loading = FakeNode.text("Loading board")
+    let uncertain = read(loading, documentFails: true)
+    if fallback != .sameURL {
+        #expect(uncertain.url == nil)
+        #expect(uncertain.pixelText == .blocked)
+        #expect(uncertain.text.isEmpty)
+        #expect(!loading.valueWasRead)
+    } else {
+        #expect(uncertain.text == "Loading board")
+    }
+    clock.time += 2
+    let loaded = FakeNode.text("Updated board")
+    #expect(read(loaded).text == "Updated board")
+    clock.time += 2
+    #expect(read(loaded).text == "Updated board")
+    #expect(loaded.roleReads == 1)
+}
+
 @Test func idleBrowserDoesNotReuseConflictingWebAreas() {
     let clock = FakeInputClock()
     var reader = AccessibilityReader(textReuse: makeReuse(clock))

@@ -487,6 +487,43 @@ private func callSpeech(from hour: Int, _ minute: Int) -> [TranscriptRecord] {
     #expect(!note.contains("secret plans"))
 }
 
+@Test func lastCallExcludesTheSpeakerWhoStartsTheNextMeeting() {
+    let start = at(9, 0)
+    let boundary = at(9, 1)
+    let meet = Moment(
+        timestamp: boundary,
+        appName: "Safari",
+        bundleID: "com.apple.Safari",
+        windowTitle: "Google Meet",
+        url: "https://meet.google.com/abc-defg-hij",
+        text: "",
+        source: .accessibility,
+        updatedAt: at(9, 6)
+    )
+    let line = RecallQueries.lastCallLine(
+        moments: zoomCall(from: start, to: boundary) + [meet],
+        transcripts: [
+            TranscriptRecord(
+                stream: .system,
+                startedAt: start,
+                endedAt: start + 35,
+                speaker: "Ana",
+                text: "Bye"
+            ),
+            TranscriptRecord(
+                stream: .system,
+                startedAt: boundary,
+                endedAt: boundary + 5,
+                speaker: "Ben",
+                text: "Hello"
+            ),
+        ],
+        now: at(9, 7),
+        clock: DayRecap.clockFormatter(utc)
+    )
+    #expect(line == "Last call: Zoom, 09:00 to 09:01, 1 min, 1 speaker")
+}
+
 @Test func lastCallCountsSpeakersPerStreamAndSkipsTheCountWithoutLabels() {
     let unlabeled = callSpeech(from: 9, 0).map { line in
         var line = line
@@ -1248,4 +1285,32 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
     #expect(note.contains("Now: Notes: Atlas"))
     #expect(note.contains("Safari: Transit"))
     #expect(note.utf8.count < 600)
+}
+
+@Test func olderCheck672KeepsTheEndOfTwoLongTitles() throws {
+    let prefix =
+        "Atlas review of the river crossing and pedestrian access to the new northern railway station "
+    let visits = ["Rejected", "Approved"].enumerated().map { index, verdict in
+        WindowVisit(
+            app: "Safari",
+            windowTitle: prefix + verdict,
+            url: nil,
+            firstSeen: at(10, 5 + index),
+            lastSeen: at(10, 6 + index)
+        )
+    }
+    let moment = frontMoment(prefix + "Approved", url: nil, seen: 7)
+    let note = RecallQueries.currentContext(
+        minutes: 30,
+        visits: visits,
+        onScreen: spanOnScreen(visits),
+        searches: [],
+        sessions: [],
+        nowLine: RecallQueries.nowLine(moment, since: at(10, 0)),
+        byteLimit: RecallQueries.assistantByteLimit,
+        now: at(10, 8),
+        timeZone: utc
+    )
+    #expect(note.contains("Approved"))
+    #expect(note.contains("Rejected"))
 }
