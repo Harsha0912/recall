@@ -39,6 +39,13 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         recordsPrivateWindows ? "Private windows: recorded" : "Private windows: left out"
     }
 
+    public var leavingOutPrivateWindows: ExclusionList {
+        var strict = self
+        strict.recordsPrivateWindows = false
+        strict.recordsUnverifiedBrowserAudio = false
+        return strict
+    }
+
     public static let defaults = ExclusionList(
         bundleIDs: defaultBundleIDs,
         hosts: defaultHosts,

@@ -80,6 +80,7 @@ public actor LiveSources {
         audioAway: @escaping @Sendable () -> Bool = { false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
+        hearsBrowser: @escaping @Sendable () -> Bool = { false },
         frames: RecentFrames? = nil,
         liveCoverage: CaptureCoverage? = nil
     ) -> [any StatusSource] {
@@ -95,7 +96,10 @@ public actor LiveSources {
                 silencedApps: {
                     [exclusions = context.config.exclusions, memory = WindowRecords()] in
                     await SystemAudioPrivacy.silence(
-                        exclusions: exclusions,
+                        exclusions: SystemAudioPrivacy.exclusions(
+                            exclusions,
+                            hearsBrowser: hearsBrowser()
+                        ),
                         memory: memory,
                         detection: detection
                     )

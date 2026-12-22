@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOKit.pwr_mgt
 
@@ -27,8 +28,6 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
 
     var asksEveryTime: Bool { self == .zoom || self == .meet }
 
-    var usesMicrophoneOnly: Bool { self == .meet }
-
     var callAssertionName: String? {
         switch self {
         case .teams: "Microsoft Teams Call in progress"
@@ -41,6 +40,13 @@ nonisolated enum MeetingApp: String, CaseIterable, Sendable, Hashable {
 nonisolated struct MeetingEndpoint: Equatable, Sendable {
     let app: MeetingApp
     let pid: Int32
+
+    var bundleID: String? {
+        if let known = app.bundleID { return known }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.flatMap {
+            MeetBrowser(rawValue: $0)?.rawValue
+        }
+    }
 }
 
 nonisolated enum MeetingSignal: Equatable, Sendable {
@@ -107,7 +113,7 @@ nonisolated struct MeetingSignalReader: Sendable {
         let endpoint = candidate.endpoint
         if endpoint.app == .meet {
             return first.meetCall == endpoint.pid && callAssertions.isEmpty
-                ? .possible(endpoint) : .uncertain
+                ? .confirmed(endpoint) : .uncertain
         }
         guard let expected = endpoint.app.callAssertionName else {
             let calls = [first.zoomCalls, second.zoomCalls]
