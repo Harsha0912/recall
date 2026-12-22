@@ -38,10 +38,10 @@ import Testing
 @Test func everyRecordingLineIsStillShownBesideTheSwitchItExplains() {
     var state = MenuState()
     state.recordsPrivateWindows = true
-    let section = SettingsSection.recording
-    let entries = section.entries(for: state)
-    let groups = section.groups(entries)
-    #expect(groups.map(\.title) == [nil, nil, "Trials"])
+    let sections: [SettingsSection] = [.sound, .recording]
+    let entries = sections.flatMap { $0.entries(for: state) }
+    let groups = sections.flatMap { $0.groups($0.entries(for: state)) }
+    #expect(groups.map(\.title) == [nil, nil, nil, "Trials"])
     var shown: [String] = groups.compactMap(\.footer)
     var switches: [MenuAction] = []
     for row in groups.flatMap(\.rows) {

@@ -53,7 +53,7 @@ extension AppDelegate {
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            if section == .general, searchPanel.hasCoveredPage {
+            if section == .first, searchPanel.hasCoveredPage {
                 remoteAccess.show()
             } else {
                 showSettings(section)
@@ -135,7 +135,7 @@ extension AppDelegate {
         settings.contextRange = contextRange
         settings.meetings = meetingPreferencesEnabled ? meetings : nil
         settings.remote = remoteAccess
-        if section == .general { checkLocalUpdate() }
+        if section == .first || section == .general { checkLocalUpdate() }
         if page == nil || settings.page != page {
             settings.present(section, state: controller.state)
         }

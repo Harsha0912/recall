@@ -131,7 +131,7 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
     panel.update(state, search: nil)
     let icon = StatusIconModel(state: state)
     #expect(icon.showsCallMark)
-    #expect(icon.tooltip.contains("Check Settings → Diagnostics."))
+    #expect(icon.tooltip.contains("Check Settings → Status."))
     #expect(!icon.tooltip.contains("private detail"))
     #expect(panel.systemAudioWarning?.contains("Check Settings") == true)
     #expect(panel.systemAudioWarning?.contains("private detail") == false)

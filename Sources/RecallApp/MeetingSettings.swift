@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingSettings: View {
     let controller: MeetingController
     let manual: Bool
+    var mark: SettingsMark?
     let review: (MeetingReview) -> Void
 
     var body: some View {
@@ -12,6 +13,7 @@ struct MeetingSettings: View {
                 "Choose which apps can offer notes. Recall checks local microphone activity and call status. No bot joins your call."
             )
             .foregroundStyle(.secondary)
+            .marked(.meetingNotes, mark)
             if #available(macOS 14.2, *) {
                 ForEach(MeetingApp.allCases, id: \.self) { app in
                     Picker(

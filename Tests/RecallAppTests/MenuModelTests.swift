@@ -80,7 +80,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         buttons(entries).map(\.action).suffix(3) == [
-            .settings(.general), .quitClosingConnections, .quit,
+            .settings(.first), .quitClosingConnections, .quit,
         ]
     )
 }
@@ -163,7 +163,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let items = buttons(options)
     #expect(
         items.map(\.title) == [
-            "For 15 Minutes", "For 1 Hour", "Until Tomorrow", "Always", "Manage Hidden Apps…",
+            "For 15 Minutes", "For 1 Hour", "Until Tomorrow", "Always",
+            "Manage What’s Hidden from AI…",
         ]
     )
     #expect(
@@ -272,21 +273,23 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func switchesShowAsCheckmarks() {
     var state = MenuState()
     state.control = RecordingState(paused: false, callMode: true, visualRecordEnabled: false)
-    let all = buttons(SettingsSection.recording.entries(for: state))
+    let all = buttons(
+        SettingsSection.sound.entries(for: state) + SettingsSection.recording.entries(for: state)
+    )
     #expect(all.first { $0.action == .control(.toggleCallMode) }?.isChecked == true)
     #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
 }
 
 @Test func theLocalServerSwitchShowsWhetherTheServerIsOn() {
     var state = MenuState()
-    let off = buttons(SettingsSection.advanced.entries(for: state)).first {
+    let off = buttons(SettingsSection.developer.entries(for: state)).first {
         $0.action == .toggleLocalServer
     }
     #expect(off?.title == "Local Server")
     #expect(off?.isChecked == false)
     #expect(off?.isEnabled == true)
     state.isServerEnabled = true
-    let on = buttons(SettingsSection.advanced.entries(for: state)).first {
+    let on = buttons(SettingsSection.developer.entries(for: state)).first {
         $0.action == .toggleLocalServer
     }
     #expect(on?.isChecked == true)
@@ -339,14 +342,18 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let state = MenuState()
     #expect(
         buttons(SettingsSection.aiApps.entries(for: state)).map(\.action) == [
-            .remoteMCP, .openAIApps, .connectClaude, .copyContext,
+            .openAIApps, .connectClaude, .copyContext, .remoteMCP,
         ]
     )
     #expect(
         buttons(SettingsSection.recording.entries(for: state)).map(\.action) == [
-            .control(.toggleCallMode), .control(.toggleVisualRecord),
-            .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
-            .browserAudioSettings,
+            .control(.toggleVisualRecord), .control(.toggleSteadySampling),
+            .control(.toggleKeepUnreadAddressLocally),
+        ]
+    )
+    #expect(
+        buttons(SettingsSection.sound.entries(for: state)).map(\.action) == [
+            .control(.toggleCallMode), .browserAudioSettings,
         ]
     )
     #expect(
@@ -440,7 +447,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(!infoLines(entries).contains("Shortcut unavailable"))
     #expect(
-        infoLines(SettingsSection.advanced.entries(for: state)).contains("Shortcut unavailable")
+        infoLines(SettingsSection.shortcuts.entries(for: state)).contains("Shortcut unavailable")
     )
     let search = buttons(entries).first { $0.action == .openSearchPage }
     #expect(search?.isEnabled == true)
@@ -642,7 +649,7 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(infoLines(entries) == ["Recording Limited"])
     #expect(
         state.menuWarning
-            == MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
     )
     #expect(SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
     state.control.paused = true

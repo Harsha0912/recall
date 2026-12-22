@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         allowSessionsAfterQuit()
         watchControlFile()
         watchUpdateRequests()
-        searchPanel.openSettings = { [weak self] in self?.handle(.settings(.general)) }
+        searchPanel.openSettings = { [weak self] in self?.handle(.settings(.first)) }
         searchPanel.openMenu = { [weak self] window in self?.statusItem.present(in: window) }
         saveFramesWhenTimelineOpens()
         wireRecentReplay()

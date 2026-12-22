@@ -204,6 +204,7 @@ struct OnboardingDoneView: View {
                         + "Permissions and exclusions can limit what gets saved."
             )
             .fixedSize(horizontal: false, vertical: true)
+<<<<<<< 37c4df2b2aeb2a2f56bb76d5c332246247648094
             if !allowed.missing.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -232,6 +233,15 @@ struct OnboardingDoneView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
+=======
+            Label(
+                seen.map { "Recently saved from \($0)" }
+                    ?? "For screen text, check Settings → Status.",
+                systemImage: "eye"
+            )
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+>>>>>>> 1275e58479fbfea71277f10fe49291ce4934a416
             Text(
                 "Search saved history on this Mac without AI. "
                     + "If you connect an AI app, compare its answer with a local result."
