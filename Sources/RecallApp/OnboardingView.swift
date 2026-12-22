@@ -20,7 +20,14 @@ struct OnboardingView: View {
 
     private var moved: some View {
         VStack(alignment: .leading, spacing: 16) {
+<<<<<<< cabb8fdda012983bf5633560b386e8299d197998
             Text("Allow access once more").font(.title2).bold()
+=======
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text("Welcome to Recall").font(.title2).bold()
+            }
+>>>>>>> c0fbe7646d0de09e549802376d2d5e037054c479
             Text(
                 "This Recall is signed in a new way, so macOS needs you to allow it again. "
                     + "You do this once. Your history and settings are still here."

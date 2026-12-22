@@ -142,9 +142,9 @@ This uses Apple's `SMAppService`, so Recall shows up in System Settings, General
 
 ## The menu bar
 
-The menu bar icon is a ring with an arrow going back round it. The mark inside shows what Recall is doing:
+The menu bar icon is an arch, open at the bottom, like the one in Recall’s logo. The mark inside shows what Recall is doing:
 
-| Inside the ring | Meaning |
+| Inside the arch | Meaning |
 | --- | --- |
 | A dot | Recording |
 | Two bars | Paused by you |
