@@ -22,6 +22,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
     var menuBarItemShown: () -> Bool? = { nil }
+    var isSetupUnfinished: () -> Bool = { false }
     var restore: (() -> Void)?
     var onClosed: () -> Void = {}
 
@@ -81,7 +82,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     func closeLastPage() {
-        if model?.keepsRecording == true { finish(startRecording: false) }
+        if let model, model.keepsRecording || model.hasMoved { finish(startRecording: false) }
         guard model == nil, let window else { return }
         self.window = nil
         window.close()
@@ -109,7 +110,8 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             loginItem: loginItem,
             check: check,
             menuBarItemShown: menuBarItemShown,
-            isPaused: { control.currentOrPaused().paused }
+            isPaused: { control.currentOrPaused().paused },
+            isUnfinished: isSetupUnfinished
         )
         model.isReturning = returning
         model.wasSetUp = record != nil
@@ -199,8 +201,10 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func finish(startRecording: Bool, onlyIfResumed: Bool = false) {
         guard let model, let window else { return }
-        let startRecording = startRecording && !model.keepsRecording
         if startRecording {
+            guard !model.hasJustChanged else { return }
+            model.refresh()
+            guard !model.hasJustChanged, !model.keepsRecording else { return }
             guard model.startRecording(in: dataDirectory, onlyIfResumed: onlyIfResumed) else {
                 return announceProblem()
             }

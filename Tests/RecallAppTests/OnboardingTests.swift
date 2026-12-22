@@ -387,6 +387,7 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     }
     #expect(try control.read() == paused)
     #expect(window.contentViewController === setup)
+    #expect((owner.window == nil) == (way != "finishing"))
     #expect(!window.isVisible)
     #expect(OnboardingRecord.load(from: directory)?.skipped == [.microphone])
 }
@@ -415,6 +416,62 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     #expect(model().keepsRecording && model().pauseNote == nil)
     try Data("damaged".utf8).write(to: control.fileURL)
     #expect(model().keepsRecording && model().pauseNote != nil)
+}
+
+@MainActor
+@Test func theReopenedWindowStartsRecordingForSomeoneWhoNeverRecorded() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    try control.write(RecordingState(paused: true))
+    try OnboardingRecord(skipped: [.microphone]).save(in: directory)
+    var state = MenuState()
+    state.control = try control.read()
+    let owner = OnboardingWindow(dataDirectory: directory)
+    owner.isSetupUnfinished = { state.isSetupUnfinished }
+    let model = owner.makeModel(
+        returning: true,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .denied) }
+    )
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    state.isDatabaseOpen = true
+    state.hasEverSaved = true
+    model.refresh()
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    state.hasEverSaved = false
+    model.refresh()
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) {} }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    #expect(model.hasJustChanged)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController === setup)
+    #expect(try control.read().paused)
+    model.refresh()
+    #expect(!model.hasJustChanged)
+
+    state.pausedUntil = Date(timeIntervalSince1970: 2_000_000_000)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController === setup)
+    #expect(try control.read().paused)
+    #expect(model.keepsRecording)
+
+    model.refresh()
+    state.pausedUntil = nil
+    setup.rootView.onFinish()
+    #expect(!model.keepsRecording)
+    #expect(window.contentViewController === setup)
+    #expect(try control.read().paused)
+
+    model.refresh()
+    setup.rootView.onFinish()
+    #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    #expect(try !control.read().paused)
+    #expect(!window.isVisible)
 }
 
 @MainActor
@@ -457,7 +514,8 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
 }
 
 @MainActor
-@Test func finishingSetupReplacesTheReopenedWindowThatCannotStart() throws {
+@Test(arguments: [false, true])
+func finishingSetupReplacesTheReopenedWindowThatCannotStart(moved: Bool) throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? files.removeItem(at: directory) }
@@ -466,12 +524,12 @@ func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?
     try OnboardingRecord(skipped: []).save(in: directory)
     let owner = OnboardingWindow(dataDirectory: directory)
     let model = owner.makeModel(
-        returning: true,
-        moved: false,
+        returning: !moved,
+        moved: moved,
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.granted, .granted, .granted) }
     )
-    #expect(model.keepsRecording)
+    #expect(model.keepsRecording == !moved)
     _ = owner.makeWindow(model: model)
     owner.closeLastPage()
     #expect(owner.window == nil)

@@ -179,6 +179,7 @@ struct OnboardingView: View {
             Button("Start recording", action: onFinish)
                 .buttonStyle(.borderedProminent)
                 .tint(RecallPalette.button)
+                .disabled(model.hasJustChanged)
         }
     }
 

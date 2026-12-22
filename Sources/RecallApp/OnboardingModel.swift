@@ -23,6 +23,7 @@ final class OnboardingModel {
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private let menuBarItemShown: () -> Bool?
     @ObservationIgnored private let checkPause: () -> Bool
+    @ObservationIgnored private let checkUnfinished: () -> Bool
 
     init(
         loginItem: LoginItem = .system,
@@ -35,8 +36,11 @@ final class OnboardingModel {
         },
         endGuide: @escaping @MainActor () -> Void = { PermissionGuide.shared.close() },
         menuBarItemShown: @escaping () -> Bool? = { nil },
-        isPaused: @escaping () -> Bool = { false }
+        isPaused: @escaping () -> Bool = { false },
+        isUnfinished: @escaping () -> Bool = { false }
     ) {
+        self.checkUnfinished = isUnfinished
+        self.isUnfinished = isUnfinished()
         self.checkPause = isPaused
         self.isPaused = isPaused()
         self.menuBarItemShown = menuBarItemShown
@@ -58,8 +62,10 @@ final class OnboardingModel {
     var isReturning = false
     var wasSetUp = false
     private(set) var isPaused: Bool
+    private(set) var isUnfinished: Bool
+    private(set) var hasJustChanged = false
 
-    var keepsRecording: Bool { isReturning && wasSetUp }
+    var keepsRecording: Bool { isReturning && wasSetUp && !isUnfinished }
 
     var pauseNote: String? {
         keepsRecording && isPaused
@@ -96,6 +102,7 @@ final class OnboardingModel {
     }
 
     func refresh() {
+        let kept = keepsRecording
         steps = OnboardingStep.steps(for: check(), permissions: permissions)
         let hidden = menuBarItemShown() == false
         if hidden != menuBarIconHidden {
@@ -103,6 +110,10 @@ final class OnboardingModel {
         }
         let paused = checkPause()
         if paused != isPaused { isPaused = paused }
+        let unfinished = checkUnfinished()
+        if unfinished != isUnfinished { isUnfinished = unfinished }
+        let changed = kept != keepsRecording
+        if changed != hasJustChanged { hasJustChanged = changed }
     }
 
     static let startFailed =
