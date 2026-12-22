@@ -509,6 +509,12 @@ struct OnScreenWindow: Equatable, Sendable {
             && frame.height >= ScreenWindow.normalMinimumSide
     }
 
+    var mayHoldContent: Bool {
+        (0..<Int(CGWindowLevelForKey(.dockWindow))).contains(layer)
+            && frame.width >= ScreenWindow.normalMinimumSide
+            && frame.height >= ScreenWindow.normalMinimumSide
+    }
+
     @Sendable static func all() -> [OnScreenWindow] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]

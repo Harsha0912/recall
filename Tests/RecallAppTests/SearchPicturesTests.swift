@@ -196,6 +196,28 @@ struct SearchPicturesTests {
         #expect(pictures.image(for: shot) != nil)
     }
 
+    @Test(arguments: [(0, false), (6, false), (24, true)])
+    func onlyAFullyBlackPictureIsLeftOut(line: Int, isShown: Bool) throws {
+        let canvas = try #require(
+            CGContext(
+                data: nil,
+                width: 1_280,
+                height: 800,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        canvas.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        canvas.fill(CGRect(x: 0, y: 0, width: 1_280, height: 800))
+        let shade = CGFloat(line) / 255
+        canvas.setFillColor(red: shade, green: shade, blue: shade, alpha: 1)
+        canvas.fill(CGRect(x: 200, y: 400, width: 300, height: 20))
+        let small = SearchPictureReader.small(try #require(canvas.makeImage()))
+        #expect((small != nil) == isShown)
+    }
+
     @Test func aDeletedMomentHasNoPicture() async throws {
         let fixture = try TimelineFixture()
         defer { fixture.clean() }
