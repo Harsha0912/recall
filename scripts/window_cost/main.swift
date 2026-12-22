@@ -304,6 +304,84 @@ func closeWindow(_ copy: Copy) {
     say("act close ms \(gone.map { f($0, 1) } ?? "never")")
 }
 
+func safari() -> NSRunningApplication? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first
+}
+
+func safariFocus() -> String {
+    guard let safari = safari() else { return "no Safari" }
+    let app = AXUIElementCreateApplication(safari.processIdentifier)
+    guard let focused = attribute(app, kAXFocusedUIElementAttribute),
+        CFGetTypeID(focused) == AXUIElementGetTypeID()
+    else { return "active \(safari.isActive) focus none" }
+    let element = unsafeBitCast(focused, to: AXUIElement.self)
+    let role = attribute(element, kAXRoleAttribute) as? String ?? "?"
+    let names = shown(safari.processIdentifier).filter { $0.layer == 0 }.map(\.name)
+    return "active \(safari.isActive) focus \(role) windows \(names)"
+}
+
+func run(_ tool: String, _ arguments: [String], _ extra: [String: String] = [:]) -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = arguments
+    process.environment = ProcessInfo.processInfo.environment.merging(extra) { $1 }
+    process.standardOutput = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return -1 }
+    process.waitUntilExit()
+    return process.terminationStatus
+}
+
+func clickLowerPage() {
+    guard let safari = safari(),
+        let window = shownBounds(safari.processIdentifier)
+    else { return say("click no window") }
+    let point = CGPoint(x: window.midX, y: window.maxY - 40)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        usleep(80_000)
+    }
+}
+
+func shownBounds(_ pid: pid_t) -> CGRect? {
+    let list =
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        ?? []
+    let window = list.first {
+        $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0["kCGWindowLayer"] as? Int == 0
+    }
+    return window.flatMap { $0[kCGWindowBounds as String] as? NSDictionary }
+        .flatMap { CGRect(dictionaryRepresentation: $0) }
+}
+
+func compareBrowser(_ copy: Copy) {
+    let plain = folder.appendingPathComponent("plain.html")
+    let box = folder.appendingPathComponent("box.html")
+    try? "<!doctype html><title>Plain page</title><p>Nothing here</p>"
+        .write(to: plain, atomically: true, encoding: .utf8)
+    try? ("<!doctype html><title>Plain box</title><input type=search id=q>"
+        + "<script>document.getElementById('q').focus()</script>")
+        .write(to: box, atomically: true, encoding: .utf8)
+    let recall = [
+        "RECALL_DATA_DIR": folder.path, "RECALL_KEYCHAIN_SERVICE": arguments[4],
+        "RECALL_MODELS_DIR": arguments[5],
+    ]
+    let kinds = ["plain", "box", "recall", "recall-clicked-away"]
+    for (round, order) in [kinds, Array(kinds.reversed())].enumerated() {
+        for kind in order {
+            let status =
+                kind.hasPrefix("recall")
+                ? run(arguments[2] + "/Contents/MacOS/recall", ["ui"], recall)
+                : run("/usr/bin/open", ["-a", "Safari", (kind == "plain" ? plain : box).path])
+            sleep(12)
+            if kind == "recall-clicked-away" { clickLowerPage() }
+            sleep(8)
+            say("browser \(round + 1) \(kind) opened \(status) \(safariFocus())")
+            cost(copy, "browser:\(kind)", seconds: 30)
+        }
+    }
+}
+
 let arguments = CommandLine.arguments
 guard arguments.count >= 6 else { exit(64) }
 let mode = arguments[1]
@@ -397,6 +475,11 @@ if mode == "page" {
         .map { "\($0[kCGWindowOwnerName as String] ?? ""):\($0[kCGWindowName as String] ?? "")" }
     say("page windows \(titles)")
     cost(copy, "page-open", seconds: 60)
+}
+if mode == "browser" {
+    sleep(20)
+    cost(copy, "no-browser", seconds: 30)
+    compareBrowser(copy)
 }
 if mode == "probe" {
     for second in [1, 5, 15, 40] {
