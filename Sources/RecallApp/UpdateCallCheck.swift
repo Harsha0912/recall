@@ -1,4 +1,5 @@
 import CoreAudio
+import RecallScreen
 
 nonisolated struct UpdateCallCheck: Sendable {
     struct Sound: Equatable, Sendable {
@@ -21,16 +22,12 @@ nonisolated struct UpdateCallCheck: Sendable {
         "net.whatsapp.whatsapp",
         "org.whispersystems.signal-desktop",
         "ru.keepcoder.telegram",
+        "com.tdesktop.telegram",
         "com.apple.webkit.gpu",
-        "com.apple.safari",
-        "com.google.chrome",
-        "org.mozilla.",
-        "com.microsoft.edgemac",
-        "com.brave.browser",
-        "com.vivaldi.vivaldi",
-        "com.operasoftware.opera",
-        "company.thebrowser.",
+        "org.mozilla.plugincontainer",
     ]
+
+    private static let browsers = BrowserURLReader.browserBundleIDs.map { $0.lowercased() }
 
     private let sounds: @Sendable () -> [Sound]
 
@@ -43,13 +40,14 @@ nonisolated struct UpdateCallCheck: Sendable {
             let bundleID = sound.bundleID.lowercased()
             func isOne(of apps: [String]) -> Bool { apps.contains(where: bundleID.hasPrefix) }
             return (sound.input || sound.output) && isOne(of: Self.callApps)
-                || sound.input && isOne(of: Self.microphoneApps)
+                || sound.input
+                    && (isOne(of: Self.microphoneApps) || isOne(of: Self.browsers))
         }
     }
 
     private static func current() -> [Sound] {
         guard #available(macOS 14.2, *) else { return [] }
-        return objects().compactMap { object in
+        return (objects() ?? objects() ?? []).compactMap { object in
             let input = isRunning(object, kAudioProcessPropertyIsRunningInput)
             let output = isRunning(object, kAudioProcessPropertyIsRunningOutput)
             guard input || output, let bundleID = bundleID(object) else { return nil }
@@ -68,19 +66,19 @@ nonisolated struct UpdateCallCheck: Sendable {
     }
 
     @available(macOS 14.2, *)
-    private static func objects() -> [AudioObjectID] {
+    private static func objects() -> [AudioObjectID]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr,
             size > 0, size <= 65_536
-        else { return [] }
+        else { return nil }
         var objects = [AudioObjectID](
             repeating: 0,
             count: Int(size) / MemoryLayout<AudioObjectID>.size
         )
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else {
-            return []
+            return nil
         }
         return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }

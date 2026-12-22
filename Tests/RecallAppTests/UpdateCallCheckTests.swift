@@ -1,3 +1,4 @@
+import RecallScreen
 import Testing
 
 @testable import RecallApp
@@ -20,11 +21,50 @@ import Testing
     @Test(arguments: [
         "com.google.Chrome.helper", "com.apple.WebKit.GPU", "org.mozilla.firefox",
         "company.thebrowser.browser.helper", "com.tinyspeck.slackmacgap.helper",
-        "com.hnc.Discord.helper.Renderer",
+        "com.hnc.Discord.helper.Renderer", "com.tdesktop.Telegram",
     ])
     func aBrowserOrChatCountsOnlyWhileItUsesTheMicrophone(bundleID: String) {
         #expect(onCall(bundleID, input: true, output: false))
         #expect(!onCall(bundleID, input: false, output: true))
+    }
+
+    @Test func everyBrowserRecallKnowsCounts() {
+        for bundleID in BrowserURLReader.browserBundleIDs {
+            #expect(onCall(bundleID, input: true, output: false))
+            #expect(onCall(bundleID + ".helper", input: true, output: false))
+        }
+    }
+
+    private func wait(
+        callMode: Bool = false,
+        onCall: Bool = true,
+        backupRemoval: Bool = false,
+        libraryOpen: Bool = true,
+        libraryFailed: Bool = false
+    ) -> UpdateWait? {
+        let sounds = [
+            UpdateCallCheck.Sound(bundleID: "us.zoom.xos", input: onCall, output: onCall)
+        ]
+        return UpdateWait.app(
+            callMode: callMode,
+            onCall: UpdateCallCheck(sounds: { sounds }).onCall,
+            backupRemoval: backupRemoval,
+            libraryOpen: libraryOpen,
+            libraryFailed: libraryFailed,
+            workIdle: true
+        )
+    }
+
+    @Test func aCallHoldsTheUpdateWhateverStateTheLibraryIsIn() {
+        #expect(wait() == .onCall)
+        #expect(wait(libraryOpen: false, libraryFailed: true) == .onCall)
+        #expect(wait(libraryOpen: false) == .onCall)
+        #expect(wait(backupRemoval: true) == .onCall)
+        #expect(wait(callMode: true) == .inCall)
+        #expect(wait(onCall: false) == nil)
+        #expect(wait(onCall: false, libraryOpen: false, libraryFailed: true) == .startupFailed)
+        #expect(wait(onCall: false, libraryOpen: false) == .busy)
+        #expect(wait(onCall: false, backupRemoval: true) == .backupRemoval)
     }
 
     @Test func otherAppsThatKeepTheMicrophoneOpenNeverHoldAnUpdate() {

@@ -46,8 +46,7 @@ extension AppDelegate {
                 localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
                 || remoteAccess.hasActiveRequests
             let settled = quiet.ready(busy: busy, at: .now)
-            if let reason = updateRelaunchWait() { return reason }
-            if calls.onCall { return .onCall }
+            if let reason = updateRelaunchWait(calls: calls) { return reason }
             if busy { return .held(.clientRequest) }
             guard settled else {
                 Task { @MainActor [weak appUpdater] in
@@ -78,13 +77,16 @@ extension AppDelegate {
         updater.tick()
     }
 
-    func updateRelaunchWait() -> UpdateWait? {
+    func updateRelaunchWait(calls: UpdateCallCheck) -> UpdateWait? {
         let state = controller.state
         if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
-        if state.control.callMode || meetings.status.inCall { return .inCall }
-        if state.backupRemovalPending { return .backupRemoval }
-        if state.openFailure != nil, context == nil { return .startupFailed }
-        guard context != nil else { return .busy }
-        return updateWorkIdle() ? nil : .busy
+        return UpdateWait.app(
+            callMode: state.control.callMode || meetings.status.inCall,
+            onCall: calls.onCall,
+            backupRemoval: state.backupRemovalPending,
+            libraryOpen: context != nil,
+            libraryFailed: state.openFailure != nil,
+            workIdle: updateWorkIdle()
+        )
     }
 }
