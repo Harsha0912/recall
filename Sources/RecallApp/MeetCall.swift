@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import RecallCore
 import RecallScreen
 import os
 
@@ -15,12 +16,7 @@ nonisolated enum MeetBrowser: String, Sendable {
         }
     }
 
-    var callButton: String? {
-        switch self {
-        case .chrome: nil
-        case .safari: "Leave call"
-        }
-    }
+    var hasConnectionSignal: Bool { self == .chrome }
 }
 
 nonisolated struct MeetSource: Equatable, Sendable {
@@ -58,87 +54,149 @@ nonisolated struct MeetSource: Equatable, Sendable {
 }
 
 nonisolated final class MeetCall: Sendable {
+    typealias Look = @Sendable () -> CallPageState
+
+    private struct Work: Equatable {
+        let source: MeetSource
+        let since: ContinuousClock.Instant
+    }
+
     private struct State {
-        var joined: MeetSource?
-        var seen: ContinuousClock.Instant?
-        var looking: (source: MeetSource, since: ContinuousClock.Instant)?
+        var source: MeetSource?
+        var look: Look?
+        var good: ContinuousClock.Instant?
+        var working: Work?
         var looked: ContinuousClock.Instant?
     }
 
     static let shared = MeetCall()
     static let connectionName = "WebRTC has active PeerConnections"
+    static let button = "Leave call"
+    static let patience: Duration = .seconds(6)
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let heard = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
     private let now: @Sendable () -> ContinuousClock.Instant
-    private let isOpen: @Sendable (MeetSource) -> Bool
+    private let find: @Sendable (MeetSource) -> Look?
     private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
 
     init(
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-        isOpen: @escaping @Sendable (MeetSource) -> Bool = { MeetCall.isOpen(in: $0) },
+        find: @escaping @Sendable (MeetSource) -> Look? = { MeetCall.page(in: $0) },
         run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { work in
             Task.detached(priority: .utility) { work() }
         }
     ) {
         self.now = now
-        self.isOpen = isOpen
+        self.find = find
         self.run = run
     }
 
-    static func isRoom(_ address: String) -> Bool {
+    func renewSound(
+        of endpoint: MeetingEndpoint,
+        bundleID: String,
+        hidden: () throws -> ShareFilter,
+        at date: Date = Date(),
+        update: () -> Bool
+    ) -> Bool {
+        guard endpoint.app == .meet else { return update() }
+        guard let filter = try? hidden(),
+            Self.mayHear(bundleID: bundleID, hidden: filter, at: date)
+        else { return false }
+        let instant = now()
+        heard.withLock { $0 = instant }
+        return update()
+    }
+
+    var hearsBrowser: Bool {
+        let instant = now()
+        return heard.withLock { $0.map { instant - $0 < .seconds(60) } == true }
+    }
+
+    static func room(_ address: String) -> String? {
         guard let parts = URLComponents(string: address), parts.scheme?.lowercased() == "https",
             parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443,
-            parts.host?.lowercased() == "meet.google.com"
-        else { return false }
-        return parts.path.lowercased().wholeMatch(of: /\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?/) != nil
+            parts.host?.lowercased() == "meet.google.com",
+            let match = parts.path.lowercased().wholeMatch(
+                of: /\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?/
+            )
+        else { return nil }
+        return String(match.1)
+    }
+
+    static func mayHear(bundleID: String, hidden: ShareFilter, at date: Date) -> Bool {
+        !hidden.hides(
+            bundleID: bundleID,
+            url: "https://meet.google.com/",
+            at: date,
+            through: date
+        )
     }
 
     static func only(_ sources: [MeetSource]) -> MeetSource? {
         sources.count == 1 ? sources[0] : nil
     }
 
-    private static func isOpen(in source: MeetSource) -> Bool {
-        BrowserPages.isOpen(in: source.pid, button: source.browser.callButton, where: isRoom)
+    private static func page(in source: MeetSource) -> Look? {
+        let page = BrowserCallPage.find(
+            in: source.pid,
+            button: button,
+            needsButton: !source.browser.hasConnectionSignal,
+            commonTitles: ["meet", "google meet"],
+            room: room
+        )
+        guard let page else { return nil }
+        return { page.look() }
     }
 
     func isLive(_ source: MeetSource?, connected: Set<Int32>) -> Bool {
         let instant = now()
-        guard let source, source.browser.callButton != nil || connected.contains(source.pid) else {
-            state.withLock { state in
-                state.joined = nil
-                state.looking = nil
-                state.looked = nil
-            }
+        guard let source,
+            !source.browser.hasConnectionSignal || connected.contains(source.pid)
+        else {
+            state.withLockUnchecked { $0 = State() }
             return false
         }
-        let (live, look) = state.withLock { state -> (Bool, Bool) in
-            if state.joined == source, let seen = state.seen, instant - seen < .seconds(3) {
-                state.seen = instant
-                return (true, false)
+        let (live, work) = state.withLockUnchecked { state -> (Bool, Bool) in
+            if state.source != source { state = State(source: source) }
+            var live = false
+            if state.look != nil {
+                live = state.good.map { instant - $0 < Self.patience } == true
+                if !live {
+                    state = State(source: source, looked: instant)
+                    return (false, false)
+                }
             }
-            state.joined = nil
-            if let looking = state.looking, instant - looking.since < .seconds(10) {
-                return (false, false)
+            if let working = state.working, instant - working.since < .seconds(10) {
+                return (live, false)
             }
-            if let looked = state.looked, instant - looked < .seconds(3) { return (false, false) }
-            state.looking = (source, instant)
-            return (false, true)
+            let pause: Duration = live ? .milliseconds(900) : .seconds(3)
+            if let looked = state.looked, instant - looked < pause { return (live, false) }
+            state.working = Work(source: source, since: instant)
+            return (live, true)
         }
-        if look { run { [self] in finish(source, since: instant) } }
+        if work { run { [self] in check(Work(source: source, since: instant)) } }
         return live
     }
 
-    private func finish(_ source: MeetSource, since: ContinuousClock.Instant) {
-        let found = isOpen(source)
+    private func check(_ work: Work) {
+        let known = state.withLockUnchecked { $0.working == work ? $0.look : nil }
+        let look = known ?? find(work.source)
+        let seen = known.map { $0() } ?? (look == nil ? .gone : .open)
         let instant = now()
-        state.withLock { state in
-            guard let looking = state.looking, looking.source == source, looking.since == since
-            else { return }
-            state.looking = nil
+        state.withLockUnchecked { state in
+            guard state.working == work else { return }
+            state.working = nil
             state.looked = instant
-            guard found else { return }
-            state.joined = source
-            state.seen = instant
+            switch seen {
+            case .open:
+                state.look = look
+                state.good = work.since
+            case .gone:
+                state.look = nil
+                state.good = nil
+            case .unreadable: break
+            }
         }
     }
 }

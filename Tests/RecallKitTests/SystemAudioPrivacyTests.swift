@@ -1,3 +1,4 @@
+import RecallCore
 import RecallScreen
 import Testing
 
@@ -107,4 +108,12 @@ func aMappedBrowserNeverClearsAnUnmappedNamesake(mappedFirst: Bool) {
 
     #expect(!silence.everything)
     #expect(silence.whilePlaying.map(\.processID) == [30, 31])
+}
+
+@Test func hearingABrowserLeavesOutPrivateWindowsWhateverTheSetting() {
+    var list = ExclusionList.defaults
+    list.recordsPrivateWindows = true
+    list.recordsUnverifiedBrowserAudio = true
+    #expect(SystemAudioPrivacy.exclusions(list, hearsBrowser: true) == .defaults)
+    #expect(SystemAudioPrivacy.exclusions(list, hearsBrowser: false) == list)
 }

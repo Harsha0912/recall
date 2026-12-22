@@ -7,7 +7,7 @@ struct MeetingOffer: Equatable {
 
     var menuTitle: String {
         switch endpoint.app {
-        case .meet: "Use My Microphone Only"
+        case .meet: "Record All Browser Sound During Call"
         case .teams, .webex, .zoom: "Allow This App’s Audio During Call"
         }
     }
@@ -17,7 +17,7 @@ struct MeetingOffer: Equatable {
         case .zoom:
             "Recall will use your microphone notes. If the call is confirmed, it will add Zoom’s sound, including other windows. Get everyone’s consent first."
         case .meet:
-            "Recall will use the microphone transcript already being recorded. The other people aren’t included yet."
+            "Recall will record sound from every tab in this browser, not only Meet, until the call ends. Another call in this browser can keep it going. If Recall sees a private window in it, it uses only your microphone. Get everyone’s consent first."
         case .teams, .webex:
             "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."
         }
@@ -61,8 +61,9 @@ struct MeetingStatus: Equatable {
 
     var caption: String? {
         if let active {
+            if microphoneOnly { return active.app.displayName + " · Microphone notes" }
             return active.app.displayName
-                + (microphoneOnly ? " · Microphone notes" : " · Meeting notes")
+                + (active.app == .meet ? " · Recording all browser sound" : " · Meeting notes")
         }
         if let waiting { return "Waiting for \(waiting.app.displayName)" }
         return notice?.rawValue
@@ -398,8 +399,7 @@ final class MeetingController {
         if let endpoint = consent.active, fresh {
             let continuing = next.active == endpoint
             let wantsSound =
-                !endpoint.app.usesMicrophoneOnly
-                && (!endpoint.app.asksEveryTime || (consent.confirmed && !sound.gaveUp))
+                !endpoint.app.asksEveryTime || (consent.confirmed && !sound.gaveUp)
             let wasHeard = sound == .on
             let heard = wantsSound && renew(endpoint, wasHeard)
             if heard { sound = .on }
