@@ -25,7 +25,7 @@ struct FirstSearchCheckTests {
         #expect(check.local.contains("first word only"))
         let client = try #require(check.client)
         #expect(client.contains("After a match"))
-        #expect(client.contains("Hidden Apps"))
+        #expect(client.contains("Hidden from AI"))
         #expect(client.contains("may send results to its provider"))
         #expect(client.contains("give only the first word"))
         #expect(client.contains("one TextEdit screen hit"))
@@ -46,7 +46,7 @@ struct FirstSearchCheckTests {
         state.control.paused = false
         state.lastTick = .failed("private failure")
         let failed = FirstSearchCheck(state)
-        #expect(failed.local.contains("Settings → Diagnostics"))
+        #expect(failed.local.contains("Settings → Status"))
         #expect(!failed.local.contains("private failure"))
         for check in [denied, paused, failed] {
             #expect(check.search?.action == .openSearchPage)
@@ -88,7 +88,7 @@ struct FirstSearchCheckTests {
         #expect(failed.search == nil)
         #expect(failed.client == nil)
         #expect(failed.local == "History unavailable. " + MenuState.preserveHistory)
-        #expect(!failed.local.contains("Diagnostics"))
+        #expect(!failed.local.contains("Settings → Status"))
         #expect(!failed.local.contains("private failure"))
         #expect(!failed.local.contains("Retry"))
         state.openFailure = nil
@@ -114,7 +114,7 @@ struct FirstSearchCheckTests {
             #expect(message.contains("Quit Recall and connected apps"))
             #expect(message.contains("copy of the whole folder"))
             #expect(!message.contains("Retry"))
-            #expect(!message.contains("Diagnostics"))
+            #expect(!message.contains("Settings → Status"))
         }
         #expect(!diagnostics.contains(.info("Screen text: recording, 0 moments")))
         state = MenuState()
