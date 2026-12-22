@@ -125,11 +125,41 @@ def press(*names):
 
 
 def grant(name):
-    asked = act("askscreen" if name == "Privacy_ScreenCapture" else "ask")
-    press("Open System Settings", "Deny")
-    pane(name)
-    done = switch()
-    return dict(asked=asked, row=done.get("row"), password=done.get("askedPassword"), later=press("Later"))
+    key = "screen" if name == "Privacy_ScreenCapture" else "accessibility"
+    tries = []
+    for _ in range(3):
+        asked = act("askscreen" if key == "screen" else "ask")
+        press("Open System Settings", "Deny")
+        pane(name)
+        done = switch()
+        later = press("Later")
+        time.sleep(2)
+        fresh = act("status")
+        tries.append(dict(row=done.get("row"), password=done.get("askedPassword"), later=bool(later), fresh=fresh[key]))
+        if fresh[key] == "granted":
+            break
+    return tries
+
+
+CHECKS = []
+
+
+def watch(label, permission, clear):
+    key = "screen" if permission == "screenRecording" else "accessibility"
+    before, did, after = act("status"), clear(permission), act("status")
+    kept = before[key] != "granted" or after[key] == "granted"
+    other = "accessibility" if key == "screen" else "screen"
+    kept = kept and (before[other] != "granted" or after[other] == "granted")
+    CHECKS.append(kept)
+    return dict(before=before[key], outcome=did["outcome"], after=after[key], kept=kept)
+
+
+def both(label, clear):
+    r.say(label, accessibility=watch(label, "accessibility", clear), screen=watch(label, "screenRecording", clear))
+
+
+def opened(permission):
+    return act("clear", permission)
 
 
 def running(permission):
@@ -155,24 +185,24 @@ def main():
     rig.certificates()
     one, two = make("one", rig.identities["One"]), make("two", rig.identities["Two"])
     install(one)
-    r.say("new", accessibility=act("clear", "accessibility"), screen=act("clear", "screenRecording"))
+    both("new", opened)
     stay()
     r.say("grant", accessibility=grant("Privacy_Accessibility"), screen=grant("Privacy_ScreenCapture"))
-    r.say("workingWhileRunning", accessibility=running("accessibility"), screen=running("screenRecording"), after=act("status"))
+    both("workingWhileRunning", running)
     r.run("pkill", "-x", "Perm", check=False)
     time.sleep(1)
-    r.say("workingAfterReopen", accessibility=act("clear", "accessibility"), screen=act("clear", "screenRecording"), after=act("status"))
+    both("workingAfterReopen", opened)
     install(two)
-    r.say("moved", now=act("status"))
     r.run(APP / "Contents/MacOS/Perm", "clear", "accessibility", check=False)
     r.say("refusedFromATool", now=json.loads(OUT.read_text()), unsigned=act("clear", "accessibility", "unsigned"))
     stay()
     r.say("refusedWithASecondCopy", now=act("clear", "accessibility"))
     r.run("pkill", "-x", "Perm", check=False)
     time.sleep(1)
-    r.say("cleared", accessibility=act("clear", "accessibility"), screen=act("clear", "screenRecording"))
-    r.say("again", accessibility=grant("Privacy_Accessibility"), screen=grant("Privacy_ScreenCapture"), after=act("status"))
-    r.say("keptAfterwards", accessibility=act("clear", "accessibility"), screen=act("clear", "screenRecording"), after=act("status"))
+    both("moved", opened)
+    r.say("again", accessibility=grant("Privacy_Accessibility"), screen=grant("Privacy_ScreenCapture"))
+    both("keptAfterwards", opened)
+    r.say("verdict", checks=len(CHECKS), keptEveryWorkingPermission=all(CHECKS))
 
 
 try:

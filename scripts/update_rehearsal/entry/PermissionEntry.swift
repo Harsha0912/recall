@@ -5,6 +5,8 @@ struct PermissionEntry: Sendable {
         case cleared
         case alreadyAllowed
         case failed
+        case refused
+        case openFromFinder
     }
 
     static let checkFlag = "--check-permission"
@@ -49,10 +51,12 @@ struct PermissionEntry: Sendable {
         isStillWanted: @Sendable () -> Bool = { true }
     ) -> Outcome {
         guard let service = Self.services[permission], let identifier, !identifier.isEmpty,
-            isRelease(), ownsItsRequests(), isAlone(), let allowed = freshCheck(permission)
-        else { return .failed }
+            isRelease()
+        else { return .refused }
+        guard ownsItsRequests(), isAlone() else { return .openFromFinder }
+        guard let allowed = freshCheck(permission) else { return .refused }
         if allowed { return .alreadyAllowed }
-        guard isStillWanted() else { return .failed }
+        guard isStillWanted() else { return .refused }
         return reset(service, identifier) ? .cleared : .failed
     }
 
