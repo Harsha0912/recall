@@ -87,6 +87,14 @@ final class AppUpdater: UpdateNowOwner {
     @ObservationIgnored private var waitsForQuit: String?
     @ObservationIgnored private var failedVersion: String?
     @ObservationIgnored private var isWatched = false
+    @ObservationIgnored private var fellThroughWhileQuitting = false
+    @ObservationIgnored var isQuitting = false {
+        didSet {
+            guard !isQuitting, fellThroughWhileQuitting else { return }
+            fellThroughWhileQuitting = false
+            relaunchFailed()
+        }
+    }
     @ObservationIgnored private var session = 0
 
     init(
@@ -520,6 +528,10 @@ final class AppUpdater: UpdateNowOwner {
 
     func relaunchFailed() {
         guard isWatched else { return }
+        guard !isQuitting else {
+            fellThroughWhileQuitting = true
+            return
+        }
         isWatched = false
         endWatch()
     }

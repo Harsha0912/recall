@@ -454,6 +454,22 @@ struct UpdateWaitTests {
         #expect(ended == 2)
     }
 
+    @Test func anUpdateThatFallsThroughDuringTheQuitKeepsItsWatch() {
+        let updater = Rig().make()
+        var ended = 0
+        updater.endWatch = { ended += 1 }
+        updater.relaunching()
+        updater.isQuitting = true
+        updater.updateNowFailed("The update didn’t finish installing.")
+        #expect(ended == 0)
+
+        updater.isQuitting = false
+        #expect(ended == 1)
+        updater.isQuitting = true
+        updater.isQuitting = false
+        #expect(ended == 1)
+    }
+
     @Test func theCopyIsSavedOnlyWhenNothingElseHoldsTheUpdate() {
         let rig = Rig()
         rig.mayStart = true
