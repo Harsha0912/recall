@@ -397,7 +397,7 @@ struct ZoomNotesTests {
                 canAccess: { true }
             )
             #expect(model.gap.contains("Zoom’s sound stopped during this call") == soundLost)
-            #expect(model.gap.contains("The end of this call") != soundLost)
+            #expect((model.gap == MeetingNotesModel.incompleteNote) != soundLost)
             #expect(model.contextText.hasSuffix(model.gap))
         }
     }
