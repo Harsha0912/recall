@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RecallCore
+import RecallStorage
 import Security
 import Testing
 import os
