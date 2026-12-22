@@ -238,7 +238,7 @@ Detection uses local audio activity and call signals. It can miss meetings or mi
 
 Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review Last Meeting…** for a local draft of timestamped quotes. Refresh for late speech. Check the quotes before relying on them. The draft can contain unrelated conversation from that time. Selecting **Use Calendar Suggestions…** may ask macOS for full Calendar access. Recall checks for one matching invitation. Invited names are labels, never proof of attendance or who spoke.
 
-**Copy Notes** copies your edited draft. **Copy Meeting Context** copies a time range, any supplied names or tags and a request for a summary. Paste it into a connected chat only if you want the agent to retrieve that context. Its model provider may receive the results. Recall sends nothing automatically. Closing or locking clears the draft. The latest range lasts for the current launch and is replaced by the next completed range. Existing recording retention still applies.
+**Copy Notes** copies your edited draft. **Copy Meeting Context** copies a time range, any supplied names or tags and a request for a summary. Paste it into a connected chat only if you want the agent to retrieve that context. Its model provider may receive the results. Recall sends nothing automatically. Recall asks before you close the window or quit from its menu with edits you have not copied. Locking clears the draft at once. The latest range lasts for the current launch and is replaced by the next completed range. Existing recording retention still applies.
 
 ## Delete recent history
 

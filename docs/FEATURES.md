@@ -57,7 +57,7 @@ Limits you should know before you rely on it:
 
 - Call mode is **opt-in**. Use `recall call-mode on` or **Settings… > Calls & Sound**. Locking the screen turns it off.
 - **Meeting notes are opt-in per app** on macOS 14.2 or later. In **Settings… > Calls & Sound**, choose **Ask me** for Teams, Webex, Zoom or Google Meet in Chrome and Safari. Each can add its app's sound after confirmation. Zoom and Google Meet ask every time. Zoom uses only the microphone transcript until the call is confirmed. Google Meet records every tab in that browser during the call, and another call in that browser can keep it going. Ask for consent. Unclear signals can stop notes early.
-- After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Closing or locking clears edits. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
+- After a call, **Review Last Meeting…** shows editable, timestamped excerpts. **Use Calendar Suggestions…** is optional. Invited names do not identify speakers. Recall asks before you close it with edits you have not copied. Locking clears them. [Meeting notes and privacy](../README.md#meeting-notes) explains what the two copy buttons include.
 - To keep screen text without video, turn off **Settings… > Recording > Save Screen Video**. This does not affect microphone or system audio.
 - **Limited**: music, games and video without speech are not saved, quiet speech can be missed, and system audio reaches transcripts 2 to 4 seconds late.
 
