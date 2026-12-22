@@ -69,6 +69,7 @@ public struct BudgetReport: Equatable, Sendable {
     public var shortfall: BudgetShortfall?
     public var errors: [String] = []
     public var backups: [String] = []
+    public var ranOutOfSpace = false
 
     public init(budget: Int64, before: Int64, after: Int64, deletesOldText: Bool) {
         self.budget = budget
@@ -251,6 +252,7 @@ public struct StorageBudget: Sendable {
             report.after = sizes.total
         } catch {
             report.errors.append("\(error)")
+            if RetentionJob.isDiskFull(error) { report.ranOutOfSpace = true }
         }
         return report
     }
@@ -338,8 +340,10 @@ public struct StorageBudget: Sendable {
             let expiry = try coverage.expire(endedBefore: cutoff)
             report.localOnly += expiry.removed
             report.errors += expiry.errors
+            if expiry.ranOutOfSpace { report.ranOutOfSpace = true }
         } catch {
             report.errors.append("local-only: \(error)")
+            if RetentionJob.isDiskFull(error) { report.ranOutOfSpace = true }
         }
     }
 

@@ -6,6 +6,7 @@ public struct MediaSweepReport: Equatable, Sendable {
     public var lost = 0
     public var unread = 0
     public var errors: [String] = []
+    public var ranOutOfSpace = false
 
     public init(
         removed: Int = 0,
@@ -51,18 +52,26 @@ public struct MediaSweep: Sendable {
     func run(now: Date, beforeRemoving: () throws -> Void) throws -> MediaSweepReport {
         let cutoff = now.addingTimeInterval(-Self.minimumAge)
         var report = MediaSweepReport()
+<<<<<<< 896eecde0819fab1353c06dc9452f04ced023e0c
         let discarded = DiscardedVideo(dataDirectory: mediaFolder.dataDirectory)
             .finish(in: database)
         report.removed += discarded.removed
         report.errors += discarded.errors
+=======
+        ReleasedMedia.finish(in: database, folder: mediaFolder, into: &report)
+>>>>>>> 5f611b4675c7d7f0ed1df68bfbf11c0fc8ce332b
         recoverPendingRows(now: now, into: &report)
         discardCutShortRows(now: now, into: &report)
         let paths = Self.files(under: mediaFolder.root)
         let all = Set(paths)
+<<<<<<< 896eecde0819fab1353c06dc9452f04ced023e0c
         let settled = paths.filter { !isPending($0, among: all) }
         let known = try database.mediaFilePaths()
         try beforeRemoving()
         for path in settled {
+=======
+        for path in paths where !isPending(path, among: all) && !ReleasedMedia.isNote(path) {
+>>>>>>> 5f611b4675c7d7f0ed1df68bfbf11c0fc8ce332b
             let relative = "\(MediaFolder.folderName)/\(path)"
             let isPartial = (path as NSString).lastPathComponent.hasPrefix(".")
             guard isPartial || !known.contains(relative) else { continue }
@@ -126,6 +135,7 @@ public struct MediaSweep: Sendable {
             }
         } catch {
             report.errors.append("cut-short check: \(error)")
+            if (error as? StorageError)?.isDiskFull == true { report.ranOutOfSpace = true }
         }
         for file in lost {
             do {

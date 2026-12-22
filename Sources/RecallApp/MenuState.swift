@@ -35,6 +35,7 @@ struct MenuState: Equatable {
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
+    var cleanupNeedsSpace = false
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?

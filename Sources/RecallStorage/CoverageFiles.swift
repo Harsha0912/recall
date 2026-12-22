@@ -239,6 +239,9 @@ package struct CoverageExpiry: Equatable, Sendable {
     package var removed = 0
     package var bytes: Int64 = 0
     package var errors: [String] = []
+    package var ranOutOfSpace = false
+
+    package init() {}
 }
 
 package struct CoverageRetention: Sendable {
@@ -277,6 +280,7 @@ package struct CoverageRetention: Sendable {
                 expiry.bytes += material.bytes
             } catch {
                 expiry.errors.append("coverage expiry: \(error)")
+                if (error as? StorageError)?.isDiskFull == true { expiry.ranOutOfSpace = true }
             }
         }
         return expiry

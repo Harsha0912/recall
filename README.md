@@ -247,7 +247,7 @@ A chunk that is being transcribed at that moment still finishes. If its audio wa
 
 After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
 
-Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
+Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). If the disk is completely full, Recall may delete an expired recording's file before it removes the recording from the database. To run it now:
 
 ```sh
 recall retention run --dry-run   # says what it would delete
