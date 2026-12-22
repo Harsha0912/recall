@@ -16,6 +16,7 @@ mkdir -p "$PERF_DIR" "$RECALL_MODELS_DIR"
 fluid="$HOME/Library/Application Support/FluidAudio"
 [ -e "$fluid" ] && had=1 || had=0
 products="PerfHunt recall"
+case "$shard" in peaks*) products=PerfHunt;; esac
 [ "$shard" = changed ] && products=PerfHunt
 if [ "$shard" = air ]; then echo "SPEECH_MODELS_ALREADY_HERE $had"; had=1; products=PerfHunt; fi
 s=$(date +%s)
@@ -190,6 +191,19 @@ PY
           cp -R "$p/$w-PerfHunt" "$b"; for at in 4 1; do echo "LABELS $w WINDOWS $at"; PERF_WINDOWS=$at r backlog 120 "$p"/v*.aiff; done
         done; done
       fi;;
+    peaks*)
+      m=${shard#peaks}; m=${m:-28}
+      voices
+      echo WARM; r peaks 0.5 1 1 "$p"/v*.aiff
+      ids=()
+      for how in "4 1 1" "1 1 1" "4 1 2" "1 1 2" "4 6 1" "1 6 1"; do
+        set -- $how
+        PERF_WINDOWS=$1 "$b" light peaks "$m" "$2" "$3" "$p"/v*.aiff < /dev/null > "$p/peaks-$1-$2-$3.log" 2>&1 & ids+=($!)
+      done
+      ( sleep $((m * 60 + 700)); kill -9 "${ids[@]}" 2>/dev/null ) & guard=$!
+      for id in "${ids[@]}"; do wait "$id" || fail "peaks $?"; done
+      kill $guard 2>/dev/null
+      for x in "$p"/peaks-*.log; do echo "FILE $(basename "$x")"; grep '^PERF' "$x" | cut -c6-1500; grep -q after_call "$x" || tail -4 "$x" | cut -c1-300; done;;
     grow)
       voices
       echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff

@@ -5,6 +5,7 @@ struct Usage {
     var cpu = 0.0
     var footprint = 0.0
     var lifetimePeak = 0.0
+    var intervalPeak = 0.0
     var logicalWrites = 0.0
     var diskWrites = 0.0
     var interruptWakes = 0.0
@@ -25,12 +26,20 @@ struct Usage {
             cpu: ticks * Double(base.numer) / Double(base.denom) / 1e9,
             footprint: Double(info.ri_phys_footprint) / 1_048_576,
             lifetimePeak: Double(info.ri_lifetime_max_phys_footprint) / 1_048_576,
+            intervalPeak: Double(info.ri_interval_max_phys_footprint) / 1_048_576,
             logicalWrites: Double(info.ri_logical_writes) / 1e6,
             diskWrites: Double(info.ri_diskio_byteswritten) / 1e6,
             interruptWakes: Double(info.ri_interrupt_wkups),
             idleWakes: Double(info.ri_pkg_idle_wkups)
         )
     }
+}
+
+@_silgen_name("proc_reset_footprint_interval")
+private func resetFootprintInterval(_ pid: Int32) -> Int32
+
+extension Usage {
+    @discardableResult static func resetInterval() -> Bool { resetFootprintInterval(getpid()) == 0 }
 }
 
 final class PeakWatch: @unchecked Sendable {

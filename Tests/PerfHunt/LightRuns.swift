@@ -426,6 +426,91 @@ enum LightRuns {
         await indexer.stop()
     }
 
+    static func peaks(minutes: Double, speed: Double, sides: Int, files: [String]) async throws {
+        let folder = try scratch("peaks")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try VideoRuns.context(folder, tier: .light)
+        let handler = TranscribingChunkHandler(context: context)
+        let inputs: [SoundStream: PushInput] = [.mic: PushInput(), .system: PushInput()]
+        let recorder = AudioRecorder(
+            context: context, chunkHandler: handler, inputs: inputs, options: AudioRecorderOptions(),
+            watchesSleep: false, speechCheck: SileroSpeechCheck()
+        )
+        let voice = try AudioRuns.speech(files)
+        try await recorder.start()
+        await recorder.apply(RecordingState(callMode: true))
+        let name = "peaks windows \(ProcessInfo.processInfo.environment["PERF_WINDOWS"] ?? "1") sides \(sides) x\(f(speed, 0))"
+        let idle = Usage.of().footprint
+        let usable = Usage.resetInterval()
+        let blocks = Int(minutes * 120 * speed)
+        let origin = Date().addingTimeInterval(-minutes * speed * 60 - 120)
+        let began = ContinuousClock.now
+        var meter: [Double] = []
+        var exact: [Double] = []
+        var lastReading = began
+        let streams: [SoundStream] = sides == 1 ? [.system] : [.mic, .system]
+        for block in 0..<blocks {
+            for (index, stream) in streams.enumerated() {
+                let from = block * 8_000 + index * voice.count / 2
+                inputs[stream]?.push(
+                    (0..<8_000).map { voice[(from + $0) % voice.count] },
+                    at: origin.addingTimeInterval(Double(block) * 0.5)
+                )
+            }
+            if ContinuousClock.now - lastReading >= .seconds(5) {
+                meter.append(Usage.of().footprint)
+                lastReading = .now
+            }
+            if block % 60 == 59 {
+                exact.append(Usage.of().intervalPeak)
+                Usage.resetInterval()
+            }
+            try await Task.sleep(until: began + .seconds(Double(block + 1) * 0.5 / speed), clock: .continuous)
+        }
+        await recorder.apply(RecordingState(paused: false, callMode: false))
+        try await Task.sleep(for: .milliseconds(300))
+        await recorder.stop()
+        await handler.pipeline.catchUp()
+        await handler.pipeline.waitUntilIdle()
+        let over = Usage.of()
+        let tenth = max(1, exact.count / 10)
+        var growth: [String] = []
+        for from in stride(from: 0, to: exact.count, by: tenth) {
+            let part = exact[from..<min(exact.count, from + tenth)]
+            growth.append(f(part.max() ?? 0, 0))
+        }
+        let step = max(1, meter.count / 10)
+        var floor: [String] = []
+        for from in stride(from: 0, to: meter.count, by: step) {
+            let part = meter[from..<min(meter.count, from + step)]
+            floor.append(f(part.min() ?? 0, 0))
+        }
+        let status = await handler.pipeline.statusLine()
+        let exactOver = exact.filter { $0 > 200 }.count
+        let meterOver = meter.filter { $0 > 200 }.count
+        say("\(name) call_minutes \(f(minutes * speed, 0)) counter_works \(usable) idle_MB \(f(idle)) lifetime_peak \(f(over.lifetimePeak)) | \(status)")
+        say("\(name) exact_each_30s \(spread(exact, 0)) over_200 \(exactOver) of \(exact.count)")
+        say("\(name) read_every_5s \(spread(meter, 0)) over_200 \(meterOver) of \(meter.count)")
+        say("\(name) highest_by_tenth \(growth) lowest_by_tenth \(floor)")
+        let five = 60
+        var hours: [String] = []
+        for from in stride(from: 0, to: meter.count - five + 1, by: five) {
+            hours.append(f(meter[from..<(from + five)].max() ?? 0, 0))
+        }
+        say("\(name) highest_a_5s_meter_sees_in_each_5_minutes \(hours)")
+        var after = ["0s:\(f(over.footprint, 0))/\(f(inUse(), 0))"]
+        var waited = 0
+        for at in minutes < 5 ? [10] : [10, 30, 60, 120, 300] {
+            try await Task.sleep(for: .seconds(at - waited))
+            waited = at
+            after.append("\(at)s:\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
+        }
+        malloc_zone_pressure_relief(nil, 0)
+        after.append("spare_given_back:\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
+        let sum = try context.database.transcripts.segments(from: .distantPast, to: .distantFuture)
+        say("\(name) after_call MB/in_use \(after.joined(separator: " ")) rows \(sum.count) words \(words(sum.map(\.text).joined(separator: " ")).count)")
+    }
+
     static func inUse() -> Double {
         var zone = malloc_statistics_t()
         malloc_zone_statistics(nil, &zone)
@@ -551,6 +636,7 @@ enum LightRuns {
         case "backlog": try await backlog(count: Int(value(1, 40)), files: files)
         case "changed": try ChangedPart.run(words[1], steps: Int(value(2, 21)))
         case "hog": hog(Int(value(1, 6_000)))
+        case "peaks": try await peaks(minutes: value(1, 30), speed: value(2, 1), sides: Int(value(3, 1)), files: files)
         case "call": try await call(minutes: value(1, 6), speed: value(2, 1), files: files)
         default: throw CocoaError(.featureUnsupported)
         }
