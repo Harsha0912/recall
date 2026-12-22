@@ -25,6 +25,7 @@ struct AskedQuestion: Decodable {
     let from, to: TimeInterval
 }
 
+@available(macOS 15.0, *)
 struct Resized: EmbeddingEngine {
     let base: HuggingFaceEmbeddingEngine
     let maxCharacters: Int
@@ -39,6 +40,16 @@ struct Resized: EmbeddingEngine {
 func isSpeech(_ item: SearchItem) -> Bool {
     if case .audio = item.source { return true }
     return false
+}
+
+func speechFirstOnTies(_ items: [SearchItem]) -> [SearchItem] {
+    let order: [Int] = items.indices.sorted { (one: Int, two: Int) -> Bool in
+        if items[one].score != items[two].score { return items[one].score > items[two].score }
+        let first = isSpeech(items[one])
+        if first != isSpeech(items[two]) { return first }
+        return one < two
+    }
+    return order.map { items[$0] }
 }
 
 let pieceSize = ProcessInfo.processInfo.environment["CONTEST_PIECE"].flatMap(Int.init)
@@ -68,14 +79,17 @@ func traced(
     let said = try rows(
         "SELECT id FROM transcript_segments WHERE started_at BETWEEN ? AND ?", database, question
     )
-    return [(screens, shown), (speech, said)].map { matches, wanted in
-        let place = matches.firstIndex { wanted.contains($0.ownerID) }
-        return [
-            Double((place ?? -1) + 1),
-            place.map { Double(matches[$0].similarity) } ?? 0,
-            matches.first.map { Double($0.similarity) } ?? 0,
-        ]
+    return [placed(screens, shown), placed(speech, said)]
+}
+
+func placed(_ matches: [MeaningSearch.Match], _ wanted: Set<Int64>) -> [Double] {
+    var result: [Double] = [0, 0, 0]
+    if let best = matches.first { result[2] = Double(best.similarity) }
+    if let place = matches.firstIndex(where: { wanted.contains($0.ownerID) }) {
+        result[0] = Double(place + 1)
+        result[1] = Double(matches[place].similarity)
     }
+    return result
 }
 
 
@@ -148,7 +162,8 @@ func engine(_ name: String, models: URL) async throws -> HuggingFaceEmbeddingEng
 @available(macOS 15.0, *)
 func sized(_ name: String, models: URL) async throws -> any EmbeddingEngine {
     let base = try await engine(name, models: models)
-    return pieceSize.map { Resized(base: base, maxCharacters: $0) } ?? base
+    if let pieceSize { return Resized(base: base, maxCharacters: pieceSize) }
+    return base
 }
 
 @available(macOS 15.0, *)
@@ -266,13 +281,7 @@ func ask(
             warned = response.note == SearchService.weakMatchNote
             var items = response.items
             if way == "fair" {
-                items = items.enumerated().sorted { one, two in
-                    if one.element.score != two.element.score {
-                        return one.element.score > two.element.score
-                    }
-                    let a = isSpeech(one.element), b = isSpeech(two.element)
-                    return a != b ? a : one.offset < two.offset
-                }.map(\.element)
+                items = speechFirstOnTies(items)
             }
             hits = items.map { item in
                 switch item.source {
