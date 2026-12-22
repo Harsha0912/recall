@@ -22,6 +22,7 @@ import Testing
         "com.google.Chrome.helper", "com.apple.WebKit.GPU", "org.mozilla.firefox",
         "company.thebrowser.browser.helper", "com.tinyspeck.slackmacgap.helper",
         "com.hnc.Discord.helper.Renderer", "com.tdesktop.Telegram",
+        "org.telegram.desktop", "org.mozilla.plugincontainer",
     ])
     func aBrowserOrChatCountsOnlyWhileItUsesTheMicrophone(bundleID: String) {
         #expect(onCall(bundleID, input: true, output: false))

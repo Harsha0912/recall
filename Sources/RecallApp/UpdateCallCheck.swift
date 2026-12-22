@@ -23,6 +23,7 @@ nonisolated struct UpdateCallCheck: Sendable {
         "org.whispersystems.signal-desktop",
         "ru.keepcoder.telegram",
         "com.tdesktop.telegram",
+        "org.telegram.desktop",
         "com.apple.webkit.gpu",
         "org.mozilla.plugincontainer",
     ]
