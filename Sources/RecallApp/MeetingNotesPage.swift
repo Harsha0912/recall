@@ -332,7 +332,7 @@ struct MeetingNotesPage: View {
         VStack(alignment: .leading, spacing: 2) {
             if !model.feedback.isEmpty { Text(model.feedback).font(.callout) }
             Text(
-                "\(Text("Not saved.").fontWeight(.semibold).foregroundStyle(.primary)) Copy your notes to keep them. Recall asks before you close with edits. Locking, updating Recall or changing which apps are hidden discards them."
+                "\(Text("Not saved.").fontWeight(.semibold).foregroundStyle(.primary)) Copy your notes to keep them. Recall asks before you close or quit with edits. Locking or changing which apps are hidden discards them."
             )
             .font(.callout)
             .foregroundStyle(.secondary)
