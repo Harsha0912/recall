@@ -16,13 +16,19 @@ PAGE = ["{n} overview", "What changed in {n} since the last version", "{n} is ow
 CHAT = ["{w}: did you see what {n} sent about the {x}", "me: yes, {n} wants it by {d}", "{w}: {n} is fine with the {y}",
         "me: I will tell {n} about the {x}", "{w}: {n} asked for {d} copies", "me: ok, so {n} goes with the {y}",
         "{w}: anything else for {n}?", "me: only the {x}"]
+COMMON = ("invoice passport boiler dentist parcel mortgage haircut allotment payslip fridge holiday insurance "
+          "birthday recipe gearbox carpet wedding bicycle curtain roofer nursery piano tax visa greenhouse landlord "
+          "choir referee ferry hedge").split()
 OLDER = ["{n} from {age}", "the {n} page {age}", "what did I read about {n} {age}"]
 HEARD = ["what did they say about {n}", "who talked about {n}"]
 
 
 def names(rng, count):
     made = sorted({head + tail for head in HEADS for tail in TAILS})
-    return rng.sample(made, count - count // 4) + rng.sample(PLAIN, count // 4)
+    plain = min(len(PLAIN), count // 4)
+    picked = rng.sample(made, count - plain) + rng.sample(PLAIN, plain)
+    rng.shuffle(picked)
+    return picked
 
 
 def age(at, now):
@@ -37,8 +43,16 @@ class Names:
         self.background = background
         self.days = days
         self.rows, self.key = [], []
-        for number, name in enumerate(names(self.rng, count)):
+        self.friend = "Ottilie"
+        picked = names(self.rng, count + 36 + 48)
+        for number, name in enumerate(picked[:count]):
             self.add(number, name)
+        for number, name in enumerate(picked[count : count + 36]):
+            self.only_old(number, name)
+        for number, name in enumerate(self.rng.sample(COMMON, 24)):
+            self.common(number, name)
+        for number, name in enumerate(picked[count + 36 :]):
+            self.pair(number, name)
 
     def when(self, first, last):
         for _ in range(2_000):
@@ -99,13 +113,13 @@ class Names:
         base = {"m": f"n{number:02}", "answer": name.title(), "accept": [], "needs": ["screen"], "extra": True, "now": now}
         base |= {"also": sorted(t for page in pages for t in page), "fresh": fresh}
         span = lambda page: {"from": page[0], "to": page[-1], "right": [[page[0], page[-1]]]}
-        self.key.append(base | span(pages[0]) | {"id": f"n{number:02}-one", "kind": "one word", "q": name if number % 2 else name.title()})
+        self.key.append(base | span(pages[0]) | {"id": f"n{number:02}-one", "kind": {"last hour": "name, last hour", "today": "name, last day", "days ago": "name, days ago", "only old": "name, newer remarks only"}[fresh], "q": name if number % 2 else name.title()})
         old = [page for page in pages[1:] if round(now - page[0]) > 2 * DAY]
         if old:
             page = rng.choice(old)
             text = rng.choice(OLDER).format(n=name, age=age(page[0], now))
             same = [[p[0], p[-1]] for p in pages if age(p[0], now) == age(page[0], now)]
-            self.key.append(base | span(page) | {"id": f"n{number:02}-old", "kind": "one word, older on purpose", "q": text, "right": same})
+            self.key.append(base | span(page) | {"id": f"n{number:02}-old", "kind": "name, older on purpose", "q": text, "right": same})
         if number % 3 == 0:
             talk = self.when(self.start, now - DAY)
             for turn, line in enumerate((f"so about {name}, they moved the whole thing to the spring", f"right, and {name} still needs the budget signed off",
@@ -113,5 +127,54 @@ class Names:
                 stream = "mic" if turn % 2 else "system"
                 self.rows.append({"t": "a", "at": round(talk + turn * 7, 3), "until": round(talk + turn * 7 + 6, 3), "stream": stream,
                                   "who": "me" if turn % 2 else "speaker 2", "text": line, "m": None})
-            self.key.append(base | {"id": f"n{number:02}-heard", "kind": "one word, asked for speech", "needs": ["speech"], "also": [],
+            self.key.append(base | {"id": f"n{number:02}-heard", "kind": "name, asked for speech", "needs": ["speech"], "also": [],
                                     "from": talk, "to": talk + 27, "right": [[talk, talk + 27]], "q": rng.choice(HEARD).format(n=name)})
+
+    def asked(self, letter, number, kind, question, pages, right, fresh):
+        self.key.append({"id": f"{letter}{number:02}", "m": f"n{letter}{number:02}", "kind": kind, "q": question, "fresh": fresh,
+                         "answer": question, "accept": [], "needs": ["screen"], "extra": True, "now": self.now,
+                         "from": right[0], "to": right[-1], "right": [[right[0], right[-1]]],
+                         "also": sorted(t for page in pages for t in page)})
+
+    def only_old(self, number, name):
+        rng, now = self.rng, self.now
+        last = now - rng.uniform(8, 13) * DAY
+        pages = [self.about(name, 1_000 + number, 0, self.when(last - DAY, last))]
+        for visit in range(1, rng.randint(1, 3) + 1):
+            if rng.random() < 0.7:
+                pages.append(self.about(name, 1_000 + number, visit, self.when(self.start, pages[0][0] - 3_600)))
+        for _ in range(rng.choice([0, 3, 12, 40, 90])):
+            self.said(name, self.when(self.start, last))
+        for _ in range(rng.choice([0, 2, 10, 40])):
+            self.passing(name, self.when(self.start, last))
+        self.asked("o", number, "name, only in old history", name, pages, pages[0], "all old")
+
+    def common(self, number, word):
+        rng, now = self.rng, self.now
+        at = self.when(now - 19 * DAY, now - 8 * DAY)
+        pages = [self.about(word, 2_000 + number, 0, at)]
+        for _ in range(rng.randint(40, 160)):
+            self.passing(word, self.when(self.start, now - 60))
+        for _ in range(rng.randint(20, 60)):
+            self.said(word, self.when(self.start, now - 60))
+        self.asked("c", number, "common word, older weeks", word, pages, pages[0], "old page")
+
+    def pair(self, number, name):
+        rng, now = self.rng, self.now
+        word = rng.choice(["contract", "deposit", "timetable", "menu", "refund", "schedule", "warranty", "seating"])
+        recent = number % 2 == 0
+        at = self.when(now - 20 * 3_600, now - 300) if recent else self.when(now - 19 * DAY, now - 7 * DAY)
+        before = len(self.rows)
+        pages = [self.about(name, 3_000 + number, 0, at)]
+        for row in self.rows[before:]:
+            row["text"] += f"\n{name.title()} {word} agreed with {self.friend}\nStill open on the {word}: who signs"
+        for visit in range(1, 3):
+            self.about(name, 3_000 + number, visit, self.when(self.start, now - 60))
+        for _ in range(rng.randint(8, 30)):
+            self.said(name, self.when(self.start, now - 60))
+        for _ in range(rng.randint(2, 5)):
+            self.said(f"{name} {word}", self.when(self.start, now - 60))
+        for _ in range(rng.randint(3, 8)):
+            self.passing(f"{name} {word}", self.when(self.start, now - 60))
+        kind = "name and a word, recent" if recent else "name and a word, older"
+        self.asked("p", number, kind, f"{name} {word}" if number % 3 else f"{word} {name}", pages, pages[0], "recent" if recent else "older")

@@ -139,13 +139,13 @@ def main(answers, *runs):
                     if only and len(only) < len(group):
                         counts(f"  {kind}, {need} only", only)
             print("RANKS", way, " ".join(str(scores[q["id"]]["rank"]) for q in key))
-            alone = [(q, row) for q, row in zip(key, found) if q["kind"] == "one word"]
+            alone = [(q, row) for q, row in zip(key, found) if "fresh" in q and q["needs"] == ["screen"]]
             if alone:
                 first = collections.Counter()
                 for q, row in alone:
                     hit = row["hits"][0] if row["hits"] else None
                     sort = "nothing" if not hit else "right" if near(q, hit) else "spoken line" if hit[1] else "older page about it" if near(q, hit, True) else "page that only mentions it"
-                    first[q["fresh"], sort] += 1
+                    first[q["kind"], sort] += 1
                 for (fresh, sort), count in sorted(first.items()):
                     print("ONE WORD", fresh, "| first is", sort, count)
             old = [q for q in real if "now" not in q and any("also" in r for r in key)]
