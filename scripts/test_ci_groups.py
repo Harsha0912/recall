@@ -21,9 +21,9 @@ sys.exit(1)
 ORDER = {
     "app-and-audio": ["quick", "restore", "build", "serial", "app"],
     "others": ["restore", "build", "main", "serial", "legacy", "mcp"],
+    "package": ["restore", "package"],
 }
 IDLE = "steps.tested.outputs.run == ''"
-PUSH = "github.event_name == 'push'"
 LOOKUP = """      - name: Check whether these exact files already passed
         id: tested
         if: github.event_name == 'push'
@@ -206,24 +206,18 @@ class Groups(unittest.TestCase):
             if "ci.sh" not in block:
                 continue
             settings = keys(block.split("\n    steps:\n", 1)[0], 4)
-            package = settings.get("if") == PUSH
-            if package:
-                settings.pop("if")
             self.assertEqual(set(settings) - {"outputs"}, {"runs-on", "timeout-minutes", "env"}, job)
-            self.assertEqual(package, job == "package", job)
             self.assertNotIn("continue-on-error", block, job)
             for step in steps(block):
                 if "ci.sh" in step:
                     found = keys(step.replace("      - ", "        ", 1), 8)
-                    condition = {} if package else {"if": IDLE}
                     self.assertRegex(found.pop("run", ""), r"^scripts/ci\.sh [a-z]+$", step)
                     self.assertEqual(
                         {name: found[name] for name in found if name not in ("name", "timeout-minutes")},
-                        condition,
+                        {"if": IDLE},
                         step,
                     )
-            if not package:
-                self.assertEqual([step for step in steps(block) if "id: tested" in step], [LOOKUP], job)
+            self.assertEqual([step for step in steps(block) if "id: tested" in step], [LOOKUP], job)
 
     def test_each_test_job_builds_after_the_restore_and_before_its_tests(self):
         blocks = workflow()[1]
@@ -248,29 +242,85 @@ class Groups(unittest.TestCase):
         for job in blocks:
             name = re.search(rf"^          (\w+): \${{{{ needs\.{job}\.result }}}}$", gate, re.M)
             self.assertIsNotNone(name, job)
-            wanted = '"$wanted"' if job == "package" else "success"
-            self.assertIn(f'"${name[1]}" != {wanted}', gate, job)
+            self.assertIn(f'"${name[1]}" != success', gate, job)
+        for output in ("tree", "reused"):
+            used = re.findall(rf"needs\.([\w-]+)\.outputs\.{output} }}}}$", gate, re.M)
+            self.assertEqual(sorted(used), sorted(blocks), output)
+
+    def test_the_package_part_builds_the_app_and_then_tests_that_app(self):
+        def package(**codes):
+            with tempfile.TemporaryDirectory() as folder:
+                scripts, record = pathlib.Path(folder, "scripts"), pathlib.Path(folder, "record")
+                scripts.mkdir()
+                (scripts / "ci.sh").write_text((ROOT / "scripts/ci.sh").read_text())
+                app = scripts / "build-app.sh"
+                app.write_text(
+                    f'#!/bin/bash\necho "app $RECALL_SIGN_IDENTITY" >> "{record}"\nexit {codes.get("app", 0)}\n'
+                )
+                app.chmod(0o755)
+                for name in ("ci_times", "test_mcp_stdio"):
+                    (scripts / f"{name}.py").write_text(
+                        f"import sys\nopen({str(record)!r}, 'a').write(' '.join(['{name}', *sys.argv[1:]]) + '\\n')\n"
+                        f"sys.exit({codes.get(name, 0)})\n"
+                    )
+                environment = {"PATH": "/usr/bin:/bin", "RUNNER_TEMP": folder, "GITHUB_ACTIONS": "true"}
+                environment["RECALL_TEST_PART"] = "all"
+                done = subprocess.run(
+                    ["/bin/bash", str(scripts / "ci.sh"), "package"], env=environment, capture_output=True
+                )
+                return done.returncode == 0, record.read_text().splitlines()
+
+        steps = ["ci_times restore", "app -", "test_mcp_stdio build/Recall.app/Contents/MacOS/recall"]
+        self.assertEqual(package(), (True, steps))
+        self.assertEqual(package(ci_times=1), (False, steps[:1]))
+        self.assertEqual(package(app=1), (False, steps[:2]))
+        self.assertEqual(package(test_mcp_stdio=1), (False, steps))
+
+    def test_only_main_saves_a_build_folder_and_every_job_can_restore_it(self):
+        checks = (ROOT / ".github/workflows/ci.yml").read_text()
+        saver = (ROOT / ".github/workflows/build-folder.yml").read_text()
+        self.assertNotIn("actions/cache/save", checks)
+        self.assertEqual(saver.count("actions/cache/save@"), 1)
+        self.assertIn("\non:\n  push:\n    branches: [main]\n\n", saver)
+        order = []
+        for step in steps(saver.split("\njobs:\n", 1)[1]):
+            found = keys(step.replace("      - ", "        ", 1), 8)
+            self.assertLessEqual(set(found), {"name", "uses", "with", "run"}, step)
+            order.append(found.get("run") or found["uses"].split("@")[0])
+        self.assertEqual(
+            order,
+            [
+                "actions/checkout",
+                "actions/cache/restore",
+                "scripts/ci.sh build",
+                "scripts/ci.sh package",
+                "actions/cache/save",
+            ],
+        )
+        self.assertNotIn("continue-on-error", saver)
+        self.assertIn("\n    env:\n      RECALL_TEST_PART: all\n    steps:\n", saver)
+        found = re.findall(r"^          key: (.+)$", checks + saver, re.M)
+        self.assertEqual((len(found), len(set(found))), (5, 1))
 
     def test_the_result_is_green_only_when_everything_passed(self):
         gate = steps(workflow()[1]["build-lint-test"])[0]
         script = re.sub(r"^ {10}", "", gate.split("\n        run: |\n", 1)[1], flags=re.M)
         tree, other = "a" * 40, "b" * 40
-        green = {
-            ("pull_request", "success", "success", "skipped", tree, tree),
-            ("push", "success", "success", "success", tree, tree),
-        }
-        results = ("success", "failure", "cancelled", "skipped")
-        cases = list(itertools.product(("pull_request", "push"), results, results, results, [tree], [tree]))
-        cases += [(*case[:4], *trees) for case in green for trees in ((tree, other), ("", ""), ("x", "x"))]
+        green = ("success", "success", "success", tree, tree, tree)
+        results = ("success", "failure", "cancelled", "skipped", "")
+        cases = [(*each, tree, tree, tree) for each in itertools.product(results, repeat=3)]
+        mixed = ((tree, tree, other), (tree, other, tree), (other, tree, tree), (tree, tree, ""))
+        cases += [(*green[:3], *trees) for trees in (*mixed, ("", "", ""), ("x", "x", "x"))]
 
         def run(case):
             with tempfile.TemporaryDirectory() as folder:
-                names = ("EVENT", "OTHERS", "APP_AND_AUDIO", "PACKAGE", "FIRST_TREE", "SECOND_TREE")
+                names = ("OTHERS", "APP_AND_AUDIO", "PACKAGE", "FIRST_TREE", "SECOND_TREE", "THIRD_TREE")
                 environment = {
                     **dict(zip(names, case)),
                     "PATH": "/usr/bin:/bin",
                     "FIRST_REUSED": "",
                     "SECOND_REUSED": "",
+                    "THIRD_REUSED": "",
                     "RUNS": "runs",
                     "GITHUB_STEP_SUMMARY": f"{folder}/summary",
                 }
@@ -280,7 +330,7 @@ class Groups(unittest.TestCase):
                 return case, done.returncode == 0
 
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            self.assertEqual({case for case, passed in pool.map(run, cases) if passed}, green)
+            self.assertEqual({case for case, passed in pool.map(run, cases) if passed}, {green})
 
 
 if __name__ == "__main__":

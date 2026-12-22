@@ -34,7 +34,7 @@ JOBS = [
     {"name": "others", "conclusion": "success"},
     {"name": "app-and-audio", "conclusion": "success"},
     {"name": "build-lint-test", "conclusion": "success"},
-    {"name": "package", "conclusion": "skipped"},
+    {"name": "package", "conclusion": "success"},
 ]
 ARTIFACT = {"name": f"tested-{TREE}", "workflow_run": {"id": 7}}
 
@@ -98,11 +98,18 @@ class Tested(unittest.TestCase):
         self.assertIsNone(self.run_id())
 
     def test_every_part_must_have_passed(self):
-        for part in range(3):
+        for part in range(4):
             for conclusion in ("failure", "cancelled", "skipped", "timed_out", None):
                 self.jobs = copy.deepcopy(JOBS)
                 self.jobs[part]["conclusion"] = conclusion
                 self.assertIsNone(self.run_id(), self.jobs[part])
+
+    def test_an_unknown_job_runs_everything(self):
+        for conclusion in ("success", "failure", "skipped"):
+            self.jobs = [*copy.deepcopy(JOBS), {"name": "other", "conclusion": conclusion}]
+            self.assertIsNone(self.run_id(), conclusion)
+        self.jobs = [*copy.deepcopy(JOBS), {"name": "package", "conclusion": "failure"}]
+        self.assertIsNone(self.run_id())
 
     def history(self, records):
         def get(path):
