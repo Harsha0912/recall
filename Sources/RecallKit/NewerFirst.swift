@@ -18,6 +18,7 @@ package struct NewerFirst {
     private let now: Date
     private let best: Double
     private let namesOneThing: Bool
+    private let keepsTiedPagesFirst: Bool
 
     init(query: String, matches: Int, strength: Double, now: Date, lists: Int = 2) {
         best = Double(lists) / (RankFusion.k + 1)
@@ -29,6 +30,41 @@ package struct NewerFirst {
             / log(Self.manyMatches / Self.fewMatches)
         namesOneThing = strength > 0 && words.count == 1
         pull = strength * min(1, max(0, crowd)) / Double(content * content)
+        keepsTiedPagesFirst = pull > 0 && content > 1
+    }
+
+    func ordered(_ matches: [SearchItem]) -> [SearchItem] {
+        let totals = matches.map { score($0, matching: $0.score) }
+        let isBefore = { (left: Int, right: Int) in
+            (totals[right], left) < (totals[left], right)
+        }
+        let order = matches.indices.sorted(by: isBefore)
+        guard keepsTiedPagesFirst else { return order.map { matches[$0] } }
+        var waiting = matches.indices
+        var placed: Set<Int> = []
+        var result: [SearchItem] = []
+        for index in order {
+            var tied: [Int] = []
+            while let next = waiting.first {
+                if !placed.contains(next) {
+                    guard next < index, Self.isTied(matches[next], with: matches[index]) else {
+                        break
+                    }
+                    tied.append(next)
+                }
+                waiting.removeFirst()
+            }
+            for place in tied.sorted(by: isBefore) + [index]
+            where placed.insert(place).inserted {
+                result.append(matches[place])
+            }
+        }
+        return result
+    }
+
+    private static func isTied(_ page: SearchItem, with line: SearchItem) -> Bool {
+        guard case .screen = page.source, case .audio = line.source else { return false }
+        return page.score > 0 && page.score == line.score
     }
 
     func score(_ item: SearchItem, matching score: Double) -> Double {
