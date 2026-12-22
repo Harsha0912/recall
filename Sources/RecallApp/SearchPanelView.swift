@@ -134,7 +134,8 @@ struct SearchPanelView: View {
             guard model.latestDemand != nil, let search = model.search else { return }
             await model.showLatest(using: search) { canAccess(search.context) }
         }
-        .task(id: model.search != nil) {
+        .task(id: model.search != nil && model.completed != nil) {
+            guard model.completed != nil else { return }
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
                 model.speakers = options.speakers
