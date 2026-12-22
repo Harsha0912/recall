@@ -115,7 +115,7 @@ let package = Package(
             name: "CleanupHunt",
             dependencies: ["RecallCore", "RecallKit", "RecallScreen", "RecallStorage"],
             path: "Tests/CleanupHunt",
-            exclude: ["run.sh"],
+            exclude: ["run.sh", "loss.py"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
 

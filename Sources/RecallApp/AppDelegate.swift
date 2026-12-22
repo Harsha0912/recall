@@ -187,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.backupRemovalPending = pending
                 }
                 lifecycleCoordinator.startSources()
+                QuietTrial.begin(context.database)
                 logger.log("started \(live.sources.count, privacy: .public) sources")
                 applyScreenImages(Self.launchChoice(ScreenImagesChoice(dataDirectory: directory)))
                 if let watch = databaseWatch {
@@ -324,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         searchPanel.update(state, away: awayGate.isAway, search: panelSearch)
         statusItem.show(state)
         statusWriter.write(state)
+        QuietTrial.note(state)
     }
 
     private func watchControlFile() {
