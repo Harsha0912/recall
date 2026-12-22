@@ -7,26 +7,47 @@ extension RecallDatabase {
         try purgeDeletedContent(textDeleted: textDeleted, beforeClearingNote: {})
     }
 
-    func purgeDeletedContent(textDeleted: Bool, beforeClearingNote: () throws -> Void) throws
-        -> Bool
-    {
+    func purgeDeletedContent(
+        textDeleted: Bool,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        beforeClearingNote: () throws -> Void
+    ) throws -> Bool {
         try database.locked {
+            nameEmptyNote()
             let mark = purgeMark
-            let alreadyRewritten = mark?.isEmpty == false && mark == rewrittenMark
-            if textDeleted || (hasPendingPurge && !alreadyRewritten) {
+            let isNamed = mark?.isEmpty == false
+            let owesRewrite = hasPendingPurge && !(isNamed && mark == rewrittenMark)
+            let isWaiting = !isNamed && now < unnamedNoteRetry.due
+            let rewrites = textDeleted || (owesRewrite && !isWaiting)
+            if rewrites {
                 rewrittenMark = nil
+                if owesRewrite, !isNamed { unnamedNoteRetry.postpone(from: now) }
                 for index in Schema.searchIndexes { try rewriteSearchIndex(index) }
                 rewrittenMark = mark
             }
             let statement = try database.prepare("PRAGMA wal_checkpoint(TRUNCATE)")
             guard try statement.step(), statement.int(at: 0) == 0 else { return false }
+            guard rewrites || !owesRewrite else { return false }
             try beforeClearingNote()
             if let mark, mark == rewrittenMark {
                 try? database.inTransaction {
                     if purgeMark == mark { try FileManager.default.removeItem(at: purgeMarker) }
                 }
             }
+            if !hasPendingPurge { unnamedNoteRetry = UnnamedNoteRetry() }
             return true
+        }
+    }
+
+    private func nameEmptyNote() {
+        guard purgeMark?.isEmpty == true else { return }
+        try? database.inTransaction {
+            guard purgeMark?.isEmpty == true else { return }
+            let note = Darwin.open(purgeMarker.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
+            guard note >= 0 else { return }
+            defer { Darwin.close(note) }
+            let name = Array(UUID().uuidString.utf8)
+            _ = Darwin.write(note, name, name.count)
         }
     }
 
@@ -72,8 +93,25 @@ extension RecallDatabase {
 
     @discardableResult
     public func finishPendingPurge() throws -> Bool {
+        try finishPendingPurge(now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func finishPendingPurge(now: TimeInterval) throws -> Bool {
         guard hasPendingPurge, purgeRunning.try() else { return false }
         defer { purgeRunning.unlock() }
-        return try purgeDeletedContent(textDeleted: false)
+        return try purgeDeletedContent(textDeleted: false, now: now, beforeClearingNote: {})
+    }
+}
+
+struct UnnamedNoteRetry {
+    static let firstWait: TimeInterval = 60
+    static let longestWait: TimeInterval = 3_600
+
+    private(set) var due: TimeInterval = 0
+    private var wait = Self.firstWait
+
+    mutating func postpone(from now: TimeInterval) {
+        due = now + wait
+        wait = min(wait * 2, Self.longestWait)
     }
 }
