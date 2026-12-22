@@ -399,6 +399,63 @@ enum LightRuns {
         await indexer.stop()
     }
 
+    static func inUse() -> Double {
+        var zone = malloc_statistics_t()
+        malloc_zone_statistics(nil, &zone)
+        return Double(zone.size_in_use) / 1_048_576
+    }
+
+    actor Drained {
+        private var manager: DiarizerManager?
+        func turns(_ samples: [Float]) async throws -> String {
+            if manager == nil {
+                let models = try await DiarizerModels.downloadIfNeeded()
+                let fresh = DiarizerManager(config: .default)
+                fresh.initialize(models: models)
+                manager = fresh
+            }
+            let held = manager!
+            return try autoreleasepool {
+                try held.performCompleteDiarization(samples, sampleRate: 16_000).segments
+                    .map { "\($0.speakerId)|\(TimeInterval($0.startTimeSeconds))|\(TimeInterval($0.endTimeSeconds))" }
+                    .joined(separator: "\n")
+            }
+        }
+    }
+
+    static func grow(_ how: String, count: Int, gap: Double, files: [String]) async throws {
+        let clips = clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
+        let shipped = SpeechModels.liveDiarizer()
+        let drained = Drained()
+        let engine = SpeechModels.engine(for: .light)
+        func use(_ samples: [Float]) async throws -> String {
+            switch how {
+            case "shipped":
+                return try await shipped.speakerTurns(samples: samples)
+                    .map { "\($0.speakerID)|\($0.start)|\($0.end)" }.joined(separator: "\n")
+            case "drained": return try await drained.turns(samples)
+            default: return try await engine.transcribe(samples: samples).map(\.text).joined()
+            }
+        }
+        var line: [String] = []
+        var all = ""
+        var cpu = 0.0
+        for index in 0..<count {
+            let used = Usage.of().cpu
+            all += try await use(clips[index % clips.count].samples)
+            cpu += Usage.of().cpu - used
+            if gap > 0 { try await Task.sleep(for: .seconds(gap)) }
+            if [0, 4, 9, 19, 39, 59, 79, 119, 159, 199, 239].contains(index) || index == count - 1 {
+                line.append("\(index + 1):\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
+            }
+        }
+        for wait in [10, 30] {
+            try await Task.sleep(for: .seconds(Double(wait)))
+            line.append("rest\(wait):\(f(Usage.of().footprint, 0))/\(f(inUse(), 0))")
+        }
+        say("grow \(how) gap \(f(gap)) MB/in_use after clips \(line.joined(separator: " ")) cpu_s \(f(cpu, 2)) digest \(digest(all))")
+    }
+
     static func run(_ words: [String]) async throws {
         let files = words.filter { $0.hasSuffix(".aiff") }
         func value(_ index: Int, _ fallback: Double) -> Double {
@@ -411,6 +468,7 @@ enum LightRuns {
         case "check": try await check(files: files)
         case "speakers": try await speakers(words[1], files: files)
         case "ocr": try await ocr(words[1], reads: Int(value(2, 20)), width: Int(value(3, 1_470)), height: Int(value(4, 956)))
+        case "grow": try await grow(words[1], count: Int(value(2, 40)), gap: value(3, 0), files: files)
         case "hog": hog(Int(value(1, 6_000)))
         case "call": try await call(minutes: value(1, 6), speed: value(2, 1), files: files)
         default: throw CocoaError(.featureUnsupported)

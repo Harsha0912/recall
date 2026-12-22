@@ -90,6 +90,19 @@ if [ $rc -eq 0 ]; then
         r check "$p"/v*.aiff
         for how in one two shared; do r speakers $how "$p"/v*.aiff; done
       done;;
+    grow)
+      voices
+      echo WARM; r grow shipped 2 0 "$p"/v*.aiff; r grow words 2 0 "$p"/v*.aiff
+      r grow shipped 240 0 "$p"/v*.aiff
+      r grow drained 240 0 "$p"/v*.aiff
+      r grow words 240 0 "$p"/v*.aiff
+      r grow shipped 30 8 "$p"/v*.aiff
+      r grow drained 30 8 "$p"/v*.aiff
+      export MallocLargeCache=0
+      echo NO_LARGE_CACHE
+      r grow shipped 80 0 "$p"/v*.aiff
+      r grow drained 80 0 "$p"/v*.aiff
+      r grow words 80 0 "$p"/v*.aiff;;
     ocr)
       echo WARM; r ocr shipped 3
       for n in 1 2 3; do
