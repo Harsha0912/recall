@@ -164,17 +164,20 @@ try:
         tool("key", 34, "co")
         time.sleep(1)
     go("/plain")
-    go("/seeds.bin", 2.5)
-    goal["path"] = "/plain"
-    look("download", 0)
+    launch(web + "/paper.pdf")
+    look("paper", 4)
     launch(web + "/plain")
     look("two pages open", 3)
-    go("/paper.pdf", 3)
-    look("paper", 1)
     if not safari:
         launch("--app=" + web + "/story")
         goal["path"] = "/story"
         look("page as an app", 3)
+        tool("key", 13, "c")
+        goal["path"] = "/plain"
+        time.sleep(1)
+    go("/seeds.bin", 2.5)
+    goal["path"] = "/plain"
+    look("download", 0)
 except Exception as error:
     result["notes"]["stopped"] = repr(error)[-300:]
 finally:
