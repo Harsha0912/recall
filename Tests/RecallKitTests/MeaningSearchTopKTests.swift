@@ -122,4 +122,53 @@ struct MeaningSearchTopKTests {
         let lastID = try #require(pending.first { $0.moment.text == "end" }?.rowID)
         #expect(all == [.init(ownerID: lastID, chunk: 0, similarity: .infinity)])
     }
+
+    @Test func aStraightScanRanksExactlyLikeAFilteredOne() throws {
+        let fixture = try MeaningFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.folder) }
+        let database = fixture.database
+        for index in 0..<60 { try fixture.addMoment("moment \(index)", minutes: Double(index)) }
+        var random = SeededGenerator(seed: 0xCAFE)
+        try database.inTransaction {
+            let shared = try database.database.prepare(
+                "INSERT INTO embedding_vectors (id, chunk_key, vector) VALUES (?, randomblob(16), ?)"
+            )
+            let chunk = try database.database.prepare(
+                """
+                INSERT INTO moment_embeddings (moment_rowid, model, chunk, vector, vector_id)
+                SELECT rowid, ?2, ?3, coalesce(?4, zeroblob(0)), ?5 FROM moments ORDER BY rowid LIMIT 1 OFFSET ?1
+                """
+            )
+            for id in 1...900 where id % 7 != 0 {
+                let size = id % 11 == 0 ? 2 : 1
+                let score = Float(Int.random(in: -4...4, using: &random))
+                try shared.reset()
+                try shared.bind(id * 3, at: 1)
+                try shared.bind(VectorBlob.encode(Array(repeating: score, count: size)), at: 2)
+                _ = try shared.step()
+                let inline = id % 5 == 0
+                try chunk.reset()
+                try chunk.bind(Int.random(in: 0..<60, using: &random), at: 1)
+                try chunk.bind(id % 13 == 0 ? "another model" : model, at: 2)
+                try chunk.bind(id, at: 3)
+                try chunk.bind(inline ? VectorBlob.encode([score]) : Data(), at: 4)
+                try chunk.bind(inline ? nil : Int64(id * 3), at: 5)
+                _ = try chunk.step()
+            }
+        }
+        let search = MeaningSearch(store: database.embeddings, model: model)
+        let everything = VectorFilter(since: .distantPast)
+        #expect(database.embeddings.canScanDirectly(VectorFilter()))
+        #expect(!database.embeddings.canScanDirectly(everything))
+        for limit in [0, 1, 3, 20, 59, 60, 200] {
+            let straight = try search.nearestMoments(
+                to: [1],
+                filter: VectorFilter(),
+                limit: limit
+            )
+            let filtered = try search.nearestMoments(to: [1], filter: everything, limit: limit)
+            #expect(straight == filtered)
+            #expect(straight.count == min(limit, 60))
+        }
+    }
 }
