@@ -508,23 +508,27 @@ final class SearchRowsView: NSView {
     }
 
     private func matchElements() {
-        let ids = marks.rows.ids
-        guard elements.map(\.id) != ids else { return }
-        var known: [SearchEntryID: SearchRowElement] = [:]
-        for element in elements { if let id = element.id { known[id] = element } }
-        elements = ids.enumerated().map { index, id in
-            guard let id, let element = known.removeValue(forKey: id) else {
-                return SearchRowElement(id: id, index: index, list: self)
+        let entries = marks.rows.ids.indices.map(entry)
+        guard elements.map(\.entry) != entries else { return }
+        var known: [SearchRowElement.Entry: SearchRowElement] = [:]
+        for element in elements where element.entry.id != nil { known[element.entry] = element }
+        elements = entries.enumerated().map { index, entry in
+            guard let element = known.removeValue(forKey: entry) else {
+                return SearchRowElement(entry: entry, index: index, list: self)
             }
             element.index = index
             return element
         }
     }
 
+    private func entry(at index: Int) -> SearchRowElement.Entry {
+        SearchRowElement.Entry(id: marks.rows.ids[index], time: marks.rows.items[index].time)
+    }
+
     fileprivate func index(of element: SearchRowElement) -> Int? {
         let index = element.index
         guard canInteract(), elements.indices.contains(index), elements[index] === element,
-            marks.rows.ids.indices.contains(index), marks.rows.ids[index] == element.id
+            marks.rows.ids.indices.contains(index), entry(at: index) == element.entry
         else { return nil }
         return index
     }
@@ -845,12 +849,17 @@ final class SearchRowMenuItem: NSMenuItem {
 }
 
 final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
-    let id: SearchEntryID?
+    struct Entry: Hashable {
+        let id: SearchEntryID?
+        let time: Date
+    }
+
+    let entry: Entry
     fileprivate(set) var index: Int
     private weak var list: SearchRowsView?
 
-    init(id: SearchEntryID?, index: Int, list: SearchRowsView) {
-        self.id = id
+    init(entry: Entry, index: Int, list: SearchRowsView) {
+        self.entry = entry
         self.index = index
         self.list = list
         super.init()
@@ -897,7 +906,7 @@ final class SearchRowElement: NSAccessibilityElement, @unchecked Sendable {
         }
         return [
             action(marked ? "Remove from selection" : "Add to selection") { list, row in
-                list.marks.toggle(at: row)
+                list.marks.setMarked(!marked, at: row)
                 return true
             },
             action("Select through here") { $0.extend(to: $1) },

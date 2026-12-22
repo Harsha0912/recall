@@ -545,6 +545,41 @@ private final class DragStage {
         #expect(now[4] === read)
     }
 
+    @Test func newSpeechWithAReusedNumberIsNotTheSpeechThatWasRead() throws {
+        let stage = DragStage(count: 5)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        let read = children[4]
+        let actions = try #require(read.accessibilityCustomActions())
+        guard case .audio(var line) = stage.items[4].source else { return }
+        line.startedAt += 600
+        line.endedAt += 600
+        line.text = "New speech"
+        var next = stage.items
+        next[4] = SearchItem(source: .audio(line), snippet: line.text, score: 0, foundBy: [])
+        stage.marks.sync(items: next, scope: selectionScope)
+
+        #expect(read.accessibilityLabel() == nil)
+        #expect(!read.accessibilityPerformPress())
+        for action in actions { #expect(action.handler?() == false) }
+        #expect(markedRows(stage.marks).isEmpty && stage.opened.isEmpty)
+        let now = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        #expect(now[4] !== read && now[3] === children[3])
+        #expect(now[4].accessibilityLabel()?.hasSuffix("New speech") == true)
+    }
+
+    @Test func removingFromAClearedSelectionNeverAdds() throws {
+        let stage = DragStage(count: 6)
+        defer { stage.close() }
+        let children = try #require(stage.rows.accessibilityChildren() as? [SearchRowElement])
+        stage.marks.toggle(at: 2)
+        let action = try #require(children[2].accessibilityCustomActions()?.first)
+        #expect(action.name == "Remove from selection")
+        stage.marks.clear()
+        #expect(action.handler?() == true)
+        #expect(markedRows(stage.marks).isEmpty)
+    }
+
     @Test func rowsAreExposedToAccessibilityWithSelectionAndActions() throws {
         let stage = DragStage(count: 30)
         defer { stage.close() }
