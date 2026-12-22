@@ -49,6 +49,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         )
         for window in windows { plan.listing.owners[window.windowID] = window.processID }
         for app in apps { plan.listing.apps[app.processID] = app.bundleID }
+        plan.listing.onScreen = Set(windows.lazy.filter(\.isOnScreen).map(\.processID))
         var unnamed = Set<Int32>()
         plan.recordingEvidence = recordingEvidence
         if recordingEvidence {

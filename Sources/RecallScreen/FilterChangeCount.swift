@@ -4,6 +4,7 @@ import RecallCore
 struct WindowListing: Equatable, Sendable {
     var owners: [UInt32: Int32] = [:]
     var apps: [Int32: String] = [:]
+    var onScreen: Set<Int32> = []
     static func == (lhs: WindowListing, rhs: WindowListing) -> Bool { true }
 }
 
@@ -30,6 +31,10 @@ final class FilterChangeCount: @unchecked Sendable {
         let skipsClosed: Bool
         let wait: Duration?
         var remembersApps = false
+        var namesOnScreenFor: Duration?
+        var lastOnScreen: [Int32: ContinuousClock.Instant] = [:]
+        var named: [Int] = []
+        var missing = 0
         var shown: [UInt32: CaptureFilterPlan] = [:]
         var waitingSince: [UInt32: ContinuousClock.Instant] = [:]
         var changes: [ContinuousClock.Instant] = []
@@ -40,11 +45,28 @@ final class FilterChangeCount: @unchecked Sendable {
         mutating func step(
             _ target: CaptureFilterPlan, on display: UInt32, at time: ContinuousClock.Instant
         ) {
+            var wanted = target
+            if let kept = namesOnScreenFor {
+                for app in target.listing.onScreen { lastOnScreen[app] = time }
+                lastOnScreen = lastOnScreen.filter { target.listing.apps[$0.key] != nil }
+                wanted.includedProcessIDs.formIntersection(
+                    lastOnScreen.filter { time - $0.value <= kept }.keys
+                )
+            }
             guard var old = shown[display] else {
-                shown[display] = target
+                shown[display] = wanted
                 return
             }
-            var goal = target
+            if namesOnScreenFor != nil {
+                missing +=
+                    target.listing.onScreen.intersection(target.includedProcessIDs)
+                    .subtracting(old.includedProcessIDs)
+                    .filter { old.listing.apps[$0] != nil }.count
+                wanted.includedProcessIDs.formUnion(
+                    old.includedProcessIDs.intersection(target.includedProcessIDs)
+                )
+            }
+            var goal = wanted
             if skipsClosed {
                 let gone = old.exceptedWindowIDs.filter { target.listing.owners[$0] == nil }
                 goal.exceptedWindowIDs.formUnion(gone)
@@ -85,9 +107,15 @@ final class FilterChangeCount: @unchecked Sendable {
             case .refreshesEvidence:
                 break
             }
-            shown[display] = target
+            if let kept = namesOnScreenFor {
+                wanted.includedProcessIDs = target.includedProcessIDs.intersection(
+                    lastOnScreen.filter { time - $0.value <= kept }.keys
+                )
+            }
+            shown[display] = wanted
             waitingSince[display] = nil
             changes.append(time)
+            named.append(wanted.streamProcessIDs.count)
         }
 
         func busy(each cost: Duration, until end: ContinuousClock.Instant) -> Duration {
@@ -130,6 +158,19 @@ final class FilterChangeCount: @unchecked Sendable {
             name: "skip closed, remember apps, wait 2 s", skipsClosed: true, wait: .seconds(2),
             remembersApps: true
         ),
+        Policy(name: "name on screen now", skipsClosed: false, wait: nil, namesOnScreenFor: .zero),
+        Policy(
+            name: "name on screen in 10 min", skipsClosed: false, wait: nil,
+            namesOnScreenFor: .seconds(600)
+        ),
+        Policy(
+            name: "name on screen in 60 min", skipsClosed: false, wait: nil,
+            namesOnScreenFor: .seconds(3_600)
+        ),
+        Policy(
+            name: "name on screen in 60 min, skip closed", skipsClosed: true, wait: nil,
+            namesOnScreenFor: .seconds(3_600)
+        ),
     ]
 
     func started(
@@ -140,9 +181,13 @@ final class FilterChangeCount: @unchecked Sendable {
             starts += 1
             known.merge(plan.listing.apps) { $1 }
             for index in policies.indices {
+                var first = plan
+                if policies[index].namesOnScreenFor != nil {
+                    first.includedProcessIDs.formIntersection(plan.listing.onScreen)
+                }
                 policies[index].waitingSince = [:]
                 policies[index].shown = Dictionary(
-                    displays.map { ($0, plan) }, uniquingKeysWith: { $1 }
+                    displays.map { ($0, first) }, uniquingKeysWith: { $1 }
                 )
             }
         }
@@ -238,7 +283,9 @@ final class FilterChangeCount: @unchecked Sendable {
                 }
                 lines.append(
                     "policy \(policy.name): \(policy.changes.count) changes, "
-                        + "\(policy.hiding) hiding, longest wait "
+                        + "\(policy.hiding) hiding, apps named on average "
+                        + "\(policy.named.reduce(0, +) / max(1, policy.named.count)), "
+                        + "running app missing \(policy.missing) times, longest wait "
                         + "\(text(policy.longestWait / .seconds(1))) s, numbers back "
                         + "\(policy.numbersBack), busy if each costs \(shares.joined(separator: " "))"
                 )

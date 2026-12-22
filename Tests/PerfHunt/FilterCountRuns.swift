@@ -67,6 +67,18 @@ enum FilterCountRuns {
                 say("countcheck WRONG policy \(skips) \(remembers) \(String(describing: wait)): \(found)")
             }
         }
+        var screen = FilterChangeCount.Policy(
+            name: "", skipsClosed: false, wait: nil, namesOnScreenFor: .seconds(5)
+        )
+        for (index, apps) in [[app], [app], [browser], [app], [], [app]].enumerated() {
+            var next = base
+            next.listing.onScreen = Set(apps)
+            screen.step(next, on: 1, at: start + .seconds(index * 4))
+        }
+        if screen.changes.count != 1 || screen.named != [2] || screen.missing != 1 {
+            good = false
+            say("countcheck WRONG on screen: \(screen.changes.count) \(screen.named)")
+        }
         say("countcheck \(good ? "OK" : "FAILED")")
         return good
     }
