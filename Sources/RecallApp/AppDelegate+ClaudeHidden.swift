@@ -10,6 +10,9 @@ extension AppDelegate {
         lookup: Result<LatestRecord, any Error>? = nil
     ) {
         guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else { return }
+        func comeForward() {
+            if lookup == nil { AskedWindow.comeForward() } else { NSApp.activate() }
+        }
         let alert = NSAlert()
         do {
             let kept = try ConfigFile.setAppHide(
@@ -35,7 +38,7 @@ extension AppDelegate {
                 : "The current filter ends sooner. AI apps could see new screen data after it ends. Earlier protected screen data stays hidden."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: duration == nil ? "Remove Filter" : "Change Duration")
-            NSApp.activate()
+            comeForward()
             if alert.runModal() == .alertSecondButtonReturn {
                 setAppHide(app, duration: duration, replacing: change.rule)
             }
@@ -56,7 +59,7 @@ extension AppDelegate {
             alert.informativeText = "\(error)"
         }
         alert.addButton(withTitle: "OK")
-        NSApp.activate()
+        comeForward()
         alert.runModal()
     }
 
