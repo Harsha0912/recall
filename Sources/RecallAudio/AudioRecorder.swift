@@ -100,7 +100,7 @@ public actor AudioRecorder: CaptureSource {
                 chunker: AudioChunker(stream: stream, rules: options.rules, replayCut: replayCut),
                 timing: timing,
                 speechCheck: speechCheck,
-                saveGate: saveGate,
+                saveGate: stream == .mic ? saveGate : nil,
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: isAway,
                 now: now
@@ -300,7 +300,7 @@ public actor AudioRecorder: CaptureSource {
         meeting.useManual(state.callMode)
         if let queue = activeQueue(for: .system) {
             streamsOn.insert(.system)
-            await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
+            await recorder.turnOn(sendingTo: queue)
         } else if streamsOn.remove(.system) != nil {
             queue?.finishStretches()
         }
@@ -326,7 +326,7 @@ public actor AudioRecorder: CaptureSource {
             }
             if let queue = activeQueue(for: recorder.stream) {
                 streamsOn.insert(recorder.stream)
-                await recorder.turnOn(sendingTo: queue, answering: saveGate.discardRequests)
+                await recorder.turnOn(sendingTo: queue)
             } else {
                 if streamsOn.remove(recorder.stream) != nil { ended = true }
                 let discards =
