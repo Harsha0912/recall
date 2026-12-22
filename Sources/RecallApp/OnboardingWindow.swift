@@ -47,25 +47,24 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func bringForwardIfVisible() -> Bool {
         guard let window, window.isVisible else { return false }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        Self.bringForward(window)
         return true
     }
 
+    private static func bringForward(_ window: NSWindow) {
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
     func show(returning: Bool = false, moved: Bool = false) {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-            return
-        }
+        if let window { return Self.bringForward(window) }
         let model = makeModel(returning: returning, moved: moved)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         Self.center(window)
         model.startPolling()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        if returning || moved { window.orderFrontRegardless() }
+        Self.bringForward(window)
     }
 
     func makeModel(
