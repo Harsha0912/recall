@@ -33,7 +33,7 @@ public struct RetentionPolicy: Equatable, Sendable {
     public func limit(used: Int64, free: Int64?, added: Int64) -> Int64? {
         guard let budgetBytes, let fitted = budget(used: used, free: free), fitted < budgetBytes
         else { return budgetBytes }
-        return min(budgetBytes, max(fitted, used - max(0, added)))
+        return fitted
     }
 
     public func keepsHistory(used: Int64, free: Int64?) -> Bool {
