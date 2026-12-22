@@ -35,14 +35,19 @@ extension SCShareableContent {
 
     func screenWindows() -> [ScreenWindow] {
         windows.map { window in
-            ScreenWindow(
+            let title = window.title ?? ""
+            var listed = ScreenWindow(
                 windowID: window.windowID,
                 processID: window.owningApplication?.processID ?? ScreenWindow.noOwner,
-                title: window.title ?? "",
+                title: title,
                 frame: window.frame,
                 isOnScreen: window.isOnScreen,
                 layer: window.windowLayer
             )
+            listed.titleWithoutSoundMark = window.owningApplication.flatMap {
+                SoundMark.removed(from: title, bundleID: $0.bundleIdentifier)
+            }
+            return listed
         }
     }
 

@@ -19,7 +19,11 @@ public struct WindowPlace: Equatable, Sendable {
             BrowserWindowAddresses.isSamePlace(frame, listed.frame)
         else { return false }
         if title.isEmpty && listed.title.isEmpty { return true }
-        return BrowserWindowAddresses.titleMatches(accessibility: title, windowList: listed.title)
+        return BrowserWindowAddresses.titleMatches(
+            accessibility: title,
+            windowList: listed.title,
+            withoutSoundMark: SoundMark.removed(from: listed.title, processID: processID)
+        )
     }
 }
 
