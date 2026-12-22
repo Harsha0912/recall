@@ -283,8 +283,8 @@ extension MeetingAudioInputTests {
         let generation = input.bufferedGeneration
         let pause = Task { await recorder.apply(RecordingState(paused: true)) }
         #expect(await eventually(within: 5) { source.hasStopped })
+        #expect(await eventually(within: 5) { !mic.isRunning })
         #expect(source.base.isRunning)
-        #expect(!mic.isRunning)
         #expect(!input.allowsBufferedAudio(generation: generation))
         source.stopTimer.setFiresAtOnce(true)
         source.stopTimer.releaseAll()
