@@ -87,6 +87,7 @@ final class TimelinePlayerModel {
     private let refreshDelay: Duration
     private let watchWindow: (hold: Duration, settle: Duration)
     private let speechBackoff: Duration
+    private let cleanupDelay: Duration
     private let now: @MainActor () -> Date
     private var items: [SearchItem] = []
     private var context: CaptureContext?
@@ -104,6 +105,7 @@ final class TimelinePlayerModel {
     private var reloadTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
+    private var cleanupTask: Task<Void, Never>?
     private var speechStamps: [Int: FrameStamp] = [:]
     private var probes: [Int: Int] = [:]
     private var reloading = false
@@ -131,6 +133,7 @@ final class TimelinePlayerModel {
         refreshDelay: Duration = .milliseconds(500),
         watchWindow: (hold: Duration, settle: Duration) = (.seconds(2), .seconds(10)),
         speechBackoff: Duration = .seconds(5),
+        cleanupDelay: Duration = .seconds(2),
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.makeSound = makeSound
@@ -139,6 +142,7 @@ final class TimelinePlayerModel {
         self.refreshDelay = refreshDelay
         self.watchWindow = watchWindow
         self.speechBackoff = speechBackoff
+        self.cleanupDelay = cleanupDelay
         self.now = now
     }
 
@@ -251,6 +255,7 @@ final class TimelinePlayerModel {
             showFrame()
             watchForFrames(token: token)
             watchSpeech(token: token)
+            watchCleanup(token: token)
         } catch {
             guard !Task.isCancelled, token == loadID, canAccess() else { return }
             fail()
@@ -560,6 +565,8 @@ final class TimelinePlayerModel {
         speechTask?.cancel()
         speechTask = nil
         speechStamps = [:]
+        cleanupTask?.cancel()
+        cleanupTask = nil
         if !reloading {
             reloadTask?.cancel()
             reloadTask = nil
@@ -700,6 +707,112 @@ final class TimelinePlayerModel {
             guard let self, !Task.isCancelled, token == self.loadID else { return }
             self.speechTask = nil
         }
+    }
+
+    private func watchCleanup(token: UUID) {
+        cleanupTask?.cancel()
+        let delay = cleanupDelay
+        cleanupTask = Task { [weak self] in
+            while (try? await Task.sleep(for: delay, tolerance: delay / 4)) != nil {
+                guard let self, token == self.loadID else { return }
+                await self.removeGone()
+            }
+        }
+    }
+
+    func removeGone() async {
+        guard let context, let shown = evidence, allowed() else { return }
+        let token = loadID
+        let picture = frame?.record
+        await reader.forgetDeleted(in: context.database)
+        guard !Task.isCancelled, token == loadID, allowed() else { return }
+        if localPicture == nil, localPending == nil { localScreen = LocalPlayScreen() }
+        let found = try? await shown.gone(
+            showing: picture,
+            sounding: Set(leases.keys).union(sounds?.ready.keys.map { $0 } ?? []),
+            database: context.database
+        )
+        guard let found, !Task.isCancelled, token == loadID, allowed(),
+            evidence?.selection == shown.selection
+        else { return }
+        guard !found.isEmpty else {
+            if localPicture != nil { showFrame(recheck: true) }
+            return
+        }
+        if let time = recent == nil ? place?.time : clock,
+            found.covers(time, in: shown.selection)
+        {
+            pause()
+        }
+        if found.frame, frame?.record == picture {
+            image = nil
+            held = nil
+        }
+        if recent != nil {
+            for _ in 0..<2 {
+                fetched = nil
+                await refreshRecent(evenCovered: true)
+                guard !Task.isCancelled, token == loadID else { return }
+                let kept = found.frame && frame?.record == picture
+                guard kept || evidence?.holds(found) == true else { return }
+            }
+            evidence = nil
+            showFrame()
+            return
+        }
+        do {
+            let left = try await shown.remaining(
+                of: items,
+                without: found,
+                briefly: around != nil,
+                database: context.database
+            )
+            let loaded = try await TimelineEvidence.load(items: left, context: context)
+            let local = await findLocal(in: loaded, window: nil, context: context)
+            guard !Task.isCancelled, token == loadID, allowed() else { return }
+            items = left
+            show(loaded, local: local, token: token)
+        } catch {
+            guard !Task.isCancelled, token == loadID, canAccess() else { return }
+            fail()
+        }
+    }
+
+    private func show(_ fresh: TimelineEvidence, local: Set<UInt32>, token: UUID) {
+        guard let old = evidence else { return }
+        var loaded = fresh
+        if !old.saving.isEmpty {
+            loaded.saving = TimelineEvidence.recent(loaded.selection, now: now())
+        }
+        let landing = loaded.selection.landing(from: old.selection, at: offset)
+        if !landing.inside { pause() }
+        drop(changedFrom: old.speech, to: loaded.speech)
+        evidence = loaded
+        offset = landing.offset
+        if preparing {
+            soundID = UUID()
+            quiet()
+            sounds = nil
+        }
+        silent = Self.silent(in: loaded).union(silent.filter { loaded.speech[$0] != nil })
+        if let ready = sounds?.ready, let place {
+            let wanted = soundPeriods(place.stretch, in: loaded).map(\.source).filter {
+                loaded.speech[$0] != nil && !silent.contains($0)
+            }
+            if sound != .on || wanted.allSatisfy({ ready[$0] != nil }) {
+                sounds?.stretch = place.stretch
+            } else {
+                quiet()
+                sounds = nil
+            }
+        }
+        if !hasSpeech { mute() }
+        probes = [:]
+        speechStamps = [:]
+        useLocal(local)
+        showFrame(recheck: true)
+        watchForFrames(token: token)
+        watchSpeech(token: token)
     }
 
     private func canHold(_ frame: TimelineFrame) -> Bool {
@@ -882,8 +995,9 @@ final class TimelinePlayerModel {
             picture.covers(current)
         {
             localAsked = time
-            localPicture = picture
             localStatus = nil
+            guard localPicture != picture || image == nil else { return }
+            localPicture = picture
             image = NSImage(cgImage: decoded, size: .zero)
             return
         }
@@ -1192,8 +1306,10 @@ extension TimelinePlayerModel {
         }
     }
 
-    func refreshRecent() async {
-        guard !replayCovered, let context, let mode = recent, allowed() else { return }
+    func refreshRecent(evenCovered: Bool = false) async {
+        guard evenCovered || !replayCovered, let context, let mode = recent, allowed() else {
+            return
+        }
         let token = loadID
         refreshes += 1
         let mine = refreshes
@@ -1272,7 +1388,7 @@ extension TimelinePlayerModel {
                 offset = min(max(kept.timeIntervalSince(window.start), 0), window.duration)
             }
             loading = false
-            askSave(window)
+            if !replayCovered { askSave(window) }
             showFrame(recheck: true)
         } catch {
             guard !Task.isCancelled, token == loadID, mine > applied, canAccess() else { return }
@@ -1368,6 +1484,7 @@ extension TimelinePlayerModel {
             stop()
             return
         }
+        watchCleanup(token: token)
         guard !replayCovered, liveTask == nil else { return }
         guard evidence != nil else {
             fail()

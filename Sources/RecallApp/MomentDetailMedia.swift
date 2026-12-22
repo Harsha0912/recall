@@ -195,6 +195,15 @@ final class MomentDetailMemoryMovie: NSObject, AVAssetResourceLoaderDelegate, @u
 actor MomentMovieReader {
     private var cached: (segment: VideoSegment, movie: MomentDetailMemoryMovie)?
 
+    func forgetDeleted(in database: RecallDatabase) {
+        guard let segment = cached?.segment, let id = segment.id,
+            let saved = try? database.video.segment(id: id), saved == segment
+        else {
+            cached = nil
+            return
+        }
+    }
+
     func image(
         frame: FrameRecord,
         momentID: UUID,

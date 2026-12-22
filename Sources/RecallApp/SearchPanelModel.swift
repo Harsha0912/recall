@@ -774,6 +774,36 @@ final class SearchPanelModel: ObservableObject {
         return true
     }
 
+    func watchRows(
+        using search: PanelSearch,
+        every interval: Duration = .seconds(2),
+        allowed: @MainActor () -> Bool = { true }
+    ) async {
+        while !Task.isCancelled {
+            if allowed() { await dropGoneRows(using: search) }
+            do { try await Task.sleep(for: interval, tolerance: interval / 4) } catch { return }
+        }
+    }
+
+    func dropGoneRows(using search: PanelSearch) async {
+        let asked = items
+        guard !asked.isEmpty, !listCovered, marks.phase == .idle,
+            let present = try? await search.present(asked), !Task.isCancelled,
+            !listCovered, marks.phase == .idle
+        else { return }
+        var gone: [PanelRowKey: SearchItem.Source] = [:]
+        for item in asked where !present.has(item.source) { gone[item.rowKey] = item.source }
+        guard !gone.isEmpty else { return }
+        let chosen = items.indices.contains(selection) ? items[selection].rowKey : nil
+        let left = items.filter { gone[$0.rowKey] != $0.source }
+        guard left.count < items.count else { return }
+        let index = chosen.flatMap { key in left.firstIndex { $0.rowKey == key } }
+        items = left
+        selection = index ?? min(selection, max(left.count - 1, 0))
+        if chosen != nil, index == nil { selectionLostAt = clock() }
+        reachedRow(min(furthest, max(left.count - 1, 0)))
+    }
+
     @discardableResult
     func renew(
         with page: PanelPage,
