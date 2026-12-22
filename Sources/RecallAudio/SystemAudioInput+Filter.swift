@@ -448,7 +448,7 @@ extension SystemAudioInput {
             )
         }
         if !meeting.isManual {
-            guard let app = meeting.approvedApp,
+            guard let app = meeting.app(for: generation),
                 apps.filter({ $0.processID == app.processID }) == [app],
                 SystemAudioExclusions.processIDs(
                     running: [(app.processID, app.bundleID)],

@@ -1,0 +1,204 @@
+import Foundation
+import RecallKit
+import RecallStorage
+import Testing
+import os
+
+@testable import RecallApp
+
+@MainActor
+struct MeetingCoverageTests {
+    private let teams = MeetingEndpoint(app: .teams, pid: 12)
+    private let zoom = MeetingEndpoint(app: .zoom, pid: 14)
+    private let webex = MeetingEndpoint(app: .webex, pid: 16)
+
+    @MainActor
+    private final class Fixture {
+        let origin = ContinuousClock.Instant.now
+        let start = Date(timeIntervalSince1970: 10_000)
+        var second = 0
+        var available = true
+        var granted = true
+        var events = [String]()
+        var reports = [@Sendable (Bool) -> Void]()
+        let initial: [MeetingApp: MeetingPreference]
+        lazy var controller = MeetingController(
+            preferences: initial,
+            eligible: { [unowned self] in available },
+            save: { _, _ in },
+            renew: { [unowned self] _, _ in granted },
+            endAudio: { [unowned self] in events.append("discard") },
+            finishAudio: { [unowned self] report in
+                events.append("finish")
+                reports.append(report)
+                return { [unowned self] in events.append("withdraw") }
+            },
+            now: { [unowned self] in start.addingTimeInterval(Double(second)) },
+            clock: { [unowned self] in origin.advanced(by: .seconds(second)) },
+            schedulesChecks: false
+        )
+
+        init(_ initial: [MeetingApp: MeetingPreference] = [.teams: .always, .webex: .always]) {
+            self.initial = initial
+        }
+
+        func see(_ signal: MeetingSignal) throws {
+            second += 1
+            let check = try #require(controller.beginCheck())
+            controller.complete(check, signal: signal)
+        }
+
+        func incomplete() throws -> Bool {
+            controller.incompleteReviews.contains(try #require(controller.status.previous).id)
+        }
+
+        func settles(_ expected: Bool) async throws -> Bool {
+            for _ in 0..<200 where try incomplete() != expected {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return try incomplete() == expected
+        }
+    }
+
+    private func inCall(_ fixture: Fixture) throws {
+        try fixture.see(.confirmed(teams))
+        try fixture.see(.confirmed(teams))
+        #expect(fixture.events.isEmpty)
+    }
+
+    @Test func aCallThatEndsKeepsItsLastWordsAndClearsTheWarningOnceSaved() async throws {
+        for signal in [MeetingSignal.none, .uncertain, .possible(teams), .confirmed(webex)] {
+            let fixture = Fixture()
+            try inCall(fixture)
+            try fixture.see(signal)
+            #expect(fixture.events == ["finish"])
+            #expect(try fixture.incomplete())
+            fixture.reports[0](true)
+            #expect(try await fixture.settles(false))
+            fixture.reports[0](false)
+            #expect(try await fixture.settles(true))
+        }
+    }
+
+    enum Stop: CaseIterable {
+        case lockOrPause, unavailableAtTheEnd, stopNotes, turnedOff, denied, stalled
+    }
+
+    @Test(arguments: Stop.allCases)
+    func aPrivacyStopDiscardsAndLeavesTheReviewIncomplete(_ stop: Stop) throws {
+        let fixture = Fixture()
+        let controller = fixture.controller
+        try inCall(fixture)
+        switch stop {
+        case .lockOrPause: controller.suspend()
+        case .unavailableAtTheEnd:
+            let check = try #require(controller.beginCheck())
+            fixture.available = false
+            controller.complete(check, signal: .none)
+        case .stopNotes: controller.stop(try #require(controller.status.episode))
+        case .turnedOff: controller.set(.off, for: .teams)
+        case .denied:
+            fixture.granted = false
+            try fixture.see(.confirmed(teams))
+        case .stalled:
+            fixture.second += 3
+            _ = controller.beginCheck()
+        }
+        #expect(fixture.events == ["discard"])
+        #expect(try fixture.incomplete())
+        controller.suspend(forget: true)
+        #expect(controller.incompleteReviews.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func withdrawingConsentWhileTheEndIsSavingDiscardsIt(turnedOff: Bool) async throws {
+        let fixture = Fixture()
+        try inCall(fixture)
+        try fixture.see(.none)
+        fixture.controller.set(.off, for: .webex)
+        #expect(fixture.events == ["finish"])
+        if turnedOff {
+            fixture.controller.set(.off, for: .teams)
+        } else {
+            fixture.controller.suspend()
+        }
+        #expect(fixture.events == ["finish", "withdraw"])
+        #expect(try fixture.incomplete())
+    }
+
+    @Test func turningOffTheEndedAppLeavesTheNextCallRecording() throws {
+        let fixture = Fixture()
+        try inCall(fixture)
+        try fixture.see(.confirmed(webex))
+        try fixture.see(.confirmed(webex))
+        #expect(fixture.controller.status.active == webex)
+        fixture.controller.set(.off, for: .teams)
+        #expect(fixture.events == ["finish", "withdraw"])
+        try fixture.see(.confirmed(webex))
+        #expect(fixture.controller.status.active == webex)
+    }
+
+    @Test func anInterruptionAfterTheEndIsSavedLeavesItAlone() async throws {
+        let fixture = Fixture()
+        try inCall(fixture)
+        try fixture.see(.none)
+        fixture.reports[0](true)
+        #expect(try await fixture.settles(false))
+        fixture.controller.suspend()
+        #expect(fixture.events == ["finish"])
+        #expect(try !fixture.incomplete())
+    }
+
+    @Test func aMicrophoneOnlyReviewHasNoAudioToLose() throws {
+        let fixture = Fixture([.zoom: .ask])
+        try fixture.see(.possible(zoom))
+        let offer = try #require(fixture.controller.status.offer)
+        fixture.controller.respond(to: offer, accept: true)
+        try fixture.see(.possible(zoom))
+        try fixture.see(.possible(zoom))
+        try fixture.see(.none)
+        #expect(fixture.events.isEmpty)
+        #expect(try !fixture.incomplete())
+    }
+
+    @Test func theReviewSaysItsCoverageIsIncompleteUntilTheEndIsSaved() async throws {
+        let fixture = try PanelSearchFixture()
+        defer { fixture.clean() }
+        let start = fixture.start
+        let range = try #require(
+            MeetingNotesRange(start: start, end: start.addingTimeInterval(20))
+        )
+        var missing = true
+        let model = MeetingNotesModel(
+            context: fixture.context,
+            range: range,
+            app: .teams,
+            isIncomplete: { missing },
+            canAccess: { true }
+        )
+        func settled() async throws {
+            for _ in 0..<200 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(!model.loading)
+        }
+        try fixture.context.database.transcripts.insert(
+            TranscriptRecord(
+                stream: .system,
+                startedAt: start.addingTimeInterval(4),
+                endedAt: start.addingTimeInterval(6),
+                text: "I will check the press proof."
+            )
+        )
+        model.refresh()
+        try await settled()
+        #expect(model.incomplete)
+        #expect(model.draft.notes.contains("Only part of the transcript was available."))
+        #expect(model.contextText.hasSuffix(MeetingNotesModel.incompleteNote))
+        missing = false
+        model.checkCoverage()
+        try await settled()
+        #expect(!model.incomplete)
+        #expect(!model.draft.notes.contains("Only part of the transcript was available."))
+        #expect(!model.contextText.contains(MeetingNotesModel.incompleteNote))
+        model.clear()
+    }
+}

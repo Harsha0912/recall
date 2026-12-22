@@ -1,0 +1,745 @@
+import Foundation
+import RecallCore
+import Testing
+import os
+
+@testable import RecallAudio
+@testable import RecallStorage
+
+private struct WordsOnly: SpeechCheck {
+    func verdict(on samples: [Float]) async -> SpeechVerdict {
+        samples.allSatisfy { $0 == 0.5 || $0 == 0 } ? .noSpeech : .speech
+    }
+}
+
+private struct EndingCall {
+    let app = ListedApp(processID: 10, bundleID: "com.example.meeting")
+    let next = ListedApp(processID: 20, bundleID: "com.example.other-meeting")
+    let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+    let survey = FakeSurvey(AudioSilence(bundleIDs: []))
+    let windows = FakeWindowEvents()
+    let deadline = TestTimer()
+    let control = OSAllocatedUnfairLock(initialState: RecordingState())
+    let epoch = OSAllocatedUnfairLock<Int?>(initialState: 0)
+    let onControl = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    let reports = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    let handler = CollectingHandler()
+    let context: CaptureContext
+    let source: FakeSystemAudioSource
+    let input: SystemAudioInput
+    let recorder: AudioRecorder
+
+    init(handler other: (any AudioChunkHandler)? = nil, context: CaptureContext? = nil) throws {
+        let (clock, survey, control, epoch) = (clock, survey, control, epoch)
+        let onControl = onControl
+        let deadline = deadline
+        let source = FakeSystemAudioSource(apps: [app, next], heard: { clock.heard(at: $0) })
+        self.source = source
+        self.context = try context ?? makeTestContext()
+        input = SystemAudioInput(
+            silencedApps: { await survey.answer() },
+            source: source,
+            audioEpoch: { epoch.withLock { $0 } },
+            savedControl: {
+                onControl.withLock { $0 }?()
+                return control.withLock { $0 }
+            },
+            windowEvents: windows,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil,
+            deadline: SurveyDeadline(sleep: { _ in await deadline.wait() }),
+            ledger: AudioHoldLedger(write: { _ in })
+        )
+        recorder = AudioRecorder(
+            context: self.context,
+            chunkHandler: other ?? handler,
+            inputs: [.system: input],
+            options: AudioRecorderOptions(streams: [.system]),
+            timing: .fast,
+            workFolder: self.context.dataDirectory.appendingPathComponent("work"),
+            watchesSleep: false,
+            speechCheck: WordsOnly(),
+            now: { clock.instant }
+        )
+    }
+
+    func at(_ seconds: Double) -> Date { clock.wall(at: seconds) }
+
+    func confirm(at second: Int, continuing: Bool = true) {
+        clock.set(at(Double(second)))
+        recorder.updateMeetingAudio(
+            bundleID: app.bundleID,
+            pid: app.processID,
+            continuing: continuing
+        )
+    }
+
+    private var acceptsSound: Bool {
+        input.lock.withLock {
+            input.appliedFilter == .only(app) && input.filterTask == nil
+        }
+    }
+
+    func startsRecording() async -> Bool {
+        await eventually(within: 10) {
+            guard acceptsSound else { return false }
+            return await recorder.statusLine().hasPrefix("system recording")
+        }
+    }
+
+    func talk(
+        _ seconds: Double = 3.7,
+        from start: Double = 10,
+        quiet: Double = 0,
+        lastSurvey: Double = 13,
+        closing: [Float] = []
+    ) async throws {
+        input.meeting.useManual(false)
+        confirm(at: 0, continuing: false)
+        try await recorder.start()
+        try #require(await startsRecording())
+        for second in 1...14 {
+            confirm(at: second)
+            if second == Int(start) {
+                source.push(
+                    TestAudio.syllables(seconds: seconds) + TestAudio.silence(seconds: quiet),
+                    startingAt: at(start)
+                )
+            }
+            if Double(second) == lastSurvey { await input.refreshFilter() }
+        }
+        source.push(closing, startingAt: at(14.2))
+        if lastSurvey > 14 {
+            clock.set(at(lastSurvey))
+            await input.refreshFilter()
+        }
+        clock.set(at(15))
+    }
+
+    func hangUp() {
+        let reports = reports
+        recorder.finishMeetingAudio { complete in reports.withLock { $0.append(complete) } }
+    }
+
+    func report(_ count: Int = 1) async -> Bool? {
+        guard await eventually(within: 10, { reports.withLock { $0.count } >= count }) else {
+            return nil
+        }
+        return reports.withLock { $0.last }
+    }
+
+    func saved() throws -> [AudioSegment] {
+        try context.database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+    }
+
+    func files() throws -> Int {
+        MediaSweep.files(under: try context.mediaFiles.store().folder.root).count
+    }
+
+    func close() async {
+        survey.stopHanging()
+        deadline.releaseAll()
+        await recorder.stop()
+        await recorder.waitForChunkHandler()
+        try? FileManager.default.removeItem(at: context.dataDirectory)
+    }
+}
+
+struct MeetingEndTests {
+    @Test(arguments: [13.0, 14.0, 14.9])
+    func theLastSentenceBeforeTheCallEndsIsSaved(lastSurvey: Double) async throws {
+        let call = try EndingCall()
+        try await call.talk(
+            lastSurvey: lastSurvey,
+            closing: Array(repeating: 0.5, count: 8000)
+        )
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(!call.source.isRunning)
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.startedAt <= call.at(10))
+        #expect(clip.endedAt >= call.at(13.7))
+        #expect(clip.endedAt <= call.at(14))
+        #expect(await eventually(within: 10) { !call.handler.chunks.isEmpty })
+        let samples = call.handler.chunks.flatMap(\.samples)
+        #expect(!samples.contains(0.5))
+        #expect(samples.count >= Int(3.7 * TestAudio.rate))
+        await call.close()
+    }
+
+    @Test func theLastSentenceReachesTheTranscriptAfterReopening() async throws {
+        let base = try makeTestContext()
+        let url = base.dataDirectory.appendingPathComponent("call.db")
+        let keys = InMemoryKeyStore()
+        let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let context = CaptureContext(
+            config: base.config,
+            hardware: base.hardware,
+            database: database,
+            mediaFiles: base.mediaFiles
+        )
+        let line = "I will move the calendar invite to Wednesday at noon."
+        let pipeline = TranscriptionPipeline(
+            engine: ScriptedEngine { samples in
+                let end = Double(samples.count) / TestAudio.rate
+                return [TranscriptSegment(start: 1, end: min(4.7, end), text: line)]
+            },
+            makeDiarizer: { _ in nil },
+            database: database,
+            storedAudio: FakeStoredAudio()
+        )
+        let call = try EndingCall(handler: pipeline, context: context)
+        try await call.talk()
+        call.hangUp()
+        #expect(await call.report() == true)
+        await call.recorder.stop()
+        await call.recorder.waitForChunkHandler()
+        await pipeline.waitUntilIdle()
+        let reopened = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let rows = try reopened.transcripts.segments(
+            startedFrom: call.at(0),
+            to: call.at(14),
+            speaker: nil,
+            limit: 10,
+            withTextOnly: true,
+            micOnly: false
+        )
+        #expect(rows.map(\.text) == [line])
+        #expect(rows.allSatisfy { $0.endedAt <= call.at(14) })
+        await call.close()
+    }
+
+    enum PrivacyStop: CaseIterable, Sendable {
+        case pause, savedPause, lock, lockThenUnlock, stopNotes, callMode, sleep, quit
+        case permission, excluded, privateWindow, appGone, delete
+    }
+
+    private func apply(_ stop: PrivacyStop, to call: EndingCall) async {
+        switch stop {
+        case .pause: await call.recorder.apply(RecordingState(paused: true))
+        case .savedPause: call.control.withLock { $0.paused = true }
+        case .lock: call.epoch.withLock { $0 = nil }
+        case .lockThenUnlock: call.epoch.withLock { $0 = 1 }
+        case .stopNotes: call.recorder.endMeetingAudio()
+        case .callMode: await call.recorder.apply(RecordingState(callMode: true))
+        case .sleep: await call.recorder.setAsleep(true, start: 1)
+        case .quit: await call.recorder.stop()
+        case .permission: call.source.setPermission(.missing("Screen Recording"))
+        case .excluded: call.survey.set(AudioSilence(bundleIDs: [call.app.bundleID]))
+        case .privateWindow: call.survey.set(AudioSilence(bundleIDs: [], everything: true))
+        case .appGone: call.source.setApps([call.next])
+        case .delete: await call.recorder.discardBuffered()
+        }
+    }
+
+    @Test(arguments: PrivacyStop.allCases)
+    func aPrivacyStopJustBeforeTheEndDiscardsTheClip(_ stop: PrivacyStop) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        if stop == .privateWindow || stop == .excluded { call.windows.fire() }
+        await apply(stop, to: call)
+        call.hangUp()
+        if stop == .delete {
+            _ = await call.report()
+        } else {
+            #expect(await call.report() == false)
+        }
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test(arguments: PrivacyStop.allCases)
+    func aPrivacyStopDuringTheFinalCheckDiscardsTheClip(_ stop: PrivacyStop) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        #expect(!call.source.isRunning)
+        let stopping = Task { await apply(stop, to: call) }
+        if [.pause, .callMode, .sleep, .quit, .stopNotes].contains(stop) {
+            #expect(await eventually(within: 10) { !call.input.meeting.isEnding })
+        } else {
+            await stopping.value
+        }
+        call.survey.stopHanging()
+        await stopping.value
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test(arguments: [PrivacyStop.savedPause, .lock, .lockThenUnlock, .permission, .stopNotes])
+    func aPrivacyStopDuringTheSaveRemovesTheClip(_ stop: PrivacyStop) async throws {
+        let base = try makeTestContext()
+        let onSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let call = try EndingCall(context: saving(in: base, onSave: onSave))
+        onSave.withLock {
+            $0 = { [control = call.control, epoch = call.epoch, call] in
+                switch stop {
+                case .savedPause: control.withLock { $0.paused = true }
+                case .lock: epoch.withLock { $0 = nil }
+                case .lockThenUnlock: epoch.withLock { $0 = 1 }
+                case .permission: call.source.setPermission(.missing("Screen Recording"))
+                default: call.recorder.endMeetingAudio()
+                }
+            }
+        }
+        try await call.talk()
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    private func saving(
+        in base: CaptureContext,
+        onSave: OSAllocatedUnfairLock<(@Sendable () -> Void)?>
+    ) -> CaptureContext {
+        CaptureContext(
+            config: base.config,
+            hardware: base.hardware,
+            database: base.database,
+            mediaFiles: LazyMediaFiles {
+                onSave.withLock { $0 }?()
+                return try base.mediaFiles.store()
+            }
+        )
+    }
+
+    @Test func aCallEndingWhileAnEarlierClipIsSavingKeepsThatClipWhole() async throws {
+        let base = try makeTestContext()
+        let onSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let call = try EndingCall(context: saving(in: base, onSave: onSave))
+        onSave.withLock { $0 = { [call] in call.hangUp() } }
+        try await call.talk(2, from: 9, quiet: 3.8, lastSurvey: 14.9)
+        #expect(await call.report() == true)
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.endedAt > call.at(13.7))
+        #expect(clip.endedAt <= call.at(14))
+        await call.close()
+        #expect(call.handler.chunks.count == 1)
+    }
+
+    @Test func withdrawingConsentDuringTheFinalCheckDiscardsOnlyThatCall() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        let reports = call.reports
+        let withdraw = call.recorder.finishMeetingAudio { complete in
+            reports.withLock { $0.append(complete) }
+        }
+        call.recorder.updateMeetingAudio(bundleID: call.next.bundleID, pid: call.next.processID)
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        withdraw()
+        call.survey.stopHanging()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        #expect(await eventually(within: 10) { call.source.isRunning })
+        #expect(call.input.meeting.approvedApp == call.next)
+        await call.close()
+    }
+
+    @Test func aClipRemovedBeforeTheReportIsNotCalledComplete() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        let segments = call.context.database.audioSegments
+        call.onControl.withLock {
+            $0 = {
+                let rows = try? segments.segments(from: .distantPast, to: .distantFuture)
+                for row in rows ?? [] {
+                    if let id = row.id { _ = try? segments.delete(id: id) }
+                }
+            }
+        }
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    @Test func aPauseBeforeTranscriptionMarksTheReviewIncompleteAgain() async throws {
+        let engine = GatedEngine()
+        let context = try makeTestContext()
+        let pipeline = TranscriptionPipeline(
+            engine: engine,
+            makeDiarizer: { _ in nil },
+            database: context.database,
+            storedAudio: FakeStoredAudio()
+        )
+        let call = try EndingCall(handler: pipeline, context: context)
+        let earlier = try insertAudioSegment(context.database, startedAt: call.at(-60))
+        var blocker = AudioChunk(stream: .system, startedAt: call.at(-60), samples: loudSecond)
+        blocker.audioSegment = earlier
+        let blocking = blocker
+        Task { try? await pipeline.handle(blocking) }
+        #expect(await eventually(within: 10) { await engine.waitingCount == 1 })
+        try await call.talk()
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(try call.saved().count == 2)
+        await call.recorder.apply(RecordingState(paused: true))
+        #expect(await call.report(2) == false)
+        #expect(try call.saved().map(\.id) == [earlier.id])
+        await engine.openGate()
+        await call.close()
+    }
+
+    @Test func aStalledPrivacyCheckSavesNothingAndTheNextCallStillRecords() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        call.deadline.setFiresAtOnce(true)
+        call.deadline.releaseAll()
+        #expect(await call.report() == false)
+        call.deadline.setFiresAtOnce(false)
+        #expect(try call.saved().isEmpty)
+        call.survey.stopHanging()
+        call.confirm(at: 20, continuing: false)
+        try #require(await call.startsRecording())
+        call.source.push(TestAudio.syllables(seconds: 2), startingAt: call.at(20))
+        call.confirm(at: 22)
+        call.hangUp()
+        #expect(await call.report(2) == true)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test func aFailedWriteIsReportedAndLeavesNoFile() async throws {
+        let base = try makeTestContext()
+        let url = base.dataDirectory.appendingPathComponent("busy.db")
+        let keys = InMemoryKeyStore()
+        let database = try RecallDatabase(databaseURL: url, keyStore: keys)
+        let writer = try RecallDatabase(databaseURL: url, keyStore: keys)
+        database.database.setBusyTimeout(milliseconds: 0)
+        let call = try EndingCall(
+            context: CaptureContext(
+                config: base.config,
+                hardware: base.hardware,
+                database: database,
+                mediaFiles: base.mediaFiles
+            )
+        )
+        try await call.talk()
+        try writer.database.execute("BEGIN IMMEDIATE")
+        call.hangUp()
+        #expect(await call.report() == false)
+        try writer.database.execute("COMMIT")
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        #expect(PendingMediaRows.count(in: try base.mediaFiles.store().folder) == 0)
+        await call.close()
+    }
+
+    @Test func anotherCallStartingAtOnceKeepsBothClipsApart() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        call.recorder.updateMeetingAudio(bundleID: call.next.bundleID, pid: call.next.processID)
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        call.survey.stopHanging()
+        #expect(await call.report() == true)
+        try #require(await eventually(within: 10) { call.source.isRunning })
+        #expect(call.source.filters.last == .only(call.next))
+        let clip = try #require(try call.saved().first)
+        #expect(clip.endedAt <= call.at(14))
+        #expect(clip.endedAt >= call.at(13.7))
+        await call.close()
+    }
+
+    @Test func speechCutAtTheLastConfirmationIsKeptUpToItAndReported() async throws {
+        let call = try EndingCall()
+        try await call.talk(4.8)
+        call.hangUp()
+        #expect(await call.report() == false)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.endedAt <= call.at(14))
+        #expect(clip.endedAt > call.at(13.8))
+        await call.close()
+    }
+
+    @Test(arguments: [true, false])
+    func wordsAfterTheLastConfirmationAreCutAndReported(afterSpeech: Bool) async throws {
+        let call = try EndingCall()
+        try await call.talk(
+            afterSpeech ? 3.7 : 0,
+            quiet: afterSpeech ? 0 : 4.2,
+            closing: TestAudio.syllables(seconds: 0.75)
+        )
+        call.hangUp()
+        #expect(await call.report() == false)
+        let saved = try call.saved()
+        #expect(saved.count == (afterSpeech ? 1 : 0))
+        #expect(saved.allSatisfy { $0.endedAt <= call.at(14) })
+        await call.close()
+    }
+
+    @Test func aWindowChangeBeforeTheEndDropsWhatFollowedIt() async throws {
+        let call = try EndingCall()
+        try await call.talk(lastSurvey: 12)
+        call.clock.set(call.at(13))
+        call.windows.fire()
+        call.clock.set(call.at(15))
+        call.hangUp()
+        #expect(await call.report() == false)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.endedAt <= call.at(13.01))
+        await call.close()
+    }
+
+    @Test func lateWordsDroppedAfterAWindowChangeAreReported() async throws {
+        let call = try EndingCall()
+        try await call.talk(closing: TestAudio.syllables(seconds: 0.7))
+        call.clock.set(call.at(14.2))
+        call.windows.fire()
+        call.clock.set(call.at(15))
+        call.hangUp()
+        #expect(await call.report() == false)
+        let clip = try #require(try call.saved().first)
+        #expect(clip.endedAt >= call.at(13.7))
+        #expect(clip.endedAt <= call.at(14))
+        await call.close()
+    }
+
+    @Test func soundAfterTheEndIsNeverAccepted() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        call.source.push(Array(repeating: 0.5, count: 16_000), startingAt: call.at(13))
+        call.survey.stopHanging()
+        #expect(await call.report() == true)
+        await call.close()
+        #expect(!call.handler.chunks.flatMap(\.samples).contains(0.5))
+        #expect(call.handler.chunks.count == 1)
+    }
+
+    @Test func aCallWithoutSpeechIsComplete() async throws {
+        let call = try EndingCall()
+        try await call.talk(0)
+        call.hangUp()
+        #expect(await call.report() == true)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+
+    @Test func anExpiredOrMissingCallCannotBeFinished() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.clock.set(call.at(17))
+        call.hangUp()
+        #expect(await call.report() == false)
+        call.hangUp()
+        #expect(await call.report(2) == false)
+        #expect(try call.saved().isEmpty)
+        await call.close()
+    }
+}
+
+private struct CancelledEnding {
+    let call: EndingCall
+    let queue: ChunkQueue
+    let stream: StreamRecorder
+    let generation: Int
+
+    init(context: CaptureContext? = nil) async throws {
+        let call = try EndingCall(context: context)
+        self.call = call
+        queue = ChunkQueue(handler: call.handler)
+        stream = StreamRecorder(
+            input: call.input,
+            saver: AudioSegmentSaver(
+                database: call.context.database,
+                mediaFiles: call.context.mediaFiles,
+                workFolder: call.context.dataDirectory.appendingPathComponent("direct")
+            ),
+            chunker: AudioChunker(
+                stream: .system,
+                rules: AudioRecorderOptions(streams: [.system]).rules,
+                replayCut: .standard
+            ),
+            timing: .fast,
+            speechCheck: WordsOnly(),
+            isAway: { false },
+            now: { [clock = call.clock] in clock.instant }
+        )
+        let meeting = call.input.meeting
+        meeting.useManual(false)
+        call.clock.set(call.at(0))
+        try #require(meeting.renew(call.app))
+        await stream.turnOn(sendingTo: queue)
+        try #require(await stream.status().hasPrefix("recording"))
+        for second in 1...14 {
+            call.clock.set(call.at(Double(second)))
+            try #require(meeting.renew(call.app, continuing: true))
+            if second == 10 {
+                call.source.push(TestAudio.syllables(seconds: 3.7), startingAt: call.at(10))
+            }
+            if second == 13 { await call.input.refreshFilter() }
+        }
+        call.clock.set(call.at(15))
+        generation = meeting.generation
+        try #require(call.input.finishMeeting() == generation)
+    }
+
+    func end() -> Task<Void, Never> {
+        Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await stream.turnOff(keepingOpenChunk: true)
+        }
+    }
+
+    func close() async {
+        call.survey.stopHanging()
+        call.deadline.releaseAll()
+        call.input.meeting.end()
+        await stream.turnOff(keepingOpenChunk: false)
+        queue.finish()
+        await queue.waitUntilDone()
+        try? FileManager.default.removeItem(at: call.context.dataDirectory)
+    }
+
+    func expectNothingKept() async throws {
+        #expect(await stream.endedMeeting(generation)?.complete == false)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+}
+
+struct CancelledMeetingEndTests {
+    enum Stop: CaseIterable, Sendable {
+        case grantCleared, consentWithdrawn, savedPause, lock, lockThenUnlock, permission
+        case excluded, privateWindow, appGone, delete, turnedOff
+    }
+
+    private func apply(_ stop: Stop, to ending: CancelledEnding) async {
+        let call = ending.call
+        switch stop {
+        case .grantCleared: call.input.meeting.end()
+        case .consentWithdrawn: call.input.meeting.closeEnding(generation: ending.generation)
+        case .savedPause: call.control.withLock { $0.paused = true }
+        case .lock: call.epoch.withLock { $0 = nil }
+        case .lockThenUnlock: call.epoch.withLock { $0 = 1 }
+        case .permission: call.source.setPermission(.missing("Screen Recording"))
+        case .excluded: call.survey.set(AudioSilence(bundleIDs: [call.app.bundleID]))
+        case .privateWindow: call.survey.set(AudioSilence(bundleIDs: [], everything: true))
+        case .appGone: call.source.setApps([call.next])
+        case .delete: await ending.stream.discardOpenChunk()
+        case .turnedOff: await ending.stream.turnOff(keepingOpenChunk: false)
+        }
+    }
+
+    @Test func aCancelledTaskStillSavesTheLastWords() async throws {
+        let ending = try await CancelledEnding()
+        await ending.end().value
+        let result = try #require(await ending.stream.endedMeeting(ending.generation))
+        #expect(result.complete)
+        #expect(result.segments.count == 1)
+        let saved = try ending.call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.endedAt >= ending.call.at(13.7))
+        #expect(clip.endedAt <= ending.call.at(14))
+        await ending.close()
+        #expect(ending.call.handler.chunks.count == 1)
+    }
+
+    @Test(arguments: Stop.allCases)
+    func aPrivacyStopDuringTheCheckStillDiscardsTheClip(_ stop: Stop) async throws {
+        let ending = try await CancelledEnding()
+        ending.call.survey.hang()
+        let task = ending.end()
+        try #require(await eventually(within: 10) { ending.call.survey.isWaiting })
+        await apply(stop, to: ending)
+        ending.call.survey.stopHanging()
+        await task.value
+        try await ending.expectNothingKept()
+    }
+
+    @Test(arguments: [
+        Stop.grantCleared, .consentWithdrawn, .savedPause, .lock, .lockThenUnlock, .permission,
+    ])
+    func aPrivacyStopDuringTheSaveStillRemovesTheClip(_ stop: Stop) async throws {
+        let base = try makeTestContext()
+        let onSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        let saves = OSAllocatedUnfairLock(initialState: 0)
+        let ending = try await CancelledEnding(
+            context: CaptureContext(
+                config: base.config,
+                hardware: base.hardware,
+                database: base.database,
+                mediaFiles: LazyMediaFiles {
+                    onSave.withLock { $0 }?()
+                    return try base.mediaFiles.store()
+                }
+            )
+        )
+        onSave.withLock {
+            $0 = { [call = ending.call, generation = ending.generation] in
+                saves.withLock { $0 += 1 }
+                switch stop {
+                case .consentWithdrawn: call.input.meeting.closeEnding(generation: generation)
+                case .savedPause: call.control.withLock { $0.paused = true }
+                case .lock: call.epoch.withLock { $0 = nil }
+                case .lockThenUnlock: call.epoch.withLock { $0 = 1 }
+                case .permission: call.source.setPermission(.missing("Screen Recording"))
+                default: call.input.meeting.end()
+                }
+            }
+        }
+        await ending.end().value
+        #expect(saves.withLock { $0 } > 0)
+        try await ending.expectNothingKept()
+    }
+}
+
+struct MeetingClipTests {
+    private let end = ContinuousClock.now
+    private let rate = Int(TestAudio.rate)
+
+    private func cut(after seconds: Double, gap: Double = 0, rest: Int = 0) -> [Int?] {
+        let split = min(seconds, 0)
+        let clip = MeetingClip(
+            chunk: AudioChunk(
+                stream: .system,
+                startedAt: Date(),
+                samples: TestAudio.tone(seconds: 3)
+            ),
+            outcome: nil,
+            heard: [
+                HeardPiece(from: end - .seconds(10), until: end + .seconds(split)),
+                HeardPiece(from: end + .seconds(split + gap), until: end + .seconds(seconds)),
+            ],
+            samplesAfter: rest
+        )
+        let result = clip.ending(by: end, shortest: 1)
+        return [result.chunk?.samples.count, result.cut.count]
+    }
+
+    @Test func aClipIsCutAtTheEndOfTheCall() {
+        #expect(cut(after: 0) == [3 * rate, 0])
+        #expect(cut(after: -1) == [3 * rate, 0])
+        #expect(cut(after: 1) == [2 * rate, rate])
+        #expect(cut(after: 1.5, gap: 0.5) == [2 * rate, rate])
+        #expect(cut(after: 1.5, rest: rate / 2) == [2 * rate, rate])
+        #expect(cut(after: 0.5, rest: rate) == [3 * rate, 0])
+        #expect(cut(after: 2.5) == [nil, 3 * rate])
+        #expect(cut(after: 3) == [nil, 3 * rate])
+    }
+}

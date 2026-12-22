@@ -53,6 +53,10 @@ extension AudioSamples {
     }
 }
 
+enum MeetingEndCheck {
+    case complete, partial, unsafe
+}
+
 protocol AudioInput: AnyObject, Sendable {
     var bufferedGeneration: Int { get }
     func savePermission(generation: Int) -> AudioSavePermission
@@ -74,6 +78,14 @@ protocol AudioInput: AnyObject, Sendable {
     ) async throws
 
     func stop() async
+
+    func endingThrough(generation: Int) -> ContinuousClock.Instant?
+
+    func stopAtMeetingEnd(generation: Int) async -> MeetingEndCheck
+
+    func endingPermission(generation: Int) -> AudioSavePermission
+
+    func closeMeetingEnd(generation: Int)
 
     func statusNote() -> String?
 
@@ -105,6 +117,19 @@ extension AudioInput {
     ) async throws {
         try await start(onSamples: onSamples, onStop: onStop)
     }
+
+    func endingThrough(generation: Int) -> ContinuousClock.Instant? { nil }
+
+    func stopAtMeetingEnd(generation: Int) async -> MeetingEndCheck {
+        await stop()
+        return .unsafe
+    }
+
+    func endingPermission(generation: Int) -> AudioSavePermission {
+        AudioSavePermission(automatic: true) { false }
+    }
+
+    func closeMeetingEnd(generation: Int) {}
 
     func statusNote() -> String? { nil }
 

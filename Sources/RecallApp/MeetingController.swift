@@ -60,6 +60,7 @@ final class MeetingController {
     private(set) var preferences: [MeetingApp: MeetingPreference]
     private(set) var status = MeetingStatus()
     private(set) var monitoring = false
+    private(set) var incompleteReviews: Set<UUID> = []
     var configured: Bool { !enabled.isEmpty }
     var onStatus: (MeetingStatus) -> Void = { _ in }
     private let eligible: () -> Bool
@@ -67,6 +68,7 @@ final class MeetingController {
     private let save: (MeetingApp, MeetingPreference) -> Void
     private let renew: (MeetingEndpoint, Bool) -> Bool
     private let endAudio: () -> Void
+    private let finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)?
     private let now: () -> Date
     private let clock: () -> ContinuousClock.Instant
     private let schedulesChecks: Bool
@@ -80,6 +82,7 @@ final class MeetingController {
     private var lastSeen: Date?
     private var loop: Task<Void, Never>?
     private var closed = false
+    private var savingEnd: (id: UUID, app: MeetingApp, withdraw: () -> Void)?
 
     init(
         preferences: [MeetingApp: MeetingPreference],
@@ -88,6 +91,7 @@ final class MeetingController {
         save: @escaping (MeetingApp, MeetingPreference) -> Void,
         renew: @escaping (MeetingEndpoint, Bool) -> Bool,
         endAudio: @escaping () -> Void,
+        finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
         schedulesChecks: Bool = true
@@ -98,6 +102,7 @@ final class MeetingController {
         self.save = save
         self.renew = renew
         self.endAudio = endAudio
+        self.finishAudio = finishAudio
         self.now = now
         self.clock = clock
         self.schedulesChecks = schedulesChecks
@@ -115,6 +120,7 @@ final class MeetingController {
         let promote = preferences[app] == .ask && preference == .always
         revision = UUID()
         preferences[app] = preference
+        if savingEnd?.app == app, !promote { withdrawEnd() }
         if current?.app == app {
             if promote {
                 if let pending = consent.prompt { consent.accept(pending) }
@@ -209,7 +215,7 @@ final class MeetingController {
                 reconcile(fresh: false)
             case .none:
                 consent.observe(.none, preferences: preferences)
-                reconcile(fresh: false)
+                reconcile(fresh: false, callEnded: true)
             default:
                 interrupt()
             }
@@ -221,7 +227,7 @@ final class MeetingController {
         }
         lastSignal = instant
         consent.observe(signal, preferences: preferences)
-        reconcile(fresh: true)
+        reconcile(fresh: true, callEnded: true)
     }
 
     func respond(to offer: MeetingOffer, accept: Bool) {
@@ -256,29 +262,68 @@ final class MeetingController {
         suspend(forget: true)
     }
 
+    private func withdrawEnd() {
+        savingEnd?.withdraw()
+        savingEnd = nil
+    }
+
     private func interrupt(notice: MeetingNotice? = nil, forget: Bool = false) {
+        withdrawEnd()
         revision = UUID()
         lastSignal = nil
         consent.interrupt()
         reconcile(fresh: false, notice: notice, forget: forget)
     }
 
-    private func reconcile(fresh: Bool, notice: MeetingNotice? = nil, forget: Bool = false) {
+    private func finishCall(_ review: MeetingReview?, app: MeetingApp) {
+        guard let finishAudio else {
+            endAudio()
+            return
+        }
+        let id = UUID()
+        let withdraw = finishAudio { [weak self] complete in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.savingEnd?.id == id { self.savingEnd = nil }
+                guard let review else { return }
+                if complete {
+                    self.incompleteReviews.remove(review.id)
+                } else {
+                    self.incompleteReviews.insert(review.id)
+                }
+            }
+        }
+        savingEnd = (id, app, withdraw)
+    }
+
+    private func reconcile(
+        fresh: Bool,
+        notice: MeetingNotice? = nil,
+        forget: Bool = false,
+        callEnded: Bool = false
+    ) {
         var next = status
         let instant = clock()
         let date = now()
-        func finishActive() {
+        func finishActive(callEnded: Bool) {
             guard let active = next.active else { return }
-            if active.app != .zoom { endAudio() }
+            var review: MeetingReview?
             if let start, let end = lastSeen, end > start, end <= date {
-                next.previous = MeetingReview(id: UUID(), app: active.app, start: start, end: end)
+                let ended = MeetingReview(id: UUID(), app: active.app, start: start, end: end)
+                next.previous = ended
+                review = ended
+            }
+            if active.app != .zoom {
+                if let review { incompleteReviews.insert(review.id) }
+                if callEnded { finishCall(review, app: active.app) } else { endAudio() }
             }
             start = nil
             lastSeen = nil
             next.active = nil
         }
-        if next.active != consent.active { finishActive() }
+        if next.active != consent.active { finishActive(callEnded: callEnded) }
         if forget {
+            incompleteReviews = []
             next.previous = nil
             next.notice = nil
         }
@@ -291,14 +336,14 @@ final class MeetingController {
         if let endpoint = consent.active, fresh {
             let continuing = next.active == endpoint
             if endpoint.app != .zoom && !renew(endpoint, continuing) {
-                if continuing { finishActive() } else { endAudio() }
+                if continuing { finishActive(callEnded: false) } else { endAudio() }
                 revision = UUID()
                 lastSignal = nil
                 consent.interrupt()
                 next.notice = .audioStopped
             } else {
                 if !continuing { start = date }
-                lastSeen = date
+                lastSeen = now()
                 next.active = endpoint
                 next.notice = nil
             }
