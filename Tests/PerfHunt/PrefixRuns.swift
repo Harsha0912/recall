@@ -68,7 +68,7 @@ enum PrefixRuns {
         }
     }
 
-    static func run(_ path: String) throws {
+    static func run(_ path: String, limit: Int) throws {
         let database = try open(URL(fileURLWithPath: path))
         try plans(database)
         let words = [0, 3, 40, 900, 5_000].map { PerfText.words[$0] }
@@ -91,12 +91,12 @@ enum PrefixRuns {
                 for turn in 0..<2 {
                     let start = Date()
                     if (round + turn) % 2 == 0 {
-                        let hits = try database.moments.search(query, limit: 60)
+                        let hits = try database.moments.search(query, limit: limit)
                         old.append(Date().timeIntervalSince(start) * 1_000)
                         marks.insert(digest(hits))
                         found = hits.count
                     } else {
-                        let (hits, rows) = try onePass(database, query, limit: 60)
+                        let (hits, rows) = try onePass(database, query, limit: limit)
                         new.append(Date().timeIntervalSince(start) * 1_000)
                         marks.insert(digest(hits))
                         stepped = rows
@@ -112,7 +112,7 @@ enum PrefixRuns {
             )
         }
         say(
-            "prefix total: queries \(queries.count) same \(same) now_ms \(f(oldAll.reduce(0, +))) "
+            "prefix total: limit \(limit) queries \(queries.count) same \(same) now_ms \(f(oldAll.reduce(0, +))) "
                 + "once_ms \(f(newAll.reduce(0, +))) footprint \(f(Usage.of().footprint)) peak \(f(Usage.of().lifetimePeak))"
         )
     }

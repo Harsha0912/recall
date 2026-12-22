@@ -57,7 +57,7 @@ case "gen":
     try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
     try PerfHistory.generate(in: place, days: Int(number(2, 90)), perDay: Int(number(3, 1_200)), live: 400)
 case "prefix":
-    try PrefixRuns.run(words[1])
+    try PrefixRuns.run(words[1], limit: Int(number(2, 60)))
 case "wait":
     try await WaitRuns.run()
 case "hold":
