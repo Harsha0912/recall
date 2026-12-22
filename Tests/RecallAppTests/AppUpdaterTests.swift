@@ -1018,6 +1018,33 @@ struct UpdateNowTests {
         #expect(rig.relaunches == 1)
     }
 
+    @Test func aCallRightAfterTheUnlockHoldsTheUpdateUntilItEnds() {
+        let rig = Rig()
+        let updater = rig.make()
+        rig.wait = .locked
+        staged(rig, updater)
+        #expect(updater.waitingFor == .locked)
+
+        rig.wait = nil
+        updater.tick()
+        #expect(updater.nowStep == .restarting("2.1"))
+        rig.wait = .onCall
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 0)
+        #expect(updater.nowStep == .waiting("2.1"))
+        #expect(updater.waitingFor == .onCall)
+        for _ in 0..<720 {
+            rig.advance(5)
+            updater.tick()
+        }
+        #expect(rig.relaunches == 0)
+
+        rig.wait = nil
+        updater.tick()
+        rig.advance(AppUpdater.restartNotice)
+        #expect(rig.relaunches == 1)
+    }
+
     @Test func aCommandRequestWaitsForABreakAndClosedWindows() {
         let rig = Rig()
         let updater = rig.make()
