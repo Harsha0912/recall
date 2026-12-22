@@ -17,6 +17,7 @@ public enum FrameDrop: String, CaseIterable, Comparable, Sendable {
     case unknownApp = "front app unidentified"
     case blockedApp = "blocked app in front"
     case blockedSite = "blocked site in front"
+    case nothingToSee = "nothing to see"
     case away = "screen locked or asleep"
 
     static func front(_ reason: ExclusionReason) -> FrameDrop {
@@ -54,6 +55,7 @@ public struct FrameTally: Equatable, Sendable {
     public var received = 0
     public var held = 0
     public var released = 0
+    public var askedFor = 0
     public var drops: [FrameDrop: Int] = [:]
     public var lastSurvey: Duration?
     public var longestSurvey: Duration?
@@ -78,6 +80,7 @@ public struct FrameTally: Equatable, Sendable {
 
     private var frameLines: [String] {
         var frames = "frames: \(received) received, \(held) held, \(released) released"
+        if askedFor > 0 { frames += ", \(askedFor) asked for" }
         let dropped = Self.dropList(drops)
         frames += dropped.isEmpty ? ", none dropped" : ", dropped \(dropped)"
         guard let lastSurvey, let longestSurvey else { return [frames] }
@@ -170,6 +173,10 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
 
     func held() {
         lock.withLock { tally.held += 1 }
+    }
+
+    func askedFor() {
+        lock.withLock { tally.askedFor += 1 }
     }
 
     func released(_ count: Int) {

@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallKit
 import Testing
 
 @testable import RecallApp
@@ -23,6 +24,96 @@ private func icon(_ change: (inout MenuState) -> Void) -> StatusIconModel {
     #expect(icons[1].glyph == .recording)
     #expect(icons[2].glyph == .paused)
     #expect(icons[5].tooltip == "Recall stopped: disk full")
+}
+
+@Test(arguments: [
+    "Audio: mic waiting to retry (private detail), system recording",
+    "Audio: mic recording, last save failed: private detail, system recording",
+    "Visual record: stopped (private detail)",
+])
+func recordingIconAnnouncesLimitedCaptureUntilRecovery(line: String) {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.sourceLines = [line]
+    let limited = StatusIconModel(state: state)
+    #expect(state.menuStatus == "Recording Limited")
+    #expect(limited.glyph == .recording)
+    #expect(limited.tooltip == "Recall recording is limited.")
+
+    state.control.callMode = true
+    let call = StatusIconModel(state: state)
+    #expect(call.showsCallMark)
+    #expect(call.tooltip == "Recall recording is limited. Call mode is on.")
+    state.control.paused = true
+    #expect(StatusIconModel(state: state).tooltip == "Recall is paused. Call mode is on.")
+
+    state.control.paused = false
+    state.sourceLines = ["Audio: mic recording, system recording", "Visual record: recording"]
+    #expect(StatusIconModel(state: state).tooltip == "Recall is recording. Call mode is on.")
+}
+
+@Test func recordingIconPrioritizesPermissionsAndKeepsSystemAudioWarnings() {
+    let status = icon {
+        $0.lastTick = .recording
+        $0.control.callMode = true
+        $0.sourceLines = [
+            "Audio: mic needs Microphone permission, system waiting to retry (private detail)",
+            "Visual record: stopped (private detail)",
+        ]
+    }
+    #expect(
+        status.tooltip.hasPrefix(
+            "Microphone Access Needed. System audio needs attention. Check Settings → "
+        )
+    )
+}
+
+@Test func aLostScreenVideoChoiceShowsWhileRecallRecords() throws {
+    func lost(_ saved: String) throws -> MenuState {
+        var state = MenuState()
+        state.lastTick = .recording
+        state.control = try JSONDecoder().decode(RecordingState.self, from: Data(saved.utf8))
+        return state
+    }
+    let off = "creen video is off because your saved choice"
+    var recording = try lost(#"{"paused": false}"#)
+    #expect(recording.lostChoiceNotice != nil)
+    #expect(StatusIconModel(state: recording).glyph == .needsPermission)
+    #expect(StatusIconModel(state: recording).tooltip.hasPrefix("Recall is recording. S" + off))
+    recording.control.visualRecordEnabled = false
+    #expect(recording.lostChoiceNotice == nil)
+    #expect(StatusIconModel(state: recording).glyph == .recording)
+    #expect(StatusIconModel(state: recording).tooltip == "Recall is recording.")
+    for saved in [#"{"paused": true}"#, "{}"] {
+        let icon = StatusIconModel(state: try lost(saved))
+        #expect(icon.glyph == .paused)
+        #expect(icon.tooltip.contains(off))
+    }
+}
+
+@MainActor @Test func aLostScreenVideoChoiceCanBeKeptOffWithoutTurningItOn() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-keep-off-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    try Data(#"{"paused": false}"#.utf8).write(to: control.fileURL)
+    let controller = AppController(control: control)
+    func offersIt() -> Bool {
+        SettingsSection.recording.entries(for: controller.state).contains {
+            guard case .button(let button) = $0 else { return false }
+            return button.action == .control(.keepVisualRecordOff)
+        }
+    }
+    #expect(offersIt())
+    try controller.perform(.keepVisualRecordOff)
+    let saved = try JSONDecoder().decode(
+        RecordingState.self,
+        from: Data(contentsOf: control.fileURL)
+    )
+    #expect(!saved.visualRecordEnabled && !saved.videoIsUnknown && !saved.paused)
+    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(!offersIt())
 }
 
 @Test func callModeAddsAMarkAndSaysSo() {
@@ -90,7 +181,7 @@ func limitedSystemAudioWarnsWithoutExposingSourceDetails(line: String) {
     panel.update(state, search: nil)
     let icon = StatusIconModel(state: state)
     #expect(icon.showsCallMark)
-    #expect(icon.tooltip.contains("Check Settings → Diagnostics."))
+    #expect(icon.tooltip.contains("Check Settings → Status."))
     #expect(!icon.tooltip.contains("private detail"))
     #expect(panel.systemAudioWarning?.contains("Check Settings") == true)
     #expect(panel.systemAudioWarning?.contains("private detail") == false)

@@ -8,6 +8,7 @@ Command-C copies the text of the selected results. Text highlighted in the searc
 
 - Old rows stay visible, and dim, while a new search runs. They ignore clicks until the new rows arrive.
 - Arrow keys, Return and Command-R pressed during a search apply to its results. Typing again forgets them.
+- Since December 22, neither is true for a list that belongs to earlier letters of the same words. See 2026-12-22-show-results-while-typing.md.
 - For a quarter of a second after the list changes, for new moments or a new search, a click still hits the row that was under the pointer. If that row is gone, the click does nothing.
 - The second half of a double-click is dropped when the first half changed the screen. It can't press a button on the next screen or answer the question about playing sound.
 
@@ -15,7 +16,7 @@ Clicking another app keeps the search for five minutes. Locking, sleeping, Escap
 
 **Recording Recall's own windows**
 
-Search pictures are saved history, so each one keeps the saved frame it came from. The check that decides whether Quick Search may be recorded gets the frames of every row that is drawn, under the same rules as an opened memory. One picture of a hidden, excluded or deleted app, or one without a proven list of apps, leaves the whole window out. The recording stops before a picture appears and starts again only after a new check. Results are also left out while a picture is loading, and while older results stay on screen during a new search.
+Search pictures are saved history, so each one keeps the saved frame it came from. The check that decides whether Quick Search may be recorded gets the frames of every row that is drawn, under the same rules as an opened memory. One picture of a hidden, excluded or deleted app, or one without a proven list of apps, leaves the whole window out. The recording stops before a picture appears and starts again only after a new check. Results are also left out while a picture is loading, and while older results stay on screen during a new search, unless they're for earlier letters of the same words. Those are checked like any finished list.
 
 A Timeline opened around one result shows moments nobody chose, so the check gets all of them, not just the result. It's left out until they have been found.
 

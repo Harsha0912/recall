@@ -21,17 +21,18 @@ private func report(
     )
 }
 
+@MainActor
 @Test func thereIsOneStepPerPermissionInOrder() {
     let steps = OnboardingStep.steps(for: report(.granted, .denied, .notAsked))
     #expect(steps.map(\.permission) == [.accessibility, .screenRecording, .microphone])
     #expect(steps.map(\.isDone) == [true, false, false])
-    #expect(steps.map(\.buttonTitle) == ["Allowed", "Open System Settings…", "Allow…"])
+    #expect(steps.map(\.buttonTitle) == ["Allowed", "Allow…", "Allow…"])
 }
 
-@Test func onlyScreenRecordingWarnsAboutQuitAndReopen() {
+@Test func theListsAreExplainedWithoutDraggingAndOnlyScreenRecordingMayReopen() {
     let steps = OnboardingStep.steps(for: report(.denied, .denied, .denied))
-    #expect(steps.compactMap(\.note).count == 1)
-    #expect(steps[1].note?.contains("Quit & Reopen") == true)
+    #expect(steps.map { $0.note?.contains("click +") == true } == [true, true, false])
+    #expect(steps.map { $0.note?.contains("Quit & Reopen") == true } == [false, true, false])
     #expect(steps.allSatisfy { !$0.why.isEmpty })
 }
 
@@ -84,22 +85,31 @@ func missingAccessibilityOpensTheWindowUnlessItWasSkipped(
 }
 
 @MainActor
-@Test func allowingADeniedPermissionOpensItsSettingsPage() async {
+@Test func allowingAccessShowsTheDragHelperAndOnlyTheMicrophoneIsAsked() async {
     var opened: [URL] = []
     var asked: [Permission] = []
+    var guided: [Permission] = []
+    var ended = 0
     let model = OnboardingModel(
         loginItem: LoginItem(service: FakeLoginItemService()),
         check: { report(.denied, .denied, .notAsked) },
         ask: { asked.append($0) },
-        openSettings: { opened.append($0) }
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) },
+        endGuide: { ended += 1 }
     )
 
     await model.allow(.accessibility)
-    #expect(asked == [.accessibility])
-    #expect(opened == [Permission.accessibility.settingsURL].compactMap { $0 })
+    await model.allow(.screenRecording)
+    #expect(guided == [.accessibility, .screenRecording])
+    #expect(asked.isEmpty)
+    #expect(opened.isEmpty)
 
+    #expect(ended == 0)
     await model.allow(.microphone)
-    #expect(opened.count == 1)
+    #expect(ended == 1)
+    #expect(asked == [.microphone])
+    #expect(guided.count == 2)
     #expect(model.missing == [.accessibility, .screenRecording, .microphone])
 }
 
@@ -159,18 +169,19 @@ func missingAccessibilityOpensTheWindowUnlessItWasSkipped(
     await model.allow(.microphone)
     #expect(asked.isEmpty)
     #expect(opened.isEmpty)
+    var guided: [Permission] = []
     let missing = await PermissionRequester.requestMissing(
         permissions: permissions,
         check: { current },
-        ask: { permission in
-            asked.append(permission)
-            current.screenRecording = .granted
-        },
-        openSettings: { opened.append($0) }
+        ask: { asked.append($0) },
+        openSettings: { opened.append($0) },
+        guide: { guided.append($0) }
     )
-    #expect(asked == [.screenRecording])
+    #expect(asked.isEmpty)
     #expect(opened.isEmpty)
-    #expect(missing.isEmpty)
+    #expect(guided == [.screenRecording])
+    #expect(missing == [.screenRecording])
+    current.screenRecording = .granted
     #expect(current.missing == [.microphone])
     model.refresh()
     #expect(model.steps.map(\.permission) == permissions)
@@ -306,6 +317,105 @@ func startingSaysSoWhenItCannotSaveAndWorksOnRetry(blocked: String) throws {
     #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
     #expect(try !control.read().paused)
     #expect(!window.isVisible)
+}
+
+@MainActor
+@Test(arguments: ["Done", "close button", "finishing"], [nil, 3_600.0])
+func aPauseOutlivesTheReopenedWindowHoweverItCloses(way: String, length: Double?) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let control = RecordingControl(dataDirectory: directory)
+    var paused = RecordingState(paused: true)
+    paused.pausedUntil = length.map { Date(timeIntervalSince1970: 2_000_000_000 + $0) }
+    try control.write(paused)
+    try OnboardingRecord(skipped: [.microphone]).save(in: directory)
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let model = owner.makeModel(
+        returning: true,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .denied) }
+    )
+    #expect(model.keepsRecording)
+    #expect(model.pauseNote?.hasPrefix("Recall is paused.") == true)
+    let window = owner.makeWindow(model: model)
+    defer { withExtendedLifetime(owner) {} }
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    switch way {
+    case "Done": setup.rootView.onSkip()
+    case "finishing": setup.rootView.onFinish()
+    default: #expect(!owner.windowShouldClose(window))
+    }
+    #expect(try control.read() == paused)
+    #expect(window.contentViewController === setup)
+    #expect(!window.isVisible)
+    #expect(OnboardingRecord.load(from: directory)?.skipped == [.microphone])
+}
+
+@MainActor
+@Test func theReopenedWindowKnowsWhetherSetupIsDoneAndRecallIsPaused() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let control = RecordingControl(dataDirectory: directory)
+    func model(returning: Bool = true) -> OnboardingModel {
+        owner.makeModel(
+            returning: returning,
+            moved: false,
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { report(.granted, .granted, .granted) }
+        )
+    }
+    try control.write(RecordingState(paused: true))
+    #expect(!model().keepsRecording && model().pauseNote == nil)
+    try OnboardingRecord(skipped: []).save(in: directory)
+    #expect(model().keepsRecording && model().pauseNote != nil)
+    #expect(!model(returning: false).keepsRecording)
+    try control.write(RecordingState(paused: false))
+    #expect(model().keepsRecording && model().pauseNote == nil)
+    try Data("damaged".utf8).write(to: control.fileURL)
+    #expect(model().keepsRecording && model().pauseNote != nil)
+}
+
+@MainActor
+@Test func onlyAFinishedSetupThatIsPausedSaysSo() {
+    var paused = true
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) },
+        endGuide: {},
+        isPaused: { paused }
+    )
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+    model.isReturning = true
+    #expect(!model.keepsRecording && model.pauseNote == nil)
+    model.wasSetUp = true
+    #expect(model.keepsRecording && model.pauseNote != nil)
+    paused = false
+    model.refresh()
+    #expect(model.keepsRecording && model.pauseNote == nil)
+    model.isReturning = false
+    #expect(!model.keepsRecording)
+}
+
+@Test func theStepsNameTheFolderRecallIsIn() {
+    func notes(_ path: String) -> [String] {
+        OnboardingStep.steps(
+            for: report(.denied, .denied, .denied),
+            bundle: URL(fileURLWithPath: path)
+        ).compactMap(\.note)
+    }
+    for (path, folder) in [
+        ("/Applications/Recall.app", "Applications"),
+        (NSHomeDirectory() + "/Applications/Recall.app", "~/Applications"),
+        ("/private/var/folders/a/b/T/AppTranslocation/C/d/Recall.app", "Applications"),
+    ] {
+        let found = notes(path)
+        #expect(found.count == 2)
+        #expect(found.allSatisfy { $0.contains("choose Recall in \(folder).") }, "\(found)")
+    }
 }
 
 @MainActor

@@ -12,6 +12,7 @@ actor FrameFlow {
     nonisolated let held: HeldFrames
     nonisolated let ledger: FrameLedger
     nonisolated let witness = AppWitness()
+    private nonisolated let missed: MissedPictures?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -25,7 +26,8 @@ actor FrameFlow {
         ledger: FrameLedger,
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        ownWindows: OwnWindows = .shared
+        ownWindows: OwnWindows = .shared,
+        missed: MissedPictures? = MissedPictures()
     ) {
         gate = CaptureGate(
             exclusions: exclusions,
@@ -39,6 +41,7 @@ actor FrameFlow {
             ledger: ledger
         )
         self.ledger = ledger
+        self.missed = missed
         self.exclusions = exclusions
         self.now = now
     }
@@ -55,6 +58,7 @@ actor FrameFlow {
         self.plan = plan
         sync.started(on: displays, plan: plan)
         witness.streamShows(plan, on: displays, since: nil)
+        gate.filters.started(plan, on: displays)
         gate.filterApplied(plan, exclusions: exclusions)
     }
 
@@ -64,6 +68,7 @@ actor FrameFlow {
         sync.reset()
         gate.reset()
         held.reset()
+        missed?.reset()
         witness.reset()
     }
 
@@ -71,8 +76,20 @@ actor FrameFlow {
         gate.ticket(onDisplay: displayID, at: frame, requestedAt: now())
     }
 
+    nonisolated func takeMissedPicture(on displayID: UInt32) -> Bool {
+        let time = now()
+        guard let missed, missed.isDue(on: displayID, at: time),
+            held.isReady(for: displayID, at: time),
+            gate.allowsPicture(on: displayID)
+        else { return false }
+        missed.asked(on: displayID, at: time)
+        ledger.askedFor()
+        return true
+    }
+
     nonisolated func arrived(_ frame: ScreenFrame, onDisplayAt displayFrame: CGRect) -> Bool {
         ledger.received()
+        if frame.origin == .stream { missed?.changed(on: frame.displayID, at: frame.heldAt) }
         guard frame.origin != .snapshot || frame.fillTicket != nil else {
             witness.forget(frame.displayID)
             ledger.dropped(.filterChanging)
@@ -130,6 +147,7 @@ actor FrameFlow {
             }
             stamped.arrivedFront = FrontWindowStamp(front)
             stamped.ownWindow = admitted.ownWindow
+            stamped.sight = admitted.sight
             stamped.front =
                 admitted.ownWindow != nil
                 ? nil
@@ -171,6 +189,8 @@ actor FrameFlow {
         ledger.surveyTook(now() - startedAt)
         var state = sync
         let witness = witness
+        let filters = gate.filters
+        filters.learn(target)
         witness.learn(target)
         let clock = now
         let outcome = await state.sync(
@@ -181,8 +201,14 @@ actor FrameFlow {
             exclusions: exclusions
         ) { display in
             witness.streamMayShow(target, on: display)
+            filters.changing(to: target, on: display)
             let applied = await apply(display)
-            if applied { witness.streamShows(target, on: [display], since: clock()) }
+            if applied {
+                witness.streamShows(target, on: [display], since: clock())
+                filters.changed(to: target, on: display, at: clock())
+            } else {
+                filters.failedToChange(on: display)
+            }
             return applied
         }
         guard current == session else { return Surveyed() }
@@ -192,10 +218,12 @@ actor FrameFlow {
         var tightened = false
         switch outcome {
         case .unchanged:
-            break
+            filters.settled(on: displays)
         case .adopted:
+            filters.settled(on: displays)
             plan = target
         case .applied(let tighter):
+            filters.settled(on: displays)
             tightened = tighter
             appliedAt = now()
             plan = target
@@ -219,6 +247,7 @@ actor FrameFlow {
             tightened: tightened
         )
         gate.released(result.released)
+        missed?.released(result.released)
         ledger.report()
         return result
     }

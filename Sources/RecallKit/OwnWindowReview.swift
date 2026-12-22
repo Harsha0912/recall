@@ -85,6 +85,9 @@ public struct OwnWindowReview: Sendable {
     private struct Rules {
         var exclusions: ExclusionList
         var hidden: ShareFilter
+        var more: Bool
+
+        var takesPicturesWithNoList: Bool { more }
 
         func allows(_ moment: Moment) -> Bool {
             guard !moment.bundleID.isEmpty, !OwnApp.isRecall(moment.bundleID),
@@ -106,24 +109,40 @@ public struct OwnWindowReview: Sendable {
             return hidden.hosts.isEmpty || URL(string: url)?.host()?.isEmpty == false
         }
 
-        func allows(_ apps: VisibleApps, from start: Date, to end: Date) -> Bool {
+        func allows(
+            _ apps: VisibleApps,
+            from start: Date,
+            to end: Date,
+            showingRecall: Bool
+        ) -> Bool {
             guard apps.browserWindows == 0 || hidden.hosts.isEmpty else { return false }
             return apps.bundleIDs.allSatisfy { app in
-                !app.isEmpty && !OwnApp.isRecall(app)
+                if showingRecall, OwnApp.isRecall(app) { return true }
+                return !app.isEmpty && !OwnApp.isRecall(app)
                     && exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) == nil
                     && !hidden.hides(bundleID: app, url: nil, at: start, through: end)
             }
         }
     }
 
-    public func allows(_ view: OwnWindowView, now: Date = Date()) throws -> Bool {
-        try allows(view, under: ConfigFile.load(dataDirectory: dataDirectory), now: now)
-    }
-
-    func allows(_ view: OwnWindowView, under config: RecallConfig, now: Date = Date()) throws
+    public func allows(_ view: OwnWindowView, more: Bool = false, now: Date = Date()) throws
         -> Bool
     {
-        let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden)
+        try allows(
+            view,
+            under: ConfigFile.load(dataDirectory: dataDirectory),
+            more: more,
+            now: now
+        )
+    }
+
+    func allows(
+        _ view: OwnWindowView,
+        under config: RecallConfig,
+        more: Bool = false,
+        now: Date = Date()
+    ) throws -> Bool {
+        let rules = Rules(exclusions: config.exclusions, hidden: config.claudeHidden, more: more)
         let policy = RetentionPolicy.resolve(config: config, hardware: hardware)
         let oldest = Self.oldestShown(textDays: policy.textDays, now: now)
         guard view.moments.allSatisfy({ (oldest...now).contains($0.timestamp) }),
@@ -139,9 +158,10 @@ public struct OwnWindowReview: Sendable {
             ) == nil
         else { return false }
         for shown in view.moments {
-            guard rules.allows(shown), let rowID = try database.moments.rowID(for: shown.id),
+            guard try allows(shown, rules: rules),
+                let rowID = try database.moments.rowID(for: shown.id),
                 let stored = try database.moments.moments(rowIDs: [rowID])[rowID],
-                rules.allows(stored)
+                try allows(stored, rules: rules)
             else { return false }
         }
         let ids = view.transcripts.compactMap(\.id)
@@ -154,6 +174,14 @@ public struct OwnWindowReview: Sendable {
         let oldestVideo = Self.oldestVideo(videoDays: policy.videoDays, now: now)
         return try view.spans.allSatisfy { try allows($0, rules: rules) }
             && view.frames.allSatisfy { try allows($0, rules: rules, oldestVideo: oldestVideo) }
+    }
+
+    static func lacksOnlyItsApps(_ answer: CoverageAnswer?) -> Bool {
+        switch answer {
+        case nil, .unknown(.noRecord): true
+        case .kept(let evidence): !evidence.restriction.isLocalOnly && evidence.apps == nil
+        case .pending, .missing, .blocked, .unknown: false
+        }
     }
 
     func sources(of view: OwnWindowView) throws -> Sources {
@@ -172,36 +200,55 @@ public struct OwnWindowReview: Sendable {
         return found
     }
 
+    private func allows(_ moment: Moment, rules: Rules) throws -> Bool {
+        guard rules.more, OwnApp.isRecall(moment.bundleID) else { return rules.allows(moment) }
+        guard let row = try database.moments.rowID(for: moment.id) else { return false }
+        return try database.showsWindowCopy(row: row, under: rules.hidden)
+    }
+
     private func allows(_ span: ClosedRange<Date>, rules: Rules) throws -> Bool {
         try database.moments.moments(
             from: span.lowerBound,
             to: span.upperBound.addingTimeInterval(0.001),
             withText: false
-        ).allSatisfy(rules.allows)
+        ).allSatisfy { try allows($0, rules: rules) }
     }
 
     private func allows(_ frame: FrameRecord, rules: Rules, oldestVideo: Date) throws -> Bool {
         guard let id = frame.id, let stored = try database.video.frame(id: id), stored == frame,
             stored.capturedAt >= oldestVideo
         else { return false }
+        var showsRecall = false
         if let rowID = stored.momentRowID {
             guard let moment = try database.moments.moments(rowIDs: [rowID])[rowID],
-                rules.allows(moment)
+                try allows(moment, rules: rules)
             else { return false }
+            showsRecall = OwnApp.isRecall(moment.bundleID)
         }
         let time = stored.capturedAt
         let around = time.addingTimeInterval(-2)...time.addingTimeInterval(2)
         guard try allows(around, rules: rules) else { return false }
-        let answers = try CoverageReader(database: database, files: mediaFiles).coverage(
+        let reader = CoverageReader(database: database, files: mediaFiles)
+        let answers = try reader.coverage(
             from: time.addingTimeInterval(-0.001),
             to: time.addingTimeInterval(0.001),
             displayID: stored.displayID
         )
         let instant = time.addingTimeInterval(CoverageLimits.timeTolerance)
-        guard let answer = answers.first(where: { $0.start <= instant && $0.end > instant }),
-            case .kept(let evidence) = answer.answer, !evidence.restriction.isLocalOnly,
-            let apps = evidence.apps
+        let shown = answers.first { $0.start <= instant && $0.end > instant }
+        if rules.takesPicturesWithNoList, Self.lacksOnlyItsApps(shown?.answer),
+            Self.lacksOnlyItsApps(try reader.origin(of: stored))
+        {
+            return true
+        }
+        guard let answer = shown, case .kept(let evidence) = answer.answer,
+            !evidence.restriction.isLocalOnly, let apps = evidence.apps
         else { return false }
-        return rules.allows(apps, from: answer.start, to: answer.end)
+        return rules.allows(
+            apps,
+            from: answer.start,
+            to: answer.end,
+            showingRecall: showsRecall
+        )
     }
 }

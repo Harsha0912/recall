@@ -7,6 +7,9 @@ public protocol AccessibilityNode {
     var url: String? { get }
     var document: String? { get }
     var placeholder: String? { get }
+    var valueRead: AttributeRead { get }
+    var titleRead: AttributeRead { get }
+    var labelRead: AttributeRead { get }
     var urlRead: AttributeRead { get }
     var documentRead: AttributeRead { get }
     var childrenRead: [Self]? { get }
@@ -16,6 +19,10 @@ public protocol AccessibilityNode {
 }
 
 extension AccessibilityNode {
+    public var valueRead: AttributeRead { AttributeRead(value) }
+    public var titleRead: AttributeRead { AttributeRead(title) }
+    public var labelRead: AttributeRead { AttributeRead(label) }
+
     public func readInterfaceField() -> (label: String?, value: String?) {
         (label, value)
     }

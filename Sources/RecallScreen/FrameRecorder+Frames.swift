@@ -24,6 +24,7 @@ extension FrameRecorder {
             counts.droppedForPrivacy += 1
             let drop = FrameDrop.front(reason)
             ledger.dropped(drop)
+            if drop == .frontChanged { missed?.droppedLate(frame) }
             privacySkip.blocked(app: checked.blockedApp, at: frame.capturedAt, drop: drop)
             if session != nil {
                 openSegments[frame.displayID]?.noteBlocked(
@@ -42,6 +43,13 @@ extension FrameRecorder {
         }
         guard videoGap.hold == nil else { return }
         privacySkip.allowed()
+        guard !frame.hasNothingToSee else {
+            keeper.forgetThumbnail(displayID: frame.displayID)
+            recentFrames?.forget(displayID: frame.displayID)
+            ledger.dropped(.nothingToSee)
+            missed?.droppedLate(frame)
+            return
+        }
         guard let thumbnail = LumaThumbnail(pixelBuffer: frame.pixelBuffer) else {
             lastFailure = "unexpected pixel format"
             return
@@ -54,7 +62,14 @@ extension FrameRecorder {
             keeper.forget(displayID: frame.displayID)
         }
         let changed = keeper.changedFraction(thumbnail, displayID: frame.displayID)
-        guard keeper.shouldKeep(changed: changed, displayID: frame.displayID, at: frame.capturedAt)
+        let requested = frame.origin == .snapshot && !keeper.steady
+        guard
+            keeper.shouldKeep(
+                changed: changed,
+                displayID: frame.displayID,
+                at: frame.capturedAt,
+                requested: requested
+            )
         else {
             counts.countSkipped(changed)
             return
@@ -64,7 +79,12 @@ extension FrameRecorder {
         do {
             guard try await append(frame, localOnly: localOnly), discardCount == discardsBefore
             else { return }
-            keeper.markKept(thumbnail, displayID: frame.displayID, at: frame.capturedAt)
+            keeper.markKept(
+                thumbnail,
+                displayID: frame.displayID,
+                at: frame.capturedAt,
+                requested: requested
+            )
             ownWindowDisplays[frame.displayID] = frame.ownWindow
             if localOnly {
                 localOnlyDisplays.insert(frame.displayID)

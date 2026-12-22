@@ -16,7 +16,13 @@ If the install itself fails and Recall isn't running, the guard opens the versio
 
 The guard compares `RecallSchemaVersion` in both apps. If they differ, or it can't read the new one, it never goes back, because the new version may have changed how history is stored. It keeps the new version and shows a message instead. The same goes for settings. If `config.json` or `control.json` holds something this version can’t read, it stays away, because it could record or share something the person had since kept out. Recall already refuses a `config.json` with any name it doesn’t know. In `control.json` only top-level names and unreadable values are noticed. Going back never touches the data folder’s history or settings.
 
-A pause that Recall holds only in memory, because it couldn't be saved, would end if the app were replaced. The app then sets `holdsUnsavedChoice` in its status, and the guard neither stops nor replaces it. The same goes when the data folder can’t be written to, because the status could be out of date then.
+When `control.json` is missing, or has no answer for pause or screen video, going back is still safe. The guard only puts back the version it came from, and every version with this guard counts a missing answer as paused, or as video off. A test checks that.
+
+A pause that Recall holds only in memory, because it couldn't be saved, would end if the app were replaced. The app then tells the guard, which neither stops nor replaces it. The guard also doesn't replace it when the data folder can’t be written to, because a setting could be out of date then.
+
+If an app stops while a pause isn't saved, the guard doesn't open it again, because it could start recording. Recall then stays closed and a message says so. In every other case it is opened again, because a closed Recall records nothing.
+
+The app tells the guard in two ways. It sets `holdsUnsavedChoice` in its status, but a full disk can stop that file too. So it also sets a value with `notify_set_state`. That needs no disk space, and it lasts after the app is gone, because the guard listens to the same name. The name holds a hash of the data folder's path, and only the same user can set it. Later versions must keep that name and its value, 1, because the old version listens for them. A test keeps the name.
 
 The guard never opens the library or reads the Keychain. Signed releases are all on schema 10 today, so this doesn't happen yet. Before the first release that changes the schema, Recall must also say so before the update starts.
 
@@ -34,13 +40,14 @@ The guard only puts back the exact app it runs from itself, so another program c
 - An update that installs when Recall quits, without a restart, isn't watched.
 - A slow start is never interrupted. That includes waiting for a Keychain answer, and a Keychain that is locked or was denied. After 30 minutes the guard stops watching without a message, and Recall's own menu shows the state.
 - If the old app keeps running for an hour after the restart began, for example because someone canceled the quit, the guard stops watching. The update then installs at the next quit without a way back.
+- If someone installs a Recall by hand during the watch that is older than the rule about missing answers, the guard may open it once, and it would read a missing answer as recording.
 - Quitting Recall on purpose ends the watch, unless its library failed to open.
 - If the new app was moved, renamed or deleted during the watch, nothing is put back.
 - If the guard can't start, the update goes ahead without it and the log says so.
-- If sharing was turned off but that couldn't be saved, it is off only until Recall opens again. That is true for any restart, and the guard doesn't check for it.
 - Other settings files aren't checked, only `config.json` and `control.json`.
 - If Sparkle's installer never ends, the guard tries twice, about 10 minutes apart, and then shows the message that nothing is being recorded.
-- Recall has no check for a second running copy. The guard looks for one right before it swaps.
+- If the disk fills up after an unsaved pause was reported, and the person then resumes, the old report can keep Recall closed after a crash. A message says so.
+- Recall has no check for a second running copy. A second copy on the same data folder also overwrites what the first one reported about an unsaved pause. The guard looks for one right before it swaps.
 - With `RECALL_DATA_DIR` set, no copy is kept and nothing is watched, because the app restarts without that setting.
 - Someone whose account can't change the Applications folder gets the message instead of the old version.
 - Only a Developer ID build can prove that macOS lets the guard replace the app without asking.

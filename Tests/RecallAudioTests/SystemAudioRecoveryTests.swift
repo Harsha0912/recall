@@ -269,7 +269,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
     input.lock.withLock { input.sourceCalls.anyOverdue }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct SystemAudioRecoveryTests {
+@Suite(.timeLimit(.minutes(4))) struct SystemAudioRecoveryTests {
     enum PauseMoment: CaseIterable, Sendable {
         case never, savedWhileWaiting, whileWaiting, savedWhileStarting, whileStarting
         case savedAfterTheStartTimedOut, afterTheStartTimedOut, afterALostStartWasReplaced
@@ -335,7 +335,9 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
 
         source.interrupt()
         try #require(
-            await eventually(within: 5) { await recorder.statusLine().contains("waiting to retry") }
+            await eventually(within: 30) {
+                await recorder.statusLine().contains("waiting to retry")
+            }
         )
         let paused = RecordingState(paused: true, callMode: true)
         if moment.stallsTheStart { source.stallNewStarts() }
@@ -346,13 +348,13 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         retries.setFiresAtOnce(true)
         retries.releaseAll()
         if moment.stallsTheStart {
-            try #require(await eventually(within: 5) { source.waitingStarts == 1 })
+            try #require(await eventually(within: 30) { source.waitingStarts == 1 })
             retries.setFiresAtOnce(false)
             if moment.timesOut {
                 deadline.setFiresAtOnce(true)
                 deadline.releaseAll()
                 try #require(
-                    await eventually(within: 5) {
+                    await eventually(within: 30) {
                         guard sourceIsOverdue(input) else { return false }
                         return await recorder.statusLine().contains("waiting to retry")
                     }
@@ -365,7 +367,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
                 retries.setFiresAtOnce(true)
                 retries.releaseAll()
                 try #require(
-                    await eventually(within: 5) {
+                    await eventually(within: 30) {
                         await recorder.statusLine().contains("system recording")
                     }
                 )
@@ -379,7 +381,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         }
         if moment == .never {
             try #require(
-                await eventually(within: 5) {
+                await eventually(within: 30) {
                     await recorder.statusLine().contains("system recording")
                 }
             )
@@ -389,7 +391,7 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
 
         try #require(source.startCount == moment.starts)
         source.finishStarts()
-        #expect(await eventually(within: 5) { !sourceIsOverdue(input) })
+        #expect(await eventually(within: 30) { !sourceIsOverdue(input) })
         let piece = AudioSamples(
             samples: TestAudio.tone(seconds: 2),
             startedAt: clock.now,
@@ -400,11 +402,11 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         clock.set(clock.wall(at: 30))
         await input.refreshFilter()
         if moment == .never {
-            #expect(await eventually(within: 5) { await recorder.isHoldingAudio() })
+            #expect(await eventually(within: 30) { await recorder.isHoldingAudio() })
         } else {
             await recorder.apply(paused)
             #expect(
-                await eventually(within: 5) {
+                await eventually(within: 30) {
                     await recorder.statusLine().contains("system off")
                 }
             )

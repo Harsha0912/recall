@@ -46,6 +46,31 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+private final class ClosedRemote: RemoteSetupModel {
+    var connection: RemoteSetupConnection?
+    var proposed: String?
+    var status = "Off"
+    var checking = false
+    var suspended = false
+    var imagesEnabled = false
+    var stopping = false
+    var invalid = false
+    var quitBlocked = false
+    var lastHandshake: Date?
+    var urlStatus = ""
+    var copyStatus = ""
+
+    func setupClosed() {}
+    func setupFocused() {}
+    func checkRoute() -> Task<Void, Never>? { nil }
+    func pair(images: Bool, full: Bool) {}
+    func copyURL(_ expected: FunnelServer) {}
+    func copyAuthorization(for pairingID: UUID) {}
+    func stop() {}
+    func retry() {}
+}
+
+@MainActor
 @Test func searchResultsNameEveryMomentTheyShow() throws {
     let model = SearchPanelModel()
     model.request.query = "ledger"
@@ -62,6 +87,30 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     #expect(view.moments.count == 1 && view.transcripts.count == 1)
     #expect(view.text.contains("Search: ledger"))
     #expect(view.text.contains("first") && view.text.contains("said"))
+}
+
+@MainActor
+@Test func resultsForEarlierWordsAreNamedWhileTheyStayOnScreen() throws {
+    let model = SearchPanelModel()
+    model.request.query = "ledg"
+    model.accept(
+        SearchResponse(
+            items: [screen("first", at: 1_000), speech("said", at: 2_000)],
+            mode: .keyword
+        ),
+        for: model.request
+    )
+    model.request.query = "ledger"
+    #expect(model.loading && !model.searching)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9))
+    #expect(view.moments.count == 1 && view.transcripts.count == 1)
+    #expect(view.text.contains("first") && view.text.contains("said"))
+
+    model.request.query = "orange"
+    #expect(model.searching)
+    #expect(model.listTitle.contains("ledg"))
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    #expect(OwnWindowScene.waits(for: model))
 }
 
 @MainActor
@@ -107,6 +156,30 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
 }
 
 @MainActor
+@Test func aListThatAddsRecallsNewestRecordingsByItselfIsNeverRecorded() throws {
+    let model = SearchPanelModel()
+    let moment = Moment(
+        timestamp: Date(timeIntervalSince1970: 1_000),
+        appName: OwnApp.name,
+        bundleID: OwnApp.bundleID,
+        windowTitle: "Quick Search",
+        text: "saved",
+        source: .accessibility
+    )
+    let own = SearchItem(source: .screen(moment), snippet: "saved", score: 1, foundBy: [.keyword])
+    for (query, items, recorded) in [
+        ("", [own], false), ("  ", [screen("other", at: 900), own], false),
+        ("saved", [own], true), ("", [screen("other", at: 900)], true),
+    ] {
+        model.request.query = query
+        model.accept(SearchResponse(items: items, mode: .keyword), for: model.request)
+        let view = OwnWindowScene.view(of: model, windowID: 9, more: true)
+        #expect((view != nil) == recorded, "\(query) \(items.count)")
+        #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
+    }
+}
+
+@MainActor
 @Test func aSearchThatOnlyNamesAnAppIsLeftOut() {
     let model = SearchPanelModel()
     #expect(OwnWindowScene.view(of: model, windowID: 9) != nil)
@@ -139,9 +212,15 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     for section in SettingsSection.allCases {
         model.showSettings(settings(section), starting: false)
         let view = OwnWindowScene.view(of: model, windowID: 9)
-        let expected = ![.hiddenApps, .diagnostics].contains(section)
+        let expected = ![.cloudApps, .hiddenApps, .diagnostics].contains(section)
         #expect((view != nil) == expected, "\(section.rawValue)")
         #expect(view?.moments.isEmpty != false && view?.spans.isEmpty != false)
+        model.settings?.query = "grok"
+        #expect(OwnWindowScene.view(of: model, windowID: 9) == nil, "\(section.rawValue)")
+        model.settings?.query = ""
+        #expect((OwnWindowScene.view(of: model, windowID: 9) != nil) == expected)
+        model.settings?.isTyping = true
+        #expect(OwnWindowScene.view(of: model, windowID: 9) == nil, "\(section.rawValue)")
     }
 }
 
@@ -151,7 +230,8 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         "section", "firstSearchExpanded", "state", "loginStatus", "permissions", "receipt",
         "hiddenApps", "hiddenAppsUnavailable", "dataDirectory", "hotKeys", "quickSearchShortcut",
         "contextRange", "meetings", "presentation", "check", "login", "usage", "storage", "handle",
-        "page", "remote", "pageChanged",
+        "page", "remote", "pageChanged", "endGuide", "query", "matchIndex", "mark",
+        "searchRequests", "isTyping",
         "$observationRegistrar",
     ]
     let stored = Mirror(reflecting: settings(.aiApps)).children.compactMap(\.label).map {
@@ -172,6 +252,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-own-window-choice-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
+    try RecordingControl(dataDirectory: folder).write(RecordingState())
     let controller = AppController(control: RecordingControl(dataDirectory: folder))
     #expect(controller.state.control.ownWindows == .off)
     try controller.perform(.recordOwnWindows(.whileMarking))
@@ -182,7 +263,83 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     try controller.perform(.recordOwnWindows(.off))
     #expect(try controller.control.read() == RecordingState())
     #expect(OwnWindowRecording.allCases.map(\.title) == ["Off", "While Marking", "Always"])
-    #expect(OwnWindowRecording.settingsNote.contains("with whatever else was on screen"))
+    for part in [
+        "anything else visible on that display", "Deleting anything also deletes",
+        "every video made since then", "with whatever else was on screen",
+    ] {
+        #expect(OwnWindowRecording.settingsNote.contains(part), "\(part)")
+    }
+    for part in [
+        "excluded or hid from AI apps", "no saved list of its apps", "Steady Video Sampling",
+        "Menus, dialogs, approvals, Cloud AI Apps, Remote MCP and Replay are never recorded",
+    ] {
+        #expect(OwnWindowRecording.settingsDetails.contains(part), "\(part)")
+    }
+}
+
+@MainActor
+@Test func recordingMoreStartsOffAndSavesOnlyItself() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-own-window-more-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try RecordingControl(dataDirectory: folder).write(RecordingState())
+    let controller = AppController(control: RecordingControl(dataDirectory: folder))
+    #expect(!controller.state.control.ownWindowsMore)
+    try controller.perform(.recordMoreOwnWindows(true))
+    var expected = RecordingState()
+    expected.ownWindowsMore = true
+    #expect(try controller.control.read() == expected)
+    #expect(controller.state.control.ownWindows == .off)
+    try controller.perform(.recordMoreOwnWindows(false))
+    #expect(try controller.control.read() == RecordingState())
+    #expect(OwnWindowMore.note.contains("Approvals, Cloud AI Apps, Remote MCP and deleted items"))
+}
+
+@MainActor
+@Test func recordingMoreAddsTheStatusPageButNotItsLiveLinesAsText() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.diagnostics)
+    shown.state.sourceLines = ["Screen text: 41 saved"]
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
+    #expect(view.title == "Settings: Status" && view.text.contains(shown.state.stateLine))
+    shown.state.sourceLines = ["Screen text: 42 saved"]
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == view)
+}
+
+@MainActor
+@Test func recordingMoreNeverAddsApprovalsOrRemoteMCP() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.cloudApps)
+    shown.remote = ClosedRemote()
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+    shown.openRemote()
+    #expect(shown.page == .remoteMCP)
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+    for section in SettingsSection.allCases {
+        model.showSettings(settings(section), starting: false)
+        model.settings?.query = "grok"
+        #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == nil)
+        model.settings?.query = ""
+        let off = OwnWindowScene.view(of: model, windowID: 9)
+        #expect((off != nil) == OwnWindowScene.records(section, more: false))
+    }
+}
+
+@MainActor
+@Test func recordingMoreAddsTheHiddenPageWithTheAppsItNames() throws {
+    let model = SearchPanelModel()
+    let shown = settings(.hiddenApps)
+    shown.hiddenApps = ShareFilter(bundleIDs: ["com.example.Vault"]).activeAppHides()
+    #expect(shown.hiddenApps.count == 1)
+    model.showSettings(shown, starting: false)
+    #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
+    let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
+    #expect(view.text.contains("com.example.Vault: Always"))
+    shown.hiddenApps = []
+    #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) != view)
 }
 
 @MainActor
@@ -224,6 +381,18 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
     scene.setMarking(true)
     #expect(try await becomes(true))
     panel.model?.settings?.section = .hiddenApps
+    #expect(!windows.isApproved(id))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(!windows.isApproved(id))
+    panel.model?.settings?.section = .general
+    #expect(try await becomes(true))
+    panel.model?.settings?.section = .diagnostics
+    #expect(!windows.isApproved(id))
+    control.ownWindowsMore = true
+    scene.follow(control)
+    #expect(try await becomes(true))
+    control.ownWindowsMore = false
+    scene.follow(control)
     #expect(!windows.isApproved(id))
     try await Task.sleep(for: .milliseconds(100))
     #expect(!windows.isApproved(id))
@@ -281,7 +450,7 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
         return false
     }
     #expect(try await begins())
-    let title = "Settings: AI Apps"
+    let title = "Settings: AI Apps on This Mac"
     for _ in 0..<4 {
         model.openRemote()
         #expect(model.page == .remoteMCP)
@@ -292,7 +461,11 @@ private func settings(_ section: SettingsSection) -> SettingsModel {
             try await Task.sleep(for: .milliseconds(3))
         }
         model.closePage()
-        #expect(!isRecording())
+        for _ in 0..<20 {
+            #expect(!isRecording())
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        model.section = .aiApps
         #expect(try await begins())
     }
     model.openRemote()

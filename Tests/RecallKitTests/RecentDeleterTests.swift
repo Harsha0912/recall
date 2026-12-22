@@ -218,8 +218,10 @@ func recentDurationPhrases(minutes: Int, phrase: String) {
     #expect(report.hasFailures)
     #expect(!report.summary.contains("audio files"))
     report.fileErrors = []
+    report.records.backups = ["older backup"]
     report.records.backupErrors = ["Could not delete a database copy (old backup)"]
     #expect(report.hasFailures)
+    #expect(report.summary.contains("Also deleted 1 database copy"))
     #expect(report.summary.contains("old backup"))
     #expect(report.summary.contains("Could not delete a database copy"))
     #expect(report.summary.contains("may still hold"))
@@ -256,6 +258,7 @@ func recentDurationPhrases(minutes: Int, phrase: String) {
     #expect(report.records.backups == [name])
     #expect(report.records.backupErrors.isEmpty)
     #expect(report.summary.contains("Also deleted 1 database copy from before an upgrade"))
+    #expect(!report.summary.contains("still hold"))
     let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
     #expect(!left.contains { $0.hasPrefix("recall.db-backup-") })
 }
@@ -300,6 +303,8 @@ func unreadableBackupDirectoryReportsIncompleteDeletionAndRetries() throws {
     #expect(!retry.hasFailures)
     #expect(retry.records.moments == 0)
     #expect(retry.records.backups == [name])
+    #expect(try !database.hasPendingBackupRemoval())
+    #expect(!retry.summary.contains("still hold"))
     #expect(!manager.fileExists(atPath: copy.path))
 }
 

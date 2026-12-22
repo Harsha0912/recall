@@ -49,6 +49,7 @@ package struct UpdateWayBackGuard {
         var runningAnywhere: () -> Bool
         var installing: (String) -> Bool
         var status: () -> UpdateReportedStatus?
+        var unsavedPause: () -> Bool
         var open: (String) -> Void
         var stop: (Int32, String) -> Bool
         var tell: (String) -> Void
@@ -73,12 +74,16 @@ package struct UpdateWayBackGuard {
     static let notRecording =
         "Recall isn’t working after an update, so nothing is being recorded. Your history is still on this Mac. Open Recall to check it. If it doesn’t open, download Recall again and replace the copy in the same folder."
 
+    static let staysClosed =
+        "Recall stopped while a pause wasn’t saved. It stays closed, so nothing is being recorded. Your history is still on this Mac. If your disk is full, free up some space first. Then open Recall. It may start recording, so pause it again if you want it paused."
+
     static let refusalsAllowed = 2
 
     private enum Ending {
         case dismissed
         case working
         case left(UpdateWayBackWatch.Sight)
+        case unsavedChoice
         case goBack(stopping: Int32?)
     }
 
@@ -100,7 +105,19 @@ package struct UpdateWayBackGuard {
                 return nil
             case .left(let sight):
                 try? store.forgetCopy()
-                warn(sight)
+                warn(sight, record)
+                return nil
+            case .unsavedChoice:
+                guard watch.updatedTo == nil else {
+                    return stay(result(.choiceNotSaved, record, watch))
+                }
+                guard sight(record).installed == record.version else {
+                    let ending = result(.couldNotGoBack, record, watch)
+                    platform.tell(ending.line)
+                    return ending
+                }
+                try? store.forgetCopy()
+                platform.tell(Self.staysClosed)
                 return nil
             case .goBack(let pid):
                 if let result = goBack(record, watch, stopping: pid) { return result }
@@ -133,7 +150,9 @@ package struct UpdateWayBackGuard {
             let sight = sight(record)
             switch watch.next(sight, at: platform.uptime()) {
             case .wait: platform.pause()
-            case .open: platform.open(record.app)
+            case .open:
+                guard !holdsUnsavedChoice(record) else { return .unsavedChoice }
+                platform.open(record.app)
             case .finished: return .working
             case .leave: return .left(sight)
             case .goBack(let pid): return .goBack(stopping: pid)
@@ -142,11 +161,16 @@ package struct UpdateWayBackGuard {
         return .dismissed
     }
 
-    private func warn(_ sight: UpdateWayBackWatch.Sight) {
-        guard !sight.ownerAlive, sight.running == nil || sight.health != .starting,
+    private func warn(
+        _ sight: UpdateWayBackWatch.Sight,
+        _ record: UpdateWayBack.Record
+    ) {
+        guard !sight.ownerAlive, sight.health != .working,
+            sight.running == nil || sight.health != .starting,
             sight.running != nil || !platform.runningAnywhere()
         else { return }
-        platform.tell(Self.notRecording)
+        let staysClosed = sight.running == nil && holdsUnsavedChoice(record)
+        platform.tell(staysClosed ? Self.staysClosed : Self.notRecording)
     }
 
     func sight(_ record: UpdateWayBack.Record) -> UpdateWayBackWatch.Sight {
@@ -189,10 +213,13 @@ package struct UpdateWayBackGuard {
 
     private func choicesAreSaved(_ record: UpdateWayBack.Record) throws {
         try store.settingsCanBeSaved()
-        guard let status = platform.status(), status.holdsUnsavedChoice,
-            status.isLater(than: record.owner, orSince: record.savedAt)
-        else { return }
-        throw UpdateWayBack.Failure.choiceNotSaved
+        guard !holdsUnsavedChoice(record) else { throw UpdateWayBack.Failure.choiceNotSaved }
+    }
+
+    private func holdsUnsavedChoice(_ record: UpdateWayBack.Record) -> Bool {
+        if platform.unsavedPause() { return true }
+        guard let status = platform.status(), status.holdsUnsavedChoice else { return false }
+        return status.isLater(than: record.owner, orSince: record.savedAt)
     }
 
     private func goBack(
@@ -234,10 +261,16 @@ package struct UpdateWayBackGuard {
         switch follow(record, &after) {
         case .left(let sight):
             try? store.forgetCopy()
-            warn(sight)
+            warn(sight, record)
         case .dismissed:
             clearUnlessPreparing()
-        case .working, .goBack: try? store.forgetCopy()
+        case .unsavedChoice:
+            try? store.forgetCopy()
+            platform.tell(Self.staysClosed)
+        case .goBack:
+            try? store.forgetCopy()
+            warn(sight(record), record)
+        case .working: try? store.forgetCopy()
         }
         return ending
     }
@@ -251,7 +284,8 @@ package struct UpdateWayBackGuard {
 
 extension UpdateWayBackGuard.Platform {
     static func live(dataDirectory: URL) -> Self {
-        Self(
+        let signal = UnsavedPauseSignal(dataDirectory: dataDirectory)
+        return Self(
             uptime: { TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000 },
             pause: { Thread.sleep(forTimeInterval: 1) },
             ownCode: {
@@ -286,6 +320,7 @@ extension UpdateWayBackGuard.Platform {
                 }
             },
             status: { UpdateReportedStatus.read(in: dataDirectory) },
+            unsavedPause: { signal.isOn },
             open: { app in
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -311,7 +346,7 @@ extension UpdateWayBackGuard.Platform {
                     nil,
                     nil,
                     nil,
-                    "Recall didn’t start after an update" as CFString,
+                    "Recall isn’t recording" as CFString,
                     line as CFString,
                     nil
                 )

@@ -126,6 +126,11 @@ public struct ChunkTranscriber: Sendable {
             {
                 masked = redactor.maskOpening(of: masked)
             }
+            var hidden = masked
+            for line in Self.older(of: otherSide, before: segmentStart) {
+                let next = redactor.redact(hidden, startingAt: segmentStart, after: line.words)
+                if redactor.carriesOn(masked, in: next) { hidden = next }
+            }
             let storedStart =
                 segmentStart < audioEnd
                 ? segmentStart
@@ -140,13 +145,21 @@ public struct ChunkTranscriber: Sendable {
                     startedAt: storedStart,
                     endedAt: min(segmentEnd, audioEnd),
                     speaker: labels.label(for: speakerID),
-                    text: masked
+                    text: hidden
                 )
             )
             previous = TranscriptRedactor.Spoken(redactedText: masked, endedAt: segmentEnd)
             previousStart = segmentStart
         }
         return records
+    }
+
+    private static func older(of lines: [SpokenLine], before start: Date) -> [SpokenLine] {
+        let oldest = start.addingTimeInterval(-TranscriptRedactor.carriedSeconds)
+        return lines.filter { $0.startedAt < start }
+            .sorted { ($0.startedAt, $0.words.endedAt) < ($1.startedAt, $1.words.endedAt) }
+            .dropLast()
+            .filter { $0.words.endedAt >= oldest }
     }
 
     private static func latest(of lines: [SpokenLine], before start: Date) -> SpokenLine? {

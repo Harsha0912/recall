@@ -6,10 +6,12 @@ import Testing
 @testable import RecallApp
 
 @MainActor
-private func makeController() -> AppController {
+private func makeController(saved: RecordingState? = RecordingState()) -> AppController {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-app-tests-\(UUID().uuidString)")
-    return AppController(control: RecordingControl(dataDirectory: folder))
+    let control = RecordingControl(dataDirectory: folder)
+    if let saved { try? control.write(saved) }
+    return AppController(control: control)
 }
 
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -170,7 +172,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
 @MainActor
 @Test func theFirstLaunchPauseShowsResumeInTheMenu() throws {
-    let controller = makeController()
+    let controller = makeController(saved: nil)
     defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
 
     controller.pauseIfFirstLaunch(record: nil)
@@ -227,4 +229,98 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     controller.show(.captured(.unchanged, momentCount: 1))
     controller.show(.captured(.nothingOnScreen, momentCount: 1))
     #expect(controller.state.lastScreenText == moment.updatedAt)
+}
+
+@MainActor
+@Test func theFirstLaunchKeepsScreenVideoOn() throws {
+    let controller = makeController(saved: nil)
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+
+    controller.pauseIfFirstLaunch(record: nil)
+
+    #expect(try controller.control.read() == RecordingState(paused: true))
+    #expect(controller.state.lostChoiceNotice == nil)
+}
+
+@MainActor
+@Test func lostChoicesShowOneNoticeAndResumingLeavesVideoOff() throws {
+    let controller = makeController(saved: nil)
+    defer { try? FileManager.default.removeItem(at: controller.control.dataDirectory) }
+    controller.pauseIfFirstLaunch(record: OnboardingRecord(skipped: []))
+    func buttons() -> [MenuButton] {
+        MenuModel.entries(for: controller.state).compactMap { entry in
+            if case .button(let button) = entry { button } else { nil }
+        }
+    }
+
+    #expect(controller.state.phase == .paused(until: nil))
+    #expect(buttons().filter { $0.title.contains("Lost") }.count == 1)
+    #expect(buttons().first { $0.title.contains("Lost") }?.action == .settings(.recording))
+    #expect(buttons().contains { $0.action == .control(.resume) && $0.isEnabled })
+
+    try controller.perform(.resume)
+    let resumed = try controller.control.read()
+    #expect(!resumed.paused && !resumed.visualRecordEnabled)
+    #expect(buttons().filter { $0.title.contains("Lost") }.count == 1)
+
+    try controller.perform(.toggleVisualRecord)
+    #expect(try controller.control.read() == RecordingState())
+    #expect(controller.state.lostChoiceNotice == nil)
+}
+
+@MainActor
+@Test(arguments: [false, true])
+func aPauseThatCannotBeSavedStillPausesTheApp(timed: Bool) throws {
+    let controller = makeController()
+    let folder = controller.control.dataDirectory
+    let observation = controller.control.observe(every: 600) { _ in }
+    func allowSaving(_ allowed: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: allowed ? 0o700 : 0o500],
+            ofItemAtPath: folder.path
+        )
+    }
+    defer {
+        observation.cancel()
+        try? allowSaving(true)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    var told: [Bool] = []
+    controller.onSave = { told.append(controller.control.currentOrPaused().paused) }
+    try allowSaving(false)
+
+    #expect(throws: RecordingControlError.self) {
+        try controller.perform(timed ? .pauseFor(minutes: 15) : .pause, now: start)
+    }
+
+    #expect(told == [true])
+    #expect(controller.state.control.paused)
+    #expect(controller.state.pausedUntil == (timed ? start.addingTimeInterval(900) : nil))
+    #expect(MenuModel.entries(for: controller.state).contains(.info(UnsavedPause.notice)))
+    #expect(UpdateWait.keepingPause(controller.control) == .unsavedPause)
+    let end = controller.state.pausedUntil
+    let words = UnsavedPause.words(until: end)
+    let tooltip = StatusIconModel(state: controller.state).tooltip
+    #expect(tooltip.contains("the pause isn’t saved"))
+    if let end {
+        #expect(words.contains("paused until \(MenuState.time(end)) or until you resume"))
+        #expect(tooltip.contains(MenuState.time(end)))
+    } else {
+        #expect(words.contains("paused until you resume"))
+    }
+    #expect(throws: InitialCaptureError.self) {
+        try OnboardingRecord.checkCaptureStart(in: folder)
+    }
+
+    if timed {
+        try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(899))
+        #expect(controller.state.control.paused)
+        try controller.resumeIfTimedPauseEnded(now: start.addingTimeInterval(900))
+    } else {
+        try controller.perform(.resume)
+    }
+    #expect(told == [true, false])
+    #expect(controller.state.control == RecordingState())
+    #expect(controller.state.lostChoiceNotice == nil)
+    #expect(UpdateWait.keepingPause(controller.control) == nil)
 }

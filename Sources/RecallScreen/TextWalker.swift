@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 
 public struct TextWalker {
     public typealias Walk = (text: String, stoppedEarly: Bool)
@@ -22,7 +23,7 @@ public struct TextWalker {
     public func walkText<Node: AccessibilityNode>(from root: Node) -> Walk {
         var state = WalkState(deadline: now() + limits.maxDuration)
         visit(root, depth: 0, state: &state)
-        return (state.lines.joined(separator: "\n"), state.stoppedEarly)
+        return (Self.finishedText(of: state), state.stoppedEarly)
     }
 
     func browserText<Node: AccessibilityNode>(
@@ -52,7 +53,7 @@ public struct TextWalker {
             for event in events { verification.record(event) }
         }
         return (
-            (state.lines.joined(separator: "\n"), !complete || !state.sawWebArea || empty),
+            (Self.finishedText(of: state), !complete || !state.sawWebArea || empty),
             complete && state.sawWebArea && empty,
             complete && !state.sawWebArea
         )
@@ -67,10 +68,28 @@ public struct TextWalker {
         let deadline: ContinuousClock.Instant
         var lines: [String] = []
         var seen: Set<String> = []
+        var repeats: [Repeat] = []
         var nodeCount = 0
         var characterCount = 0
         var isFull = false
         var stoppedEarly = false
+        var gaps: [Gap] = []
+        var end = End.whole
+
+        mutating func markGap() {
+            let gap = Gap(line: lines.count, repeats: repeats.count)
+            if gaps.last != gap { gaps.append(gap) }
+        }
+    }
+
+    private static func finishedText(of state: WalkState) -> String {
+        let (lines, gaps) = restoring(
+            state.repeats,
+            gaps: state.gaps,
+            isCut: state.end != .whole,
+            in: state.lines
+        )
+        return finishedText(lines, gaps: gaps, end: state.end)
     }
 
     private func visit<Node: AccessibilityNode>(
@@ -78,6 +97,7 @@ public struct TextWalker {
         depth: Int,
         inDocument: Bool = false,
         inToolbar: Bool = false,
+        above: String? = nil,
         state: inout WalkState
     ) {
         if state.isFull { return }
@@ -85,11 +105,13 @@ public struct TextWalker {
             state.events?.insert(.limit)
             state.uncertain = true
             state.stoppedEarly = true
+            state.markGap()
             return
         }
         if state.nodeCount >= limits.maxNodes || now() >= state.deadline {
             state.isFull = true
             state.stoppedEarly = true
+            state.end = .betweenRows
             return
         }
         state.nodeCount += 1
@@ -98,6 +120,7 @@ public struct TextWalker {
         if isSecure {
             state.events?.insert(.protectedOrFailedRole)
             state.uncertain = true
+            if role == nil { state.markGap() }
             return
         }
         let text: String?
@@ -111,15 +134,17 @@ public struct TextWalker {
                 guard let label = field.label, !label.isEmpty, let value = field.value else {
                     state.events?.insert(.field)
                     state.uncertain = true
+                    state.markGap()
                     return
                 }
                 addressField = BrowserURLReader.addressBarLabels.contains(label)
                 text = value
             }
         } else {
-            var missing = false
-            text = visibleText(of: node, role: role, uncertain: &missing)
-            if missing {
+            let read = visibleText(of: node, role: role)
+            text = read?.text
+            if read == .failed { state.markGap() }
+            if read != nil, text == nil {
                 state.uncertain = true
                 state.events?.insert(.missingValue)
             }
@@ -137,11 +162,13 @@ public struct TextWalker {
             }
         }
         if let text {
-            add(text, to: &state)
+            add(text, above: above, to: &state)
         }
+        let shown = text ?? above
         guard let address = state.address else {
+            if listed == nil { state.markGap() }
             for child in listed ?? [] {
-                visit(child, depth: depth + 1, state: &state)
+                visit(child, depth: depth + 1, above: shown, state: &state)
             }
             return
         }
@@ -167,6 +194,7 @@ public struct TextWalker {
             guard !inToolbar, area.url == .value(address) else {
                 if area.url == .failed {
                     state.events?.insert(.areaReadFailed)
+                    state.markGap()
                 } else if area.url == .missing {
                     state.events?.insert(.areaMissingAddress)
                 } else {
@@ -182,6 +210,7 @@ public struct TextWalker {
         guard let children else {
             state.events?.insert(.childrenFailed)
             state.uncertain = true
+            state.markGap()
             return
         }
         for child in children {
@@ -191,6 +220,7 @@ public struct TextWalker {
                 depth: depth + 1,
                 inDocument: inDocument || web,
                 inToolbar: inToolbar || role == AccessibilityRole.toolbar,
+                above: shown,
                 state: &state
             )
         }
@@ -198,60 +228,45 @@ public struct TextWalker {
 
     private func visibleText<Node: AccessibilityNode>(
         of node: Node,
-        role: String?,
-        uncertain: inout Bool
-    ) -> String? {
-        let text: String?
+        role: String?
+    ) -> AttributeRead? {
         switch role {
         case AccessibilityRole.staticText, AccessibilityRole.textField,
             AccessibilityRole.textArea, AccessibilityRole.comboBox:
-            text = node.value
+            node.valueRead
         case AccessibilityRole.heading, AccessibilityRole.link:
-            text = node.title
+            node.titleRead
         case AccessibilityRole.image:
-            text = node.label
+            node.labelRead
         default:
-            return nil
+            nil
         }
-        if text == nil { uncertain = true }
-        return text
     }
 
-    private func add(_ rawText: String, to state: inout WalkState) {
+    private func add(_ rawText: String, above: String?, to state: inout WalkState) {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty || state.seen.contains(text) {
+        if text.isEmpty {
             return
         }
-        state.seen.insert(text)
+        if state.seen.contains(text) {
+            if text != above?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                state.repeats.append(Repeat(index: state.lines.count, text: text))
+            }
+            return
+        }
 
         let room = limits.maxCharacters - state.characterCount
-        if text.count > room {
-            if let cut = Self.cutAtWordBoundary(text, maxLength: room) {
-                state.lines.append(cut)
-            }
-            state.characterCount = limits.maxCharacters
-        } else {
+        guard text.count > room else {
+            state.seen.insert(text)
             state.lines.append(text)
             state.characterCount += text.count
+            return
         }
-        if state.characterCount >= limits.maxCharacters {
-            Self.dropTrailingDigits(from: &state.lines)
-            Self.dropUnfinishedKeyTail(from: &state.lines)
-            state.isFull = true
-            state.stoppedEarly = true
-        }
-    }
-
-    static func cutAtWordBoundary(_ text: String, maxLength: Int) -> String? {
-        guard maxLength > 0 else {
-            return nil
-        }
-        let window = text.prefix(maxLength + 1)
-        guard let space = window.lastIndex(where: \.isWhitespace) else {
-            return nil
-        }
-        let kept = text[..<space].trimmingCharacters(in: .whitespacesAndNewlines)
-        return kept.isEmpty ? nil : kept
+        let (kept, belowKey) = Self.wholeRows(of: text, fitting: room)
+        if let kept { state.lines.append(kept) }
+        state.end = .inRow(belowKey: belowKey)
+        state.isFull = true
+        state.stoppedEarly = true
     }
 
     static func dropUnfinishedKeyTail(from lines: inout [String]) {
@@ -273,8 +288,8 @@ public struct TextWalker {
         while start > rows.startIndex, isKeyBodyLine(rows[start - 1]) {
             start -= 1
         }
-        let isKeyLength = { (row: Substring) in withoutLineMarkers(row).count >= 40 }
-        if let firstKeyLine = rows[start..<end].firstIndex(where: isKeyLength) {
+        let isLongRow = { (row: Substring) in withoutLineMarkers(row).count >= 40 }
+        if let firstKeyLine = rows[start..<end].firstIndex(where: isLongRow) {
             end = firstKeyLine
         } else if endLineWasCut && start < end {
             end -= 1
@@ -287,12 +302,17 @@ public struct TextWalker {
         lines = kept.isEmpty ? [] : [kept]
     }
 
-    private static func isKeyBodyLine(_ line: Substring) -> Bool {
+    static func isKeyLength(_ line: Substring) -> Bool {
+        let row = withoutLineMarkers(line)
+        return row.count >= 40 || (row.count >= 20 && SecretChecks.looksRandom(String(row)))
+    }
+
+    static func isKeyBodyLine(_ line: Substring) -> Bool {
         let trimmed = withoutLineMarkers(line)
         return !trimmed.isEmpty && trimmed.allSatisfy(isBase64Character)
     }
 
-    private static func withoutLineMarkers(_ line: Substring) -> Substring {
+    static func withoutLineMarkers(_ line: Substring) -> Substring {
         var rest = line
         while let first = rest.first {
             if first.isWhitespace || first == ">" {
@@ -323,76 +343,5 @@ public struct TextWalker {
 
     private static func isBase64Character(_ character: Character) -> Bool {
         character.isASCII && (character.isLetter || character.isNumber || "+/=".contains(character))
-    }
-
-    static func dropTrailingDigits(from lines: inout [String]) {
-        while let last = lines.popLast() {
-            var text = Substring(last)
-            while true {
-                while text.last?.isWhitespace == true {
-                    text.removeLast()
-                }
-                var wordStart = text.startIndex
-                if let space = text.lastIndex(where: \.isWhitespace) {
-                    wordStart = text.index(after: space)
-                }
-                let word = text[wordStart...]
-                if word.isEmpty {
-                    break
-                }
-                if !word.allSatisfy(isCardNumberCharacter) {
-                    text = text[..<startOfGluedNumber(in: word)]
-                    break
-                }
-                text = text[..<wordStart]
-            }
-            if !text.isEmpty {
-                lines.append(String(text))
-                return
-            }
-        }
-    }
-
-    static func startOfGluedNumber(in word: Substring) -> Substring.Index {
-        guard let beforeRun = word.lastIndex(where: { !isCardNumberCharacter($0) }) else {
-            return word.startIndex
-        }
-        let runStart = word.index(after: beforeRun)
-        let run = word[runStart...]
-        let previous = word[beforeRun]
-        if previous == "=" || previous == "/" {
-            let digitCount = run.filter(isDigit).count
-            return joinsDigitGroups(run) && digitCount >= 10 ? word.startIndex : word.endIndex
-        }
-        let followsSymbol =
-            !previous.isLetter && !previous.isNumber && !"_+~@".contains(previous)
-        if followsSymbol && run.contains(where: isDigit) {
-            return runStart
-        }
-        return word.endIndex
-    }
-
-    private static func joinsDigitGroups(_ run: Substring) -> Bool {
-        var sawDigit = false
-        var sawSeparatorAfterDigit = false
-        for character in run {
-            if isDigit(character) {
-                if sawSeparatorAfterDigit {
-                    return true
-                }
-                sawDigit = true
-            } else if sawDigit {
-                sawSeparatorAfterDigit = true
-            }
-        }
-        return false
-    }
-
-    private static func isDigit(_ character: Character) -> Bool {
-        ("0"..."9").contains(character)
-    }
-
-    private static func isCardNumberCharacter(_ character: Character) -> Bool {
-        character == "." || character == "-" || isDigit(character)
     }
 }

@@ -35,6 +35,7 @@ struct MenuState: Equatable {
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
+    var deletionsRunning = 0
     var upgrade: UpgradeProgress?
     var momentCount: Int?
     var lastScreenText: Date?
@@ -53,6 +54,7 @@ struct MenuState: Equatable {
     var contextHotKey: HotKeyCombo?
     var contextRange: ContextRangeMenu = .off
     var meeting = MeetingStatus()
+    var meetingNeedsLock = false
     var pinHotKey: HotKeyCombo?
     var frontApp: FrontApp?
     var isServerEnabled = false
@@ -80,11 +82,11 @@ struct MenuState: Equatable {
     }
 
     var systemAudioWarning: String? {
-        audioIssue.map { $0.rawValue + " Check Settings → Diagnostics." }
+        audioIssue.map { $0.rawValue + " Check Settings → Status." }
     }
 
     var audioIssue: AudioIssue? {
-        let autoAudio = meeting.active.map { $0.app != .zoom } == true
+        let autoAudio = meeting.active != nil && !meeting.microphoneOnly
         guard control.recordsSystemAudio || autoAudio,
             phase == .recording || phase == .needsPermission,
             let audio = sourceLines.first(where: { $0.hasPrefix("Audio: ") })
@@ -128,6 +130,8 @@ struct MenuState: Equatable {
         case .failed(let message): return .error(message)
         }
     }
+
+    static let deletingLine = "Deleting…"
 
     var stateLine: String {
         switch phase {

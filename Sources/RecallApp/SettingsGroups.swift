@@ -14,6 +14,14 @@ enum SettingsRow: Equatable {
     case value(String, String)
     case updateChoice([MenuButton])
 
+    var action: MenuAction? {
+        switch self {
+        case .toggle(let item, _), .entry(.button(let item)): item.action
+        case .updateChoice(let items): items.first?.action
+        default: nil
+        }
+    }
+
     static func group(_ entries: [MenuEntry]) -> [SettingsRow] {
         var rows: [SettingsRow] = []
         for entry in entries {
@@ -75,9 +83,11 @@ extension MenuAction {
 extension SettingsSection {
     var tint: Color {
         switch self {
-        case .general, .advanced, .storage: .gray
+        case .general, .shortcuts, .storage, .developer: .gray
         case .recording: .red
+        case .sound: .orange
         case .aiApps: .purple
+        case .cloudApps: .cyan
         case .hiddenApps: .indigo
         case .permissions: .blue
         case .diagnostics: .green
@@ -91,8 +101,12 @@ extension SettingsSection {
             switch self {
             case .general: Self.general(entries)
             case .recording: Self.recording(entries)
+            case .sound: Self.split(entries) { $0 == .browserAudioSettings }
+            case .aiApps:
+                Self.split(entries) { $0 == .toggleScreenImages }
+            case .shortcuts: Self.shortcuts(entries)
             case .diagnostics: Self.diagnostics(entries)
-            case .hiddenApps: []
+            case .hiddenApps, .cloudApps: []
             case .storage:
                 [
                     SettingsGroup(
@@ -128,20 +142,18 @@ extension SettingsSection {
     private static func recording(_ entries: [MenuEntry]) -> [SettingsGroup] {
         var main = SettingsGroup()
         var trials = SettingsGroup(title: "Trials")
-        var more = SettingsGroup()
+        var windows: [SettingsRow] = []
         var plain: [MenuEntry] = []
         for entry in entries {
             switch entry {
             case .info(trialNotes): trials.footer = trialNotes
             case .info(let text) where text.hasPrefix(privateWindowsPrefix):
-                more.rows.append(
+                windows.append(
                     .value(
                         "Private windows",
                         String(text.dropFirst(privateWindowsPrefix.count)).capitalizedFirst
                     )
                 )
-            case .button(let item) where item.action == .browserAudioSettings:
-                more.rows.append(.entry(entry))
             default: plain.append(entry)
             }
         }
@@ -156,7 +168,47 @@ extension SettingsSection {
             default: main.rows.append(row)
             }
         }
-        return [main, more, trials]
+        main.rows += windows
+        return [main, trials]
+    }
+
+    private static func split(
+        _ entries: [MenuEntry],
+        startsGroup: (MenuAction) -> Bool
+    ) -> [SettingsGroup] {
+        var groups = [SettingsGroup()]
+        for row in SettingsRow.group(entries) {
+            if let action = row.action, startsGroup(action) { groups.append(SettingsGroup()) }
+            groups[groups.count - 1].rows.append(row)
+        }
+        return groups
+    }
+
+    static let shortcutNames = [
+        "Pause": "Pause", "Call mode": "Call mode", "Context": "Copy context",
+        "Pin": "Pin window", "Replay": "Replay", "Search": "Search",
+    ]
+
+    private static func shortcuts(_ entries: [MenuEntry]) -> [SettingsGroup] {
+        let rows = SettingsRow.group(entries).map { row -> SettingsRow in
+            guard case .entry(.info(let text)) = row,
+                let (key, name) = shortcutNames.first(where: { text.hasPrefix($0.key + " ") })
+            else { return row }
+            let rest = String(text.dropFirst(key.count + 1))
+            guard !rest.hasPrefix("Shortcut ") else { return row }
+            return .value(name, symbols(rest) ?? rest.capitalizedFirst)
+        }
+        return [SettingsGroup(rows: rows)]
+    }
+
+    private static func symbols(_ text: String) -> String? {
+        let parts = text.split(separator: "+").map(String.init)
+        let known = ["ctrl": "⌃", "opt": "⌥", "shift": "⇧", "cmd": "⌘"]
+        guard parts.count > 1, let key = parts.last, !key.contains(" "),
+            parts.dropLast().allSatisfy({ known[$0] != nil })
+        else { return nil }
+        return parts.dropLast().compactMap { known[$0] }.joined()
+            + (key == "SPACE" ? "Space" : key)
     }
 
     static let driveNote =

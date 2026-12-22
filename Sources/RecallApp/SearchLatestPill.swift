@@ -10,7 +10,7 @@ struct SearchListHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title)
+            Text(title).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             if let summary {
                 Text(summary).monospacedDigit().accessibilityHidden(true)
@@ -77,7 +77,7 @@ struct SearchLatestPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 11)
             .frame(height: Self.height)
-            .background(Color.accentColor, in: Capsule())
+            .background(RecallPalette.button, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

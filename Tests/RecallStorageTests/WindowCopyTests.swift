@@ -404,3 +404,64 @@ func otherPicturesAreSharedAsIfNoRecallWindowWasRecorded(seed: UInt64) throws {
         #expect(try sharedTimes(mixed, copies: saved, areShown: areShown) == expected)
     }
 }
+
+@Test func theBatchedCleanupRemovesTheSameTextAndCopies() throws {
+    func fill() throws -> RecallDatabase {
+        let database = try TempDatabase().openDatabase()
+        for index in 0..<12 {
+            let start = Double(index) * 10
+            try insert("work \(index)", from: start, to: start + 5, in: database)
+            let copy = try insert(
+                "copy \(index)",
+                copy: true,
+                from: start + 6,
+                to: start + 8,
+                in: database
+            )
+            try video(
+                "copy \(index)",
+                from: start + 6,
+                to: start + 8,
+                frames: [start + 6],
+                showing: [copy],
+                in: database
+            )
+        }
+        return database
+    }
+    let whole = try fill()
+    let stepped = try fill()
+
+    let expected = try whole.deleteTextWithCopies(before: at(50), copiesBefore: at(90))
+    let copies = try stepped.deleteCopiesOfOldText(before: at(50), copiesBefore: at(90))
+    #expect(stepped.hasPendingPurge)
+    #expect(try titles(stepped).filter { $0.hasPrefix("work") }.count == 12)
+    var seen = 0
+    let records = try stepped.deleteText(startedBefore: at(50)) { _ in
+        seen += 1
+        let left = try titles(stepped)
+        #expect(left.allSatisfy { !$0.hasPrefix("copy") || Int($0.dropFirst(5))! >= 9 })
+    }
+
+    #expect(seen > 0)
+    #expect(copies.records + records == expected.records)
+    #expect(
+        copies.videoSegments.map(\.file).sorted() == expected.videoSegments.map(\.file).sorted()
+    )
+    #expect(try titles(stepped) == titles(whole))
+    #expect(try videos(stepped) == videos(whole))
+}
+
+@Test func copiesStayWhenNoTextIsOldEnough() throws {
+    let database = try TempDatabase().openDatabase()
+    try insert("work", from: 100, to: 105, in: database)
+    let copy = try insert("copy", copy: true, from: 110, to: 112, in: database)
+    try video("copy", from: 110, to: 112, frames: [110], showing: [copy], in: database)
+
+    let copies = try database.deleteCopiesOfOldText(before: at(50), copiesBefore: at(9_000))
+
+    #expect(copies.records == 0 && copies.videoSegments.isEmpty)
+    #expect(try titles(database) == ["work", "copy"])
+    #expect(try videos(database) == ["copy"])
+    #expect(!database.hasPendingPurge)
+}

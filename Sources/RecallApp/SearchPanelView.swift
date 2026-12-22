@@ -84,7 +84,7 @@ struct SearchPanelView: View {
                 MomentDetail(
                     item: item,
                     context: context,
-                    request: model.completed,
+                    request: model.opened ?? model.completed,
                     canAccess: { model.detail == item && canAccess(context) },
                     onBack: model.back,
                     onTimeline: { model.openTimeline() },
@@ -134,7 +134,8 @@ struct SearchPanelView: View {
             guard model.latestDemand != nil, let search = model.search else { return }
             await model.showLatest(using: search) { canAccess(search.context) }
         }
-        .task(id: model.search != nil) {
+        .task(id: model.search != nil && model.completed != nil) {
+            guard model.completed != nil else { return }
             if let options = try? await model.search?.filters(), !Task.isCancelled {
                 model.apps = options.apps
                 model.speakers = options.speakers
@@ -147,7 +148,7 @@ struct SearchPanelView: View {
             ZStack {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(focused ? Color.accentColor : .secondary)
+                    .foregroundStyle(focused ? RecallPalette.accent : .secondary)
                     .opacity(slow ? 0 : 1)
                     .accessibilityHidden(true)
                 if slow {
@@ -214,7 +215,7 @@ struct SearchPanelView: View {
                 .frame(height: PanelMetrics.grip)
                 .padding(
                     .leading,
-                    model.timeline == nil ? 0 : PanelMetrics.tight + PanelMetrics.back
+                    model.timeline == nil ? 0 : PanelMetrics.backCorner
                 )
             HStack(spacing: PanelMetrics.tight) {
                 if let settings = model.settings,
@@ -251,7 +252,7 @@ struct SearchPanelView: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(model.period == .all ? Color.secondary : Color.accentColor)
+            .foregroundStyle(model.period == .all ? Color.secondary : RecallPalette.accent)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -292,7 +293,7 @@ struct SearchPanelView: View {
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(model.filtered ? Color.accentColor : .secondary)
+            .foregroundStyle(model.filtered ? RecallPalette.accent : .secondary)
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .contentShape(Rectangle())
         }
@@ -342,7 +343,7 @@ struct SearchPanelView: View {
                 Image(systemName: "xmark").font(.caption2)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .background(RecallPalette.selection.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
         .help("Remove \(name) filter")
@@ -389,6 +390,10 @@ struct SearchPanelView: View {
             }
         } else {
             results
+                .opacity(model.isCleared ? 0 : 1)
+                .disabled(model.isCleared)
+                .allowsHitTesting(!model.isCleared)
+                .accessibilityHidden(model.isCleared)
         }
     }
 
@@ -425,14 +430,14 @@ struct SearchPanelView: View {
                     completed: model.completed,
                     canInteract: { [weak model] in
                         guard let model else { return false }
-                        return !model.listCovered && !model.loading
+                        return !model.listCovered && !model.searching
                     },
                     open: { index in
                         guard model.detail == nil, model.timeline == nil else { return }
-                        model.selection = index
+                        model.pick(index)
                         model.open()
                     },
-                    focus: { model.selection = $0 },
+                    focus: { model.pick($0) },
                     reachedRow: { index in
                         model.reachedRow(index)
                         actions.reachedRow(index)
@@ -440,14 +445,16 @@ struct SearchPanelView: View {
                     pictures: model.search.map { search in
                         model.showPictures(from: search.context)
                     },
+                    loadsPictures: !model.loading || model.held != nil,
+                    concealed: model.isCleared,
                     commands: SearchRowCommands(
                         showInTimeline: { model.openTimeline(at: $0) },
                         copy: { model.copyText(at: $0) }
                     ),
-                    trailer: model.hasMore ? AnyView(more) : nil,
+                    trailer: model.showsMore ? AnyView(more) : nil,
                     trailerHeight: 44
                 )
-                .opacity(slow ? 0.45 : 1)
+                .opacity(slow && model.searching ? 0.45 : 1)
             }
             if SearchSelectionBar.isShown(marks, notice: marks.withdrawnNotice) {
                 Divider()
@@ -505,12 +512,12 @@ struct SearchPanelView: View {
                 Label(issue, systemImage: "keyboard.badge.exclamationmark")
                     .lineLimit(1).help(issue)
             }
-            if let note = model.note, !model.loading, !model.items.isEmpty, !model.onlyNearest {
+            if let note = model.note, !model.searching, !model.items.isEmpty, !model.onlyNearest {
                 Text(note).lineLimit(1).help(note)
             }
             Spacer(minLength: 6)
-            let marking = !marks.selection.isEmpty && !model.loading
-            if !model.items.isEmpty && !model.loading {
+            let marking = !marks.selection.isEmpty && !model.searching
+            if !model.items.isEmpty && !model.searching {
                 ViewThatFits(in: .horizontal) {
                     hints(extend: true)
                     hints(extend: false)
@@ -710,7 +717,7 @@ struct KeepOpenToggle: NSViewRepresentable {
             accessibilityDescription: nil
         )?
         .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        view.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        view.contentTintColor = on ? RecallPalette.accentColor : .secondaryLabelColor
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
         view.toolTip =

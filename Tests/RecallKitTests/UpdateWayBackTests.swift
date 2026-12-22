@@ -448,6 +448,7 @@ private final class World {
     var told: [String] = []
     var stops = true
     var elsewhere = false
+    var unsavedPause = false
     var own = Data()
     var events: [(TimeInterval, () -> Void)] = []
     var onOpen: () -> Void = {}
@@ -502,6 +503,7 @@ private final class World {
             runningAnywhere: { self.process != nil || self.elsewhere },
             installing: { _ in self.installing },
             status: { self.status },
+            unsavedPause: { self.unsavedPause },
             open: { _ in
                 self.opened.append(self.uptime)
                 self.onOpen()
@@ -1027,6 +1029,202 @@ private final class World {
         #expect(guardian.sight(record).health == .working)
         world.process = 21
         #expect(guardian.sight(record).health == .silent)
+    }
+
+    @Test(arguments: [true, false])
+    func aVersionThatStoppedIsOpenedAgainUnlessAPauseIsNotSaved(unsaved: Bool) throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: true, unsaved: unsaved)
+        }
+        world.at(15) { world.process = nil }
+        world.onOpen = { world.start(21, open: true) }
+
+        let result = try run(rig, world)
+
+        #expect(rig.installed == "1.1.0")
+        #expect(world.opened.count == (unsaved ? 0 : 1))
+        #expect(result?.outcome == (unsaved ? .choiceNotSaved : nil))
+        #expect(world.told.count == (unsaved ? 1 : 0))
+        #expect(world.told.allSatisfy { $0.contains("pause it again") })
+    }
+
+    @Test func aPauseThatCouldNotEvenBeReportedKeepsRecallClosed() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) { world.start(20, open: true) }
+        world.at(12) { world.unsavedPause = true }
+        world.at(15) { world.process = nil }
+
+        #expect(try run(rig, world)?.outcome == .choiceNotSaved)
+        #expect(world.opened.isEmpty)
+        #expect(rig.installed == "1.1.0")
+    }
+
+    @Test func aFailedInstallWithAnUnsavedPauseSaysOnlyWhatIsTrue() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        world.at(5) { world.owner = false }
+        world.onOpen = {
+            world.process = 21
+            world.report(21, open: true)
+            world.at(world.uptime + 5) { world.unsavedPause = true }
+            world.at(world.uptime + 8) { world.process = nil }
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(world.opened.count == 1)
+        #expect(world.told == [UpdateWayBackGuard.staysClosed])
+        #expect(rig.store.result() == nil)
+        #expect(rig.leftovers.isEmpty)
+    }
+
+    @Test func aMissingAppWithAnUnsavedPauseKeepsTheOnlyGoodCopy() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        world.unsavedPause = true
+        world.at(5) {
+            world.owner = false
+            try? FileManager.default.removeItem(at: rig.app)
+        }
+
+        #expect(try run(rig, world)?.outcome == .couldNotGoBack)
+        #expect(world.opened.isEmpty)
+        #expect(world.told.count == 1 && world.told[0].contains("Download Recall again"))
+        #expect(FileManager.default.fileExists(atPath: rig.store.copy.path))
+        #expect(rig.store.result() == nil)
+    }
+
+    @Test func theSignalKeepsItsNameForLaterVersions() throws {
+        #expect(
+            UnsavedPauseSignal.name(for: URL(filePath: "/no-such-folder/Recall"))
+                == "user.uid.\(getuid()).io.github.harsha0912.recall.unsaved-pause.037d00f2a0ead152a0a75f99ddbf1df311b4e2f10dbe78f4d2832695a3fc6eec"
+        )
+        let rig = try Rig()
+        let link = rig.root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: rig.data)
+        #expect(UnsavedPauseSignal.name(for: link) == UnsavedPauseSignal.name(for: rig.data))
+        let later = rig.root.appendingPathComponent("later")
+        let before = UnsavedPauseSignal.name(for: later)
+        try FileManager.default.createDirectory(at: later, withIntermediateDirectories: false)
+        #expect(UnsavedPauseSignal.name(for: later) == before)
+    }
+
+    @Test func theLastStopWithAnUnsavedPauseSaysSo() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        world.at(5) { world.owner = false }
+        world.onOpen = {
+            let last = world.opened.count == 2
+            world.process = Int32(20 + world.opened.count)
+            world.report(world.process ?? 0, open: true)
+            world.at(world.uptime + 5) {
+                world.unsavedPause = last
+                world.process = nil
+            }
+        }
+
+        #expect(try run(rig, world) == nil)
+        #expect(world.opened.count == 2)
+        #expect(world.told == [UpdateWayBackGuard.staysClosed])
+    }
+
+    @Test func aRestoredAppThatIsReplacedByABrokenOneIsNotLeftInSilence() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        world.onOpen = {
+            guard rig.installed == "1.0.0" else { return }
+            try? rig.install(version: "1.2.0")
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(world.told == [UpdateWayBackGuard.notRecording])
+    }
+
+    @Test func theUnsavedPauseSignalNeedsNoFolderAndOutlivesTheApp() {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        let guardian = UnsavedPauseSignal(dataDirectory: folder)
+        #expect(!guardian.isOn)
+        do {
+            let app = UnsavedPauseSignal(dataDirectory: folder)
+            app.isOn = true
+        }
+        #expect(guardian.isOn)
+        let other = folder.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        #expect(!UnsavedPauseSignal(dataDirectory: other).isOn)
+        UnsavedPauseSignal(dataDirectory: folder).isOn = false
+        #expect(!guardian.isOn)
+    }
+
+    @Test func aPauseThatWasSavedInTimeNoLongerKeepsRecallClosed() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: true, unsaved: true)
+        }
+        world.at(10) { world.report(20, open: true) }
+        world.at(15) { world.process = nil }
+        world.onOpen = { world.start(21, open: true) }
+
+        #expect(try run(rig, world) == nil)
+        #expect(world.opened.count == 1 && world.told.isEmpty)
+    }
+
+    @Test func aRestoredVersionThatStopsWithAnUnsavedPauseStaysClosed() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        world.onOpen = {
+            guard rig.installed == "1.0.0" else { return }
+            world.process = 30
+            world.report(30, open: true, unsaved: true)
+            world.at(world.uptime + 5) { world.process = nil }
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(rig.installed == "1.0.0")
+        #expect(world.opened.count == 2)
+        #expect(world.told == [UpdateWayBackGuard.staysClosed])
+    }
+
+    @Test(
+        arguments: [
+            nil, "{}", #"{"callMode":true}"#, #"{"paused":null,"visualRecordEnabled":null}"#,
+            #"{"visualRecordEnabled":true}"#, #"{"paused":false}"#,
+        ] as [String?]
+    )
+    func goingBackNeverTurnsOnASwitchThatHasNoAnswer(saved: String?) throws {
+        let rig = try Rig()
+        let file = rig.data.appendingPathComponent("control.json")
+        try Data(#"{"paused":false,"visualRecordEnabled":true}"#.utf8).write(to: file)
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world, start: nil)
+        world.at(6) {
+            try? FileManager.default.removeItem(at: file)
+            if let saved { try? Data(saved.utf8).write(to: file) }
+        }
+        world.onOpen = { if rig.installed == "1.0.0" { world.start(30, open: true) } }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(rig.installed == "1.0.0")
+        let state = try RecordingControl(dataDirectory: rig.data).read()
+        #expect(!state.recordsScreenPixels)
+        #expect(state.paused == (saved?.contains(#""paused":false"#) != true))
+        #expect((try? Data(contentsOf: file)) == saved.map { Data($0.utf8) })
     }
 
     @Test func nothingIsStoppedWhenTheDataFolderCannotBeWritten() throws {

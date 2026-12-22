@@ -24,6 +24,14 @@ struct FrameHold<Item> {
 
     var heldTimes: [Instant] { items.map(\.at) }
 
+    func accepts(from time: Instant) -> Bool {
+        unaccountedSince == nil && dropBefore.map { time >= $0 } ?? true
+    }
+
+    func holds(_ isMatch: (Item) -> Bool) -> Bool {
+        items.contains { isMatch($0.item) }
+    }
+
     @discardableResult
     mutating func add(_ item: Item, capturedAt: Instant, pixelsFrom: Instant? = nil, bytes: Int = 0)
         -> Bool

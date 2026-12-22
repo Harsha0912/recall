@@ -137,6 +137,14 @@ struct NewInstallTests {
         }
         #expect(!launch().startsAtLogin)
         #expect(service.registerCalls == 0)
+        let saved = NewInstall.prepare(
+            AppController(control: RecordingControl(dataDirectory: folder)),
+            record: nil,
+            loginItem: LoginItem(service: service),
+            legacyFolder: old,
+            isTest: true
+        )
+        #expect(!saved)
     }
 
     @Test func testCopiesNeverChangeLoginItems() {

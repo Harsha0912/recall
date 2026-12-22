@@ -70,10 +70,11 @@ extension StreamWorker {
     }
 
     static func modelFailure(_ error: any Error) -> TranscriptionError? {
-        guard let error = error as? TranscriptionError, case .modelUnavailable = error else {
-            return nil
+        guard let error = error as? TranscriptionError else { return nil }
+        switch error {
+        case .modelUnavailable, .modelUnreachable: return error
+        default: return nil
         }
-        return error
     }
 
     private var clipsInHand: Set<AudioSegment.Identity> {

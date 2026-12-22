@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 
 struct ProcessRace {
     let dataDirectory: URL
@@ -20,43 +21,32 @@ struct ProcessRace {
         return FileManager.default.isExecutableFile(atPath: candidate.path) ? candidate : nil
     }
 
-    func run(_ command: String, copies: Int) throws -> [String] {
+    func run(_ command: String, copies: Int) async throws -> [String] {
         guard let helper = Self.helperURL else {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "RecallTestHelper"])
         }
         let goFile = dataDirectory.deletingLastPathComponent()
             .appendingPathComponent("go-\(UUID().uuidString)")
-        var processes: [(Process, Pipe)] = []
+        var processes: [TestProcess] = []
+        defer { processes.forEach { $0.stop() } }
         for _ in 0..<copies {
-            let process = Process()
-            let pipe = Pipe()
-            process.executableURL = helper
-            process.arguments = [command, dataDirectory.path, keysFolder.path, goFile.path]
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            processes.append((process, pipe))
+            processes.append(
+                try TestProcess(
+                    helper,
+                    [command, dataDirectory.path, keysFolder.path, goFile.path],
+                    environment: ProcessInfo.processInfo.environment.merging(environment) { $1 }
+                )
+            )
         }
-        Thread.sleep(forTimeInterval: 0.5)
+        try await Task.sleep(for: .milliseconds(500))
         FileManager.default.createFile(atPath: goFile.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: goFile) }
-        return processes.map { process, pipe in
-            let output = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return String(decoding: output, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        var outputs: [String] = []
+        for process in processes {
+            let output = try await process.finish().output
+            outputs.append(output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-    }
-}
-
-func onGCDThread<Value: Sendable>(
-    _ work: @escaping @Sendable () throws -> Value
-) async throws -> Value {
-    try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            continuation.resume(with: Swift.Result { try work() })
-        }
+        return outputs
     }
 }
 

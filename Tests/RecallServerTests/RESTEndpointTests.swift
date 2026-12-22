@@ -16,21 +16,23 @@ import Testing
     #expect(json?["status"] as? String == "ok")
 }
 
-@Test(arguments: [
-    "/v1/search?q=budget", "/v1/timeline", "/v1/transcript", "/v1/digest?date=2026-11-28",
-    "/v1/searches", "/v1/activity",
-])
-func everyOtherEndpointNeedsTheToken(path: String) async throws {
+@Test func everyOtherEndpointNeedsTheToken() async throws {
+    let paths = [
+        "/v1/search?q=budget", "/v1/timeline", "/v1/transcript", "/v1/digest?date=2026-11-28",
+        "/v1/searches", "/v1/activity",
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let missing = try await test.send(path)
-    let wrong = try await test.send(path, token: String(repeating: "0", count: 64))
+    for path in paths {
+        let missing = try await test.send(path)
+        let wrong = try await test.send(path, token: String(repeating: "0", count: 64))
 
-    #expect(missing.status == 401)
-    #expect(wrong.status == 401)
-    let error = missing.json?["error"] as? [String: Any]
-    #expect(error?["code"] as? String == "unauthorized")
+        #expect(missing.status == 401, "\(path)")
+        #expect(wrong.status == 401, "\(path)")
+        let error = missing.json?["error"] as? [String: Any]
+        #expect(error?["code"] as? String == "unauthorized", "\(path)")
+    }
 }
 
 @Test func searchFindsScreenTextAndSpeech() async throws {
@@ -583,6 +585,10 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
 
+    let (_, unknown) = try await test.get("/v1/recording")
+    #expect(unknown?["paused"] as? Bool == true)
+    #expect(unknown?["visualRecordEnabled"] as? Bool == false)
+    try test.queries.recordingControl.write(RecordingState())
     let (before, json) = try await test.get("/v1/recording")
     try test.queries.recordingControl.update { $0.paused = true }
     let (_, paused) = try await test.get("/v1/recording")
@@ -615,6 +621,7 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
     defer { test.stop() }
     let control = test.queries.recordingControl
     let body = Data(#"{"paused": true, "callMode": true}"#.utf8)
+    try control.write(RecordingState())
 
     try ProcessLock.withControlLock(in: control.dataDirectory, timeout: 5) {
         #expect(throws: APIError.self) { try test.queries.control(body: body) }
@@ -627,6 +634,7 @@ func everyOtherEndpointNeedsTheToken(path: String) async throws {
 func badControlBodiesAre400s(body: String) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
+    try test.queries.recordingControl.write(RecordingState())
 
     let (status, _) = try await test.send(
         "/v1/control",

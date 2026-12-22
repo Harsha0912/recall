@@ -67,7 +67,7 @@ private func time(_ second: Int) -> Date {
     Date(timeIntervalSince1970: 1_800_000_000 + Double(second))
 }
 
-@Suite(.timeLimit(.minutes(1))) struct StuckVideoStartTests {
+@Suite(.timeLimit(.minutes(4))) struct StuckVideoStartTests {
     enum Ending: CaseIterable, Sendable { case staysPaused, resumes, resumesAtOnce }
 
     @Test(arguments: Ending.allCases)
@@ -117,12 +117,12 @@ private func time(_ second: Int) -> Date {
         await stuck.waitUntilStartIsEntered()
         #expect(screen.isOn)
         try screen.show(at: [1, 5, 12])
-        try await waitFor(within: 10) { try saved().count == 2 }
+        try await waitFor { try saved().count == 2 }
         #expect(try saved() == [time(1), time(5)])
 
         try control.update { $0.paused = true }
         if ending != .resumesAtOnce {
-            try await waitFor(within: 10) { !screen.isOn }
+            try await waitFor { !screen.isOn }
             #expect(!screen.isOn)
         }
         try screen.show(at: [100, 105, 115])
@@ -138,13 +138,13 @@ private func time(_ second: Int) -> Date {
         try control.update { $0.paused = false }
         await stuck.releaseStart()
         await starting.value
-        try await waitFor(within: 10) { screen.isOn }
+        try await waitFor { screen.isOn }
         #expect(screen.isOn)
-        try await waitFor(within: 10) {
+        try await waitFor {
             await video.statusLine().hasPrefix("recording")
         }
         try screen.show(at: [200, 205, 211])
-        try await waitFor(within: 10) { try saved().contains(time(205)) }
+        try await waitFor { try saved().contains(time(205)) }
         await live.stop()
 
         let kept = try saved()

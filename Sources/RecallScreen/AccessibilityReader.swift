@@ -170,9 +170,15 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
             return snapshot
         }
         var page: PageWalk?
+        var uncertainPage = false
         if snapshot.isBrowser == true {
-            page = urlReader.walk(in: window)
-            snapshot.url = page?.page.address
+            let walk = urlReader.walk(in: window)
+            page = walk
+            snapshot.url = walk.page.address
+            uncertainPage =
+                walk.page == .unread || walk.readAddressField || walk.hitLimit
+                || walk.uncertainAddress
+            if uncertainPage { textReuse.forget() }
             if ScreenPrivacy.reason(
                 bundleID: bundleID,
                 windowTitle: windowTitle,
@@ -191,9 +197,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         )
         let counts = page == nil ? nil : verification
         if snapshot.window == nil { counts?.record(.noPlace) }
-        if let page, page.readAddressField || page.hitLimit || page.uncertainAddress {
-            counts?.record(.pageUncertain)
-        }
+        if uncertainPage { counts?.record(.pageUncertain) }
         var reusedText = true
         let text = textReuse.text(in: reused) {
             reusedText = false
@@ -211,7 +215,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                     send: requestDocument
                 )
             }
-            guard !page.readAddressField, !page.hitLimit, !page.uncertainAddress else {
+            guard !uncertainPage else {
                 return (result.walk.text, true)
             }
             if result.canReadEmptyDocument, BrowserURLReader.isBrowser(bundleID: bundleID),

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -1026,7 +1027,7 @@ private let day = backupDay
             database: try RecallDatabase.open(in: old.folder, keyStore: old.keys),
             next: 5
         )
-        async let writing = onGCDThread { try recorder.run() }
+        async let writing = onOwnThread { try recorder.run() }
         defer { recorder.stop() }
         for round in 0..<6 {
             let started = recorder.count

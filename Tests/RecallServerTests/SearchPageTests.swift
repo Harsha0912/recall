@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallServer
@@ -35,25 +36,20 @@ func theCLIInsideRecallAppFindsTheBundleInResources(inside: String) throws {
     #expect(found?.standardizedFileURL == page.standardizedFileURL)
 }
 
-private func runSearchPageDir(_ bundle: URL) throws -> (status: Int32, output: String) {
+private func runSearchPageDir(_ bundle: URL) async throws -> (status: Int32, output: String) {
     let script = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("scripts/search-page-dir.sh")
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [script.path, bundle.path]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-    try process.run()
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    let output = String(decoding: data, as: UTF8.self)
-    return (process.terminationStatus, output.trimmingCharacters(in: .whitespacesAndNewlines))
+    let result = try await runProcess(
+        URL(fileURLWithPath: "/bin/bash"),
+        [script.path, bundle.path],
+        mergingErrors: false
+    )
+    return (result.status, result.output.trimmingCharacters(in: .whitespacesAndNewlines))
 }
 
 @Test(arguments: bundleLayouts)
-func theBuildScriptFindsThePageInEitherBundleLayout(inside: String) throws {
+func theBuildScriptFindsThePageInEitherBundleLayout(inside: String) async throws {
     let bundle = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)")
         .appendingPathComponent(SearchPageFiles.bundleName)
@@ -62,13 +58,13 @@ func theBuildScriptFindsThePageInEitherBundleLayout(inside: String) throws {
     try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
     try Data("<html>".utf8).write(to: page.appendingPathComponent("index.html"))
 
-    let result = try runSearchPageDir(bundle)
+    let result = try await runSearchPageDir(bundle)
 
     #expect(result.status == 0)
     #expect(result.output == page.path)
 }
 
-@Test func theBuildScriptFailsWhenTheBundleHasNoPage() throws {
+@Test func theBuildScriptFailsWhenTheBundleHasNoPage() async throws {
     let bundle = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-bundle-test-\(UUID().uuidString)")
         .appendingPathComponent(SearchPageFiles.bundleName)
@@ -78,7 +74,7 @@ func theBuildScriptFindsThePageInEitherBundleLayout(inside: String) throws {
         withIntermediateDirectories: true
     )
 
-    let result = try runSearchPageDir(bundle)
+    let result = try await runSearchPageDir(bundle)
 
     #expect(result.status == 1)
     #expect(result.output.isEmpty)
@@ -180,21 +176,26 @@ func theRootAndBareUIPathLeadToThePage(path: String) async throws {
     #expect(response.headers["location"] == "/ui/")
 }
 
-@Test(arguments: [
-    "/ui/missing.js", "/ui/../server-token", "/ui/%2e%2e/server-token", "/ui/sub/app.js",
-    "/ui/app.swift", "/ui/.hidden.js",
-])
-func onlyThePageFilesCanBeFetched(path: String) async throws {
+@Test func onlyThePageFilesCanBeFetched() async throws {
+    let paths = [
+        "/ui/missing.js", "/ui/../server-token", "/ui/%2e%2e/server-token", "/ui/sub/app.js",
+        "/ui/app.swift", "/ui/.hidden.js",
+    ]
     let test = try await TestServer.start()
     defer { test.stop() }
 
-    let response = try await RawHTTP.send(
-        "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
-        port: test.port
-    )
+    for path in paths {
+        let response = try await RawHTTP.send(
+            "GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(test.port)\r\n\r\n",
+            port: test.port
+        )
 
-    #expect(response.hasPrefix("HTTP/1.1 404") || response.hasPrefix("HTTP/1.1 400"))
-    #expect(!response.contains(test.token))
+        #expect(
+            response.hasPrefix("HTTP/1.1 404") || response.hasPrefix("HTTP/1.1 400"),
+            "\(path)"
+        )
+        #expect(!response.contains(test.token), "\(path)")
+    }
 }
 
 @Test func thePageFilesHoldNoCapturedText() async throws {

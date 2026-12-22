@@ -11,6 +11,9 @@ struct AXElementNode: AccessibilityNode {
     var url: String? { string(kAXURLAttribute) }
     var document: String? { string(kAXDocumentAttribute) }
     var placeholder: String? { string(kAXPlaceholderValueAttribute) }
+    var valueRead: AttributeRead { readString(kAXValueAttribute) }
+    var titleRead: AttributeRead { readString(kAXTitleAttribute) }
+    var labelRead: AttributeRead { readString(kAXDescriptionAttribute) }
     var urlRead: AttributeRead { readString(kAXURLAttribute) }
     var documentRead: AttributeRead { readString(kAXDocumentAttribute) }
 
@@ -43,7 +46,8 @@ struct AXElementNode: AccessibilityNode {
             return (role.text, true)
         }
         let subrole = subrole()
-        return (role.text, subrole == .failed || subrole == secure)
+        guard subrole != .failed else { return (nil, true) }
+        return (role.text, subrole == secure)
     }
 
     static func attributeRead(_ item: AnyObject) -> AttributeRead {

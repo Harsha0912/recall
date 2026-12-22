@@ -1,8 +1,10 @@
+import Foundation
 import RecallKit
 
 struct OnboardingStep: Identifiable, Equatable {
     let permission: Permission
     let state: PermissionState
+    var folder = "Applications"
 
     var id: Permission { permission }
 
@@ -24,24 +26,39 @@ struct OnboardingStep: Identifiable, Equatable {
     var note: String? {
         switch permission {
         case .screenRecording:
-            "If macOS asks, choose Quit & Reopen."
-        case .accessibility, .microphone:
+            "Turn on Recall in the first list. If it isn’t there, click + and choose Recall in "
+                + "\(folder). If macOS asks, choose Quit & Reopen."
+        case .accessibility:
+            "Turn on Recall in the list. If it isn’t there, click + and choose Recall in "
+                + "\(folder)."
+        case .microphone:
             nil
         }
     }
 
-    var buttonTitle: String {
+    var movedNote: String? {
+        permission == .screenRecording && !isDone ? "If macOS asks, choose Quit & Reopen." : nil
+    }
+
+    @MainActor var buttonTitle: String {
         switch state {
         case .granted: "Allowed"
         case .notAsked: "Allow…"
-        case .denied: "Open System Settings…"
+        case .denied:
+            PermissionGuide.guided.contains(permission) ? "Allow…" : "Open System Settings…"
         }
     }
 
     static func steps(
         for report: PermissionReport,
-        permissions: [Permission] = Permission.requestable
+        permissions: [Permission] = Permission.requestable,
+        bundle: URL = Bundle.main.bundleURL
     ) -> [OnboardingStep] {
-        permissions.map { OnboardingStep(permission: $0, state: report.state(of: $0)) }
+        let folder =
+            PermissionGuideModel.isTemporary(bundle)
+            ? "Applications" : PermissionGuideModel.folder(of: bundle)
+        return permissions.map {
+            OnboardingStep(permission: $0, state: report.state(of: $0), folder: folder)
+        }
     }
 }

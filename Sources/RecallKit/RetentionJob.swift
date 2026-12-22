@@ -38,6 +38,13 @@ public struct RetentionJob: Sendable {
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
         var copyFiles: [String] = []
+        let copyTextCutoff = now.addingTimeInterval(
+            -OwnWindowReview.copyLife(textDays: policy.textDays)
+        )
+        var oldText = RetentionReport(policy: policy, dryRun: false)
+        if !dryRun, let textCutoff {
+            try deleteOldText(before: textCutoff, copiesBefore: copyTextCutoff, into: &oldText)
+        }
         var report = try database.inTransaction {
             let audio = try database.audioSegments.segments(from: .distantPast, to: audioCutoff)
             let audioEnd = Self.deletionEnd(cutoff: audioCutoff, spans: audio.map(Self.span))
@@ -73,14 +80,11 @@ public struct RetentionJob: Sendable {
                 report.frames = framesBefore - (try database.video.frameCount())
             }
             if let textCutoff {
-                let kept = now.addingTimeInterval(
-                    -OwnWindowReview.copyLife(textDays: policy.textDays)
-                )
                 let expired = try database.deleteTextWithCopies(
                     before: textCutoff,
-                    copiesBefore: kept
+                    copiesBefore: copyTextCutoff
                 )
-                report.textRecords = expired.records
+                report.textRecords = oldText.textRecords + expired.records
                 report.videoSegments += expired.videoSegments
                 copyFiles += expired.videoSegments.map(\.file)
                 if report.textRecords > 0 { try database.markPurgePending() }
@@ -102,13 +106,17 @@ public struct RetentionJob: Sendable {
             )
             return report
         }
-        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
-        deleteFiles(of: &report)
         do {
             try DriveForgetList.addIfEnabled(copyFiles, in: directory)
         } catch {
             report.fileErrors.append("copies on Google Drive: \(error)")
         }
+        deleteFiles(of: &report)
+        report.videoSegments += oldText.videoSegments
+        report.frames += oldText.frames
+        report.filesDeleted += oldText.filesDeleted
+        report.fileErrors += oldText.fileErrors
+        _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
         sweepLeftovers(into: &report)
         for name in report.backups {
             do {
@@ -119,6 +127,26 @@ public struct RetentionJob: Sendable {
         }
         report.budget = storageBudget(now: now)?.enforce(now: now, keepsMedia: keepsMedia)
         return report
+    }
+
+    private func deleteOldText(
+        before cutoff: Date,
+        copiesBefore copyCutoff: Date,
+        into report: inout RetentionReport
+    ) throws {
+        let copies = try database.deleteCopiesOfOldText(before: cutoff, copiesBefore: copyCutoff)
+        report.videoSegments = copies.videoSegments
+        report.frames = copies.frames
+        do {
+            try DriveForgetList.addIfEnabled(
+                copies.videoSegments.map(\.file),
+                in: mediaFolder.dataDirectory
+            )
+        } catch {
+            report.fileErrors.append("copies on Google Drive: \(error)")
+        }
+        deleteFiles(of: &report)
+        report.textRecords = try copies.records + database.deleteText(startedBefore: cutoff)
     }
 
     private var coverage: CoverageRetention {

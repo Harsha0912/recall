@@ -16,6 +16,8 @@ extension CaptureContext {
             keyStore: keyStore,
             upgrade: upgrade
         )
+        var config = config
+        config.claudeHidden = try ConfigFile.load(dataDirectory: config.dataDirectory).claudeHidden
         let mediaFiles = LazyMediaFiles(dataDirectory: config.dataDirectory, keyStore: keyStore)
         let sweep = MediaSweep(
             database: database,

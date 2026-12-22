@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 
 @MainActor
 final class UpdateHolds {
@@ -45,6 +46,7 @@ enum UpdateWait: Equatable, Sendable {
     case inCall
     case onCall
     case backupRemoval
+    case unsavedPause
     case busy
     case startupFailed
     case checkingClients
@@ -86,6 +88,10 @@ enum UpdateWait: Equatable, Sendable {
         return idle >= quietInput && !interacting ? nil : .userActive
     }
 
+    static func keepingPause(_ control: RecordingControl) -> UpdateWait? {
+        control.holdsUnsavedPause ? .unsavedPause : nil
+    }
+
     var explanation: String {
         switch self {
         case .held(.recording): "Waiting for Recall to finish saving or cleaning up recordings."
@@ -96,6 +102,7 @@ enum UpdateWait: Equatable, Sendable {
         case .inCall: "Waiting for call mode to end."
         case .onCall: "Waiting for your call to end."
         case .backupRemoval: "Waiting for a backup cleanup to finish."
+        case .unsavedPause: "Waiting until Recall can save your pause."
         case .busy: "Waiting for Recall to finish background work."
         case .startupFailed:
             "Recall can’t install the downloaded update while its library is unavailable. Follow Recall’s steps for the library first. The update may install when Recall quits."

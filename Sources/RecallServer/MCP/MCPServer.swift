@@ -19,6 +19,7 @@ public struct MCPServer: Sendable {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         visual = nil
         self.activity = activity
+        activity?.follow(queries.database)
     }
 
     package static func releasedScreenAttempt(in reply: Data) -> UUID? {
@@ -29,6 +30,7 @@ public struct MCPServer: Sendable {
         mode = .history(MCPTools(queries: queries, dataFolder: ""))
         self.visual = visual
         self.activity = activity
+        activity?.follow(queries.database)
     }
 
     public init(nothingRecordedIn folder: URL, activity: MCPActivity? = nil) {
@@ -146,8 +148,39 @@ public struct MCPServer: Sendable {
         return .request(Request(fields: fields, method: method, id: id, params: params))
     }
 
+    package func historyMovedReply(to message: Data) -> Data? {
+        guard let fields = try? JSONDecoder().decode(JSONValue.self, from: message).objectValue,
+            let method = fields["method"]?.stringValue, let id = fields["id"],
+            let moved = movedReply(
+                to: Request(fields: fields, method: method, id: id, params: [:])
+            )
+        else { return nil }
+        return encode(moved)
+    }
+
+    private func movedReply(to request: Request) -> JSONRPCReply? {
+        guard ["tools/call", "prompts/get", "resources/read"].contains(request.method),
+            case .history(let tools) = mode, let queries = tools.queries,
+            !queries.database.isInPlace
+        else { return nil }
+        return .failure(id: request.id, code: -32_603, message: APIError.historyMoved.message)
+    }
+
+    private func withheld(_ response: Data?, for request: Request) -> Data? {
+        guard let moved = movedReply(to: request) else { return response }
+        if let visual, let response, let attempt = Self.releasedScreenAttempt(in: response) {
+            visual.gate.settle(
+                attempt: attempt,
+                on: visual.connection,
+                release: .nothing,
+                at: Date()
+            )
+        }
+        return encode(moved)
+    }
+
     private func finish(_ request: Request, _ reply: JSONRPCReply) -> Data? {
-        let response = encode(reply)
+        let response = withheld(encode(reply), for: request)
         if case .history = mode, request.method == "initialize" {
             let client = request.params["clientInfo"]?.objectValue?["name"]?.stringValue
             activity?.connected(client: client)
@@ -184,6 +217,7 @@ public struct MCPServer: Sendable {
                 )
             )
         case .history(let tools):
+            if let moved = movedReply(to: request) { return .ready(moved) }
             do {
                 let current = MCPTools(
                     queries: try tools.queries?.refreshingClaudeFilter(),

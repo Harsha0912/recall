@@ -10,8 +10,8 @@ The free RC4 preview is for **fresh installs** on Apple Silicon Macs running mac
 2. Double-click the DMG in Downloads. Drag **Recall** onto **Applications** in the window that opens. If you can’t copy it there, use the Applications folder in your home folder. If Finder asks to replace an app, cancel. Wait for the copy to finish.
 3. In Finder, eject the Recall disk. Open the Applications folder you used and double-click **Recall**.
 4. If macOS can’t verify the developer, read [Apple’s first-open guidance](https://support.apple.com/en-us/102445). Only if you trust the source and are sure the download is intact, look for **Open Anyway** for Recall in **System Settings → Privacy & Security** after trying to open it. Leave system-wide protections on. Stop if macOS reports damage or malware, or if your administrator blocks the app.
-5. Look for **Welcome to Recall** and the ring icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
-6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the ring menu later.
+5. Look for **Welcome to Recall** and the Recall icon in the menu bar. Recall has no Dock icon. Choose which permissions to grant. If macOS asks you to **Quit & Reopen** after you allow screen recording, do so.
+6. On a fresh install, recording stays paused until you choose **Start recording**. If you choose **Skip for now**, you can choose **Resume Recording** from the Recall menu later.
 
 If you see **Open Recall from Applications**, choose **Close This Copy**. Open the installed copy in Finder, or go back to step 2 if you haven’t copied it yet. The prompt closes only the downloaded copy and leaves your history alone. In newer copies the prompt also says whether to replace the Recall you already have, and in which folder.
 
@@ -21,7 +21,7 @@ The RC4 preview DMG is not an upgrade. To keep building from source, follow the 
 
 1. In Finder, check **Applications**, then choose **Go → Home** and check the **Applications** folder there too. The source installer normally uses the second one. Installing in a different folder leaves two copies. If both exist or you chose a custom folder, identify the copy you use before continuing.
 2. If you built Recall yourself, check the release notes for compatibility with your existing history before switching. A new signing identity can require fresh permission and Keychain approval. If the upgrade path is unclear, keep your working copy.
-3. Choose **Quit Recall** from the ring menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
+3. Choose **Quit Recall** from the Recall menu. If you use AI connections, choose **Quit & Close AI Connections** instead. Wait for running commands to finish. Drag the new copy into the **same folder** as the old one. Choose **Replace** only for the copy you intend to upgrade. After copying, eject the disk and open the installed app.
 4. If you use the command line or an AI connection, check which copy it opens. The source installer's default link at `~/.local/bin/recall` continues to point at the original location. Keep that location, or update your connections before using a moved copy.
 
 Once a Developer ID signed copy with signed updates is installed, later releases install with **Update Now** in the Recall menu, or with `recall update-now` when you ask your agent to run it.
@@ -45,13 +45,16 @@ You need a Developer ID Application certificate in your Keychain, a notarytool k
 
 Every release on this channel ships schema 10. Sparkle installs a release on its own once the person opts in, and people can skip releases, so every signed release must open the same database. `preflight`, `release`, `verify` and `make-appcast.sh` refuse any other `RecallSchemaVersion`. A new schema needs a reviewed update migration before these checks change. Source and ad hoc builds are not affected.
 
+First set the four values in `scripts/release-values.sh`: the version, the oldest macOS, the public update key and whether Google Drive is on. They end up inside the app, so a later change needs a new build and new tests. `RELEASE_DECIDED` stays `no` until all four are final. Until then, and with a missing or made-up update key, a shipping build stops. The version must match `Sources/RecallCore/RecallVersion.swift`, and the build stops if it doesn't. With Google Drive off, a shipping build leaves the Google client out even if this Mac has one.
+
 1. Check out the reviewed commit in a clean folder outside your home folder, so that no build path from your home folder ends up in the binaries. The release step refuses a bundle that contains your home folder path.
 2. Build it in shipping mode with your Developer ID identity, so every item gets a secure timestamp and the update feed keys.
 
    ```sh
-   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" \
-       RECALL_FEED_PUBLIC_KEY="<SUPublicEDKey>" scripts/build-app.sh
+   RECALL_SHIPPING=1 RECALL_SIGN_IDENTITY="<certificate SHA-1>" scripts/build-app.sh
    ```
+
+   For a practice build, `RECALL_FEED_PUBLIC_KEY` and `RECALL_FEED_URL` replace the real update key and address. The build says so, and `release` refuses it unless you pass `--practice`. It compares every other app with the four values and the real address.
 
    `security find-identity -v -p codesigning` lists the SHA-1 next to each identity. Use it instead of the identity's name. With an individual membership the name holds the member's legal name, and it would end up in shell history and logs, so a shipping build refuses it. Don't share the output of that command or of `codesign -d`. The name belongs only in the signature. `release.json` holds the team ID, not the name.
 
@@ -106,6 +109,7 @@ Run it from the revision the release was made from. This needs no credentials. I
 ## What leaves the Mac
 
 - Notarization uploads the app and the disk image to Apple. That includes everything in the bundle, such as a Google Drive client ID and secret if the build has one. The release stops unless you pass `--publish-drive-client` for such a build, because publishing the download publishes them too.
+- The release refuses an app without the license notices of the software it includes (`Contents/Resources/Licenses.txt`). `scripts/build-app.sh` collects them from the packages it builds with.
 - The release refuses verification-only builds, attended update-channel builds and bundles that contain the builder's home folder path.
 - The release refuses a build whose update settings could check or install on their own. Update checks stay off until the person opts in from Recall.
 - Nothing else is sent. The release writes no logs or local paths into the public files.

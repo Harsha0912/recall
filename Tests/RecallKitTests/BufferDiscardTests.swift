@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallProcessTestSupport
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -97,7 +98,7 @@ private actor DiscardCounter: CaptureSource {
         writtenAt: now
     )
     try AppStatusFile.write(status, in: folder)
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
         let control = RecordingControl(dataDirectory: folder)
         for _ in 0..<200 {
             if let request = try? control.read().discardBuffersRequestedAt {
@@ -110,15 +111,9 @@ private actor DiscardCounter: CaptureSource {
         }
     }
 
-    let outcome = try await withCheckedThrowingContinuation { continuation in
-        DispatchQueue.global().async {
-            continuation.resume(
-                with: Result {
-                    try BufferDiscardRequest(dataDirectory: folder)
-                        .send(now: now, timeout: 10, isRunning: { _ in true })
-                }
-            )
-        }
+    let outcome = try await onOwnThread {
+        try BufferDiscardRequest(dataDirectory: folder)
+            .send(now: now, timeout: 10, isRunning: { _ in true })
     }
 
     #expect(outcome == .confirmed)
@@ -133,6 +128,24 @@ private actor DiscardCounter: CaptureSource {
             atPath: RecordingControl(dataDirectory: folder).fileURL.path
         )
     )
+}
+
+@Test func deleteWithoutARunningAppLeavesItsTimeForTheNextStart() throws {
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let control = RecordingControl(dataDirectory: folder)
+    let before = RecordingState(paused: true, callMode: true, visualRecordEnabled: false)
+    try control.update { $0 = before }
+    let now = Date(timeIntervalSince1970: 1_797_950_000)
+    let request = BufferDiscardRequest(dataDirectory: folder)
+    #expect(try request.send(now: now, isRunning: { _ in false }) == .appNotRunning)
+    var expected = before
+    expected.discardBuffersRequestedAt = now
+    #expect(try control.read() == expected)
+
+    try Data("{not json".utf8).write(to: control.fileURL)
+    #expect(try request.send(now: now, isRunning: { _ in false }) == .appNotRunning)
+    #expect(try Data(contentsOf: control.fileURL) == Data("{not json".utf8))
 }
 
 @Test func requestTimesAreWholeSecondsAndAlwaysNew() {

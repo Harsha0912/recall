@@ -73,6 +73,7 @@ private final class Steps: @unchecked Sendable {
     let upgraded = try old.open(fixedUpgrade())
 
     #expect(try upgraded.schemaVersion() == Schema.latestVersion)
+    #expect(try waitsForTheDriveAtEachMerge(upgraded.database))
     let backupName = "recall.db-backup-20270115-080000"
     #expect(try old.files().contains(backupName))
     let backup = old.folder.appendingPathComponent(backupName)
@@ -275,7 +276,7 @@ extension ProcessRaceTests {
             environment: ["RECALL_TEST_UPGRADE_BUSY_MS": "100"]
         )
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: 1) }
+        let outputs = try await race.run("open-database", copies: 1)
 
         #expect(outputs.count == 1)
         #expect(outputs.first?.contains("Quit Recall") == true)

@@ -35,6 +35,7 @@ public actor FrameRecorder: CaptureSource {
     let liveCoverage: CaptureCoverage?
 
     var keeper: FrameKeeper
+    var missed: MissedPictures?
     var openSegments: [UInt32: OpenSegment] = [:]
     var counts = FrameCounts()
     var problem: String?

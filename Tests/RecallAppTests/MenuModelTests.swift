@@ -80,7 +80,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     )
     #expect(
         buttons(entries).map(\.action).suffix(3) == [
-            .settings(.general), .quitClosingConnections, .quit,
+            .openSettings, .quitClosingConnections, .quit,
         ]
     )
 }
@@ -163,7 +163,8 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let items = buttons(options)
     #expect(
         items.map(\.title) == [
-            "For 15 Minutes", "For 1 Hour", "Until Tomorrow", "Always", "Manage Hidden Apps…",
+            "For 15 Minutes", "For 1 Hour", "Until Tomorrow", "Always",
+            "Manage What’s Hidden from AI…",
         ]
     )
     #expect(
@@ -272,21 +273,23 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 @Test func switchesShowAsCheckmarks() {
     var state = MenuState()
     state.control = RecordingState(paused: false, callMode: true, visualRecordEnabled: false)
-    let all = buttons(SettingsSection.recording.entries(for: state))
+    let all = buttons(
+        SettingsSection.sound.entries(for: state) + SettingsSection.recording.entries(for: state)
+    )
     #expect(all.first { $0.action == .control(.toggleCallMode) }?.isChecked == true)
     #expect(all.first { $0.action == .control(.toggleVisualRecord) }?.isChecked == false)
 }
 
 @Test func theLocalServerSwitchShowsWhetherTheServerIsOn() {
     var state = MenuState()
-    let off = buttons(SettingsSection.advanced.entries(for: state)).first {
+    let off = buttons(SettingsSection.developer.entries(for: state)).first {
         $0.action == .toggleLocalServer
     }
     #expect(off?.title == "Local Server")
     #expect(off?.isChecked == false)
     #expect(off?.isEnabled == true)
     state.isServerEnabled = true
-    let on = buttons(SettingsSection.advanced.entries(for: state)).first {
+    let on = buttons(SettingsSection.developer.entries(for: state)).first {
         $0.action == .toggleLocalServer
     }
     #expect(on?.isChecked == true)
@@ -339,14 +342,18 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let state = MenuState()
     #expect(
         buttons(SettingsSection.aiApps.entries(for: state)).map(\.action) == [
-            .remoteMCP, .openAIApps, .connectClaude, .copyContext,
+            .openAIApps, .connectClaude, .copyContext,
         ]
     )
     #expect(
         buttons(SettingsSection.recording.entries(for: state)).map(\.action) == [
-            .control(.toggleCallMode), .control(.toggleVisualRecord),
-            .control(.toggleSteadySampling), .control(.toggleKeepUnreadAddressLocally),
-            .browserAudioSettings,
+            .control(.toggleVisualRecord), .control(.toggleSteadySampling),
+            .control(.toggleKeepUnreadAddressLocally),
+        ]
+    )
+    #expect(
+        buttons(SettingsSection.sound.entries(for: state)).map(\.action) == [
+            .control(.toggleCallMode), .browserAudioSettings,
         ]
     )
     #expect(
@@ -440,7 +447,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     let entries = MenuModel.entries(for: state)
     #expect(!infoLines(entries).contains("Shortcut unavailable"))
     #expect(
-        infoLines(SettingsSection.advanced.entries(for: state)).contains("Shortcut unavailable")
+        infoLines(SettingsSection.shortcuts.entries(for: state)).contains("Shortcut unavailable")
     )
     let search = buttons(entries).first { $0.action == .openSearchPage }
     #expect(search?.isEnabled == true)
@@ -633,16 +640,24 @@ func partialFailuresPointToRecovery(_ line: String, _ status: String, _ section:
         "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic",
         "Visual record: recording, 5 frames kept, 1 segments saved"
     ),
+    (
+        "Visual record: stop still running after 10 s",
+        "Visual record: recording, 5 frames kept, 1 segments saved"
+    ),
+    ("Screen text: stop still running after 10 s", "Screen text: recording, 5 moments"),
 ])
 func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) {
     var state = MenuState()
     state.lastTick = .recording
+    state.isDatabaseOpen = true
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    state.lastScreenText = now
     state.sourceLines = [failure]
-    let entries = MenuModel.entries(for: state)
+    let entries = MenuModel.entries(for: state, now: now)
     #expect(infoLines(entries) == ["Recording Limited"])
     #expect(
         state.menuWarning
-            == MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            == MenuButton(title: "Review Status…", action: .settings(.diagnostics))
     )
     #expect(SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
     state.control.paused = true
@@ -651,6 +666,7 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(buttons(MenuModel.entries(for: state)).contains { $0.action == .control(.resume) })
     state.control.paused = false
     state.sourceLines = [healthy]
+    #expect(state.savedAges(at: now) != nil)
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
     #expect(!SettingsSection.diagnostics.entries(for: state).contains(.info(failure)))
@@ -669,7 +685,8 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.control.callMode = false
     state.control.visualRecordEnabled = false
     state.sourceLines = [
-        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic"
+        "Visual record: stop still running after 10 s",
+        "Visual record: recording, 4 frames kept, 0 segments saved, last failure: could not save video: synthetic",
     ]
     #expect(state.menuStatus == "Recording")
     #expect(state.menuWarning == nil)
@@ -728,4 +745,16 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     #expect(state.showsVideoRemoval)
     state.sourceLines = ["Visual record: paused"]
     #expect(!state.showsVideoRemoval)
+}
+
+@Test func theMenuSaysADeleteIsStillRunningUntilItEnds() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    #expect(!infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
+    state.deletionsRunning = 1
+    #expect(infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
+    #expect(state.menuStatus == "Recording")
+    state.deletionsRunning = 0
+    #expect(!infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
 }

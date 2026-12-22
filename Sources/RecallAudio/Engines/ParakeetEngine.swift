@@ -74,13 +74,17 @@ public actor ParakeetEngine: TranscriptionEngine {
             return loaded
         } catch {
             loading = nil
-            let failure = TranscriptionError.modelUnavailable(
-                model: modelName,
-                reason: error.localizedDescription
-            )
+            let failure = Self.failure(for: error, model: modelName)
             lastFailure = (Date(), failure)
             throw failure
         }
+    }
+
+    static func failure(for error: any Error, model: String) -> TranscriptionError {
+        let reason = error.localizedDescription
+        return ModelNetworkFailure.matches(error)
+            ? .modelUnreachable(model: model, reason: reason)
+            : .modelUnavailable(model: model, reason: reason)
     }
 
     private static func load(

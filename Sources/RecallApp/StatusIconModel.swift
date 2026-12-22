@@ -21,7 +21,22 @@ struct StatusIconModel: Equatable {
     }
 
     init(state: MenuState) {
-        let (glyph, words) = Self.picture(for: state.phase)
+        let (shape, picture) = Self.picture(for: state)
+        let videoIsLost = state.control.videoIsUnknown
+        let glyph = shape == .recording && videoIsLost ? .needsPermission : shape
+        let words =
+            switch shape {
+            case .paused where state.control.pauseIsUnsaved:
+                String(picture.dropLast())
+                    + ", but the pause isn’t saved. A restart may not keep it."
+            case .paused where state.control.pauseIsUnknown && videoIsLost:
+                "Recall is paused and screen video is off because your saved choices were lost."
+            case .paused where state.control.pauseIsUnknown:
+                "Recall is paused because your saved choice was lost."
+            case .recording where videoIsLost, .paused where videoIsLost:
+                picture + " Screen video is off because your saved choice was lost."
+            default: picture
+            }
         let callMode = state.control.callMode && !state.isAsleep
         self.init(
             glyph: glyph,
@@ -31,12 +46,18 @@ struct StatusIconModel: Equatable {
         )
     }
 
-    private static func picture(for phase: MenuState.Phase) -> (Glyph, String) {
-        switch phase {
+    private static func picture(for state: MenuState) -> (Glyph, String) {
+        switch state.phase {
         case .starting:
             (.starting, "Recall is starting.")
         case .recording:
-            (.recording, "Recall is recording.")
+            if let problem = state.permissionProblem {
+                (.recording, problem + ".")
+            } else if state.sourceFailure {
+                (.recording, "Recall recording is limited.")
+            } else {
+                (.recording, "Recall is recording.")
+            }
         case .paused(nil):
             (.paused, "Recall is paused.")
         case .paused(let until?):

@@ -12,6 +12,9 @@ final class Database {
 
     private var afterCommit: [() -> Void] = []
 
+    var momentSpan = MomentSpan()
+    var knownApps: KnownApps?
+
     init(
         url: URL,
         key: Data,
@@ -44,6 +47,7 @@ final class Database {
         }
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA secure_delete = ON")
+        try execute("PRAGMA checkpoint_fullfsync = ON")
     }
 
     deinit {
@@ -77,6 +81,10 @@ final class Database {
         Int(sqlite3_changes(handle))
     }
 
+    var totalChanges: Int64 {
+        sqlite3_total_changes64(handle)
+    }
+
     var lastInsertRowID: Int64 {
         sqlite3_last_insert_rowid(handle)
     }
@@ -89,6 +97,21 @@ final class Database {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    func whileWanted<Result>(_ body: () throws -> Result) throws -> Result {
+        try locked {
+            try Task.checkCancellation()
+            sqlite3_progress_handler(handle, 1_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+            defer { sqlite3_progress_handler(handle, 0, nil, nil) }
+            do {
+                return try body()
+            } catch StorageError.sqlite(let code, _)
+                where code & 0xff == SQLITE_INTERRUPT && Task.isCancelled
+            {
+                throw CancellationError()
+            }
+        }
     }
 
     func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {

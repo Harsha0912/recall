@@ -47,7 +47,7 @@ struct MomentTimeline: View {
                 Spacer(minLength: 0)
             }
         }
-        .tint(.blue)
+        .tint(RecallPalette.button)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
             request: player.pendingSound,
@@ -100,22 +100,25 @@ struct MomentTimeline: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(
+                PanelIconButton(target: PanelMetrics.back, reach: PanelMetrics.backReach)
+            )
             .focused($backFocused)
             .onChange(of: backFocused) { player.backControlFocused = backFocused }
             .accessibilityFocused($readingBack)
             .accessibilityLabel("Back to search results")
             .accessibilityIdentifier("recall.search.timeline.back")
             .help("Back to search results")
+            .padding(.top, PanelMetrics.tight)
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .padding(.leading, -PanelMetrics.backReach.trailing)
             .allowsHitTesting(false)
             Spacer(minLength: 0)
             if let recent = player.recent {
@@ -418,7 +421,7 @@ struct MomentTimeline: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(
-            current ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04),
+            current ? RecallPalette.selection.opacity(0.16) : Color.primary.opacity(0.04),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
         .contentShape(Rectangle())
@@ -579,7 +582,7 @@ struct MomentTimeline: View {
             HStack(spacing: 6) {
                 Label("Live", systemImage: "circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(RecallPalette.recording)
                     .accessibilityIdentifier("recall.search.timeline.live")
                 switch player.captureState {
                 case .paused:

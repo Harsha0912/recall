@@ -126,6 +126,92 @@ private struct NoSpace: Error {}
         #expect(failing.databaseOpen && failing.failed)
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func aPauseThatCannotBeSavedReachesTheGuard(fromTheApp: Bool, reports: Bool) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        let control = RecordingControl(dataDirectory: folder)
+        try control.update { $0.paused = false }
+        let observation = control.observe(every: 600) { _ in }
+        func allowSaving(_ allowed: Bool) throws {
+            if reports {
+                try FileManager.default.setAttributes(
+                    [.immutable: !allowed],
+                    ofItemAtPath: control.fileURL.path
+                )
+            } else {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: allowed ? 0o700 : 0o500],
+                    ofItemAtPath: folder.path
+                )
+            }
+        }
+        defer {
+            observation.cancel()
+            try? allowSaving(true)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let writer = AppStatusWriter(
+            dataDirectory: folder,
+            logger: Logger(),
+            readPermissions: {
+                PermissionReport(
+                    accessibility: .granted,
+                    screenRecording: .granted,
+                    microphone: .granted
+                )
+            },
+            readLoginItem: { .disabled }
+        )
+        let controller = AppController(control: control)
+        controller.onChange = { writer.write($0) }
+        let guardian = UnsavedPauseSignal(dataDirectory: folder)
+        controller.update { $0.isDatabaseOpen = true }
+        #expect(!guardian.isOn)
+
+        try allowSaving(false)
+        #expect(throws: RecordingControlError.self) {
+            if fromTheApp {
+                try controller.perform(.pause)
+            } else {
+                try control.update { $0.paused = true }
+            }
+        }
+        if !fromTheApp { controller.controlChanged(control.currentOrPaused()) }
+        #expect(guardian.isOn)
+        #expect(UpdateReportedStatus.read(in: folder)?.holdsUnsavedChoice == reports)
+
+        try controller.perform(.resume)
+        #expect(!guardian.isOn)
+        #expect(UpdateReportedStatus.read(in: folder)?.holdsUnsavedChoice == false)
+    }
+
+    @Test func aSavedPauseOrAMissingAnswerIsNotAnUnsavedPause() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let writer = AppStatusWriter(
+            dataDirectory: folder,
+            logger: Logger(),
+            readPermissions: {
+                PermissionReport(
+                    accessibility: .granted,
+                    screenRecording: .granted,
+                    microphone: .granted
+                )
+            },
+            readLoginItem: { .disabled }
+        )
+        for control in [RecordingState(paused: true), .notSaved, RecordingState()] {
+            var state = MenuState()
+            state.isDatabaseOpen = true
+            state.control = control
+            writer.write(state)
+            #expect(UpdateReportedStatus.read(in: folder)?.holdsUnsavedChoice == false)
+            #expect(!UnsavedPauseSignal(dataDirectory: folder).isOn)
+        }
+    }
+
     @Test func quittingEndsTheWatchOnlyWhenTheVersionDidNotFail() throws {
         for (failure, ends) in [
             (nil, true),

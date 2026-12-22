@@ -8,7 +8,7 @@ Record a harmless moment and find it again. [Features](FEATURES.md) explains eac
 
 On an Apple Silicon Mac running macOS 14 or later, follow the [download and first-open instructions](distribution.md#install-from-the-download). Drag Recall from the DMG to Applications, eject the disk and open Recall from Applications. If Finder asks to replace a copy, cancel. Keep your existing installation.
 
-When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the ring icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
+When you see **Welcome to Recall**, [continue to permissions](#2-grant-permissions). You can search and replay from the Recall icon in the menu bar. The DMG doesn’t install the `recall` command on your PATH. Skip the Terminal steps throughout this guide.
 
 ### Build from source
 
@@ -28,11 +28,11 @@ scripts/install.sh
 
 If Terminal cannot find `recall`, use `~/.local/bin/recall` or follow the PATH instructions printed by the installer.
 
-If the installer warns about an ad hoc signature, read [Why the signing step matters](../README.md#why-the-signing-step-matters) before continuing. Once installation succeeds, run `open ~/Applications/Recall.app`. Look for a ring icon in the menu bar and a welcome window.
+If the installer warns about an ad hoc signature, read [Why the signing step matters](../README.md#why-the-signing-step-matters) before continuing. Once installation succeeds, run `open ~/Applications/Recall.app`. Look for the Recall icon in the menu bar and a welcome window.
 
 ## 2. Grant permissions
 
-Use the welcome window to grant only the permissions you want. Each row turns green when its switch is on. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
+Use the welcome window to grant only the permissions you want. For Accessibility and Screen & System Audio Recording, Recall opens the list and shows a small panel: drag Recall from it into the list, or choose **Can’t drag it?** for the exact clicks. Each row turns green once Recall has access. Screen recording can need a restart of Recall first. If macOS asks you to **Quit & Reopen** after granting screen recording permission, do so.
 
 The TextEdit exercise below requires Accessibility and an active recording. If you skip Accessibility, skip the text test too. A screen preview also needs Screen & System Audio Recording and **Settings → Recording → Save Screen Video**.
 
@@ -42,7 +42,7 @@ Check that recording is paused in the menu bar. In the welcome window, choose **
 
 When you see **Recording requested**, check the Recall menu for active sources. If the window shows **Access needed**, choose **Review Permissions…**. After allowing screen recording, quit Recall and open it again. Choose **Open search** to search saved history on this Mac without AI. **Check your first answer** takes you straight to a guided search. Opening the guide gives no app access.
 
-If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Diagnostics** for recording status.
+If you skipped setup or just reopened Recall, check the menu before trying to record anything new. Choose **Resume Recording** only when ready. For new screen text, check **Settings → Permissions** for Accessibility and **Settings → Status** for recording status.
 
 ## 4. Make a harmless moment
 
@@ -54,17 +54,17 @@ Use made-up words so nothing private is involved.
 
 ## 5. Find it
 
-Click the ring icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
+Click the Recall icon and choose **Search Recall…** or press Option-F. Type `purple harbor`. Select the TextEdit result and press Return.
 
-To change the shortcut, open **Settings… > Advanced**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
+To change the shortcut, open **Settings… > Shortcuts**, click the Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns off the shortcut.
 
 The result should show TextEdit and the time you typed it. Opening it shows nearby frames once they are saved, which can take a few minutes. A spoken match appears as audio after transcription. Look for the words you said. You may see a label such as "Speaker 1" or no speaker label. The first transcription can take longer while the speech model downloads.
 
-From the ring menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
+From the Recall menu, choose **Replay Last 30 Seconds**. If the sample is older, choose **5m**. If Replay is empty, choose **Show the last 5 minutes**. Replay shows saved activity. Frames can take time to appear. Sound stays muted until you choose **Play Sound**.
 
 ### Optional check with a connected app
 
-Choose **Check your first answer** after setup, or find it later in **Settings → AI Apps**. A connected app may send results to its model provider. If your agent already has Recall tools, ask it directly. You don’t need to copy a setup prompt.
+Choose **Check your first answer** after setup, or find it later in **Settings → AI Apps on This Mac**. A connected app may send results to its model provider. If your agent already has Recall tools, ask it directly. You don’t need to copy a setup prompt.
 
 1. In a new, empty TextEdit document, type a unique made-up word followed by a different harmless word. Wait 10 seconds, then hide TextEdit.
 2. Search locally for the first word. Continue only if a TextEdit result shows both words at the expected time.
@@ -72,11 +72,11 @@ Choose **Check your first answer** after setup, or find it later in **Settings �
 
 ### Instructions for your agent
 
-Need help starting from a blank chat? Choose **Settings → AI Apps → Save Instructions…**. Attach the text file to your agent’s chat and ask it to guide you. The file contains only setup and test steps. Saving it leaves your clipboard and connections alone. Keep passwords, tokens and connection links out of chat.
+Need help starting from a blank chat? Choose **Settings → AI Apps on This Mac → Save Instructions…**. Attach the text file to your agent’s chat and ask it to guide you. The file contains only setup and test steps. Saving it leaves your clipboard and connections alone. Keep passwords, tokens and connection links out of chat.
 
 The agent should check for a working connection first. Leave custom or unreadable entries intact. Claude Code’s **Connect** leaves a different Recall entry alone unless you choose **Replace Entry**. For a new connection, review what you will share before confirming.
 
-**Configured** means an entry exists. **Recent session** means the app started a session. Only the matching word, app and time verify this lookup. If a result is missing, check the selected client, start a fresh session and review **Hidden Apps**. You can keep using local search.
+**Configured** means an entry exists. **Recent session** means the app started a session. Only the matching word, app and time verify this lookup. If a result is missing, check the selected client, start a fresh session and review **Hidden from AI**. You can keep using local search.
 
 ### Optional Terminal check for source installs
 
@@ -89,7 +89,7 @@ recall search "purple harbor" --kind audio --since 30m
 
 ### Try a time marker (optional)
 
-While recording, open **Settings → Advanced → Context time marker**. Choose **Single Tap** or keep the **Double Tap** default. Recall remembers your choice. Turn on **Enable time marker for this launch** each time you want to use it after opening Recall.
+While recording, open **Settings → Shortcuts → Context time marker**. Choose **Single Tap** or keep the **Double Tap** default. Recall remembers your choice. Turn on **Enable time marker for this launch** each time you want to use it after opening Recall. If you were still marking when Recall quit, it goes on by itself.
 
 Read the message below the switch. If Recall needs to confirm this Mac is unlocked, leave it open through your next normal lock and unlock. It checks again automatically.
 
@@ -98,7 +98,7 @@ Read the message below the switch. If Recall needs to confirm this Mac is unlock
 3. Repeat your Fn gesture or choose **Stop and Copy**. This copies a command with start and end times. Nothing is sent automatically. On eligible signed builds with image sharing and a video trial enabled, copying can save the whole overlapping video segment, including frames outside those times. Pausing later leaves saved video in your history.
 4. If you have a [connected agent](../README.md#connect-an-ai-app), paste with Command-V. Check the times before sending. Ask which words it read on screen and which it heard. A connected agent may send retrieved content to its model provider.
 
-A copied range proves only that you marked the time. If speech is still processing, retry the same range. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
+A copied range proves only that you marked the time. If speech is still processing, retry the same range. The free preview cannot share images over MCP. On eligible signed builds, a screen-text result does not prove an image came through. [Sharing an image](../README.md#request-a-still-or-close-up-from-codex) requires separate setup. Check the connected session in **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…** for a local hint if a frame is unavailable.
 
 ## 6. Check the deletion scope
 
@@ -106,7 +106,7 @@ Close the TextEdit window first. Open **Delete Recent** in the menu and review t
 
 Deletion can also remove older database upgrade backups outside the chosen interval.
 
-Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the ring menu and look for the TextEdit result from that time. Other apps may still match the phrase.
+Only on a disposable history, choose **Last 15 Minutes…** if it includes your sample and confirm. Search again from the Recall menu and look for the TextEdit result from that time. Other apps may still match the phrase.
 
 On source installs, run `recall search "purple harbor" --app TextEdit` to check that the TextEdit hit is gone. Filtering by app keeps this page and the Terminal search out of the check.
 

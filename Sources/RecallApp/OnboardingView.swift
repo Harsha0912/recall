@@ -10,12 +10,63 @@ struct OnboardingView: View {
 
     @State private var connection: ClaudeConnection?
     @State private var connecting = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var contentHeight: CGFloat = 0
     @State private var scrollHeight: CGFloat = 0
 
     var body: some View {
+        if model.hasMoved { moved } else { welcome }
+    }
+
+    private var moved: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Welcome to Recall").font(.title2).bold()
+            Text("Allow access once more").font(.title2).bold()
+            Text(
+                "This Recall is signed in a new way, so macOS needs you to allow it again. "
+                    + "You do this once. Your history and settings are still here."
+            )
+            .foregroundStyle(.secondary)
+            if let limit = model.movedLimit {
+                Text(limit).font(.callout).bold().foregroundStyle(warning)
+            }
+            ForEach(model.steps) { step in
+                OnboardingStepRow(
+                    step: step,
+                    note: step.movedNote,
+                    isNext: step.permission == model.stillWanted.first
+                ) {
+                    Task { await model.allow(step.permission) }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(model.stillWanted.isEmpty ? "Done" : "Later", action: onSkip)
+                    .keyboardShortcut(model.stillWanted.isEmpty ? .defaultAction : .cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var warning: Color {
+        colorScheme == .dark ? .orange : Color(red: 0.7, green: 0.32, blue: 0)
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                RecallLogo()
+                Text(model.isReturning ? "Recall is open again" : "Welcome to Recall")
+                    .font(.title2).bold()
+            }
+            if let summary = model.returnSummary {
+                Text(summary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = model.pauseNote {
+                Label(note, systemImage: "pause.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(
@@ -25,7 +76,7 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
 
                     ForEach(model.steps) { step in
-                        OnboardingStepRow(step: step) {
+                        OnboardingStepRow(step: step, note: step.note) {
                             Task { await model.allow(step.permission) }
                         }
                     }
@@ -77,24 +128,37 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Text(
-                    "Skip for now leaves recording as it is. If paused, choose "
-                        + "Resume Recording in the Recall menu when you’re ready."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Skip for now", action: onSkip)
-                Button("Start recording", action: onFinish)
-                    .buttonStyle(.borderedProminent)
+            if model.keepsRecording {
+                HStack {
+                    Spacer()
+                    Button("Done", action: onSkip)
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                choices
             }
         }
         .padding(24)
         .frame(width: 560)
         .frame(maxHeight: model.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var choices: some View {
+        HStack {
+            Text(
+                "Skip for now leaves recording as it is. If paused, choose "
+                    + "Resume Recording in the Recall menu when you’re ready."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Skip for now", action: onSkip)
+            Button("Start recording", action: onFinish)
+                .buttonStyle(.borderedProminent)
+                .tint(RecallPalette.button)
+        }
     }
 
     private var startAtLogin: Binding<Bool> {
@@ -226,7 +290,7 @@ struct OnboardingDoneView: View {
             if !allowed.missing.contains(.accessibility) {
                 Label(
                     seen.map { "Recently saved from \($0)" }
-                        ?? "For screen text, check Settings → Diagnostics.",
+                        ?? "For screen text, check Settings → Status.",
                     systemImage: "eye"
                 )
                 .foregroundStyle(.secondary)
@@ -287,6 +351,8 @@ struct OnboardingAccess: Equatable {
 
 struct OnboardingStepRow: View {
     let step: OnboardingStep
+    let note: String?
+    var isNext = false
     let onAllow: () -> Void
 
     var body: some View {
@@ -298,15 +364,23 @@ struct OnboardingStepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.headline)
                 Text(step.why)
-                if let note = step.note {
+                if let note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button(step.buttonTitle, action: onAllow)
-                .disabled(step.isDone)
-                .accessibilityLabel("\(step.title): \(step.buttonTitle)")
+            if isNext {
+                allow.buttonStyle(.borderedProminent).tint(RecallPalette.button)
+            } else {
+                allow
+            }
         }
+    }
+
+    private var allow: some View {
+        Button(step.buttonTitle, action: onAllow)
+            .disabled(step.isDone)
+            .accessibilityLabel("\(step.title): \(step.buttonTitle)")
     }
 }

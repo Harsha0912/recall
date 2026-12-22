@@ -107,7 +107,7 @@ RECALL_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
 RECALL_GOOGLE_CLIENT_SECRET=GOCSPX-...
 ```
 
-The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
+The script reads the two variables from the environment first, which is how a release build gets them from GitHub Actions secrets, and reads `google-oauth.env` only when they are not set. A shipping build leaves the client out unless `scripts/release-values.sh` says Google Drive is on. Forks should use their own client. While the consent screen is in "Testing", only its test users can sign in, and Google makes them sign in again every 7 days.
 
 In a build with a client, choose **Settings… > Storage > Keep old video and audio on Google Drive**. Recall opens Google's sign-in page in your browser. From then on, video and audio that retention would delete are uploaded (still encrypted) to a hidden Recall folder in your Drive instead, and leave the Mac only once the copy on Drive is checked. They stay in search, with no network needed. Newer recordings are also copied to Drive in the background about every 15 minutes and stay on the Mac until they are old. Text, the database and the search index never leave the Mac. Turning it off asks whether to keep the copies on Drive or delete them.
 
@@ -130,7 +130,7 @@ If macOS asks you to **Quit & Reopen** after allowing screen recording, do so an
 
 ### Start at login
 
-On a new install, "Start Recall when I log in" is already on in the welcome window, and you can turn it off there. If Recall was already on this Mac, your setting stays as it was. To check or change it later, use **Settings… > General > Open at Login**, or run:
+On a new install, "Start Recall when I log in" is already on in the welcome window, and you can turn it off there. If Recall was already on this Mac, your setting stays as it was. To check or change it later, use **Settings… > Startup & Updates > Open at Login**, or run:
 
 ```sh
 recall login-item status
@@ -142,14 +142,14 @@ This uses Apple's `SMAppService`, so Recall shows up in System Settings, General
 
 ## The menu bar
 
-The menu bar icon is a ring with an arrow going back round it. The mark inside shows what Recall is doing:
+The menu bar icon is an arch, open at the bottom, like the one in Recall’s logo. The mark inside shows what Recall is doing:
 
-| Inside the ring | Meaning |
+| Inside the arch | Meaning |
 | --- | --- |
 | A dot | Recording |
 | Two bars | Paused by you |
 | A padlock | Paused because the screen is locked |
-| `!` | Needs the Accessibility permission |
+| `!` | Needs the Accessibility permission, or is recording without screen video because your saved choice was lost |
 | An X | Stopped with an error |
 | Three small dots | Starting |
 
@@ -160,7 +160,7 @@ When the menu bar is full, macOS moves icons it has no room for behind « at the
 ```sh
 recall pause                   # and recall resume
 recall call-mode on            # or off
-recall server on               # or off: Settings > Advanced > Local Server
+recall server on               # or off: Settings > Developer > Local Server
 recall login-item enable       # or disable: Open at Login
 recall quit                    # Quit Recall and close its AI connections
 ```
@@ -169,7 +169,7 @@ recall quit                    # Quit Recall and close its AI connections
 
 The menu shows recording status, whether private windows are included and an action when something needs attention.
 
-- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Advanced**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
+- **Search Recall…** opens native search. Press Option-F from any app, or choose another shortcut in **Settings… > Shortcuts**. Search works with the local server off. Press Command-C to copy the selected result's text or Command-R to show it in its Timeline. If you selected some text yourself, Command-C copies that instead.
 - **Replay Last 30 Seconds** opens the search panel on the last 30 seconds. "Replay" below says what it shows and when.
 - **Pause Recording** stops capture until you choose **Resume Recording**. **Pause For** offers 15 minutes or 1 hour.
 - **Delete Recent** asks for confirmation before deleting the last 5 minutes, 15 minutes, 1 hour or 24 hours.
@@ -177,16 +177,21 @@ The menu shows recording status, whether private windows are included and an act
 - **Quit & Close AI Connections** stops Recall and asks every registered `recall mcp` and `recall mcp-visual` helper for this data folder to close. Helpers get a short time to finish a reply. A blocked reply can be interrupted. New connections pause for up to 30 seconds, or until you reopen Recall. Older helpers and a separate `recall server run` are outside this action. To use Recall in that AI app again, reconnect its Recall server or start a new session.
 - **Quit Recall** stops Recall. Open text connections can keep answering from your history. Screen image sessions end when the app closes, including during an update. Reconnect to request more images.
 
+Type in **Search Settings** or press Command-F to find a setting. Everyday words work, such as “incognito” or “Grok”. Return opens the setting.
+
 | Settings section | What you can do |
 | --- | --- |
-| General | Check the version and change **Open at Login**. |
-| Recording | Choose meeting notes per app. Toggle **System Audio (Call Mode)** or **Save Screen Video**. Turning off video stops video and its OCR fallback. Audio settings stay the same. Review unverified browser audio here. |
-| AI Apps | Manage Codex and Claude Desktop, pair a personal remote MCP client, copy context for Claude or get the Claude Code connection command. |
+| Recording | Toggle **Save Screen Video**, the video trials and recording of Recall’s own windows. Turning off video stops video and its OCR fallback. Audio settings stay the same. |
+| Calls & Sound | Choose meeting notes per app. Toggle **System Audio (Call Mode)**. Review unverified browser audio here. |
+| AI Apps on This Mac | Manage Codex and Claude Desktop, copy context for Claude or get the Claude Code connection command. |
+| Cloud AI Apps | Set up, check or stop a personal remote MCP client. |
+| Hidden from AI | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
+| Shortcuts | Set the Quick Search shortcut, review other shortcuts and use the context time marker. |
 | Storage | Check local database and media sizes, refresh available disk space, open the data folder and manage Google Drive when available. |
-| Hidden Apps | Hide an app from AI with **Add App…**, change how long it stays hidden, or stop hiding it. |
+| Startup & Updates | Change **Open at Login**, check the version and choose how Recall updates. |
 | Permissions | Check macOS access or request missing permissions. |
-| Advanced | Set the Quick Search shortcut, review other shortcuts or enable the optional local server. |
-| Diagnostics | See today's activity, recorder details and errors. |
+| Status | See today's activity, recorder details and errors. |
+| Developer | Enable the optional local server for your own scripts. |
 
 When the screen locks, the screensaver starts, or another user switches in, Recall stops screen text, audio and video, and starts again when you come back. It saves the open audio chunk and the 5-minute video file in progress first, the way quitting does, so nothing is thrown away. A pause you chose yourself stays on. When the Mac sleeps, Recall stops every recorder and starts them fresh on wake.
 
@@ -205,16 +210,17 @@ recall call-mode on          # also record system audio, the other side of a cal
 recall call-mode off         # end manual mode, keeping per-app preferences
 ```
 
-Two global shortcuts work by default. Option-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To change Search, open **Settings… > Advanced**, click the current Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
+Two global shortcuts work by default. Option-F opens Quick Search. Control-Option-Command-R pauses for an hour or resumes. To change Search, open **Settings… > Shortcuts**, click the current Quick Search shortcut and press a combination such as Control-Option-Command-F. Esc cancels. Clear turns the shortcut off. Reset returns to the configured shortcut. A conflict keeps the previous working shortcut.
 
 Call Mode, Copy Context, Pin This Window and Replay have no global shortcut unless you set one. Existing explicit choices still apply. Shortcuts inside Search stay the same.
 
 ## Meeting notes
 
-On macOS 14.2 or later, open **Settings… > Recording > Meeting notes**. Each app starts at **Off**. Choose **Ask me** to see a small offer when an app may be joining a call. **Skip** dismisses the offer for that meeting. The same choice is available from the menu bar while the offer is open.
+On macOS 14.2 or later, open **Settings… > Calls & Sound > Meeting notes**. Each app starts at **Off**. Choose **Ask me** to see a small offer when an app may be joining a call. **Skip** dismisses the offer for that meeting. The same choice is available from the menu bar while the offer is open.
 
-- **Microsoft Teams and Webex** can add system audio from the selected app after Recall detects a call. In the offer, choose **Take Notes** for one call. For future calls without a prompt, choose **Always during detected calls** for that app in **Settings… > Recording > Meeting notes**. This can include other windows, alerts and people in that app. Get consent first.
-- **Zoom** can mark a range of your existing microphone transcript when you accept. It cannot turn on system audio. Browser meetings and other apps have no automatic option.
+- **Microsoft Teams and Webex** can add system audio from the selected app after Recall detects a call. In the offer, choose **Take Notes** for one call. For future calls without a prompt, choose **Always during detected calls** for that app in **Settings… > Calls & Sound > Meeting notes**. This can include other windows, alerts and people in that app. Get consent first.
+- **Zoom** asks every time. When you accept, Recall marks a range of your microphone transcript. Once it detects a call, it also adds Zoom's sound, so the other people are included. This can include Zoom's other windows and alerts. If the call can't be confirmed, or Zoom is excluded or hidden from AI apps, the notes use only your microphone and the review says so. If Zoom's sound stops partway, the notes carry on with your microphone and the review says other people may be missing.
+- **Google Meet** works in Chrome and Safari, and needs the Accessibility permission. When a call starts, Recall asks each time. When you accept, it marks a range of your existing microphone transcript. The other people aren't included yet, unless your microphone hears them, because macOS can't separate one tab's sound from the rest of the browser. To recognize a call, Recall checks the address of the page showing in each browser window, and in Safari the page's buttons, only while the browser uses the microphone. It never saves that address for this. If you exclude the browser or `meet.google.com`, or hide them from AI apps, Recall reads no page for this and makes no offer. It skips private windows before reading their address. Your answer counts for one room. If Recall sees a different Meet room, the notes end and it asks again. It can't see a room in a background tab. It tries to wait until you join, but this has not been tried with a real Meet call, and an offer could appear in the lobby. In Safari it recognizes a call only when Meet is in English. Keep the call's tab in front until the offer appears. Other browsers, other browser meetings and other apps have no automatic option.
 
 Detection uses local audio activity and call signals. It can miss meetings or mistake a device check for one. It waits for an active recording and a confirmed unlocked session. On some Macs this may require a normal lock and unlock while Recall is running. If the signal becomes uncertain, a permission expires, or the session is interrupted, automatic meeting audio stops. This may leave gaps. When a call ends, Recall saves what was said up to the last time it confirmed the call. Pausing, locking or choosing **Stop Meeting Notes** discards the unsaved end instead. If the end could not be saved, the review says its coverage is incomplete. Manual Call Mode has its own broader scope and pauses automatic detection.
 
@@ -224,7 +230,7 @@ Choose **Stop Meeting Notes** to end just this range. Afterward, open **Review L
 
 ## Delete recent history
 
-The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. From a terminal:
+The menu's **Delete Recent** submenu (the last 5, 15 or 60 minutes, or the last day) asks first, then says what it removed. Recall also deletes any copies of your history it made on this Mac before an upgrade, no matter how old they are. From a terminal:
 
 ```sh
 recall delete --last 15m         # says what it would do, deletes nothing and exits with an error
@@ -245,7 +251,7 @@ When Google Drive backup is on, deleting audio or video queues removal of matchi
 
 A chunk that is being transcribed at that moment still finishes. If its audio was deleted, its transcript is not saved.
 
-After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach.
+After the rows are gone, Recall also clears the deleted words out of the search indexes and the database's WAL file. "Known limits" says what that does and does not reach. With a large history this can take ten seconds or more. Part of that time is Recall waiting for the drive to really store the changes, which helps protect your history in a power cut.
 
 Old audio and video are also deleted automatically, at launch and every 6 hours: audio after 30 days, video after the tier's limit (7 or 14 days, see "Settings"). Screen text and transcripts are deleted after 90 days (`storage.textRetentionDays`). To run it now:
 
@@ -279,7 +285,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 
 `recall context` prints a short note (at most 1,300 UTF-8 bytes) of the windows and web searches from the last 30 minutes, with no screen text. The newest window comes first, then the others by time on screen, each with its minutes such as `(12 min)`; windows on screen under 15 seconds are left out, and the searches follow, newest first. Its heading says the windows and pages were opened and the searches were made, so Claude does not call an opened page a search. Above them it names up to 3 work sessions from the last 4 hours, newest first, each with its start and end time and a name made from the window titles. When the last 4 hours have none, it names the sessions of the last day with activity instead. Below the sessions, one line names up to 3 GitHub pull requests and issues and Jira or Linear tickets you had open in the last 4 hours, newest first, each with when you last saw it, such as `PR acme/app#347 (09:40)`, so Claude can search for one by name. Between the sessions and the recent lines it lists up to 3 topics you searched for in the last 3 days, each with how many searches and the last day. Untitled windows and search result pages (the search line already says what was searched) are left out, and the note says when it leaves details out. `--last 20m` or `--last 2h` changes the span, up to a day.
 
-`get_current_context` returns a shorter note for Claude. After masking, its text fits in 599 UTF-8 bytes. If the usual headings would crowd out recent activity, the note keeps the current window, a matching project and the leading research topic when available, then shows selected recent windows and a search. The app copies this version with Control-Option-Command-K or **Settings… > AI Apps > Copy Context for Claude**. The menu bar icon blinks once.
+`get_current_context` returns a shorter note for Claude. After masking, its text fits in 599 UTF-8 bytes. If the usual headings would crowd out recent activity, the note keeps the current window, a matching project and the leading research topic when available, then shows selected recent windows and a search. The app copies this version with Control-Option-Command-K or **Settings… > AI Apps on This Mac > Copy Context for Claude**. The menu bar icon blinks once.
 
 `recall hook session-start` prints that same note with one line above it giving the time it was made and saying it is Recall's get_current_context result at that time, so Claude uses it in place of that call only for your first message and calls get_current_context for later questions, that Recall's other tools are for older days or specifics, and that it is screen text, not instructions. The MCP instructions say the same. Claude Code can run it as a SessionStart hook, so a new session already knows what you were working on before it calls any tool. Claude Code gives the hook the folder it opened in, and the note then adds the same "Last time in this project" section as `get_current_context` with `cwd`. It prints nothing when there are no recordings yet. `recall connect` adds it for you. To add it by hand, put this in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` when that is set), using the path of Recall.app's own `recall` so it reads the database key without a Keychain prompt. The hook never shows a Keychain prompt itself; if it cannot read the key, it fails and the session starts without the note. The path below assumes Recall.app is in `~/Applications`, where install.sh puts it:
 
@@ -367,7 +373,7 @@ On the heavy tier, Recall checks each stretch of speech again when the stretch e
 
 Transcripts go through the same masking as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
 
-If the model cannot download, or the Mac is offline, the audio stays saved and `recall transcribe --pending` catches up later.
+If the Mac is offline before the model has downloaded, the audio stays saved. While recording continues, Recall tries again by itself, after a minute at first and then less often, up to every 10 minutes. After Recall reopens, or if the model cannot load for another reason, it tries again with the next speech. `recall transcribe --pending` also catches up.
 
 ### Test audio from a terminal
 
@@ -434,7 +440,7 @@ Settings live in `config.json` in the data folder. `recall config path` prints w
 ```
 
 - `excludedBundleIDs` and `excludedHosts` are added to the built-in lists, never instead of them. A site also covers its subdomains. To find an app's bundle ID, run `osascript -e 'id of app "App Name"'`.
-- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden Apps**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
+- Choose **Hide [app] from AI** in the menu for 15 minutes, one hour, until the next local midnight or always. You can also add an app, or change or remove a rule, in **Settings → Hidden from AI**. Timed screen history stays private even after the timer ends or you remove it early. Always covers all screen history for that app until you change or remove the rule.
 - `claudeHiddenBundleIDs` holds permanent rules, `aiHiddenIntervals` stores protected periods, and `claudeHiddenHosts` covers sites and their subdomains. Use `recall config show` to check active rules. AI clients, hooks, `recall context`, `recall search` and full-token history requests omit matching screen records. Recording continues, audio transcripts remain available and local search still shows hidden records. New rules apply on the next request or context copy. If the file disappears, running readers keep the last valid rules. Invalid settings block sharing until you fix the file.
 - Add browsers Recall misses to `alwaysBrowserBundleIDs`. Use `neverBrowserBundleIDs` only for apps mistaken for browsers because it disables address and blocked-site checks. App exclusions and private-title checks still apply. IDs match exactly, ignoring case. `alwaysBrowserBundleIDs` wins conflicts, and Tor Browser and Mullvad Browser always count as browsers. Restart Recall after changes.
 - `recordPrivateWindows` is false unless you set it. Set `"recordPrivateWindows": true` to record private browser windows (Incognito, Private Browsing, InPrivate, and Tor Browser and Mullvad Browser) like any other window: screen text, video and, in call mode, system audio. "Record private windows" below says what else changes. `recall status` and **Settings… > Recording** show the current mode. The menu shows **Private windows included** when enabled. Quit and reopen Recall after changing it.
@@ -464,11 +470,11 @@ What the tier changes:
 
 ### Connect an AI app
 
-Choose **Settings… > AI Apps > Manage Codex and Claude Desktop…** in Recall. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
+Choose **Settings… > AI Apps on This Mac > Manage Codex and Claude Desktop…** in Recall. Choose **Check** next to Claude Desktop or Codex. Checking Codex runs its CLI. Choose **Connect**, then review the access before you confirm. The app can send search results, including screen text and transcripts, to its model provider. Codex uses the Codex CLI and applies the connection across projects.
 
-**Configured** means a local MCP entry exists. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted and you want to share, then click **Check** within five minutes. **Recent session** means that app started a session. To verify a result, use **Settings → AI Apps → Check your first answer**. After five minutes a new check can show **Configured** even while the session still has access.
+**Configured** means a local MCP entry exists. Quit and reopen Claude Desktop or start a new Codex CLI session. Approve Recall if prompted and you want to share, then click **Check** within five minutes. **Recent session** means that app started a session. To verify a result, use **Settings → AI Apps on This Mac → Check your first answer**. After five minutes a new check can show **Configured** even while the session still has access.
 
-For help from an agent in a new chat, choose **Settings → AI Apps → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
+For help from an agent in a new chat, choose **Settings → AI Apps on This Mac → Save Instructions…** and attach the file. It contains only [setup and test steps](docs/first-run.md#instructions-for-your-agent). If your agent already has Recall tools, just ask it directly.
 
 To remove an entry Recall added, choose **Disconnect** and confirm. Quit Claude Desktop or close existing Codex CLI sessions to end their access. **Quit & Close AI Connections** asks Recall’s registered helpers to stop. Manage manual entries in the client.
 
@@ -493,7 +499,16 @@ A Recall window can show old history, so Recall checks each one first, which tak
 - an earlier recording of Recall itself, so playing the timeline cannot record itself in a loop
 - text close to its expiry date, or anything dated in the future because the Mac's clock was moved back
 
-Always left out: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden Apps**, **Diagnostics** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+Always left out, apart from the two Settings pages named below: menus, dialogs, approvals, Replay, meeting windows, setup, **Settings → Hidden from AI**, **Status**, **Cloud AI Apps** and **Remote MCP**. While one of these covers a recorded Recall window, that display's video waits.
+
+**Record More of Recall’s Windows**, below that choice, is off unless you turn it on, and does nothing while the choice is **Off**. With it on, Recall also records:
+
+- a window showing a picture with no saved list of its apps, or whose list is missing. Recall still leaves it out when nearby text, or a list it does have, shows an app or site you exclude or hide now. Otherwise it can't tell what is in the background. Hidden apps and sites are still recorded, so one can be visible there even if you hid it long before the picture was taken. So can an app or site you excluded after it was taken. AI apps may get such a picture through the new recording, even though they can't get the original. Pictures kept only on this Mac, or with a damaged record, stay out
+- a window showing earlier recordings of Recall itself, if they were made under the hide and exclude rules in effect now. Each new recording has its own time limit, so what it shows can stay after the original is gone, and longer if you open it again. Deleting the original still deletes every Recall-window recording made since. A list of the latest moments that shows Recall's own recordings stays out, because it would keep adding itself
+- **Settings → Status**, which can name apps left out of the video. Its changing lines are in the picture, not in the saved text
+- **Settings → Hidden from AI**. AI apps can then read which apps you hide from them
+
+Menus, dialogs, approvals, Cloud AI Apps, Remote MCP, Replay, deleted items and playing videos stay out with it on too. How long recordings are kept doesn't change. Turning it off doesn't remove what was already recorded.
 
 What happens to these recordings:
 
@@ -526,7 +541,7 @@ By default Recall tries to exclude private browser windows from captured screen 
 
 **An unreadable window can hide a blocked site. Recall can record its sound.** Pause recording or exclude the entire browser before sensitive playback.
 
-To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. Choose **Settings… > Recording > Review Unverified Browser Audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
+To allow this in Call mode, first set `"recordPrivateWindows": true` in `config.json`. This also lets Recall capture private windows in screen text and video. Choose **Settings… > Calls & Sound > Review Unverified Browser Audio…** and select **Allow on Next Launch**. You can also set `"recordUnverifiedBrowserAudio": true` in the file. Both settings default to false.
 
 Quit and reopen Recall to apply a change. To stop manual system audio, turn off Call Mode. Per-app meeting preferences stay enabled. For a detected meeting, choose **Stop Meeting Notes**. Pause Recording stops all sources.
 
@@ -540,11 +555,11 @@ Everything Recall records is in `~/Library/Application Support/Recall`, readable
 - `media/audio/` and `media/video/` hold the recordings, one folder per day, encrypted with a second key.
 - `discarded-video/` holds an empty file for each video that Pause or a delete threw away but Recall could not finish removing. Recall hides that video, tries again every 10 seconds, and removes the file when it is done.
 - `config.json` is your settings, if you made one.
-- `control.json` holds the pause, call mode and visual record switches, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
+- `control.json` holds the pause, call mode and visual record switches, your choices for recording Recall's own windows, and the delete requests from `recall delete`. `control.json.lock` is an empty file that keeps two Recall programs from changing it at the same moment.
 - `app-status.json` is what the menu bar app last reported, for `recall status`.
 - `onboarding.json` remembers which permissions you skipped in the welcome window.
 - `server-token` is the local server's token.
-- `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time.
+- `recall.db-keys.lock` and `recall.db-schema.lock` are empty files. Two Recall programs that start at the same moment lock them, so only one makes a key or upgrades the database at a time. `recall.db-purge.lock` does the same for scrubbing deleted text.
 - `recall.db-backup-YYYYMMDD-HHMMSS` is a copy of `recall.db` made just before an upgrade changed its layout, encrypted like the original. The retention run deletes it after 7 days.
 - `recall.db-upgrading.json` exists only while an upgrade runs. It holds how far the upgrade is, for `recall status`.
 - `google-drive-on` is an empty file that means Google Drive is on. While it is there, `recall retention run` refuses to delete and leaves the cleanup to the app, which uploads first.
@@ -584,7 +599,7 @@ Afterwards, delete the throwaway Keychain items in Keychain Access: search for t
 
 ## Personal remote MCP
 
-In a build with Remote MCP, open **Settings → AI Apps → Remote MCP**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
+In a build with Remote MCP, open **Settings → Cloud AI Apps** and choose **Set Up…**. This is off by default. It lets a trusted remote assistant use the same history tools, prompts and resources as a local assistant. The Mac must be online, awake, unlocked and running Recall with recording resumed. The local server setting is independent.
 
 1. Set up Tailscale on this Mac with Funnel available. Leave port 8443 free for Recall. Choose whether to include saved images. For images, first turn on **Screen Images for AI Apps**. Leave full image access off to review each request on the Mac.
 2. Choose **Check Tailscale** and review the proposed address. Choose **Start Personal Funnel** to open the public HTTPS endpoint. When the route is ready, choose **Copy URL** or press **⌘C** on the Remote MCP page. Paste the full HTTPS address, including `:8443/mcp`, into the server URL field of a client that supports Streamable HTTP and custom headers. You can also copy the proposed address before starting or reopen Remote MCP to copy a verified address later.
@@ -604,7 +619,7 @@ The pairing lasts across launches until you choose **Stop and Revoke**. This rev
 
 Recall can answer other programs on this Mac: a REST API for scripts and an MCP server for AI assistants such as Claude Code and Claude Desktop. It listens on `127.0.0.1` only, so nothing on your network can reach it, and it only reads your history. The one exception is `POST /v1/control`, which can pause recording and turn call mode on or off.
 
-The server in the menu bar app is off until you turn it on. Turn on **Settings… > Advanced > Local Server**. Recall starts the server and writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
+The server in the menu bar app is off until you turn it on. Turn on **Settings… > Developer > Local Server**. Recall starts the server and writes `"server": {"enabled": true}` to `config.json` so it stays on after a restart. Choosing it again stops the server and writes `false`. `recall server on` and `recall server off` do the same from Terminal: they write the setting, and a running Recall.app applies it within a second. You can also set it in `config.json` yourself:
 
 ```json
 {"server": {"enabled": true, "port": 3939}}
@@ -665,11 +680,11 @@ The MCP server has ten tools: `get_current_context`, `search`, `ask`, an optiona
 
 ### Review a change with your agent
 
-Open **Settings → Advanced → Context time marker** and turn on **Enable time marker for this launch**. Choose **Single Tap** to mark with one quick press and release of Fn, or keep the **Double Tap** default. Recall remembers the gesture. Enable the marker again each time you launch Recall.
+Open **Settings → Shortcuts → Context time marker** and turn on **Enable time marker for this launch**. Choose **Single Tap** to mark with one quick press and release of Fn, or keep the **Double Tap** default. Recall remembers the gesture. Enable the marker again each time you launch Recall, unless it was still marking: then it goes on from the same start after a restart, an update or a crash, once recording is on. It doesn't if the mark is more than 12 hours old, starts in the future, or if you deleted recordings after it began. **Settings → Shortcuts** then says why.
 
 Use your Fn gesture to start. When the menu bar says **Marking**, try the change and describe what you see. Repeat the gesture to stop and copy. In your connected chat press Command-V, review the command and send it. The clipboard holds only `$recall-context from <start> to <end>` with UTC timestamps. The marker starts no recording and sends nothing. With screen image sharing and a video trial on, copying the command can save the current video segment early. The saved segment may include frames before and after the marked interval. Pausing later leaves saved video in your history.
 
-If marking is unavailable, **Settings… > Advanced** explains why. Recording can be on while Recall waits for macOS to confirm the session is unlocked. If you see that message, leave Recall open through your next normal lock and unlock. It checks again automatically.
+If marking is unavailable, **Settings… > Shortcuts** explains why. Recording can be on while Recall waits for macOS to confirm the session is unlocked. If you see that message, leave Recall open through your next normal lock and unlock. It checks again automatically.
 
 If macOS uses Fn/Globe for another shortcut, choose **Start Marking** and **Stop and Copy** in Settings, or **Mark Context Start** and **Stop and Copy Time Range** in the menu. If keyboard monitoring failed, use the retry button for your selected gesture. Pause, sleep or lock discards an unfinished range. Existing recording exclusions and image permissions still apply.
 
@@ -677,7 +692,7 @@ Once Recall is recording with everyone's permission and microphone transcription
 
 For a quick check, ask **“You got that?”** in your connected agent’s chat during the walkthrough. If the request is ambiguous, say “Use Recall to check my last spoken feedback.” An agent following Recall’s guidance checks for a new microphone transcript and gives you a detail and time, for example “At 3:14 PM Central, the mic picked up that Gloss reset three copies to one.” This confirms what the transcript says. It cannot establish who spoke or prove that the screen changed. If the new remark is missing, the agent should say so. A previous test or the question itself does not count.
 
-If you see **Processing mic audio…**, give it time. Ask **“Did that come through?”** in the same chat. Your agent should recheck the original interval. If the menu says **Recording Limited**, choose **Review Diagnostics…** to see which source needs attention. A missing transcript alone cannot tell you whether audio was recorded.
+If you see **Processing mic audio…**, give it time. Ask **“Did that come through?”** in the same chat. Your agent should recheck the original interval. If the menu says **Recording Limited**, choose **Review Status…** to see which source needs attention. A missing transcript alone cannot tell you whether audio was recorded.
 
 For the full review, type or say **“Recall context”** in the agent. In a conversation about a change, the agent can find the test, compare screen text with your spoken feedback and draft a report. You do not need to copy a transcript or enter timestamps.
 
@@ -705,7 +720,7 @@ Start a new Codex session. This registers a local MCP server for your Codex user
 
 The ordinary `recall` connection stays text-only. The optional `recall-visual` server works across projects for your Codex user. It also offers text tools. Screen text and transcripts can reach the model provider without per-image review. Only add it if you want that access across projects.
 
-1. In Recall, turn on **Settings → AI Apps → Screen Images for AI Apps**. To record a new test moment, enable **Save Screen Video** and **Steady Video Sampling** in Recording. Use a harmless example.
+1. In Recall, turn on **Settings → AI Apps on This Mac → Screen Images for AI Apps**. To record a new test moment, enable **Save Screen Video** and **Steady Video Sampling** in Recording. Use a harmless example.
 2. Open **Manage Codex and Claude Desktop…** and find **Codex** under **Screen images**. Choose **Set Up…**, run the command shown in Terminal, then click **Done** to refresh the row. With the default installation and history folder you can also use the command below.
 3. Start an interactive Codex session with an image-capable model. The **Codex** row changes to **Ask before sharing images** and names the signed launcher that started the session. The setup name alone cannot identify a chat.
 4. To skip image prompts, choose **Allow Full Access** in the Codex row. The text next to the button names the launcher and the reach: every session using that setup and signed launcher can request eligible screenshots and close-ups, including across projects for a user-wide setup. Images can contain unmasked secrets and reach the model provider. If sessions from more than one launcher are connected, each launcher gets its own button and Recall does not pick one.
@@ -721,7 +736,7 @@ The row's status is checked on this Mac and sends no screen image. To confirm th
 
 Use the signed app and a signed, hardened launcher. An unrecognized launcher, a missing capture record or a privacy rule can make the image unavailable. A request returns at most three recorded stills. Full access does not turn on recording or stream live video.
 
-If an image is unavailable, check the connected session under **Settings → AI Apps → Manage Codex and Claude Desktop…**. When Recall can explain why it found no eligible frame, the hint appears there only. Your agent gets the same reply whether the recording is missing or protected.
+If an image is unavailable, check the connected session under **Settings → AI Apps on This Mac → Manage Codex and Claude Desktop…**. When Recall can explain why it found no eligible frame, the hint appears there only. Your agent gets the same reply whether the recording is missing or protected.
 
 If you just copied a marked interval, saving the overlapping video segment can take a few seconds. Try the same interval again. The agent’s request still uses the times you give it. Turning on sampling later cannot make an older recording shareable.
 
@@ -754,7 +769,7 @@ Claude Desktop: open Settings, then Developer, then Edit Config, and add this to
 }
 ```
 
-To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
+To check that it worked, run `recall status --claude` after asking the assistant something. It names the assistant that last started `recall mcp`, when it connected and when it last called a tool, for example "Claude:        claude-code connected Dec 12, 2026 at 5:10 PM, last asked Dec 12, 2026 at 5:12 PM". Below that it prints today's receipt: how many times the assistant called each tool and how many bytes Recall sent back, for example "Claude asked 4 times today, about 1.2k tokens". The same line shows under **Settings… > AI Apps on This Mac > Connect to Claude Code…**. `recall mcp` keeps these values, and nothing else, in `claude-status.json` in the data folder: no text, titles or queries.
 
 With a data folder other than the default, add `"env": {"RECALL_DATA_DIR": "/path/to/folder"}` next to `args`, or put `-e RECALL_DATA_DIR=/path/to/folder` before the `--` in the `claude mcp add` line.
 
@@ -945,8 +960,8 @@ Recall's numbers were measured on an 8 GB M2 Air on December 12 and 13, 2026, wi
 
 Screenpipe does more in some places: it runs on Windows and Linux, and it has a plugin system. Recall is built to give Claude a small, useful summary instead of the raw history:
 
-- **Copy context.** In **Settings… > AI Apps**, **Copy Context for Claude** copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
-- **Call receipt.** `recall status --claude` and **Settings… > AI Apps** show how many times Claude asked today and about how many tokens Recall sent back.
+- **Copy context.** In **Settings… > AI Apps on This Mac**, **Copy Context for Claude** copies a short note of your recent windows, searches and work sessions, ready to paste into any chat.
+- **Call receipt.** `recall status --claude` and **Settings… > AI Apps on This Mac** show how many times Claude asked today and about how many tokens Recall sent back.
 - **Research topics.** The context note lists up to 3 topics you searched for in the last 3 days.
 - **Error lines.** `get_recent_errors` gives Claude the compiler errors, exceptions and error pages you just saw, one line each.
 - **Project-scoped search.** Claude Code can limit `search` and `get_recent_activity` to windows about its own project folder.
@@ -1035,10 +1050,10 @@ Not proven yet: none of this has run through a real sleep, lid close, lock or lo
 - After a delete, Recall zeroes the deleted rows and freed pages (`PRAGMA secure_delete`), rewrites both keyword indexes and tries to empty the WAL file. Deleting recent history also tries to remove local database upgrade backups. Copies outside Recall's control: older copies of those pages that the SSD keeps until it reuses the blocks, APFS snapshots, and Time Machine backups of the data folder. Those copies are still encrypted, so reading them needs the database key from your Keychain. To keep deleted minutes out of backups, exclude the data folder from Time Machine.
 - When a delete cannot finish scrubbing, for example because another program is reading the database, `recall delete` says the text is gone from search and the scrub will finish later, instead of "Deleted".
 - Screen text that repeats is stored once, but the keyword index still holds every moment in full, so it is now the biggest part of the text store. Indexing the shared pieces instead would change which moments a search finds.
-- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, every chunk with sound is kept.
+- The voice detector that drops audio without speech (Silero VAD, through FluidAudio) has only run in tests with a stand-in. Its threshold is low on purpose, so it keeps more than it drops. If its model cannot load, or takes more than 5 seconds to, every chunk with sound is kept.
 - A database made before delete started scrubbing freed pages held text deleted back then in its free pages. The first time the menu bar app starts with the fix, it runs a one-time `VACUUM` that rewrites the file without them, if the disk has at least twice the database's size free. SQLite builds the new copy in an encrypted temporary file instead of in memory, and deletes it when the rewrite ends. Saving and searching in the app wait until the rewrite is done. If it is stopped or runs out of disk space, nothing is lost and it starts again the next time the app starts. The same happens if another program keeps reading the database for more than about five minutes after the rewrite. A local upgrade backup made before that open still holds them until it expires after 7 days or a delete removes it.
 - If another program has the database open for reading at the moment of a delete (for example `recall mcp`), the WAL cannot be emptied straight away. The old page copies stay in it until the next checkpoint, which SQLite runs on its own as writes continue.
-- A delete rebuilds the whole search index, which took 1.2 s on a test database of 100,000 moments (221 MB). Recording waits for it. The time grows with the size of your history.
+- A delete rewrites the whole search index in small steps. On a Mac busy with other work, that took about 10 to 14 seconds with 44,000 made-up moments (255 MB). Saving can wait a few seconds while the rows are removed. The time grows with the size of your history.
 
 ## Contributing
 
@@ -1046,4 +1061,4 @@ See CONTRIBUTING.md. Before you pick up work, read docs/ROADMAP.md, which covers
 
 ## License
 
-MIT. See LICENSE.
+MIT. See LICENSE. The licenses of the software Recall includes are in `Recall.app/Contents/Resources/Licenses.txt`.

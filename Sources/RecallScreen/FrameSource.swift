@@ -39,6 +39,7 @@ public struct FrameSourceSettings: Equatable, Sendable {
     public var ledger: FrameLedger
     public var trial: VisualTrial
     var arrival = ArrivalBlock()
+    var missed: MissedPictures?
 
     public init(
         resolutionScale: Double,
@@ -92,6 +93,7 @@ public struct ScreenFrame: @unchecked Sendable {
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
     var ownWindow: UUID?
+    var sight = Sight.something
     var hasDrawnTime = true
     var drawnAt: ContinuousClock.Instant?
     public var fillTicket: FillTicket?
@@ -112,6 +114,14 @@ public struct ScreenFrame: @unchecked Sendable {
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }
     public var height: Int { CVPixelBufferGetHeight(pixelBuffer) }
+
+    var hasNothingToSee: Bool {
+        switch sight {
+        case .something: false
+        case .unsure: PixelBuffers.isBlack(pixelBuffer)
+        case .nothing: true
+        }
+    }
 }
 
 public enum FrameSourceError: Error, Equatable, CustomStringConvertible {

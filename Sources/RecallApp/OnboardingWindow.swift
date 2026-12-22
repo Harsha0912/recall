@@ -17,6 +17,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let dataDirectory: URL
     private var window: NSWindow?
     private var model: OnboardingModel?
+    private var firstPauseSaved = true
     var onAction: (MenuAction) -> Void = { _ in }
     var searchShortcut: () -> HotKeyCombo? = { nil }
     var latestSeen: @MainActor () async -> String? = { nil }
@@ -27,13 +28,21 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func showIfNeeded(controller: AppController) -> Bool {
+    func showIfNeeded(controller: AppController, previous: AppStatus?) -> Bool {
         let record = OnboardingRecord.load(from: dataDirectory)
-        guard OnboardingRecord.shouldShow(record: record, report: Permissions.current()) else {
+        let report = Permissions.current()
+        let returns = PermissionReturn.current(previous: previous, record: record, report: report)
+        let moved = PermissionReturn.hasMoved(record: record, report: report)
+        try? OnboardingRecord.afterLaunch(
+            record,
+            moved: moved,
+            isRelease: SignedUpdateIdentity.isRelease
+        )?.save(in: dataDirectory)
+        guard returns || moved || OnboardingRecord.shouldShow(record: record, report: report) else {
             return false
         }
-        NewInstall.prepare(controller, record: record)
-        show()
+        firstPauseSaved = NewInstall.prepare(controller, record: record)
+        show(returning: returns, moved: moved)
         return true
     }
 
@@ -44,17 +53,41 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return true
     }
 
-    func show() {
+    func show(returning: Bool = false, moved: Bool = false) {
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
         }
-        let window = makeWindow(model: OnboardingModel(menuBarItemShown: menuBarItemShown))
+        let model = makeModel(returning: returning, moved: moved)
+        let window = makeWindow(model: model)
+        if returning { window.title = "Recall" }
         window.center()
-        model?.startPolling()
+        model.startPolling()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        if returning || moved { window.orderFrontRegardless() }
+    }
+
+    func makeModel(
+        returning: Bool,
+        moved: Bool,
+        loginItem: LoginItem = .system,
+        check: @escaping () -> PermissionReport = { Permissions.current() }
+    ) -> OnboardingModel {
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        let record = OnboardingRecord.load(from: dataDirectory)
+        let model = OnboardingModel(
+            loginItem: loginItem,
+            check: check,
+            menuBarItemShown: menuBarItemShown,
+            isPaused: { control.currentOrPaused().paused }
+        )
+        model.isReturning = returning
+        model.wasSetUp = record != nil
+        model.hasMoved = moved
+        if moved { model.wasSkipped = record?.skipped ?? [] }
+        return model
     }
 
     func makeWindow(model: OnboardingModel) -> NSWindow {
@@ -72,7 +105,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             onFinish: { [weak self] in self?.finish(startRecording: true) }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "Welcome to Recall"
+        window.title = model.hasMoved ? "Recall" : "Welcome to Recall"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -115,17 +148,20 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         return false
     }
 
+    private func announceProblem() {
+        guard let error = model?.startError else { return }
+        AccessibilityNotification.Announcement(error).post()
+    }
+
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
+        let startRecording = startRecording && !model.keepsRecording
         if startRecording {
-            guard model.startRecording(in: dataDirectory) else {
-                if let error = model.startError {
-                    AccessibilityNotification.Announcement(error).post()
-                }
-                return
-            }
+            guard model.startRecording(in: dataDirectory) else { return announceProblem() }
         } else {
-            try? OnboardingRecord(skipped: model.missing).save(in: dataDirectory)
+            guard model.skip(firstPauseSaved: firstPauseSaved, in: dataDirectory) else {
+                return announceProblem()
+            }
         }
         model.stopPolling()
         self.model = nil

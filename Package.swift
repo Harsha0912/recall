@@ -112,6 +112,11 @@ let package = Package(
         ),
 
         .target(
+            name: "RecallProcessTestSupport",
+            path: "Tests/RecallProcessTestSupport"
+        ),
+
+        .target(
             name: "RecallTestSupport",
             dependencies: ["RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings"],
             path: "Tests/RecallTestSupport"
@@ -131,13 +136,15 @@ let package = Package(
         .testTarget(
             name: "RecallStorageTests",
             dependencies: [
-                "RecallStorage", "RecallCore", "RecallTestHelper",
+                "RecallStorage", "RecallCore", "RecallProcessTestSupport", "RecallTestHelper",
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
             ]
         ),
         .testTarget(
             name: "RecallScreenTests",
-            dependencies: ["RecallScreen", "RecallCore", "RecallStorage"]
+            dependencies: [
+                "RecallScreen", "RecallCore", "RecallStorage", "RecallProcessTestSupport",
+            ]
         ),
         .testTarget(
             name: "RecallAudioTests",
@@ -159,24 +166,27 @@ let package = Package(
             name: "RecallKitTests",
             dependencies: [
                 "RecallKit", "RecallCore", "RecallStorage", "RecallScreen", "RecallAudio",
-                "RecallEmbeddings", "RecallDrive", "RecallTestSupport", "RecallUpdateProbe",
-                "RecallTestHelper",
+                "RecallEmbeddings", "RecallDrive", "RecallProcessTestSupport", "RecallTestSupport",
+                "RecallUpdateProbe", "RecallTestHelper",
             ]
         ),
         .testTarget(
             name: "RecallServerTests",
             dependencies: [
                 "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
-                "RecallEmbeddings", "RecallTestSupport",
+                "RecallEmbeddings", "RecallProcessTestSupport", "RecallTestSupport",
             ]
         ),
         .testTarget(
             name: "RecallCLITests",
-            dependencies: ["RecallCLI", "RecallKit", "RecallCore"]
+            dependencies: ["RecallCLI", "RecallKit", "RecallCore", "RecallProcessTestSupport"]
         ),
         .testTarget(
             name: "RecallAppTests",
-            dependencies: ["RecallApp", "RecallKit", "RecallCore", "RecallTestSupport"]
+            dependencies: [
+                "RecallApp", "RecallKit", "RecallCore", "RecallProcessTestSupport",
+                "RecallTestSupport",
+            ]
         ),
     ]
 )

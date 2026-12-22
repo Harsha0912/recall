@@ -1,7 +1,14 @@
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallServer
+
+private func ticketLink(from test: TestServer) async throws -> URL {
+    let issued = try await test.send("/v1/ui/ticket", method: "POST", token: test.token)
+    let path = try #require(issued.json?["path"] as? String)
+    return try #require(URL(string: path))
+}
 
 @Test func aTicketWorksOnceThenNeverAgain() throws {
     let tickets = SearchPageTickets()
@@ -67,6 +74,7 @@ import Testing
 @Test func thePageTokenReadsButCannotChangeAnything() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
+    try test.queries.recordingControl.write(RecordingState())
     let pageToken = try await tradeTicket(test)
 
     let (appsStatus, _) = try await test.send("/v1/apps", token: pageToken)
@@ -129,7 +137,7 @@ import Testing
 func unusedTicketsExpireOnRotationOrRestart(restart: Bool) async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let link = try await SearchPageLink.request(port: Int(test.port), token: test.token)
+    let link = try await ticketLink(from: test)
     let direct = try #require(try test.server.searchPageURL())
     let current: TestServer
     if restart {
@@ -179,7 +187,7 @@ func unusedTicketsExpireOnRotationOrRestart(restart: Bool) async throws {
 @Test func aFailedReplacementKeepsTheActiveTicketValid() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
-    let link = try await SearchPageLink.request(port: Int(test.port), token: test.token)
+    let link = try await ticketLink(from: test)
     await #expect(throws: ServerStartError.self) {
         _ = try await test.server.start(port: test.port)
     }

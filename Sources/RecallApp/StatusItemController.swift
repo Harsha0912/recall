@@ -13,6 +13,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var occlusionWatch: NSObjectProtocol?
     weak var audio: AudioRecorder?
     var onShownChange: (Bool) -> Void = { _ in }
+    var meetingNeedsLock: () -> Bool = { false }
 
     init(onAction: @escaping (MenuAction) -> Void) {
         renderer = StatusMenuRenderer(onAction: onAction)
@@ -117,6 +118,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var shown = state
         shown.contextRange = marker
         shown.meeting = meeting
+        shown.meetingNeedsLock = meetingNeedsLock()
         shown.frontApp = Self.frontApp()
         shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
         renderer.populate(menu, state: shown)
@@ -209,7 +211,7 @@ final class StatusMenuRenderer: NSObject {
             case .pinFrontWindow: line.image = image("pin")
             case .control(.pause): line.image = image("pause")
             case .control(.resume): line.image = image("play")
-            case .settings(.general), .chooseUpdates: line.image = image("gearshape")
+            case .openSettings, .chooseUpdates: line.image = image("gearshape")
             case .settings: line.image = image("exclamationmark.triangle")
             case .retry: line.image = image("arrow.clockwise")
             case .quit: line.image = image("power")

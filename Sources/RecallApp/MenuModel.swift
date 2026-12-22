@@ -27,6 +27,7 @@ enum MenuModel {
         if state.recordsPrivateWindows == true {
             entries.append(.info("Private windows included"))
         }
+        if let notice = state.lostChoiceNotice { entries.append(notice) }
         if let warning = state.menuWarning { entries.append(.button(warning)) }
         entries += [
             .separator,
@@ -84,9 +85,7 @@ enum MenuModel {
                             [
                                 .button(
                                     MenuButton(
-                                        title: offer.endpoint.app == .zoom
-                                            ? "Mark Microphone Notes"
-                                            : "Allow This App’s Audio During Call",
+                                        title: offer.menuTitle,
                                         action: .replyToMeeting(offer, true)
                                     )
                                 ),
@@ -102,7 +101,7 @@ enum MenuModel {
                 }
                 if state.meeting.episode == nil, let notice = state.meeting.notice {
                     entries.append(
-                        .button(MenuButton(title: notice.menuTitle, action: .settings(.recording)))
+                        .button(MenuButton(title: notice.menuTitle, action: .settings(.sound)))
                     )
                 }
                 if let episode = state.meeting.episode {
@@ -113,6 +112,19 @@ enum MenuModel {
                         )
                     )
                 }
+            }
+            if state.phase == .recording, !state.control.callMode, state.meetingNeedsLock,
+                state.meeting.offer == nil, state.meeting.episode == nil,
+                state.meeting.notice == nil
+            {
+                entries.append(
+                    .button(
+                        MenuButton(
+                            title: "Meeting Notes: Lock Mac Once…",
+                            action: .settings(.sound)
+                        )
+                    )
+                )
             }
             if let review = state.meeting.previous {
                 entries.append(
@@ -130,7 +142,12 @@ enum MenuModel {
             }
             options.append(.separator)
             options.append(
-                .button(MenuButton(title: "Manage Hidden Apps…", action: .settings(.hiddenApps)))
+                .button(
+                    MenuButton(
+                        title: "Manage What’s Hidden from AI…",
+                        action: .settings(.hiddenApps)
+                    )
+                )
             )
             entries.append(.submenu("Hide \(app.name) from AI", options))
         }
@@ -174,6 +191,7 @@ enum MenuModel {
                 )
             )
         }
+        if state.deletionsRunning > 0 { entries.append(.info(MenuState.deletingLine)) }
         entries += [.submenu("Delete Recent", deletes), .separator]
         if let update = state.updateView, update.isReady {
             let reachable = !state.isAway && !state.isAsleep
@@ -204,7 +222,7 @@ enum MenuModel {
             .button(
                 MenuButton(
                     title: "Settings…",
-                    action: .settings(.general),
+                    action: .openSettings,
                     isEnabled: !state.isAway && !state.isAsleep
                 )
             ),
@@ -269,7 +287,7 @@ extension MenuState {
         return nil
     }
 
-    private var sourceFailure: Bool {
+    var sourceFailure: Bool {
         guard phase == .recording else { return false }
         return sourceLines.contains { line in
             if line.hasPrefix("Audio: mic ") {
@@ -316,13 +334,35 @@ extension MenuState {
         }
     }
 
+    var lostChoiceNotice: MenuEntry? {
+        if control.pauseIsUnsaved { return .info(UnsavedPause.notice) }
+        return switch (control.pauseIsUnknown, control.videoIsUnknown) {
+        case (false, false): nil
+        case (true, false): .info("Paused because your saved choice was lost")
+        case (true, true):
+            .button(
+                MenuButton(
+                    title: "Paused, Screen Video Off: Saved Choices Lost…",
+                    action: .settings(.recording)
+                )
+            )
+        case (false, true):
+            .button(
+                MenuButton(
+                    title: "Screen Video Is Off: Saved Choice Lost…",
+                    action: .settings(.recording)
+                )
+            )
+        }
+    }
+
     var menuWarning: MenuButton? {
         if databaseLost {
             return MenuButton(title: "Review Recovery Steps…", action: .settings(.diagnostics))
         }
         if canRetryStartup { return MenuButton(title: "Retry", action: .retry) }
         if case .error = phase {
-            return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         if backupRemovalPending {
             return MenuButton(title: "Deletion Incomplete…", action: .settings(.diagnostics))
@@ -334,7 +374,7 @@ extension MenuState {
             return MenuButton(title: "System Audio Limited…", action: .settings(.diagnostics))
         }
         if sourceFailure {
-            return MenuButton(title: "Review Diagnostics…", action: .settings(.diagnostics))
+            return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
         return nil
     }

@@ -8,6 +8,7 @@ public struct ServiceSearch: SearchProviding {
     private let engine: (any EmbeddingEngine)?
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
+    private let repeatedLines = RepeatedLines()
 
     public init(
         database: RecallDatabase,
@@ -47,7 +48,7 @@ public struct ServiceSearch: SearchProviding {
         } catch let error as SearchError {
             throw APIError.badRequest(error.description)
         }
-        return SearchReply(
+        var reply = SearchReply(
             mode: answer.mode,
             results: answer.items.map { item in
                 var result = Self.result(item)
@@ -64,6 +65,30 @@ public struct ServiceSearch: SearchProviding {
             },
             note: answer.note
         )
+        if request.answerLines, !request.phrase, answer.items.count == 1,
+            let item = answer.items.first, item.foundBy.contains(.keyword),
+            case .audio(let record) = item.source, Self.fitsSpeech(record.text, in: reply)
+        {
+            reply.results[0].snippet = record.text
+        }
+        return reply
+    }
+
+    private static func fitsSpeech(_ text: String, in reply: SearchReply) -> Bool {
+        guard let hit = reply.results.first else { return false }
+        let snippet = hit.snippet
+        guard snippet.hasPrefix("…") || snippet.hasSuffix("…"), snippet.contains("**"),
+            snippet.utf8.count <= MCPSearchPreview.budget, text.utf8.count <= snippet.utf8.count,
+            text.count <= AnswerLines.maxCharacters, !text.contains("…"), !text.contains("**"),
+            !text.contains("[REDACTED:"),
+            MCPSearchLines.flat(text) == text, MCPSearchLines.flat(snippet) == snippet,
+            hit.speaker.map({ MCPTools.outgoing($0) }) == hit.speaker,
+            reply.note.map({ MCPTools.outgoing($0) }) == reply.note,
+            let original = try? ServerJSON.encoder.encode(reply),
+            original.count <= MCPSearchPreview.budget,
+            let encoded = try? ServerJSON.encoder.encode(text)
+        else { return false }
+        return encoded.count == text.utf8.count + 2
     }
 
     public func localSearch(_ request: SearchRequest) async throws -> SearchResponse {
@@ -71,7 +96,8 @@ public struct ServiceSearch: SearchProviding {
         let service = SearchService(
             database: database,
             engine: readyEngine,
-            unavailableReason: unavailableReason()
+            unavailableReason: unavailableReason(),
+            repeatedLines: repeatedLines
         )
         let answer = try await service.search(request)
         try Task.checkCancellation()

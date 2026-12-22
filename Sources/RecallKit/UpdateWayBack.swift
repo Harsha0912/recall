@@ -44,7 +44,7 @@ package struct UpdateWayBack: Sendable {
             case .settingsChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because it can’t read a setting that \(failed) saved and might record or share something you chose to keep out. Your history is still on this Mac. Install the newest Recall when it’s available."
             case .choiceNotSaved:
-                "Recall \(failed) didn’t start properly, and nothing is being recorded. Recall didn’t go back to \(version), because your last change to recording may not be saved and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
+                "Recall \(failed) didn’t start properly, and nothing is being recorded. Recall didn’t go back to \(version), because your last change to recording may not be saved and \(version) might record something you chose to keep out. Your history is still on this Mac. If your disk is full, free up some space first. Then open Recall. It may start recording, so pause it again if you want it paused."
             case .historyChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
             case .couldNotGoBack:
@@ -68,7 +68,11 @@ package struct UpdateWayBack: Sendable {
     let clone: @Sendable (URL, URL) throws -> Void
 
     package init(dataDirectory: URL) {
-        self.init(dataDirectory: dataDirectory, seal: { try Self.codeHash(of: $0) }, clone: Self.copy)
+        self.init(
+            dataDirectory: dataDirectory,
+            seal: { try Self.codeHash(of: $0) },
+            clone: Self.copy
+        )
     }
 
     init(

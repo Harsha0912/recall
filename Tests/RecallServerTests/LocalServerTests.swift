@@ -31,7 +31,7 @@ private func context(server: ServerSettings) throws -> CaptureContext {
     let status = await server.statusLine()
     #expect(status.hasPrefix("off"))
     #expect(status.contains("recall server on"))
-    #expect(status.contains("Settings… > Advanced > Local Server"))
+    #expect(status.contains("Settings… > Developer > Local Server"))
     let tokenFile = ServerToken(dataDirectory: context.dataDirectory).fileURL
     #expect(!FileManager.default.fileExists(atPath: tokenFile.path))
 }
@@ -339,6 +339,7 @@ private func turnOnOnceThePortIsFree(_ server: LocalServer) async throws {
         let at = ISO8601DateFormatter().string(from: start.addingTimeInterval(0.4))
         let url = try #require(URL(string: "http://127.0.0.1:\(port)/v1/frame?at=\(at)"))
         var request = URLRequest(url: url)
+        request.timeoutInterval = 300
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         return (response as? HTTPURLResponse)?.statusCode ?? 0

@@ -23,7 +23,8 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var view: OwnWindowView
         var token: UUID
         var since: Date
-        var stamp: FileStamp?
+        var stamp: SwitchStamp?
+        var more: Bool
     }
 
     private struct Saved {
@@ -36,6 +37,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         var started = false
         var recordsScreen = false
         var mode = OwnWindowRecording.off
+        var more = false
         var marking = false
         var view: OwnWindowView?
         var showing: Showing?
@@ -95,6 +97,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         change {
             $0.recordsScreen = state.recordsScreen
             $0.mode = state.ownWindows
+            $0.more = state.ownWindowsMore
         }
     }
 
@@ -107,6 +110,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     public func follow(_ control: RecordingState) {
         change {
             $0.mode = control.ownWindows
+            $0.more = control.ownWindowsMore
             if !control.recordsScreen { $0.recordsScreen = false }
         }
     }
@@ -151,7 +155,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             let wanted =
                 state.started && state.recordsScreen && state.mode.records(marking: state.marking)
                 ? state.view : nil
-            if let showing = state.showing, showing.view == wanted {
+            if let showing = state.showing, showing.view == wanted, showing.more == state.more {
                 return (nil, nil, wasHeld && endsHold ? showing : nil)
             }
             let ended = state.showing
@@ -159,7 +163,13 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             state.showing =
                 state.heldSince == nil
                 ? wanted.map {
-                    Showing(view: $0, token: UUID(), since: now(), stamp: changes.stamp())
+                    Showing(
+                        view: $0,
+                        token: UUID(),
+                        since: now(),
+                        stamp: changes.stamp(),
+                        more: state.more
+                    )
                 } : nil
             if let began = state.showing {
                 windows.show(began.view.windowID, as: began.token)
@@ -192,9 +202,11 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         opened = (try? review.sources(of: view)).map { (view, $0) }
     }
 
-    private func allows(_ view: OwnWindowView, under config: RecallConfig) throws -> Bool {
+    private func allows(_ showing: Showing, under config: RecallConfig) throws -> Bool {
+        let view = showing.view
         noteSources(of: view)
-        guard let opened, opened.view == view, try review.allows(view, under: config, now: now())
+        guard let opened, opened.view == view,
+            try review.allows(view, under: config, more: showing.more, now: now())
         else {
             return false
         }
@@ -231,7 +243,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         guard let holds = unheldCount(showing.token), saved?.token == showing.token else { return }
         do {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
-            guard !isAway(), try allows(showing.view, under: config) else {
+            guard !isAway(), try allows(showing, under: config) else {
                 leaveOut(showing.token)
                 finish(showing.token, at: now())
                 return
@@ -303,7 +315,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         let time = now()
         do {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
-            guard !isAway(), try allows(showing.view, under: config),
+            guard !isAway(), try allows(showing, under: config),
                 time.timeIntervalSince(current.moment.timestamp) <= MomentStore.longestCopy,
                 try extend(current, to: time)
             else {
@@ -345,7 +357,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private func insertIfAllowed(
         _ showing: Showing,
         at time: Date,
-        stamp: FileStamp?
+        stamp: SwitchStamp?
     ) throws -> Bool {
         let view = showing.view
         let token = showing.token
@@ -361,7 +373,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         )
         let rules: String? = try database.inTransaction {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
-            guard try allows(view, under: config) else { return nil }
+            guard try allows(showing, under: config) else { return nil }
             try database.moments.insert(moment)
             let note = try WindowCopyRules.note(
                 moment.id,

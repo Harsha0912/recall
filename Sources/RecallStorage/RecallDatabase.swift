@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public final class RecallDatabase: @unchecked Sendable {
     public let moments: MomentStore
@@ -10,11 +11,15 @@ public final class RecallDatabase: @unchecked Sendable {
 
     let database: Database
     let fileURL: URL
+    private let identity: HistoryFileID?
     let purgeMarker: URL
     let purgeRunning = NSLock()
     var rewrittenMark: Data?
     var unnamedNoteRetry = UnnamedNoteRetry()
+    let isDeletingInBatches = OSAllocatedUnfairLock(initialState: false)
+    var noteFlushes = 0
 
+    static let openAttempts = 3
     static let walCheckpointPages = 256
     static let walSizeLimitBytes = 1_048_576
 
@@ -23,7 +28,11 @@ public final class RecallDatabase: @unchecked Sendable {
         keyStore: KeyStore,
         upgrade: DatabaseUpgrade = DatabaseUpgrade()
     ) throws {
-        database = try Self.connect(databaseURL: databaseURL, keyStore: keyStore, upgrade: upgrade)
+        (database, identity) = try Self.connect(
+            databaseURL: databaseURL,
+            keyStore: keyStore,
+            upgrade: upgrade
+        )
         fileURL = databaseURL
         purgeMarker = URL(fileURLWithPath: databaseURL.path + "-purge-pending")
         moments = MomentStore(database: database)
@@ -45,6 +54,7 @@ public final class RecallDatabase: @unchecked Sendable {
     ) {
         database = other.database
         fileURL = other.fileURL
+        identity = other.identity
         purgeMarker = other.purgeMarker
         self.moments = moments
         audioSegments = other.audioSegments
@@ -58,37 +68,87 @@ public final class RecallDatabase: @unchecked Sendable {
         try database.inTransaction(body)
     }
 
+    package var isInPlace: Bool {
+        identity != nil && HistoryFileID(path: fileURL.path) == identity
+    }
+
+    package func isStored(in folder: Int32) -> Bool {
+        identity != nil && HistoryFileID(fileURL.lastPathComponent, in: folder) == identity
+    }
+
     public func schemaVersion() throws -> Int {
         try database.locked { try Schema.version(of: database) }
     }
 
+    enum OpenStep { case measured, opened }
+
     static func connect(
         databaseURL: URL,
         keyStore: KeyStore,
-        upgrade: DatabaseUpgrade = DatabaseUpgrade()
-    ) throws -> Database {
+        upgrade: DatabaseUpgrade = DatabaseUpgrade(),
+        during: (OpenStep) throws -> Void = { _ in }
+    ) throws -> (Database, HistoryFileID?) {
         let key = try key(for: databaseURL, from: keyStore)
         let directory = databaseURL.deletingLastPathComponent()
-        return try ProcessLock.schema.held(
-            in: directory,
-            timeout: .infinity,
-            whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
-        ) {
-            let found = try storedVersion(databaseURL: databaseURL, key: key)
-            if found > 0, found < Schema.latestVersion {
-                try upgrade.run(databaseURL: databaseURL, key: key)
+        var attempt = 1
+        while true {
+            let isLast = attempt == openAttempts
+            let connected = try ProcessLock.schema.held(
+                in: directory,
+                timeout: .infinity,
+                whileWaiting: { DatabaseUpgrade.reportWaiting(in: directory) }
+            ) {
+                try connectOnce(
+                    databaseURL,
+                    key: key,
+                    upgrade: upgrade,
+                    mustStay: !isLast,
+                    during: during
+                )
             }
-            let database = try Database(url: databaseURL, key: key)
-            try database.execute("PRAGMA journal_mode = WAL")
-            try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
-            try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
-            try Schema.migrate(database)
-            _ = try? BackupRetirement.finish(in: database, directory: directory)
-            if found == 0 {
-                try Schema.markFreePagesScrubbed(database)
-            }
-            return database
+            if let connected, isLast || connected.1 != nil { return connected }
+            guard HistoryFileID(path: databaseURL.path) != nil else { throw POSIXError(.ESTALE) }
+            attempt += 1
         }
+    }
+
+    private static func connectOnce(
+        _ databaseURL: URL,
+        key: Data,
+        upgrade: DatabaseUpgrade,
+        mustStay: Bool,
+        during: (OpenStep) throws -> Void
+    ) throws -> (Database, HistoryFileID?)? {
+        let found = try storedVersion(databaseURL: databaseURL, key: key)
+        let needsUpgrade = found > 0 && found < Schema.latestVersion
+        if needsUpgrade {
+            try upgrade.run(databaseURL: databaseURL, key: key)
+        }
+        try during(.measured)
+        guard let before = HistoryFileID(path: databaseURL.path) else {
+            throw POSIXError(.ESTALE)
+        }
+        let database = try Database(url: databaseURL, key: key)
+        try during(.opened)
+        if mustStay, HistoryFileID(path: databaseURL.path) != before { return nil }
+        guard try Schema.version(of: database) == (needsUpgrade ? Schema.latestVersion : found)
+        else {
+            if mustStay { return nil }
+            throw POSIXError(.ESTALE)
+        }
+        try database.execute("PRAGMA journal_mode = WAL")
+        try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
+        try database.execute("PRAGMA journal_size_limit = \(walSizeLimitBytes)")
+        try Schema.migrate(database)
+        _ = try? BackupRetirement.finish(
+            in: database,
+            directory: databaseURL.deletingLastPathComponent()
+        )
+        if found == 0 {
+            try Schema.markFreePagesScrubbed(database)
+        }
+        let after = HistoryFileID(path: databaseURL.path)
+        return (database, before == after ? after : nil)
     }
 
     private static func storedVersion(databaseURL: URL, key: Data) throws -> Int {

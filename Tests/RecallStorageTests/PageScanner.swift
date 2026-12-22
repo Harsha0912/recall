@@ -25,6 +25,22 @@ struct PageScanner {
         return (databaseHits, walHits)
     }
 
+    func pageCounts(of needles: [String], databaseURL: URL) throws -> [Int] {
+        let journal = URL(fileURLWithPath: databaseURL.path + "-wal")
+        let all =
+            pages(in: try Data(contentsOf: databaseURL), offset: 0, stride: Self.pageSize)
+            + walFrames(in: (try? Data(contentsOf: journal)) ?? Data())
+        var counts = needles.map { _ in 0 }
+        for page in all {
+            let plain = decrypt(page.page, pageNumber: page.number)
+            for (index, needle) in needles.enumerated()
+            where plain.range(of: Data(needle.utf8)) != nil {
+                counts[index] += 1
+            }
+        }
+        return counts
+    }
+
     private func pages(in file: Data, offset: Int, stride: Int) -> [(number: UInt32, page: Data)] {
         var result: [(UInt32, Data)] = []
         var start = offset

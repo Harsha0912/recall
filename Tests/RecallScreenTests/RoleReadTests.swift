@@ -22,7 +22,9 @@ private func errorValue(_ error: AXError) -> AnyObject {
     let plain = AXElementNode.judgeRole(field) { .missing }
     #expect(plain.role == AccessibilityRole.textField)
     #expect(!plain.isSecure)
-    #expect(AXElementNode.judgeRole(field) { .failed }.isSecure)
+    let unanswered = AXElementNode.judgeRole(field) { .failed }
+    #expect(unanswered.role == nil)
+    #expect(unanswered.isSecure)
     #expect(AXElementNode.judgeRole(field) { secure }.isSecure)
     #expect(AXElementNode.judgeRole(secure) { .missing }.isSecure)
     let failed = AXElementNode.judgeRole(.failed) { .missing }

@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingSettings: View {
     let controller: MeetingController
     let manual: Bool
+    var mark: SettingsMark?
     let review: (MeetingReview) -> Void
 
     var body: some View {
@@ -12,6 +13,7 @@ struct MeetingSettings: View {
                 "Choose which apps can offer notes. Recall checks local microphone activity and call status. No bot joins your call."
             )
             .foregroundStyle(.secondary)
+            .marked(.meetingNotes, mark)
             if #available(macOS 14.2, *) {
                 ForEach(MeetingApp.allCases, id: \.self) { app in
                     Picker(
@@ -23,13 +25,13 @@ struct MeetingSettings: View {
                     ) {
                         Text("Off").tag(MeetingPreference.off)
                         Text("Ask me").tag(MeetingPreference.ask)
-                        if app != .zoom {
+                        if !app.asksEveryTime {
                             Text("Always during detected calls").tag(MeetingPreference.always)
                         }
                     }
                 }
                 Text(
-                    "Teams and Webex can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom can mark microphone notes only."
+                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time and uses only your microphone, so the other people aren’t included yet."
                 )
                 .foregroundStyle(.secondary)
                 Text(
@@ -85,13 +87,7 @@ private struct MeetingOfferActions: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Take notes for \(offer.endpoint.app.displayName)?", systemImage: "waveform")
                 .font(.headline)
-            if offer.endpoint.app == .zoom {
-                Text("Use the microphone transcript already being recorded. Zoom sound stays off.")
-            } else {
-                Text(
-                    "If the call is confirmed, Recall will add sound from this app, including other windows. Get everyone’s consent first."
-                )
-            }
+            Text(offer.explanation)
             HStack {
                 Button("Skip") { answer(false) }
                     .help("Dismiss for this meeting. Normal recording continues.")

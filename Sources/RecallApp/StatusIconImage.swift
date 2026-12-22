@@ -30,30 +30,24 @@ enum StatusIconImage {
 enum RecallMark {
     static func draw(_ glyph: StatusIconModel.Glyph, in rect: NSRect) {
         let unit = rect.width / 18
-        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let center = NSPoint(x: rect.midX, y: rect.midY - 0.9 * unit)
         NSColor.black.set()
-        drawLoop(center: center, unit: unit)
+        drawArch(center: center, unit: unit)
         drawGlyph(glyph, center: center, unit: unit)
     }
 
-    private static func drawLoop(center: NSPoint, unit: CGFloat) {
-        let radius = 7 * unit
-        let loop = NSBezierPath()
-        loop.appendArc(withCenter: center, radius: radius, startAngle: 130, endAngle: 50)
-        loop.lineWidth = 1.6 * unit
-        loop.lineCapStyle = .round
-        loop.stroke()
-        let tipAngle = CGFloat.pi * 130 / 180
-        let tip = NSPoint(
-            x: center.x + radius * cos(tipAngle),
-            y: center.y + radius * sin(tipAngle)
+    private static func drawArch(center: NSPoint, unit: CGFloat) {
+        let arch = NSBezierPath()
+        arch.appendArc(
+            withCenter: center,
+            radius: 7 * unit,
+            startAngle: 225,
+            endAngle: -45,
+            clockwise: true
         )
-        let head = NSBezierPath()
-        head.move(to: NSPoint(x: tip.x - 3.4 * unit, y: tip.y + 0.4 * unit))
-        head.line(to: NSPoint(x: tip.x + 0.9 * unit, y: tip.y + 2.6 * unit))
-        head.line(to: NSPoint(x: tip.x + 1.3 * unit, y: tip.y - 2.2 * unit))
-        head.close()
-        head.fill()
+        arch.lineWidth = 2.4 * unit
+        arch.lineCapStyle = .butt
+        arch.stroke()
     }
 
     private static func drawGlyph(_ glyph: StatusIconModel.Glyph, center: NSPoint, unit: CGFloat) {

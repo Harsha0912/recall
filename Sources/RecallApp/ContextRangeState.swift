@@ -103,6 +103,10 @@ struct ContextRangeState {
     private var gesture = ContextRangeGesture()
 
     var pending: Bool { gesture.pending }
+    var markedSince: Date? {
+        if case .marking(let start) = phase { return start }
+        return nil
+    }
     var mode: ContextRangeGesture.Mode {
         get { gesture.mode }
         set { gesture.mode = newValue }
@@ -111,6 +115,11 @@ struct ContextRangeState {
     mutating func setEnabled(_ enabled: Bool) {
         gesture.reset()
         phase = enabled ? .idle : .disabled
+    }
+
+    mutating func resume(from start: Date) {
+        gesture.reset()
+        if phase == .idle { phase = .marking(start) }
     }
 
     mutating func cancel() {

@@ -35,15 +35,20 @@ extension AppDelegate {
                 refreshSourceLines()
                 logger.log("still missing: \(stillMissing.map(\.rawValue), privacy: .public)")
             }
+        case .openSettings:
+            guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
+                return
+            }
+            if searchPanel.hasCoveredPage {
+                remoteAccess.show()
+            } else {
+                showSettings(.first)
+            }
         case .settings(let section):
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
             }
-            if section == .general, searchPanel.hasCoveredPage {
-                remoteAccess.show()
-            } else {
-                showSettings(section)
-            }
+            showSettings(section)
         case .chooseUpdates:
             guard !awayGate.isAway, !controller.state.isAway, !controller.state.isAsleep else {
                 return
@@ -121,7 +126,7 @@ extension AppDelegate {
         settings.contextRange = contextRange
         settings.meetings = meetingPreferencesEnabled ? meetings : nil
         settings.remote = remoteAccess
-        if section == .general { checkLocalUpdate() }
+        if section == .first || section == .general { checkLocalUpdate() }
         if page == nil || settings.page != page {
             settings.present(section, state: controller.state)
         }
@@ -149,7 +154,12 @@ extension AppDelegate {
             logger.log("switches: \(String(describing: change), privacy: .public)")
         } catch {
             logger.error("could not save switches: \(String(describing: error), privacy: .public)")
-            DeleteDialogs.showControlProblem(error)
+            if (error as? RecordingControlError)?.isPausedAnyway == true {
+                NSApp.activate()
+                UnsavedPause.alert(until: controller.state.pausedUntil).runModal()
+            } else {
+                DeleteDialogs.showControlProblem(error)
+            }
         }
     }
 
@@ -244,11 +254,13 @@ extension AppDelegate {
             await sources?.discardBuffered()
             guard isCurrent() else { return }
             logger.log("delete: dropped buffered audio, video and screen text state")
+            controller.update { $0.deletionsRunning += 1 }
             do {
                 let result = try await Task.detached { () throws -> DeletionReport? in
                     guard watch.isStillThere() else { return nil }
                     return try deleter.deleteLast(minutes: minutes)
                 }.value
+                controller.update { $0.deletionsRunning -= 1 }
                 guard let report = result else { return }
                 controller.update { $0.backupRemovalPending = !report.records.backupErrors.isEmpty }
                 await localServer?.clearFrameCache()
@@ -257,6 +269,7 @@ extension AppDelegate {
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
                 DeleteDialogs.showResult(report)
             } catch {
+                controller.update { $0.deletionsRunning -= 1 }
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 guard isCurrent() else { return }
                 DeleteDialogs.showProblem(error)

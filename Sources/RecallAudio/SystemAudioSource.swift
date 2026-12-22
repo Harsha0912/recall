@@ -14,9 +14,32 @@ protocol SystemAudioSource: AnyObject, Sendable {
     func update(session: Int, filter: SystemAudioFilter) async throws
     func stop(session: Int) async
     func leavesOut(_ app: ListedApp, session: Int) -> Bool
+    func openSpare(
+        session: Int,
+        filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws
+    func switchToSpare(session: Int) -> Task<Void, Never>?
+    func closeSpare() async
 }
 
 extension SystemAudioSource {
+    func openSpare(
+        session: Int,
+        filter: SystemAudioFilter,
+        authorized: @escaping @Sendable () -> Bool,
+        onSamples: @escaping @Sendable (AudioSamples) -> Void,
+        onStop: @escaping @Sendable (String) -> Void
+    ) async throws {
+        throw CancellationError()
+    }
+
+    func switchToSpare(session: Int) -> Task<Void, Never>? { nil }
+
+    func closeSpare() async {}
+
     var delivery: AudioDelivery? { nil }
 
     func leavesOut(_ app: ListedApp, session: Int) -> Bool { false }

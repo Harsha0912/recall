@@ -37,6 +37,8 @@ final class AppController {
         case .toggleVisualRecord:
             let wanted = !state.control.visualRecordEnabled
             try save { $0.visualRecordEnabled = wanted }
+        case .keepVisualRecordOff:
+            try save { $0.visualRecordEnabled = false }
         case .toggleSteadySampling:
             let wanted = !state.control.visualTrial.steadySampling
             try save { $0.visualTrial.steadySampling = wanted }
@@ -45,6 +47,8 @@ final class AppController {
             try save { $0.visualTrial.keepUnreadAddressLocally = wanted }
         case .recordOwnWindows(let choice):
             try save { $0.ownWindows = choice }
+        case .recordMoreOwnWindows(let more):
+            try save { $0.ownWindowsMore = more }
         }
     }
 
@@ -52,9 +56,16 @@ final class AppController {
         now.addingTimeInterval(Double(minutes) * 60)
     }
 
-    func pauseIfFirstLaunch(record: OnboardingRecord?) {
-        guard record == nil else { return }
-        try? perform(.pause)
+    @discardableResult
+    func pauseIfFirstLaunch(record: OnboardingRecord?) -> Bool {
+        guard record == nil else { return true }
+        do {
+            try perform(.pause)
+        } catch {
+            return false
+        }
+        if state.control.videoIsUnknown { try? save { $0.visualRecordEnabled = true } }
+        return true
     }
 
     func resumeIfTimedPauseEnded(now: Date = Date()) throws {
@@ -98,7 +109,13 @@ final class AppController {
     }
 
     private func save(_ change: (inout RecordingState) -> Void) throws {
-        controlChanged(try control.update(change))
+        do {
+            controlChanged(try control.update(change))
+        } catch let error as RecordingControlError where error.isPausedAnyway {
+            controlChanged(control.currentOrPaused())
+            onSave()
+            throw error
+        }
         onSave()
     }
 }

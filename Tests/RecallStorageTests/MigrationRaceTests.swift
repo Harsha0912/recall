@@ -1,4 +1,5 @@
 import Foundation
+import RecallProcessTestSupport
 import Testing
 
 @testable import RecallStorage
@@ -16,7 +17,7 @@ extension ProcessRaceTests {
         try makeDatabase(atVersion: 2, in: data, key: key)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await race.run("open-database", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let database = try RecallDatabase.open(in: data, keyStore: InMemoryKeyStore(key: key))
@@ -31,7 +32,7 @@ extension ProcessRaceTests {
         let keys = try makeKeysFolder(in: root)
         let race = ProcessRace(dataDirectory: data, keysFolder: keys)
 
-        let outputs = try await onGCDThread { try race.run("open-database", copies: copies) }
+        let outputs = try await race.run("open-database", copies: copies)
 
         #expect(outputs == Array(repeating: "ok", count: copies))
         let key = try Data(contentsOf: keys.appendingPathComponent(KeyName.database.rawValue))
@@ -61,7 +62,7 @@ private func makeDatabase(atVersion version: Int, in data: URL, key: Data) throw
     let results = try await withThrowingTaskGroup(of: Int.self) { group in
         for _ in 0..<2 {
             group.addTask {
-                try await onGCDThread {
+                try await onOwnThread {
                     let connection = try Database(url: url, key: key)
                     try Schema.migrate(connection)
                     return try Schema.version(of: connection)

@@ -29,18 +29,28 @@ enum ControlLine {
 
     static func lines(in directory: URL, state: RecordingState, now: Date = Date()) -> [String] {
         let config = try? ConfigFile.load(dataDirectory: directory)
-        let recordsVideo = state.visualRecordEnabled && config?.visualRecord.enabled != false
-        return lines(for: state, app: App(in: directory, now: now), recordsVideo: recordsVideo)
+        let allowsVideo = config?.visualRecord.enabled != false
+        return lines(for: state, app: App(in: directory, now: now), allowsVideo: allowsVideo)
     }
 
-    static func lines(for state: RecordingState, app: App, recordsVideo: Bool) -> [String] {
+    static func lines(for state: RecordingState, app: App, allowsVideo: Bool) -> [String] {
         let switches = [
             state.paused ? "paused" : (isRecording(app) ? "recording" : "not paused"),
             "call mode \(state.callMode ? "on" : "off")",
             "visual record \(state.visualRecordEnabled ? "on" : "off")",
         ].joined(separator: ", ")
-        guard !state.paused else { return [switches] }
-        return [switches] + notes(on: app, recordsVideo: recordsVideo)
+        var lines = [switches]
+        if state.videoIsUnknown, allowsVideo, !hasNeverRun(app) { lines.append(videoIsOff) }
+        guard !state.paused else { return lines }
+        return lines + notes(on: app, recordsVideo: state.visualRecordEnabled && allowsVideo)
+    }
+
+    private static let videoIsOff =
+        "Screen video is off because no choice is saved for it. "
+        + "Choose it in Recall under Settings > Recording."
+
+    private static func hasNeverRun(_ app: App) -> Bool {
+        if case .neverRan = app { true } else { false }
     }
 
     private static func isRecording(_ app: App) -> Bool {
@@ -67,7 +77,9 @@ enum ControlLine {
         case .silent:
             [
                 "Recall.app has stopped reporting, so it may not be recording. "
-                    + "Look for Recall in the menu bar. If it is there, quit it. Then open Recall."
+                    + "Look at the Recall menu. If it says Pause Not Saved, do not quit Recall, "
+                    + "because that can lose the pause. Otherwise quit Recall if it is there, "
+                    + "then open it."
             ]
         case .unreadable:
             ["Cannot tell whether Recall.app is recording. Look at the Recall menu."]
@@ -85,6 +97,9 @@ enum ControlLine {
             if let reason = status.message {
                 "Recall.app is waiting (\(TerminalText.clean(reason))). "
                     + "It starts when that is over. If it does not, open the Recall menu."
+            } else if status.state == .paused {
+                "Recall.app is still paused. Check again in a moment with `recall status`. "
+                    + "If it stays paused, open the Recall menu before you quit Recall."
             } else {
                 "Recall.app is starting to record. Check again in a moment with `recall status`."
             }

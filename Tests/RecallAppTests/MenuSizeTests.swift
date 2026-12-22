@@ -156,7 +156,14 @@ import Testing
     try invoke(try #require(menu.item(withTitle: "Review Permissions…")))
     #expect(actions.last == .settings(.permissions))
     try invoke(try #require(menu.item(withTitle: "Settings…")))
-    #expect(actions.last == .settings(.general))
+    #expect(actions.last == .openSettings)
+    state.control = try JSONDecoder().decode(
+        RecordingState.self,
+        from: Data(#"{"paused":false}"#.utf8)
+    )
+    renderer.populate(menu, state: state)
+    try invoke(try #require(menu.item(withTitle: "Screen Video Is Off: Saved Choice Lost…")))
+    #expect(actions.last == .settings(.recording))
     try invoke(try #require(menu.item(withTitle: "Search Recall…")))
     #expect(actions.last == .openSearchPage)
     try invoke(try #require(menu.item(withTitle: "Quit & Close AI Connections")))
