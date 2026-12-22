@@ -8,48 +8,57 @@ def load(path):
         return json.load(file)
 
 
-def ranks(week, rows):
-    wanted = {q["id"]: set(q["same"]) for q in week["questions"]}
-    return {
-        row["id"]: next((n for n, hit in enumerate(row["hits"], 1) if wanted[row["id"]] & set(hit)), 0)
-        for row in rows
-    }
-
-
-def ranking(week, trials, before):
-    columns = {"main": before["mcp"], **trials} if before else trials
-    found = {name: ranks(week, rows) for name, rows in columns.items()}
-    base = found[next(iter(found))]
-    questions = [q for q in week["questions"] if q["target"]]
-    kinds = list(dict.fromkeys(q["kind"] for q in questions))
-    print("first/five/lost from five | " + " | ".join(columns))
-    for kind in kinds + ["all"]:
-        ids = [q["id"] for q in questions if kind in (q["kind"], "all")]
-        cells = []
-        for places in found.values():
-            first = sum(places[i] == 1 for i in ids)
-            five = sum(0 < places[i] <= 5 for i in ids)
-            lost = sum(0 < base[i] <= 5 and not 0 < places[i] <= 5 for i in ids)
-            cells.append(f"{first}/{five}/{lost}")
-        print(f"{kind} n{len(ids)} | " + " | ".join(cells))
-    print("ms | " + " | ".join(f"{statistics.median(r['ms'] for r in rows):.1f}" for rows in columns.values()))
-
-
-def warnings(week, trials):
+def judged(week, rows, label):
     questions = {q["id"]: q for q in week["questions"]}
-    for name, rows in trials.items():
-        places = ranks(week, rows)
-        good = [r for r in rows if 0 < places[r["id"]] <= 5]
-        cells = [f"good called weak {sum(r['warned'] for r in good)}/{len(good)}"]
-        for kind in dict.fromkeys(q["kind"] for q in questions.values() if not q["target"]):
-            bad = [r for r in rows if questions[r["id"]]["kind"] == kind and r["hits"]]
-            cells.append(f"{kind} no note {sum(not r['warned'] for r in bad)}/{len(bad)}")
-        print(f"{name} | " + " | ".join(cells))
+    for row in rows:
+        question = questions[row["id"]]
+        wanted = set(question["same"])
+        place = next((n for n, hit in enumerate(row["hits"], 1) if wanted & set(hit)), 0)
+        yield {
+            "week": label,
+            "key": (label, row["id"]),
+            "kind": question["kind"],
+            "answerable": bool(question["target"]),
+            "place": place,
+            "warned": row["warned"],
+            "empty": not row["hits"],
+            "ms": row["ms"],
+        }
 
 
-mode, week, trials = sys.argv[1], load(sys.argv[2]), load(sys.argv[3])
+def cell(rows, base):
+    first = sum(r["place"] == 1 for r in rows)
+    five = sum(0 < r["place"] <= 5 for r in rows)
+    lost = sum(0 < base[r["key"]] <= 5 and not 0 < r["place"] <= 5 for r in rows)
+    return f"{first}/{five}/{lost}"
+
+
+mode, names, weeks = sys.argv[1], [t["name"] for t in load(sys.argv[2])], sys.argv[3:]
+columns = {}
+for paths in weeks:
+    label, week, trials, *before = paths.split(",")
+    week, trials = load(week), load(trials)
+    if before:
+        columns.setdefault("main", []).extend(judged(week, load(before[0])["mcp"], label))
+    for name in names:
+        columns.setdefault(name, []).extend(judged(week, trials[name], label))
 if mode == "rank":
-    order = [t["name"] for t in load(sys.argv[4])]
-    ranking(week, {n: trials[n] for n in order}, load(sys.argv[5]) if len(sys.argv) > 5 else None)
+    base = {r["key"]: r["place"] for r in next(iter(columns.values()))}
+    print("first/five/lost " + " ".join(columns))
+    sample = [r for r in next(iter(columns.values())) if r["answerable"]]
+    for field in ("kind", "week"):
+        for value in dict.fromkeys(r[field] for r in sample):
+            picked = [[r for r in rows if r["answerable"] and r[field] == value] for rows in columns.values()]
+            print(f"{value} n{len(picked[0])} " + " ".join(cell(rows, base) for rows in picked))
+    print(f"all n{len(sample)} " + " ".join(cell([r for r in rows if r["answerable"]], base) for rows in columns.values()))
+    print("ms " + " ".join(f"{statistics.median(r['ms'] for r in rows):.1f}" for rows in columns.values()))
 else:
-    warnings(week, {t["name"]: trials[t["name"]] for t in load(sys.argv[4])})
+    kinds = list(dict.fromkeys(r["kind"] for r in next(iter(columns.values())) if not r["answerable"]))
+    print("good called weak, then no note for: " + ", ".join(kinds))
+    for name, rows in columns.items():
+        good = [r for r in rows if 0 < r["place"] <= 5]
+        cells = [f"{sum(r['warned'] for r in good)}/{len(good)}"]
+        for kind in kinds:
+            bad = [r for r in rows if r["kind"] == kind and not r["empty"]]
+            cells.append(f"{sum(not r['warned'] for r in bad)}/{len(bad)}")
+        print(f"{name} " + " ".join(cells))
