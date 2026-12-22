@@ -2,19 +2,24 @@ import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
 const ambiguousResults = new WeakSet();
+const excerptsByResult = new WeakMap();
 
 export function rememberAmbiguousResults(results) {
-  const seen = new Map();
+  const groups = new Map();
   for (const result of results) {
     if (result.kind !== "audio" || !result.snippet) continue;
     const { startedAt, endedAt, stream, speaker, snippet } = result;
-    const key = JSON.stringify([startedAt, endedAt, stream, speaker, snippet.normalize().trim()]);
-    const previous = seen.get(key);
+    const key = JSON.stringify([startedAt, endedAt, stream, speaker]);
+    if (!groups.has(key)) groups.set(key, new Map());
+    const group = groups.get(key);
+    const excerpt = excerptText(snippet);
+    const previous = group.get(excerpt);
     if (previous) {
       ambiguousResults.add(previous);
       ambiguousResults.add(result);
     }
-    seen.set(key, result);
+    group.set(excerpt, result);
+    excerptsByResult.set(result, group);
   }
 }
 
@@ -48,12 +53,26 @@ function transcriptHit(page, result) {
   if (excerpts.length > 1) ambiguousResults.add(result);
   if (matches.length !== 1) return;
   if (page.hasMore && !(Date.parse(page.nextSince) > Date.parse(result.startedAt))) return;
-  return excerpts[0];
+  const hit = excerpts[0];
+  if (!hit) return;
+
+  const group = excerptsByResult.get(result);
+  if (!group || group.size === 1) return hit;
+  const exact = group.get(hit.text.normalize().trim());
+  if (exact) return exact === result ? hit : undefined;
+  for (const other of group.values()) {
+    if (other !== result && matchesExcerpt(hit.text, other.snippet)) return;
+  }
+  return hit;
+}
+
+function excerptText(snippet) {
+  return snippet.replaceAll("**", "").normalize().trim();
 }
 
 function matchesExcerpt(text, snippet) {
   const speech = text.normalize().trim();
-  const excerpt = snippet.normalize().replaceAll("**", "").trim();
+  const excerpt = excerptText(snippet);
   const fragment = excerpt.replace(/^…|…$/g, "").trim();
   if (!fragment) return false;
   if (speech === excerpt) return true;
