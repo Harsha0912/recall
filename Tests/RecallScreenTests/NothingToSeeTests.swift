@@ -278,21 +278,29 @@ private func flow(on stage: Stage) -> FrameFlow {
 @Test func aWiderFilterCountsOnlyOnceMacOSUsesIt() async {
     let stage = Stage([window(8, of: 99, at: display)])
     let flow = flow(on: stage)
-    let wider = plan(listing: [10, 99])
     await flow.started(plan: plan(), displays: [1])
     #expect(emptiness(flow) == true)
 
     stage.set(at(2))
-    _ = await flow.surveyed(startedAt: at(1), plan: wider, displays: [1]) { _ in
+    _ = await flow.surveyed(startedAt: at(1), plan: plan(listing: [10, 99]), displays: [1]) { _ in
         #expect(emptiness(flow) == true)
-        return false
+        return true
     }
-    #expect(emptiness(flow) == false)
-
-    stage.set(at(4))
-    _ = await flow.surveyed(startedAt: at(3), plan: wider, displays: [1]) { _ in true }
     #expect(emptiness(flow) == true)
-    stage.set(at(4.2))
+    stage.set(at(2.2))
+    #expect(emptiness(flow) == false)
+}
+
+@Test func aWiderFilterThatFailedMayStillBeInUse() async {
+    let stage = Stage([window(8, of: 99, at: display)])
+    let flow = flow(on: stage)
+    await flow.started(plan: plan(), displays: [1])
+
+    stage.set(at(2))
+    _ = await flow.surveyed(startedAt: at(1), plan: plan(listing: [10, 99]), displays: [1]) { _ in
+        false
+    }
+
     #expect(emptiness(flow) == false)
 }
 
