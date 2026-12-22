@@ -95,10 +95,31 @@ public struct RetentionJob: Sendable {
             return report
         }
         let directory = mediaFolder.dataDirectory
-        report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now)
+        let earlier = EarlierHistory(database: database, folder: mediaFolder)
+        func isPastItsAge(_ recording: EarlierRecording) -> Bool {
+            !keepsMedia
+                && recording.ended < (recording.kind == .audio ? audioCutoff : videoCutoff)
+        }
+        func readEarlier() -> [EarlierRecording]? {
+            do {
+                return try earlier.recordings()
+            } catch {
+                report.fileErrors.append("recordings from an earlier history: \(error)")
+                return nil
+            }
+        }
+        func noteEarlier(_ recordings: [EarlierRecording]?) {
+            let playable = recordings?.filter(\.isPlayable) ?? []
+            report.earlierExpired = playable.count(where: isPastItsAge)
+            report.earlierRecordings = playable.count - report.earlierExpired
+            report.backups = DatabaseUpgrade.expiredBackups(in: directory, now: now) {
+                earlier.keepsBackup(from: $0, now: now)
+            }
+        }
         report.localOnly = local.expired?.removed ?? report.localOnly
         report.fileErrors += local.errors
         if dryRun {
+            noteEarlier(readEarlier())
             report.budget = storageBudget()?.dryRun(
                 now: now,
                 leaving: StorageBudget.Leaving(
@@ -119,6 +140,15 @@ public struct RetentionJob: Sendable {
         report.frames += oldText.frames
         report.filesDeleted += oldText.filesDeleted
         report.fileErrors += oldText.fileErrors
+        let found = readEarlier()
+        noteEarlier(found)
+        for recording in found?.filter(isPastItsAge) ?? [] {
+            do {
+                _ = try earlier.remove(recording)
+            } catch {
+                report.fileErrors.append("\(recording.url.lastPathComponent): \(error)")
+            }
+        }
         _ = try? database.purgeDeletedContent(textDeleted: report.textRecords > 0)
         sweepLeftovers(into: &report)
         for name in report.backups {
