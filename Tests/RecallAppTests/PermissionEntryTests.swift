@@ -321,7 +321,11 @@ private func guide(
     let model = OnboardingModel(
         permissions: Permission.allCases,
         check: {
-            PermissionReport(accessibility: .denied, screenRecording: .granted, microphone: .granted)
+            PermissionReport(
+                accessibility: .denied,
+                screenRecording: .granted,
+                microphone: .granted
+            )
         },
         ask: { _ in },
         openSettings: { _ in },
