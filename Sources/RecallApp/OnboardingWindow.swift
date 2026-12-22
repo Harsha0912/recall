@@ -135,6 +135,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         let done = OnboardingDoneView(
             shortcut: searchShortcut()?.symbols,
             latestSeen: latestSeen,
+            access: { OnboardingAccess(report: Permissions.current()) },
             onAction: { [weak self, weak window] action in
                 window?.performClose(nil)
                 DispatchQueue.main.async { [weak self] in self?.onAction(action) }
