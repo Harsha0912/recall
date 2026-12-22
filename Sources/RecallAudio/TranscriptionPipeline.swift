@@ -7,6 +7,7 @@ public final class TranscriptionPipeline: AudioChunkHandler {
 
     private let micWorker: StreamWorker
     private let systemWorker: StreamWorker
+    private let modelRetry: ModelRetry
 
     public init(
         engine: any TranscriptionEngine,
@@ -15,8 +16,10 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         database: RecallDatabase,
         storedAudio: (any StoredAudioReader)?,
         queueCapacity: Int = TranscriptionPipeline.defaultQueueCapacity,
-        redactor: TranscriptRedactor = TranscriptRedactor()
+        redactor: TranscriptRedactor = TranscriptRedactor(),
+        modelRetry: Duration = .seconds(ParakeetEngine.retryDelay)
     ) {
+        let retry = ModelRetry(first: modelRetry)
         func makeWorker(for stream: AudioStream) -> StreamWorker {
             StreamWorker(
                 stream: stream,
@@ -28,11 +31,17 @@ public final class TranscriptionPipeline: AudioChunkHandler {
                 saver: TranscriptSaver(database: database),
                 storedAudio: storedAudio,
                 stretchDiarizer: makeStretchDiarizer(stream),
-                capacity: queueCapacity
+                capacity: queueCapacity,
+                modelRetry: retry
             )
         }
         micWorker = makeWorker(for: .mic)
         systemWorker = makeWorker(for: .system)
+        self.modelRetry = retry
+        retry.onReady { [weak micWorker, weak systemWorker] in
+            Task { await micWorker?.catchUp() }
+            Task { await systemWorker?.catchUp() }
+        }
     }
 
     public convenience init(context: CaptureContext) {
@@ -73,6 +82,10 @@ public final class TranscriptionPipeline: AudioChunkHandler {
         for stream in AudioStream.allCases {
             await worker(for: stream).finishStretch()
         }
+    }
+
+    public func retryModel(whileRecording: Bool) {
+        modelRetry.setRecording(whileRecording)
     }
 
     public func discardBuffered() async {

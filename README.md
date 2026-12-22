@@ -367,7 +367,7 @@ On the heavy tier, Recall checks each stretch of speech again when the stretch e
 
 Transcripts go through the same masking as screen text, and card numbers read out digit by digit ("four two four two ...") are masked too. Numbers said in pairs and passwords spelled letter by letter are not caught.
 
-If the model cannot download, or the Mac is offline, the audio stays saved and `recall transcribe --pending` catches up later.
+If the Mac is offline, the audio stays saved. While recording continues, Recall tries again by itself, after a minute at first and then less often, up to every 10 minutes. After Recall reopens, or if the model cannot load for another reason, it tries again with the next speech. `recall transcribe --pending` also catches up.
 
 ### Test audio from a terminal
 
