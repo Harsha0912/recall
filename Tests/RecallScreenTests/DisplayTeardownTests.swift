@@ -8,6 +8,34 @@ import os
 
 private enum CaptureFailure: Error { case startup }
 
+private final class Hold: Sendable {
+    private struct State {
+        var isOpen = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state in
+                if !state.isOpen { state.waiting.append(continuation) }
+                return state.isOpen
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = state.withLock { state in
+            state.isOpen = true
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
 private final class TestDisplayStream: CapturedDisplay {
     struct Counts: Equatable {
         var starts = 0
@@ -19,8 +47,8 @@ private final class TestDisplayStream: CapturedDisplay {
 
     let displayID: UInt32
     private let counter = OSAllocatedUnfairLock(initialState: Counts())
-    private let finishStart = AsyncStream<Void>.makeStream()
-    private let finishStop = AsyncStream<Void>.makeStream()
+    private let finishStart = Hold()
+    private let finishStop = Hold()
     private let fails: Bool
 
     init(_ id: UInt32, fails: Bool = false, holdStart: Bool = false, holdStop: Bool = false) {
@@ -34,7 +62,7 @@ private final class TestDisplayStream: CapturedDisplay {
 
     func start() async throws {
         counter.withLock { $0.starts += 1 }
-        for await _ in finishStart.stream {}
+        await finishStart.wait()
         if fails { throw CaptureFailure.startup }
     }
 
@@ -45,12 +73,12 @@ private final class TestDisplayStream: CapturedDisplay {
             if $0.retirements != 1 { Issue.record("A display was still delivering during stop") }
             $0.stops += 1
         }
-        for await _ in finishStop.stream {}
+        await finishStop.wait()
         counter.withLock { $0.completions += 1 }
     }
 
-    func resumeStart() { finishStart.continuation.finish() }
-    func resumeStop() { finishStop.continuation.finish() }
+    func resumeStart() { finishStart.open() }
+    func resumeStop() { finishStop.open() }
 
     func rest(_ resting: Bool) async { counter.withLock { $0.rests += 1 } }
     func update(_ filter: SCContentFilter) async -> Bool { false }
@@ -129,6 +157,7 @@ private final class TestDisplayStream: CapturedDisplay {
         )
         let running = TestDisplayStream(1)
         let stuck = TestDisplayStream(2, holdStart: true)
+        defer { stuck.resumeStart() }
         try await source.startDisplay(running)
         await #expect(throws: FrameSourceError.notAnswering) {
             try await source.startDisplay(stuck)
@@ -157,16 +186,17 @@ private final class TestDisplayStream: CapturedDisplay {
         let plan = CaptureFilterPlan(includedProcessIDs: [11], exceptedWindowIDs: [])
         await source.beginFlow(flow, plan: plan, displays: [1])
         await source.reportStops { reason in reports.withLock { $0.append(reason) } }
-        let hold = AsyncStream<Void>.makeStream()
+        let hold = Hold()
+        defer { hold.open() }
         let refresher = await source.makeRefresher(for: flow) { _, _ in
-            for await _ in hold.stream {}
+            await hold.wait()
             throw CancellationError()
         }
         let refreshing = Task { await refresher.request() }
         try await waitUntil(within: 5) { !reports.withLock { $0.isEmpty } }
         try await Task.sleep(for: .milliseconds(300))
         #expect(reports.withLock { $0 } == ["macOS stopped answering"])
-        hold.continuation.finish()
+        hold.open()
         await refreshing.value
         await source.stop()
     }
