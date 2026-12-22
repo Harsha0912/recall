@@ -272,6 +272,11 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             else {
                 throw CancellationError()
             }
+        } else if savedControl().paused
+            || lock.withLock({ captureGeneration == generation && streamEpoch != epoch })
+        {
+            meeting.end(generation: generation)
+            throw CancellationError()
         }
         let requested = source.delivery.map { _ in now() }
         guard let current = await resetSession() else { throw CancellationError() }
@@ -293,7 +298,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         case .success(let found): (filter, note) = found
         case .failure(let error):
             if lock.withLock({ session == current }) {
-                meeting.end(generation: generation)
+                if !(error is SurveyStillRunning) { meeting.end(generation: generation) }
                 outputWatch?.stop()
             }
             throw error
