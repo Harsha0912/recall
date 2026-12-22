@@ -207,7 +207,10 @@ struct SettingsView: View {
             .contentMargins(.top, 0, for: .scrollContent)
             .accessibilityLabel("Settings sections")
             .focused($sidebarFocused)
-            .onAppear { sidebarFocused = model.page == nil }
+            .onAppear {
+                sidebarFocused = model.page == nil
+                Task { sidebarFocused = model.page == nil }
+            }
         }
     }
 
