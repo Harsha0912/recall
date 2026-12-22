@@ -141,6 +141,20 @@ private struct EndingCall {
         clock.set(at(15))
     }
 
+    func speak(afterStartingAt start: Int) async throws {
+        for second in 1...6 {
+            confirm(at: start + second)
+            if second == 2 {
+                source.push(
+                    TestAudio.syllables(seconds: 3.7),
+                    startingAt: at(Double(start + second))
+                )
+            }
+            if second == 5 { await input.refreshFilter() }
+        }
+        clock.set(at(Double(start + 7)))
+    }
+
     func hangUp() {
         let reports = reports
         recorder.finishMeetingAudio { complete in reports.withLock { $0.append(complete) } }
@@ -1029,6 +1043,75 @@ struct CallStatusTests {
     }
 }
 
+struct LateStartTests {
+    @Test(arguments: [0, 1, 3, 4, 5])
+    func aReviewSaysWhenTheFirstPrivacyCheckWasSlow(seconds: Int) async throws {
+        let call = try EndingCall()
+        call.input.meeting.useManual(false)
+        call.survey.hang()
+        call.confirm(at: 0, continuing: false)
+        let recorder = call.recorder
+        let start = Task { try await recorder.start() }
+        guard await eventually(within: 10, { call.survey.isWaiting }) else {
+            Issue.record("The first privacy check never began")
+            await call.close()
+            return
+        }
+        for second in 0..<seconds { call.confirm(at: second + 1) }
+        call.survey.stopHanging()
+        try await start.value
+        try #require(await call.startsRecording())
+        try await call.speak(afterStartingAt: seconds)
+        call.hangUp()
+        #expect(await call.report() == (seconds <= 3))
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
+    @Test(arguments: [2, 4])
+    func waitingForTheLastCallToEndCountsAsLate(seconds: Int) async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        call.hangUp()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        call.confirm(at: 20, continuing: false)
+        for second in 1...seconds { call.confirm(at: 20 + second) }
+        call.survey.stopHanging()
+        #expect(await call.report() == true)
+        try #require(await call.startsRecording())
+        try await call.speak(afterStartingAt: 20 + seconds)
+        call.hangUp()
+        #expect(await call.report(2) == (seconds <= 3))
+        #expect(try call.saved().count == 2)
+        await call.close()
+    }
+
+    @Test func aStartIsJudgedFromItsOwnApprovalAndNeverInCallMode() {
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
+        let permission = MeetingAudioPermission(now: { clock.instant })
+        let app = ListedApp(processID: 10, bundleID: "com.example.meeting")
+        clock.set(clock.wall(at: 60))
+        #expect(!permission.startedLate(permission.generation))
+        permission.useManual(false)
+        permission.renew(app)
+        let first = permission.generation
+        for second in 61...64 {
+            clock.set(clock.wall(at: Double(second)))
+            #expect(permission.renew(app, continuing: true))
+        }
+        #expect(permission.startedLate(first))
+        permission.end()
+        permission.renew(app)
+        #expect(!permission.startedLate(first))
+        #expect(!permission.startedLate(permission.generation))
+        clock.set(clock.wall(at: 68))
+        #expect(permission.startedLate(permission.generation))
+        permission.useManual(true)
+        #expect(!permission.startedLate(permission.generation))
+    }
+}
+
 struct StuckCheckTests {
     enum Stop: CaseIterable, Sendable {
         case pause, savedPause, lock, lockThenUnlock, stopNotes, sleep, quit
@@ -1131,6 +1214,18 @@ struct StuckCheckTests {
         #expect(try call.files() == 0)
         await call.close()
         #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test func aCallWithAMissedStartIsIncompleteEvenWithoutLostSound() async throws {
+        let call = try await nextCallDuringAStuckCheck()
+        try await finishTheStuckCheck(of: call)
+        try #require(await call.startsRecording())
+        #expect(!call.input.meeting.startedLate(call.input.meeting.generation))
+        try await call.speak(afterStartingAt: 20)
+        call.hangUp()
+        #expect(await call.report(2) == false)
+        #expect(try call.saved().count == 1)
+        await call.close()
     }
 
     @Test func anotherCallDuringTheWaitIsTheOnlyOneHeard() async throws {
