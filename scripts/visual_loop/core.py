@@ -13,8 +13,8 @@ import uuid
 UNAVAILABLE = {
     "kind": "screen_stills_status", "status": "unavailable",
     "note": ("Unavailable. Nothing was shared. Check the time and recording. The user can check "
-             "the session in Recall under Settings → AI Apps → Manage. Do not assume permission "
-             "is pending or that an image exists."),
+             "the session in Recall under Settings → AI Apps on This Mac → Manage. Do not assume "
+             "permission is pending or that an image exists."),
 }
 
 
