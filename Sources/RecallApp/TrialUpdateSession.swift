@@ -90,7 +90,7 @@ extension AppDelegate {
         context != nil && !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
             && googleSignIn == nil && !isFreePageScrubDue && NSApp.modalWindow == nil
             && !isFullBackupRunning
-            && !isCopyingRecordings
+            && !isCopyingRecordings && !isScrubbingFreePages && unfinishedDeletes == 0
     }
 
     func followUpdateStop(_ state: RecordingState) {
@@ -128,7 +128,7 @@ extension AppDelegate {
             ready: recording && updateWorkIdle() && !current.backupRemovalPending,
             control: controller.control.currentOrPaused(),
             writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
-                && googleSignIn == nil,
+                && googleSignIn == nil && unfinishedDeletes == 0,
             now: now
         )
     }

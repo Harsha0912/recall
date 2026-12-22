@@ -88,6 +88,8 @@ extension AppDelegate {
         }
         if context == nil {
             controller.retryStartupIfDue(startupRecovery) { start(automatic: true) }
+        }
+        if context == nil || controller.state.shownQuietStop != nil {
             statusWriter.refreshStartupIfDue(controller.state)
         }
         followGoogleDriveSwitch()
@@ -186,9 +188,10 @@ extension AppDelegate {
     private func scrubFreePagesIfDue() {
         guard isFreePageScrubDue, let database = context?.database else { return }
         isFreePageScrubDue = false
+        isScrubbingFreePages = true
         let hold = appUpdater.hold(.recording)
         let log = logger
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [weak self] in
             do {
                 var result = try database.scrubFreePagesOnceIfDue()
                 for _ in 0..<10 where result == .waitingForReaders {
@@ -201,7 +204,12 @@ extension AppDelegate {
                 log.error("free page scrub failed: \(reason, privacy: .public)")
             }
             await hold.release()
+            await self?.freePageScrubEnded()
         }
+    }
+
+    private func freePageScrubEnded() {
+        isScrubbingFreePages = false
     }
 
     private func stopIfDatabaseIsGone() {
@@ -219,6 +227,7 @@ extension AppDelegate {
         remoteAccess.unconfigure()
         stopScreenImages()
         context = nil
+        quietWatch.use(limits: .init(), pictures: nil)
         todayReadAt = nil
         controller.update { $0.markDatabaseLost() }
     }
