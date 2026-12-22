@@ -18,6 +18,7 @@ struct MeetingCoverageTests {
         let start = Date(timeIntervalSince1970: 10_000)
         var second = 0
         var available = true
+        var missing: ClosedRange<Date>?
         var granted = true
         var events = [String]()
         var reports = [@Sendable (Bool) -> Void]()
@@ -38,6 +39,7 @@ struct MeetingCoverageTests {
                 reports.append(report)
                 return {}
             },
+            microphoneGap: { [unowned self] in missing },
             now: { [unowned self] in start.addingTimeInterval(Double(second)) },
             clock: { [unowned self] in origin.advanced(by: .seconds(second)) },
             schedulesChecks: false
@@ -218,6 +220,40 @@ struct MeetingCoverageTests {
         fixture.reports[0](true)
         await Task { @MainActor in }.value
         #expect(try fixture.incomplete() == (loss != .none))
+    }
+
+    enum MicrophoneGap: CaseIterable, Sendable {
+        case none, before, edges, during, openAtTheEnd, openAfterTheEnd, reportedLate
+    }
+
+    @Test(arguments: MicrophoneGap.allCases, [true, false])
+    func aMicrophoneGapInsideTheCallMakesItsReviewIncomplete(
+        _ gap: MicrophoneGap,
+        microphoneOnly: Bool
+    ) async throws {
+        let fixture = Fixture(microphoneOnly ? [.zoom: .ask] : [.teams: .always])
+        let controller = fixture.controller
+        let signal = microphoneOnly ? MeetingSignal.possible(zoom) : .confirmed(teams)
+        func range(_ from: Double, _ to: Double) -> ClosedRange<Date> {
+            fixture.start.addingTimeInterval(from)...fixture.start.addingTimeInterval(to)
+        }
+        try fixture.see(signal)
+        if microphoneOnly {
+            controller.respond(to: try #require(controller.status.offer), accept: true)
+        }
+        if gap == .before { controller.microphoneMissed(range(-30, 0.5)) }
+        for _ in 0..<5 { try fixture.see(signal) }
+        if gap == .edges { controller.microphoneMissed(range(-1, microphoneOnly ? 2.6 : 1.6)) }
+        if gap == .during { controller.microphoneMissed(range(3, 4.5)) }
+        if gap == .openAtTheEnd { fixture.missing = range(4, 7) }
+        if gap == .openAfterTheEnd { fixture.missing = range(5.8, 7) }
+        try fixture.see(.none)
+        #expect(try fixture.incomplete())
+        if gap == .reportedLate { controller.microphoneMissed(range(4, 9)) }
+        fixture.reports[0](true)
+        await Task { @MainActor in }.value
+        let lost = [.during, .openAtTheEnd, .reportedLate].contains(gap)
+        #expect(try fixture.incomplete() == lost)
     }
 
     @Test(arguments: [true, false], [true, false])
