@@ -18,7 +18,7 @@ private final class CountingWalker {
 
     func walk() -> TextWalker.Walk {
         walks += 1
-        return (text, stoppedEarly)
+        return (text, stoppedEarly, false)
     }
 }
 
@@ -400,4 +400,22 @@ private func makeReuse(_ clock: FakeInputClock) -> IdleTextReuse {
     clock.time += 5
     #expect(reuse.text(in: window(), walk: walk) == "level 1\nlevel 2")
     #expect(walks == 2)
+}
+
+@Test func aSnapshotSaysWhenItsWindowWasTooLong() {
+    var limits = TextWalkLimits.standard
+    limits.maxCharacters = 12
+    let reader = AccessibilityReader(walker: TextWalker(limits: limits))
+    let page = ScreenSnapshot(
+        appName: "Notes",
+        bundleID: "com.apple.Notes",
+        windowTitle: "Plan",
+        text: "",
+        capturedAt: Date(timeIntervalSince1970: 1_000),
+        isBrowser: false
+    )
+    let short = FakeNode.group([.text("Oranges")])
+    let long = FakeNode.group([.text("Oranges"), .text("Apples and pears")])
+    #expect(!reader.readContent(in: short, snapshot: page).isTooLong)
+    #expect(reader.readContent(in: long, snapshot: page).isTooLong)
 }

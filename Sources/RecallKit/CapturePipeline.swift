@@ -10,6 +10,7 @@ public final class CapturePipeline {
     private let redactor: Redactor
     public let ocr: OCRFallback?
     public var readsPixels = true
+    public private(set) var windowIsTooLong = false
     private let shortestUpdateGap: TimeInterval
     private var heldBase: Moment?
     private var changeDetector = ChangeDetector()
@@ -49,6 +50,7 @@ public final class CapturePipeline {
 
     @discardableResult
     public func captureOnce() throws -> CaptureOutcome {
+        windowIsTooLong = false
         let next: ScreenSnapshot?
         do {
             next = try provider.snapshot()
@@ -72,6 +74,7 @@ public final class CapturePipeline {
             try finishHeld()
             return .excluded(reason)
         }
+        windowIsTooLong = snapshot.isTooLong
         var source = Moment.Source.accessibility
         if !readsPixels {
             ocr?.reset()

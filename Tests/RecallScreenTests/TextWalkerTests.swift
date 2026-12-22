@@ -428,3 +428,22 @@ private final class FakeClock {
     #expect(walk.text == "level 1\nlevel 2\nlevel 3")
     #expect(!walk.stoppedEarly)
 }
+
+@Test func onlyAWindowOverTheLengthLimitsIsTooLong() {
+    let window = FakeNode.group((1...10).map { .text("line \($0)") })
+    #expect(!TextWalker(limits: roomyLimits).walkText(from: window).isTooLong)
+
+    var fewCharacters = roomyLimits
+    fewCharacters.maxCharacters = 20
+    #expect(TextWalker(limits: fewCharacters).walkText(from: window).isTooLong)
+
+    var fewNodes = roomyLimits
+    fewNodes.maxNodes = 3
+    #expect(TextWalker(limits: fewNodes).walkText(from: window).isTooLong)
+
+    var shortTime = roomyLimits
+    shortTime.maxDuration = .milliseconds(35)
+    let slow = TextWalker(limits: shortTime, now: FakeClock().tick).walkText(from: window)
+    #expect(slow.stoppedEarly)
+    #expect(!slow.isTooLong)
+}

@@ -1,7 +1,7 @@
 import Foundation
 
 public struct TextWalker {
-    public typealias Walk = (text: String, stoppedEarly: Bool)
+    public typealias Walk = (text: String, stoppedEarly: Bool, isTooLong: Bool)
 
     public var limits: TextWalkLimits
     var now: () -> ContinuousClock.Instant
@@ -22,7 +22,9 @@ public struct TextWalker {
     public func walkText<Node: AccessibilityNode>(from root: Node) -> Walk {
         var state = WalkState(deadline: now() + limits.maxDuration)
         visit(root, depth: 0, state: &state)
-        return (state.lines.joined(separator: "\n"), state.stoppedEarly)
+        return (
+            state.lines.joined(separator: "\n"), state.stoppedEarly, state.isTooLong
+        )
     }
 
     func browserText<Node: AccessibilityNode>(
@@ -52,7 +54,10 @@ public struct TextWalker {
             for event in events { verification.record(event) }
         }
         return (
-            (state.lines.joined(separator: "\n"), !complete || !state.sawWebArea || empty),
+            (
+                state.lines.joined(separator: "\n"), !complete || !state.sawWebArea || empty,
+                state.isTooLong
+            ),
             complete && state.sawWebArea && empty,
             complete && !state.sawWebArea
         )
@@ -71,6 +76,7 @@ public struct TextWalker {
         var characterCount = 0
         var isFull = false
         var stoppedEarly = false
+        var isTooLong = false
     }
 
     private func visit<Node: AccessibilityNode>(
@@ -90,6 +96,7 @@ public struct TextWalker {
         if state.nodeCount >= limits.maxNodes || now() >= state.deadline {
             state.isFull = true
             state.stoppedEarly = true
+            state.isTooLong = state.nodeCount >= limits.maxNodes
             return
         }
         state.nodeCount += 1
@@ -239,6 +246,7 @@ public struct TextWalker {
             Self.dropUnfinishedKeyTail(from: &state.lines)
             state.isFull = true
             state.stoppedEarly = true
+            state.isTooLong = true
         }
     }
 

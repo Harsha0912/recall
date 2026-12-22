@@ -15,6 +15,7 @@ public struct ScreenSnapshot: Equatable, Sendable {
     }
 
     package var pixelText: PixelText = .standard
+    package var isTooLong = false
 
     public init(
         appName: String,

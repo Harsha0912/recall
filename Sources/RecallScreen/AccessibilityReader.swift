@@ -203,8 +203,13 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
         var reusedText = true
         let text = textReuse.text(in: reused) {
             reusedText = false
-            guard let page, let address = snapshot.url else { return walker.walkText(from: window) }
+            guard let page, let address = snapshot.url else {
+                let walk = walker.walkText(from: window)
+                snapshot.isTooLong = walk.isTooLong
+                return walk
+            }
             let result = walker.browserText(from: window, address: address, verification: counts)
+            snapshot.isTooLong = result.walk.isTooLong
             if result.interfaceOnly, bundleID == "com.google.Chrome",
                 !page.hitLimit, !page.uncertainAddress, let requestDocument,
                 let place = snapshot.window, place.processID > 0, place.title == windowTitle,
@@ -218,7 +223,7 @@ public struct AccessibilityReader: ScreenSnapshotProvider {
                 )
             }
             guard !page.readAddressField, !page.hitLimit, !page.uncertainAddress else {
-                return (result.walk.text, true)
+                return (result.walk.text, true, result.walk.isTooLong)
             }
             if result.canReadEmptyDocument, BrowserURLReader.isBrowser(bundleID: bundleID),
                 let url = URL(string: address), url.host()?.isEmpty == false,

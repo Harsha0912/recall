@@ -26,6 +26,10 @@ public actor ScreenTextSource: CaptureSource {
     private var momentCount = 0
     private var ocrMoments = 0
     private var lastLine = "starting"
+    private var windowIsTooLong = false
+
+    static let tooLongNote =
+        "Window in front is too long to read in full, so some of its text is not saved"
 
     public init(
         pipeline: sending CapturePipeline,
@@ -55,6 +59,7 @@ public actor ScreenTextSource: CaptureSource {
         finishHeld()
         pipeline.resetMerge()
         lastLine = "stopped"
+        windowIsTooLong = false
     }
 
     public func apply(_ state: RecordingState) async {
@@ -84,6 +89,10 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public func statusDetails() async -> [String] {
+        ocrDetails() + (windowIsTooLong ? [Self.tooLongNote] : [])
+    }
+
+    private func ocrDetails() -> [String] {
         guard let ocr = pipeline.ocr else { return ["OCR: off, the visual record is off"] }
         guard pipeline.readsPixels else {
             return ["OCR: off while the visual record is off or paused"]
@@ -105,6 +114,11 @@ public actor ScreenTextSource: CaptureSource {
     public func tick() -> Report {
         let report = captureUnlessBlocked()
         lastLine = Self.line(for: report)
+        if case .captured = report {
+            windowIsTooLong = pipeline.windowIsTooLong
+        } else {
+            windowIsTooLong = false
+        }
         onReport(report)
         return report
     }
