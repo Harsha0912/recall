@@ -387,7 +387,9 @@ actor StreamRecorder {
     }
 
     private func endMeeting(discardsBefore before: Int) async -> EndedMeeting {
+        askedInputAt = now()
         let check = await input.stopAtMeetingEnd(generation: inputGeneration)
+        askedInputAt = nil
         samplesIn?.finish()
         samplesIn = nil
         let drain = drainTask

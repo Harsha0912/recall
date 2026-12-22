@@ -826,13 +826,13 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     try #require(await eventually(within: 20) { rig.source.isClosingOld })
 
     rig.conditions.pause()
+    rig.playOnly([call.processID: 0.7], from: 16, until: 18)
     let pausing = Task {
         await rig.recorder.apply(RecordingState(paused: true, callMode: true))
     }
     #expect(await eventually(within: 20) { rig.source.openCaptures == 0 })
     #expect(!rig.input.isStillClosing)
     #expect(await rig.recorder.statusLine().hasPrefix("system still closing"))
-    rig.playOnly([call.processID: 0.7], from: 16, until: 18)
 
     rig.sourceTimer.setFiresAtOnce(true)
     rig.sourceTimer.releaseAll()
@@ -845,6 +845,33 @@ func noSecondCaptureOpensAfterAnUnsureCheck(windowChanged: Bool) async throws {
     #expect(!rig.input.isStillClosing)
     #expect(await rig.recorder.statusLine().hasPrefix("system off"))
     #expect(await rig.savedSeconds(of: 0.7) == 0)
+}
+
+@Test func aSlowOpeningThatWasEndedIsNotAFailure() async throws {
+    let rig = try await StuckRig(playing: [call])
+    rig.source.setSpare(.waits)
+    await rig.getStuckAndTry()
+    try #require(rig.source.isOpeningSpare)
+
+    rig.source.setStuck(false)
+    rig.playOnly([call.processID: callLevel], from: 14, until: 16)
+    #expect(rig.input.lock.withLock { rig.input.spare?.hasEnded == true })
+    rig.source.setStuck(true)
+    rig.playOnly([call.processID: callLevel], from: 16, until: 24)
+    await rig.input.refreshFilter()
+    #expect(
+        await eventually(within: 20) {
+            rig.sourceTimer.releaseAll()
+            return rig.input.lock.withLock { !rig.input.stuck.isTrying }
+        }
+    )
+    rig.source.finishOpening()
+    #expect(await rig.tryEnded())
+    #expect(rig.input.lock.withLock { rig.input.stuck.isSuspect })
+    #expect(rig.input.savingNothing() == nil)
+    #expect(rig.source.switchCount == 0)
+    await rig.recorder.stop()
+    #expect(rig.source.openCaptures == 0)
 }
 
 @Test func aDeleteWhileTheOldCaptureClosesKeepsTheNewOneRecording() async throws {
