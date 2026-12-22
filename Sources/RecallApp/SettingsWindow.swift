@@ -106,8 +106,14 @@ final class SettingsModel {
         }
     }
 
+    var shown: MenuState {
+        var shown = state
+        if let meetings { shown.meeting = meetings.status }
+        return shown
+    }
+
     var entries: [MenuEntry] {
-        var snapshot = state
+        var snapshot = shown
         snapshot.claudeLine = receipt
         var entries = section.entries(for: snapshot)
         if section == .advanced {
@@ -169,10 +175,67 @@ struct SettingsView: View {
                 sidebar
                 Divider()
             }
+<<<<<<< 31679f6b5f909714766d09f6585eba1f84721e3a
             if model.page == .remoteMCP, let remote = model.remote {
                 VStack(alignment: .leading, spacing: 0) {
                     title("Remote MCP", below: 4)
                     RemoteAccessView(access: remote)
+=======
+            .listStyle(.sidebar)
+            .frame(width: 178)
+            .accessibilityLabel("Settings sections")
+            .focused($sidebarFocused)
+            .onAppear { sidebarFocused = true }
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.section.rawValue)
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    .padding([.horizontal, .top], 20)
+                Form {
+                    if model.section == .general { login }
+                    if model.section == .advanced, let shortcut = model.quickSearchShortcut {
+                        QuickSearchShortcutRow(shortcut: shortcut)
+                    }
+                    if model.section == .advanced, let marker = model.contextRange {
+                        ContextRangeSettings(controller: marker)
+                    }
+                    if model.section == .recording, let meetings = model.meetings {
+                        MeetingSettings(
+                            controller: meetings,
+                            manual: model.state.control.callMode,
+                            caption: model.shown.meetingCaption,
+                            review: { model.handle(.reviewMeeting($0)) }
+                        )
+                    }
+                    if model.section == .permissions { permissionRows }
+                    if model.section == .aiApps {
+                        firstSearch
+                        AgentInstructionsView()
+                    }
+                    if model.section == .storage { StorageSummary(measure: model.storage) }
+                    ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
+                        switch row {
+                        case .entry(.info(let text)):
+                            Text(verbatim: text)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        case .entry(.button(let item)):
+                            control(item).disabled(!item.isEnabled)
+                        case .updateChoice(let items):
+                            updateChoice(items)
+                        default: EmptyView()
+                        }
+                    }
+                    if model.section == .hiddenApps { HiddenAppsSection(model: model) }
+                    if model.section == .storage && model.state.googleDrive != nil {
+                        Text(
+                            "When the archive is on, Recall checks the encrypted copy on Drive before removing older video and audio from this Mac."
+                        )
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+>>>>>>> 4845b66898964aaca01a20c4e654b357ca722cb5
                 }
             } else {
                 pane

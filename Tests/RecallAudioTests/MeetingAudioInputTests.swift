@@ -286,10 +286,15 @@ extension MeetingAudioInputTests {
         #expect(source.base.isRunning)
         #expect(!mic.isRunning)
         #expect(!input.allowsBufferedAudio(generation: generation))
+        #expect(await recorder.statusLine().contains("system stopping"))
+        await recorder.apply(RecordingState(paused: true))
+        #expect(await recorder.statusLine().contains("system stopping"))
+        #expect(source.base.isRunning)
         source.stopTimer.setFiresAtOnce(true)
         source.stopTimer.releaseAll()
         await pause.value
         #expect(!source.base.isRunning)
+        #expect(await recorder.statusLine().contains("system off"))
         await recorder.stop()
     }
 
@@ -381,7 +386,11 @@ extension MeetingAudioInputTests {
         if !pause && !restart {
             #expect(await eventually(within: 5) { !mic.isRunning })
         }
-        #expect(await eventually(within: 5) { await recorder.statusLine().contains("system off") })
+        #expect(
+            await eventually(within: 5) {
+                await recorder.statusLine().contains("system stopping")
+            }
+        )
         #expect(!source.base.isRunning)
         #expect(handler.chunks.isEmpty)
         source.stopTimer.setFiresAtOnce(true)
