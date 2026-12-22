@@ -59,7 +59,7 @@ actor NewWindowPictures {
             try await Task.sleep(for: $0)
         }
     ) {
-        guard !found.plan.windowByWindow.isEmpty else { return nil }
+        guard found.plan.isWindowByWindow else { return nil }
         let onlyAdds = displays.allSatisfy { display in
             shown[display].map {
                 found.plan.difference(from: $0, listed: found.listed) == .onlyAdds

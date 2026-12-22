@@ -156,7 +156,7 @@ extension FrameRecorder {
 
     private func scheduleRestart(because reason: String, sustained: Bool = false) {
         let delay: TimeInterval
-        if reason == ScreenCaptureFrameSource.displaysChanged {
+        if ScreenCaptureFrameSource.isPlanned(reason) {
             delay = restartTiming.first
         } else {
             failuresInARow += 1

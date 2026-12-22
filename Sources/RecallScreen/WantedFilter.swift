@@ -57,19 +57,9 @@ extension CaptureFilterPlan {
     }
 
     func difference(from earlier: CaptureFilterPlan, listed: [UInt32: Int32]) -> Difference {
-        var before = earlier
-        if !listed.isEmpty {
-            before.shownWindows = before.shownWindows.filter { listed[$0.key] != nil }
-        }
-        guard before.shownWindows.allSatisfy({ shownWindows[$0.key] == $0.value }),
-            before.windowByWindow.isSubset(of: windowByWindow),
-            windowByWindow.isDisjoint(with: earlier.streamProcessIDs),
-            streamProcessIDs.isDisjoint(with: earlier.windowByWindow),
-            !tightens(from: before)
-        else { return .hides }
-        guard !windowByWindow.isEmpty, ownWindows == earlier.ownWindows,
-            !recordingEvidence
-        else { return .other }
+        let kept = keepingClosed(shownBy: earlier, listed: listed)
+        guard !kept.tightens(from: earlier) else { return .hides }
+        guard isWindowByWindow, ownWindows == earlier.ownWindows else { return .other }
         return .onlyAdds
     }
 

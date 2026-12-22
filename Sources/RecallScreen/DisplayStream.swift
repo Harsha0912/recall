@@ -9,7 +9,6 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let stream: SCStream
     private let streamConfiguration: SCStreamConfiguration
     private let snapshotConfiguration: SCStreamConfiguration
-    private let checkedWindowsConfiguration: SCStreamConfiguration?
     private let maxFramesPerSecond: Double
     private let steady: Bool
     private let stopWatcher: StreamStopWatcher
@@ -18,6 +17,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     private let lock = NSLock()
     private var filter: SCContentFilter
     private var filterGeneration = 0
+    private let childWindows: Bool
     private let place: CGRect
     private var awaitsPicture = false
     private var cadence: SteadyCadence?
@@ -28,11 +28,13 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         display: SCDisplay,
         filter: SCContentFilter,
         settings: FrameSourceSettings,
+        childWindows: Bool = true,
         fillTicket: @escaping @Sendable (UInt32) -> FillTicket?,
         onFrame: @escaping @Sendable (ScreenFrame) -> Void,
         onStop: @escaping @Sendable (String) -> Void
     ) throws {
         displayID = display.displayID
+        self.childWindows = childWindows
         place = CGDisplayBounds(display.displayID)
         self.fillTicket = fillTicket
         self.onFrame = onFrame
@@ -40,13 +42,16 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         let scale = Double(filter.pointPixelScale) * settings.resolutionScale
         let width = Int(Double(display.width) * scale)
         let height = Int(Double(display.height) * scale)
-        streamConfiguration = Self.configuration(width: width, height: height, settings: settings)
-        snapshotConfiguration = Self.configuration(width: width, height: height, settings: settings)
-        checkedWindowsConfiguration = Self.checkedWindowsConfiguration(
-            width: width,
-            height: height,
-            settings: settings
-        )
+        let configuration = {
+            Self.configuration(
+                width: width,
+                height: height,
+                settings: settings,
+                childWindows: childWindows
+            )
+        }
+        streamConfiguration = configuration()
+        snapshotConfiguration = configuration()
         maxFramesPerSecond = settings.maxFramesPerSecond
         steady = settings.trial.steadySampling
         stopWatcher = StreamStopWatcher(displayID: display.displayID, onStop: onStop)
@@ -149,18 +154,14 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
     }
 
     func picture(showing filter: SCContentFilter, requestedAt: Date, ticket: FillTicket) {
-        guard !steady, let configuration = checkedWindowsConfiguration else { return }
+        guard !steady, !childWindows else { return }
         lock.withLock {
             guard onFrame != nil, !awaitsPicture, CGDisplayBounds(displayID) == place else {
                 return
             }
             awaitsPicture = true
-            takeSnapshot(
-                filter: filter,
-                configuration: configuration,
-                requestedAt: requestedAt,
-                ticket: ticket
-            ) { [weak self] frame in
+            takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+                [weak self] frame in
                 guard let self else { return }
                 let send = lock.withLock {
                     awaitsPicture = false
@@ -262,7 +263,6 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
 
     private func takeSnapshot(
         filter: SCContentFilter,
-        configuration: SCStreamConfiguration? = nil,
         requestedAt: Date,
         ticket: FillTicket,
         arrived: @escaping @Sendable (ScreenFrame?) -> Void
@@ -270,7 +270,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         let displayID = displayID
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
-            configuration: configuration ?? snapshotConfiguration
+            configuration: snapshotConfiguration
         ) { [weak self] sampleBuffer, error in
             let pixelBuffer =
                 error == nil ? sampleBuffer.flatMap(CMSampleBufferGetImageBuffer) : nil
@@ -354,21 +354,11 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         }
     }
 
-    static func checkedWindowsConfiguration(
-        width: Int,
-        height: Int,
-        settings: FrameSourceSettings
-    ) -> SCStreamConfiguration? {
-        guard #available(macOS 14.2, *) else { return nil }
-        let made = configuration(width: width, height: height, settings: settings)
-        made.includeChildWindows = false
-        return made
-    }
-
     static func configuration(
         width: Int,
         height: Int,
-        settings: FrameSourceSettings
+        settings: FrameSourceSettings,
+        childWindows: Bool = true
     ) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = max(2, width / 2 * 2)
@@ -380,6 +370,9 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         )
         configuration.showsCursor = settings.trial.steadySampling
         configuration.queueDepth = 4
+        if !childWindows, #available(macOS 14.2, *) {
+            configuration.includeChildWindows = false
+        }
         return configuration
     }
 }

@@ -18,6 +18,7 @@ private final class Desk: @unchecked Sendable {
     private var listed: [UInt32: OnScreenWindow] = [:]
     private var refused: Set<UInt32> = []
     private var away = false
+    private var started: Set<Int32> = []
     let namesWindows: Bool
 
     init(namesWindows: Bool) { self.namesWindows = namesWindows }
@@ -46,6 +47,8 @@ private final class Desk: @unchecked Sendable {
         }
     }
 
+    func start(app: Int32) { lock.withLock { _ = started.insert(app) } }
+
     func close(_ window: UInt32) { lock.withLock { listed[window] = nil } }
 
     var found: FoundScreen {
@@ -54,9 +57,7 @@ private final class Desk: @unchecked Sendable {
             plan.browserProcessIDs = [12]
             let allowed = listed.filter { !refused.contains($0.key) && !$0.value.title.isEmpty }
             plan.clearedBrowserWindows = allowed.mapValues(\.title)
-            for window in allowed.keys where window != 200 {
-                plan.includedProcessIDs.insert(Int32(window) + 1_000)
-            }
+            plan.includedProcessIDs.formUnion(started)
             if namesWindows {
                 plan.windowByWindow = [12]
                 plan.shownWindows = allowed.mapValues(\.processID)
@@ -559,10 +560,18 @@ private struct Rig {
         #expect(kept == kept.sorted())
     }
 
-    @Test func withTheSwitchOffNothingIsAskedForOrCheckedMore() async throws {
+    @Test(arguments: [true, false]) func withTheSwitchOffNothingIsAskedForOrCheckedMore(
+        _ hides: Bool
+    ) async throws {
         let rig = try await Rig(namesWindows: false)
-        rig.desk.open(201, "Maps")
+        if hides {
+            rig.desk.open(201, "Bank", allowed: false)
+        } else {
+            rig.desk.open(201, "Maps")
+            rig.desk.start(app: 14)
+        }
         let checking = try await rig.changing()
+        #expect(rig.flow.gate.isClosed == hides)
         #expect(await rig.source.newWindows == nil)
         #expect(rig.flow.wanted.current == nil)
         rig.desk.open(202, "Mail")
@@ -574,23 +583,15 @@ private struct Rig {
         #expect(rig.looks.withLock { $0 } == 0)
         #expect(rig.flow.ledger.snapshot.askedFor == 0)
     }
-}
 
-@Test func theRequestedPictureLeavesOutChildWindows() throws {
-    let settings = FrameSourceSettings(
-        resolutionScale: 1,
-        maxFramesPerSecond: 1,
-        exclusions: .defaults
-    )
-    guard #available(macOS 14.2, *) else { return }
-    let made = try #require(
-        DisplayStream.checkedWindowsConfiguration(width: 640, height: 360, settings: settings)
-    )
-    #expect(!made.includeChildWindows)
-    let usual = DisplayStream.configuration(width: 640, height: 360, settings: settings)
-    #expect(usual.includeChildWindows)
-    #expect(made.width == usual.width && made.height == usual.height)
-    #expect(made.pixelFormat == usual.pixelFormat)
+    @Test func withTheSwitchOffANewBrowserWindowStillNeedsNoChange() async throws {
+        let rig = try await Rig(namesWindows: false)
+        rig.desk.open(201, "Maps")
+        await rig.check().value
+        #expect(rig.display.events == [])
+        #expect(rig.looks.withLock { $0 } == 0)
+        #expect(rig.flow.ledger.snapshot.askedFor == 0)
+    }
 }
 
 @Test func whatCountsAsOnlyAdding() {
