@@ -102,11 +102,19 @@ final class CaptureGate: @unchecked Sendable {
         lock.withLock { isUpdating || mustHideSince != nil || plan == nil }
     }
 
-    func mustHide(since time: ContinuousClock.Instant, generation: Int) {
+    var waitsToOpenByWindow: Bool {
         lock.withLock {
-            guard generation == resets, plan != nil else { return }
+            guard let plan, plan.isWindowByWindow else { return false }
+            return isUpdating || mustHideSince != nil
+        }
+    }
+
+    func mustHide(since time: ContinuousClock.Instant, generation: Int) -> Bool {
+        lock.withLock {
+            guard generation == resets, plan != nil else { return false }
             changes += 1
             mustHideSince = max(mustHideSince ?? time, time)
+            return true
         }
     }
 

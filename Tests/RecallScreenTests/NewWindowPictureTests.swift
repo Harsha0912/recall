@@ -85,8 +85,14 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
     private var retired = false
     private var missed = 0
     private var stuck = false
+    private var place: CGRect
+    private var requests: RequestedPictureRule
 
-    init(_ id: UInt32) { displayID = id }
+    init(_ id: UInt32) {
+        displayID = id
+        place = places[id] ?? .zero
+        requests = RequestedPictureRule(steady: false, childWindows: false, place: place)
+    }
 
     var events: [Event] { lock.withLock { seen } }
     var asked: [FillTicket] { lock.withLock { tickets } }
@@ -109,7 +115,8 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
         ticket: FillTicket
     ) -> Bool {
         lock.withLock {
-            guard !stuck || tickets.isEmpty else { return false }
+            if !stuck { _ = requests.mayDeliver(at: place) }
+            guard requests.begins(isDelivering: !retired, at: place) else { return false }
             seen.append(.picture)
             tickets.append(ticket)
             return true
@@ -117,6 +124,10 @@ private final class SlowDisplay: CapturedDisplay, @unchecked Sendable {
     }
 
     func neverAnswers() { lock.withLock { stuck = true } }
+
+    func moves(to place: CGRect) { lock.withLock { self.place = place } }
+
+    func mayDeliver() -> Bool { lock.withLock { requests.mayDeliver(at: place) } }
 
     func update(_ filter: SCContentFilter) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -189,6 +200,8 @@ private struct Rig {
 
     func answer(_ ticket: FillTicket, after delay: Duration = .milliseconds(35)) {
         desk.pass(delay)
+        guard displays.first(where: { $0.displayID == ticket.displayID })?.mayDeliver() == true
+        else { return }
         frame(on: ticket.displayID, ticket: ticket)
     }
 
@@ -520,18 +533,116 @@ private struct Rig {
         await recorder.stop()
     }
 
-    @Test func aDisplayChangeMeanwhileMeansNoPicture() async throws {
+    @Test func aDisplayThatMovesMeanwhileMeansNoPicture() async throws {
         let rig = try await Rig()
         rig.desk.open(201, "Maps")
         let checking = try await rig.changing()
         let ticket = try #require(rig.display.asked.first)
-        rig.flow.wanted.end()
         let before = rig.held
+        rig.display.moves(to: places[2] ?? .zero)
         rig.answer(ticket)
-        await rig.step(after: .seconds(3))
         #expect(rig.held == before)
+        await rig.step(after: .seconds(3))
         #expect(rig.display.asked.count == 1)
         await rig.finish(checking)
+    }
+
+    @Test func theNoticeOfADisplayChangeEndsTheRequests() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        let ticket = try #require(rig.display.asked.first)
+        let before = rig.held
+        let reasons = OSAllocatedUnfairLock(initialState: [String]())
+        ScreenCaptureFrameSource.displaysMoved(rig.flow) { reason in
+            reasons.withLock { $0.append(reason) }
+        }
+        #expect(reasons.withLock { $0 } == [ScreenCaptureFrameSource.displaysChanged])
+        rig.answer(ticket)
+        #expect(rig.held == before)
+        await rig.step(after: .seconds(3))
+        #expect(rig.display.asked.count == 1)
+        await rig.finish(checking)
+    }
+
+    @Test func theGateStaysClosedWhileTheNextChangeFailsOrWaits() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let checking = try await rig.changing()
+        rig.frame()
+        rig.desk.open(201, "Maps", allowed: false)
+        await rig.windowsChanged()
+        await rig.finish(checking)
+        #expect(rig.held > 0)
+        rig.desk.close(201)
+        rig.desk.open(203, "Music")
+        let failed = await rig.survey { _ in false }
+        #expect(failed.retryIn != nil)
+        #expect(failed.released.isEmpty)
+        #expect(rig.held == 0)
+        #expect(rig.flow.gate.isClosed)
+        let waiting = await rig.survey { _ in true }
+        #expect(!waiting.filterChanged)
+        #expect(waiting.released.isEmpty)
+        #expect(rig.flow.gate.isClosed)
+        rig.desk.pass(.seconds(1))
+        let worked = await rig.survey { _ in true }
+        #expect(worked.filterChanged)
+        #expect(!rig.flow.gate.isClosed)
+    }
+
+    @Test func aCheckThatAnswersAfterAStopDoesNotCloseTheNextSession() async throws {
+        let rig = try await Rig()
+        rig.desk.open(201, "Maps")
+        let found = rig.desk.found
+        let answer = AsyncStream<Void>.makeStream()
+        defer { answer.continuation.finish() }
+        let checking = Task {
+            await rig.source.use(found, for: rig.flow) { _ in
+                let later = rig.desk.found
+                rig.looks.withLock { $0 += 1 }
+                for await _ in answer.stream {}
+                return later
+            }
+        }
+        try await waitUntil(within: 20) { rig.display.isChanging }
+        rig.desk.open(201, "Maps", allowed: false)
+        let looking = Task { await rig.windowsChanged() }
+        try await waitUntil(within: 20) { rig.looks.withLock { $0 } == 1 }
+        await rig.source.stop()
+        await rig.flow.started(plan: rig.desk.found.plan, displays: [1])
+        #expect(!rig.flow.gate.isClosed)
+        answer.continuation.finish()
+        await looking.value
+        #expect(!rig.flow.gate.isClosed)
+        #expect(rig.flow.ledger.snapshot.earlyHides == EarlyHides())
+        await rig.finish(checking)
+        #expect(!rig.flow.gate.isClosed)
+    }
+
+    @Test(arguments: [true, false]) func aClosedGateIsCheckedAgainWhileThePersonRests(
+        _ namesWindows: Bool
+    ) async throws {
+        let rig = try await Rig(namesWindows: namesWindows)
+        let tries = OSAllocatedUnfairLock(initialState: 0)
+        let refresher = await rig.source.makeRefresher(for: rig.flow) { _, _ in
+            tries.withLock { $0 += 1 }
+            throw CancellationError()
+        }
+        await rig.source.refreshes(with: refresher)
+        #expect(rig.held == 0)
+        await rig.source.periodicRefresh(for: rig.flow, resting: true)
+        #expect(tries.withLock { $0 } == 0)
+        if namesWindows {
+            let gate = rig.flow.gate
+            #expect(gate.mustHide(since: rig.desk.time, generation: gate.generation))
+        } else {
+            rig.flow.gate.filterChanging()
+        }
+        #expect(rig.flow.gate.isClosed)
+        for _ in 0..<3 { await rig.source.periodicRefresh(for: rig.flow, resting: true) }
+        #expect(tries.withLock { $0 } == (namesWindows ? 3 : 0))
+        await rig.source.stop()
     }
 
     @Test func afterAFailedChangeTheNextTryAsksAgain() async throws {
@@ -645,12 +756,14 @@ private struct Rig {
         let rig = try await Rig()
         rig.desk.open(201, "Maps")
         let checking = try await rig.changing()
+        rig.frame()
         rig.desk.open(201, "Maps", allowed: false)
         await rig.windowsChanged()
         #expect(rig.flow.gate.isClosed)
         await rig.finish(checking)
         #expect(rig.flow.gate.isClosed)
         let before = rig.held
+        #expect(before == 1)
         rig.frame()
         #expect(rig.held == before)
         let failed = await rig.survey { _ in false }
@@ -661,6 +774,7 @@ private struct Rig {
         #expect(hidden.released.isEmpty)
         #expect(rig.held == 0)
         #expect(!rig.flow.gate.isClosed)
+        #expect(rig.flow.ledger.snapshot.earlyHides == EarlyHides(closings: 1, pictures: before))
         rig.desk.pass(.seconds(1))
         rig.frame()
         #expect(rig.held == 0)
@@ -678,7 +792,12 @@ private struct Rig {
         await rig.windowsChanged()
         await rig.finish(checking)
         rig.desk.close(201)
+        let dropped = rig.held
+        #expect(dropped == 1)
         #expect(await rig.release().isEmpty)
+        let counts = rig.flow.ledger.snapshot
+        #expect(counts.earlyHides == EarlyHides(closings: 1, needless: 1, pictures: dropped))
+        #expect(counts.lines.contains(counts.earlyHides.line))
         #expect(rig.display.changes == 1)
         #expect(rig.held == 0)
         #expect(!rig.flow.gate.isClosed)
@@ -858,6 +977,7 @@ private struct Rig {
         #expect(rig.display.otherRequests == 0)
         #expect(rig.looks.withLock { $0 } == 0)
         #expect(rig.flow.ledger.snapshot.askedFor == 0)
+        #expect(!rig.flow.ledger.snapshot.lines.contains { $0.contains("closed early") })
     }
 
     @Test func withTheSwitchOffANewBrowserWindowStillNeedsNoChange() async throws {

@@ -13,13 +13,16 @@ struct SurveyPace: Sendable {
         resting: Bool,
         heldFrames: Int,
         sinceLast: Duration,
-        ticketDenied: Bool
+        ticketDenied: Bool,
+        waitsToOpen: Bool = false
     ) -> Bool {
-        let usual = ScreenCaptureFrameSource.surveyDue(
-            resting: resting,
-            heldFrames: heldFrames,
-            sinceLast: sinceLast
-        )
+        let usual =
+            waitsToOpen
+            || ScreenCaptureFrameSource.surveyDue(
+                resting: resting,
+                heldFrames: heldFrames,
+                sinceLast: sinceLast
+            )
         guard ticketDenied else {
             deniedSurveys = 0
             return usual

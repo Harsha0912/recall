@@ -20,10 +20,17 @@ With that switch on, the filter names only the browser windows Recall has checke
 
 Each new window costs at least one full picture and one extra check after the change, so the picture is saved soon. A 14-second change costs about 7 pictures.
 
+During a change Recall also checks the windows again when something changes: up to four quick checks, then at most one every 2 seconds. Without this it wouldn't check at all until the change ends.
+
+If one of those checks can't read a window the stream may show, even for a moment, Recall treats it as a window that has to go. Every held picture is dropped, and pictures are refused until 2 seconds after the next good check. Without these checks, the earlier pictures would have been kept. This is the safe side, so it stays. Recall counts how often it happens, how often the next check then had nothing to hide, and how many held pictures it cost. Those numbers go to the log and the status, without titles or addresses.
+
+While the gate is closed, Recall checks every 2 seconds even when nobody is using the Mac.
+
 ## Limits
 
 - A picture is saved only after the change has ended and one more check has passed. If another window is in front by then, it is dropped, like any other picture.
 - A window whose address can't be read yet isn't allowed yet. It is looked at again by the next check, up to 2 seconds later.
 - Nobody has measured how fast macOS 27 answers a picture request while it changes a filter. If that takes more than 150 ms, the picture is dropped, and the window appears when the change ends, as it would without this.
+- If macOS never answers a request, that display gets no more requested pictures until recording starts again. The stream goes on as usual.
 
 Tests are in `NewWindowPictureTests.swift` and `RequestedPictureRandomTests.swift` and use made-up windows, a made-up clock and a made-up display.

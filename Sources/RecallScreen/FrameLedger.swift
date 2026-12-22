@@ -51,6 +51,17 @@ struct ScreenSurveyCounts: Equatable, Sendable {
     }
 }
 
+struct EarlyHides: Equatable, Sendable {
+    var closings = 0
+    var needless = 0
+    var pictures = 0
+
+    var line: String {
+        "closed early: \(closings) times, \(needless) with nothing to hide at the next check, "
+            + "\(pictures) pictures dropped"
+    }
+}
+
 public struct FrameTally: Equatable, Sendable {
     public var received = 0
     public var held = 0
@@ -61,6 +72,7 @@ public struct FrameTally: Equatable, Sendable {
     public var longestSurvey: Duration?
     public var surveys = SurveyTimes()
     var surveyCounts: ScreenSurveyCounts?
+    var earlyHides = EarlyHides()
 
     public init() {}
 
@@ -74,8 +86,10 @@ public struct FrameTally: Equatable, Sendable {
     }
 
     public var lines: [String] {
-        guard let surveyCounts else { return frameLines }
-        return frameLines + [surveyCounts.line]
+        var all = frameLines
+        if earlyHides.closings > 0 { all.append(earlyHides.line) }
+        if let surveyCounts { all.append(surveyCounts.line) }
+        return all
     }
 
     private var frameLines: [String] {
@@ -201,6 +215,26 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         for (reason, count) in drops {
             dropped(reason, count: count)
         }
+    }
+
+    func closedEarly(dropping count: Int) {
+        lock.withLock {
+            tally.earlyHides.closings += 1
+            tally.earlyHides.pictures += max(0, count)
+        }
+    }
+
+    func droppedEarly(_ count: Int) {
+        lock.withLock { tally.earlyHides.pictures += count }
+    }
+
+    func hidEarly(needless: Bool, dropping count: Int) {
+        let line = lock.withLock {
+            if needless { tally.earlyHides.needless += 1 }
+            tally.earlyHides.pictures += max(0, count)
+            return tally.earlyHides.line
+        }
+        write("visual filter " + line)
     }
 
     func countSurvey(_ record: (inout ScreenSurveyCounts) -> Void) {

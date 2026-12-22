@@ -345,7 +345,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             resting: resting,
             heldFrames: flow.held.count,
             sinceLast: ContinuousClock.now - lastSurveyAt,
-            ticketDenied: denied
+            ticketDenied: denied,
+            waitsToOpen: flow.gate.waitsToOpenByWindow
         )
         if due { await refresh(for: flow) }
         guard self.flow === flow, !Task.isCancelled else { return }
@@ -655,10 +656,19 @@ public actor ScreenCaptureFrameSource: FrameSource {
         )
     }
 
+    static func displaysMoved(_ flow: FrameFlow, onStop: @Sendable (String) -> Void) {
+        flow.wanted.end()
+        onStop(displaysChanged)
+    }
+
+    func refreshes(with refresher: CoalescingRefresh) { self.refresher = refresher }
+
     private func watchForChanges(flow: FrameFlow, onStop: @escaping @Sendable (String) -> Void) {
-        refresher = makeRefresher(for: flow) { source, watch in
-            try await source.survey(watch: watch)
-        }
+        refreshes(
+            with: makeRefresher(for: flow) { source, watch in
+                try await source.survey(watch: watch)
+            }
+        )
         let host = LiveBrowserWatchHost(detection: detection, exclusions: exclusions)
         let events = BrowserWindowEvents(host: host)
         windowEvents = events
@@ -674,10 +684,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil,
                 queue: nil
-            ) { _ in
-                flow.wanted.end()
-                onStop(Self.displaysChanged)
-            }
+            ) { _ in Self.displaysMoved(flow, onStop: onStop) }
         )
         let center = NSWorkspace.shared.notificationCenter
         for name in [

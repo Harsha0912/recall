@@ -261,26 +261,35 @@ actor FrameFlow {
         case .failed(let delay, let tighter):
             result.retryIn = delay
             guard !tighter, !hides else {
-                held.dropAll(because: .filterFailed)
+                dropAllHeld(countingEarly: hides)
                 return result
             }
             plan = target
         case .waiting(let tighter):
             guard !tighter, !hides else {
-                held.dropAll(because: .filterFailed)
+                dropAllHeld(countingEarly: hides)
                 return result
             }
         }
+        let heldBefore = held.count
         dropRequested(refusedBy: target, listed: listed, startedAt: startedAt)
         result.released = held.surveyFinished(
             startedAt: startedAt,
             appliedAt: hides ? now() : appliedAt,
             tightened: tightened || hides
         )
-        if hides { gate.hid(by: startedAt) }
+        if hides {
+            gate.hid(by: startedAt)
+            ledger.hidEarly(needless: !tightened, dropping: heldBefore - held.count)
+        }
         gate.released(result.released)
         missed?.released(result.released)
         ledger.report()
         return result
+    }
+
+    private func dropAllHeld(countingEarly: Bool) {
+        if countingEarly { ledger.droppedEarly(held.count) }
+        held.dropAll(because: .filterFailed)
     }
 }

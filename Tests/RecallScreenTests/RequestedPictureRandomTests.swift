@@ -7,14 +7,24 @@ import os
 
 @testable import RecallScreen
 
+private struct Shot {
+    var isRequested: Bool
+    var hidden: Set<UInt32>
+    var isChecked = false
+}
+
 private final class Shoot: @unchecked Sendable {
     struct State {
         var dice: SeededDice
         var waiting: [FillTicket] = []
-        var showsHidden: [Bool] = []
+        var shots: [Shot] = []
+        var filters: [UInt32: FilterContents] = [:]
         var turned: Set<UInt32> = []
+        var lastID: UInt32 = 2
         var released = 0
+        var ordinaryReleased = 0
         var heldHidden = 0
+        var ordinaryHeldHidden = 0
     }
 
     let seed: Int
@@ -40,12 +50,22 @@ private final class Shoot: @unchecked Sendable {
 
     var released: Int { state.withLock { $0.released } }
     var heldHidden: Int { state.withLock { $0.heldHidden } }
+    var ordinaryReleased: Int { state.withLock { $0.ordinaryReleased } }
+    var ordinaryHeldHidden: Int { state.withLock { $0.ordinaryHeldHidden } }
 
     func roll(_ sides: Int) -> Int { state.withLock { $0.dice.roll(sides) } }
 
     func look() -> FoundScreen {
         let seen = world.survey()
-        state.withLock { $0.turned = [] }
+        let hidden = Set(world.all.filter { world.mustHide($0.window) }.map(\.id))
+        state.withLock { state in
+            state.turned = []
+            for index in state.shots.indices
+            where !state.shots[index].isRequested && !state.shots[index].isChecked {
+                state.shots[index].hidden.formIntersection(hidden)
+                state.shots[index].isChecked = true
+            }
+        }
         return FoundScreen(
             plan: CaptureFilterPlan.make(
                 apps: seen.apps,
@@ -64,7 +84,9 @@ private final class Shoot: @unchecked Sendable {
     func start() async {
         world.opens(1, of: 10)
         world.opens(2, of: 20)
-        await flow.started(plan: look().plan, displays: [1, 2])
+        let plan = look().plan
+        state.withLock { $0.filters = [1: plan.contents, 2: plan.contents] }
+        await flow.started(plan: plan, displays: [1, 2])
         for display: UInt32 in [1, 2] {
             var frame = squareFrame(x: 10, at: 0, displayID: display)
             frame.heldAt = world.time
@@ -82,18 +104,26 @@ private final class Shoot: @unchecked Sendable {
         state.withLock { _ = $0.turned.insert(id) }
     }
 
+    private func open() {
+        guard world.all.count < 10 else { return }
+        let id = state.withLock { state in
+            state.lastID += 1
+            return state.lastID
+        }
+        let owner = ([10, 11, 20, 20, 20, 21] as [Int32])[roll(6)]
+        let page = roll(5) == 0 ? WindowWorld.Page.unread : .allowed
+        world.opens(id, of: owner, page: page, on: UInt32(1 + roll(2)))
+    }
+
     private func change() {
-        let id = UInt32(3 + roll(9))
-        guard !state.withLock({ $0.turned.contains(id) }) else { return }
+        let windows = world.all
+        let id = windows[roll(windows.count)].id
+        let hasTurned = state.withLock { $0.turned.contains(id) }
         switch roll(10) {
-        case 0...4:
-            guard world[id] == nil else { return }
-            let owner = ([10, 11, 20, 20, 20, 21] as [Int32])[roll(6)]
-            let page = roll(5) == 0 ? WindowWorld.Page.unread : .allowed
-            world.opens(id, of: owner, page: page, on: UInt32(1 + roll(2)))
-        case 5: world[id] = nil
-        case 6: world.goes(id, to: .allowed)
-        case 7: turnExcluded()
+        case 0...3: open()
+        case 4, 5: if windows.count > 3 { world[id] = nil }
+        case 6: if !hasTurned { world.goes(id, to: .allowed) }
+        case 7, 8: turnExcluded()
         default: break
         }
     }
@@ -110,39 +140,72 @@ private final class Shoot: @unchecked Sendable {
         }
     }
 
-    private func take(_ ticket: FillTicket) {
-        guard let screen = WindowWorld.screens[ticket.displayID],
-            let contents = ticket.wanted?.plan.contents
-        else { return }
-        let showsHidden = world.all.contains { id, window in
-            window.isOnScreen && window.frame.intersects(screen) && world.mustHide(window)
-                && contents.shows(windowID: id, processID: window.owner)
-        }
+    private func hidden(on display: UInt32, in contents: FilterContents) -> Set<UInt32> {
+        guard let screen = WindowWorld.screens[display] else { return [] }
+        return Set(
+            world.all.filter { id, window in
+                window.isOnScreen && window.frame.intersects(screen) && world.mustHide(window)
+                    && contents.shows(windowID: id, processID: window.owner)
+            }.map(\.id)
+        )
+    }
+
+    private func arrives(_ shot: Shot, on display: UInt32, ticket: FillTicket? = nil) {
+        guard let screen = WindowWorld.screens[display] else { return }
         let number = state.withLock { state in
-            state.showsHidden.append(showsHidden)
-            return state.showsHidden.count
+            state.shots.append(shot)
+            return state.shots.count
         }
-        if roll(5) == 0 { turnExcluded() }
-        world.pass(.milliseconds(5 + roll(30)))
-        var frame = squareFrame(x: 10, at: TimeInterval(number), displayID: ticket.displayID)
-        frame.origin = .snapshot
-        frame.fillTicket = ticket
+        var frame = squareFrame(x: 10, at: TimeInterval(number), displayID: display)
+        if let ticket {
+            frame.origin = .snapshot
+            frame.fillTicket = ticket
+        }
         frame.heldAt = world.time
         let before = flow.held.count
         _ = flow.arrived(frame, onDisplayAt: screen)
-        guard showsHidden, flow.held.count > before else { return }
-        state.withLock { $0.heldHidden += 1 }
+        guard !shot.hidden.isEmpty, flow.held.count > before else { return }
+        state.withLock { state in
+            if shot.isRequested { state.heldHidden += 1 } else { state.ordinaryHeldHidden += 1 }
+        }
+    }
+
+    private func take(_ ticket: FillTicket) {
+        guard let contents = ticket.wanted?.plan.contents else { return }
+        let shot = Shot(isRequested: true, hidden: hidden(on: ticket.displayID, in: contents))
+        if roll(5) == 0 { turnExcluded() }
+        world.pass(.milliseconds(5 + roll(30)))
+        arrives(shot, on: ticket.displayID, ticket: ticket)
+    }
+
+    private func takeOrdinary() {
+        for display: UInt32 in [1, 2] where roll(2) == 0 {
+            guard let contents = state.withLock({ $0.filters[display] }) else { continue }
+            arrives(
+                Shot(isRequested: false, hidden: hidden(on: display, in: contents)),
+                on: display
+            )
+        }
     }
 
     private func judge(_ frames: [ScreenFrame]) {
-        for frame in frames where frame.fillTicket != nil {
-            let showsHidden = state.withLock { state in
-                state.released += 1
-                return state.showsHidden.indices.first {
+        for frame in frames where frame.capturedAt > moment(0) {
+            let shot = state.withLock { state in
+                if frame.fillTicket == nil {
+                    state.ordinaryReleased += 1
+                } else {
+                    state.released += 1
+                }
+                return state.shots.indices.first {
                     moment(TimeInterval($0 + 1)) == frame.capturedAt
-                }.map { state.showsHidden[$0] }
+                }.map { state.shots[$0] }
             }
-            #expect(showsHidden == false, "a saved picture shows a hidden window, seed \(seed)")
+            guard let shot else {
+                Issue.record("a picture without a record, seed \(seed)")
+                continue
+            }
+            #expect(shot.isRequested || shot.isChecked, "saved before a check, seed \(seed)")
+            #expect(shot.hidden.isEmpty, "a saved picture shows a hidden window, seed \(seed)")
         }
     }
 
@@ -179,19 +242,30 @@ private final class Shoot: @unchecked Sendable {
                     await early?.step()
                 }
                 self.answer()
+                self.takeOrdinary()
+            }
+            let works = self.roll(6) != 0
+            if works || self.roll(2) == 0 {
+                self.state.withLock { $0.filters[display] = found.plan.contents }
             }
             await early?.finished(display)
-            return self.roll(6) != 0
+            return works
         }
         _ = await early?.end()
         judge(result.released)
         #expect(flow.wanted.current == nil)
+        takeOrdinary()
+        if roll(3) == 0 { change() }
     }
 }
 
-@Test func whateverHappensNothingHiddenIsInASavedRequestedPicture() async {
+@Test(.timeLimit(.minutes(3)))
+func whateverHappensNothingHiddenIsInASavedPicture() async {
     var released = 0
     var heldHidden = 0
+    var ordinaryReleased = 0
+    var ordinaryHeldHidden = 0
+    var closings = 0
     for seed in 1...30 {
         let shoot = Shoot(seed: seed)
         await shoot.start()
@@ -201,7 +275,13 @@ private final class Shoot: @unchecked Sendable {
         }
         released += shoot.released
         heldHidden += shoot.heldHidden
+        ordinaryReleased += shoot.ordinaryReleased
+        ordinaryHeldHidden += shoot.ordinaryHeldHidden
+        closings += shoot.flow.ledger.snapshot.earlyHides.closings
     }
     #expect(released > 50)
     #expect(heldHidden > 20)
+    #expect(ordinaryReleased > 50)
+    #expect(ordinaryHeldHidden > 20)
+    #expect(closings > 20)
 }

@@ -178,8 +178,10 @@ actor NewWindowPictures {
         guard let next else { return false }
         if ([first] + shown.values).contains(where: { hides($0, in: next) }) {
             stage = .ended
-            flow.gate.mustHide(since: next.startedAt, generation: generation)
+            let closed = flow.gate.mustHide(since: next.startedAt, generation: generation)
+            let held = flow.held.count
             flow.endRequests()
+            if closed { flow.ledger.closedEarly(dropping: held - flow.held.count) }
             hidesSomething()
             return false
         }
