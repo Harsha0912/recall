@@ -758,3 +758,22 @@ func saveFailuresStayVisibleUntilRecovery(_ failure: String, _ healthy: String) 
     state.deletionsRunning = 0
     #expect(!infoLines(MenuModel.entries(for: state)).contains(MenuState.deletingLine))
 }
+
+@Test func recordingsOutsideTheHistoryAreSaidInTheMenuAndInSettings() {
+    var state = MenuState()
+    state.lastTick = .recording
+    state.isDatabaseOpen = true
+    let title = "Older Recordings Not Listed…"
+    func details() -> [String] { infoLines(SettingsSection.diagnostics.entries(for: state)) }
+    #expect(state.menuWarning == nil)
+
+    state.earlierRecordings = EarlierRecordingsNote(count: 12, since: Date())
+    #expect(state.menuWarning?.title == title)
+    #expect(state.menuWarning?.action == .settings(.diagnostics))
+    #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
+    #expect(details().contains(state.earlierRecordings?.advice ?? "none"))
+
+    state.earlierRecordings = EarlierRecordingsNote(count: 12, since: Date() - 8 * 86_400)
+    #expect(state.menuWarning == nil)
+    #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
+}

@@ -150,3 +150,36 @@ func aHistoryThatLeavesWhileItOpensIsNotBroughtBack(
     #expect(opens == RecallDatabase.openAttempts)
     #expect(identity == nil)
 }
+
+@Test(arguments: [false, true], [RecallDatabase.OpenStep.measured, .opened])
+func aHistoryEmptiedWhileItOpensIsNotStartedAnew(
+    replaced: Bool,
+    step: RecallDatabase.OpenStep
+) throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory
+        .appendingPathComponent("recall-empty-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    _ = try RecallDatabase.open(in: folder, keyStore: keys)
+    let url = folder.appendingPathComponent(RecallDatabase.fileName)
+    var emptied = false
+    #expect(throws: (any Error).self) {
+        try RecallDatabase.connect(
+            databaseURL: url,
+            keyStore: keys,
+            during: { now in
+                guard now == step, !emptied else { return }
+                emptied = true
+                if replaced {
+                    try files.moveItem(at: url, to: folder.appendingPathComponent("aside"))
+                    try Data().write(to: url)
+                } else {
+                    try FileHandle(forWritingTo: url).truncate(atOffset: 0)
+                }
+            }
+        )
+    }
+    #expect(emptied)
+    #expect(try files.attributesOfItem(atPath: url.path)[.size] as? Int == 0)
+}

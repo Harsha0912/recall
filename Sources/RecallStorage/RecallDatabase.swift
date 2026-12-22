@@ -96,6 +96,7 @@ public final class RecallDatabase: @unchecked Sendable {
     ) throws -> (Database, HistoryFileID?) {
         let key = try key(for: databaseURL, from: keyStore)
         let directory = databaseURL.deletingLastPathComponent()
+        var needsHistory = needsHistory
         var attempt = 1
         while true {
             let isLast = attempt == openAttempts
@@ -108,7 +109,7 @@ public final class RecallDatabase: @unchecked Sendable {
                     databaseURL,
                     key: key,
                     creates: creates,
-                    needsHistory: needsHistory,
+                    needsHistory: &needsHistory,
                     upgrade: upgrade,
                     mustStay: !isLast,
                     during: during
@@ -124,15 +125,20 @@ public final class RecallDatabase: @unchecked Sendable {
         _ databaseURL: URL,
         key: Data,
         creates: Bool,
-        needsHistory: Bool,
+        needsHistory: inout Bool,
         upgrade: DatabaseUpgrade,
         mustStay: Bool,
         during: (OpenStep) throws -> Void
     ) throws -> (Database, HistoryFileID?)? {
-        let found = try storedVersion(databaseURL: databaseURL, key: key, creates: creates)
+        let found = try storedVersion(
+            databaseURL: databaseURL,
+            key: key,
+            creates: creates && !needsHistory
+        )
         guard found > 0 || !needsHistory else {
             throw StorageError.historyMissing(path: databaseURL.path)
         }
+        needsHistory = found > 0
         let needsUpgrade = found > 0 && found < Schema.latestVersion
         if needsUpgrade {
             try upgrade.run(databaseURL: databaseURL, key: key)
@@ -144,10 +150,17 @@ public final class RecallDatabase: @unchecked Sendable {
         let database = try Database(url: databaseURL, key: key, creates: creates && found == 0)
         try during(.opened)
         if mustStay, HistoryFileID(path: databaseURL.path) != before { return nil }
+        if found > 0 { try requireHistory(in: database, at: databaseURL) }
         guard try Schema.version(of: database) == (needsUpgrade ? Schema.latestVersion : found)
         else {
             if mustStay { return nil }
             throw POSIXError(.ESTALE)
+        }
+        if found == 0 {
+            try HistoryStart.begin(
+                databaseURL,
+                in: databaseURL.deletingLastPathComponent()
+            )
         }
         try database.execute("PRAGMA journal_mode = WAL")
         try database.execute("PRAGMA wal_autocheckpoint = \(walCheckpointPages)")
@@ -162,6 +175,12 @@ public final class RecallDatabase: @unchecked Sendable {
         }
         let after = HistoryFileID(path: databaseURL.path)
         return (database, before == after ? after : nil)
+    }
+
+    static func requireHistory(in database: Database, at url: URL) throws {
+        guard try Schema.version(of: database) > 0 else {
+            throw StorageError.historyMissing(path: url.path)
+        }
     }
 
     private static func storedVersion(databaseURL: URL, key: Data, creates: Bool) throws -> Int {

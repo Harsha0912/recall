@@ -9,12 +9,14 @@ public struct StartupRecovery: Sendable {
 
     public static let interval: TimeInterval = 30
 
+    let began: Date
     private let dataDirectory: URL
     private let database: DatabaseFileWatch?
     private var copies: Set<String>?
     private var failedAt: Date?
 
     public init(dataDirectory: URL) {
+        began = Date()
         self.dataDirectory = dataDirectory
         database =
             Self.hasData(in: dataDirectory) ? DatabaseFileWatch(dataDirectory: dataDirectory) : nil

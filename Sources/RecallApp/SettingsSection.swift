@@ -209,6 +209,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 entries.append(.info("An old database copy may still contain deleted history."))
                 entries.append(.info("Resolve the old copy before updating Recall."))
             }
+            if let earlier = state.earlierRecordings {
+                entries.append(.info(earlier.text))
+                entries.append(.info(earlier.advice))
+            }
             entries += state.sourceLines.map(MenuEntry.info)
         }
         return entries

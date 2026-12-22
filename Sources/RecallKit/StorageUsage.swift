@@ -96,12 +96,18 @@ public struct StorageUsage: Equatable, Sendable {
         var lines = ["Disk use:      \(sizes.parts), total \(Bytes.text(sizes.total))\(against)"]
         if let perDay {
             var line = "Growth:        about \(Bytes.text(perDay.total)) a day (\(perDay.parts))"
-            if let budget, let days = daysLeft(budget: budget) {
+            if let budget, let days = daysLeft(budget: budget, used: plan?.sizes.total) {
                 line += ", budget reached in about \(days) days"
             }
             lines.append(line)
         } else {
             lines.append("Growth:        not enough history yet to say")
+        }
+        if let plan, plan.sizes.total < sizes.total {
+            lines.append(
+                "Not counted:   \(Bytes.text(sizes.total - plan.sizes.total)) of recordings and "
+                    + "database copies from before this history. They don’t count toward the budget."
+            )
         }
         if let line = plan?.statusLine {
             lines.append(line)
@@ -109,9 +115,10 @@ public struct StorageUsage: Equatable, Sendable {
         return lines
     }
 
-    func daysLeft(budget: Int64) -> Int? {
-        guard let perDay, perDay.total > 0, sizes.total < budget else { return nil }
-        return max(1, Int((Double(budget - sizes.total) / Double(perDay.total)).rounded(.down)))
+    func daysLeft(budget: Int64, used counted: Int64? = nil) -> Int? {
+        let used = counted ?? sizes.total
+        guard let perDay, perDay.total > 0, used < budget else { return nil }
+        return max(1, Int((Double(budget - used) / Double(perDay.total)).rounded(.down)))
     }
 }
 

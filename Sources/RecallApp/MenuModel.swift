@@ -353,6 +353,12 @@ extension MenuState {
         if sourceFailure {
             return MenuButton(title: "Review Status…", action: .settings(.diagnostics))
         }
+        if earlierRecordings?.showsInMenu() == true {
+            return MenuButton(
+                title: "Older Recordings Not Listed…",
+                action: .settings(.diagnostics)
+            )
+        }
         return nil
     }
 }
