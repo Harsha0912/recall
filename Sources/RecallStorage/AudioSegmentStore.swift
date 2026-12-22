@@ -25,6 +25,7 @@ public final class AudioSegmentStore: @unchecked Sendable {
             _ = try statement.step()
             var saved = segment
             saved.id = database.lastInsertRowID
+            database.whenCommitted { UnsavedMedia.settle(segment.file) }
             return saved
         }
     }
