@@ -129,6 +129,7 @@ def launch(*words):
         return int(subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split()[0])
     if browser == "firefox":
         profile.mkdir(exist_ok=True)
+        (profile / "user.js").write_text("".join(f'user_pref("{name}", {value});\n' for name, value in {"browser.preonboarding.enabled": "false", "browser.aboutwelcome.enabled": "false", "browser.shell.checkDefaultBrowser": "false", "datareporting.policy.dataSubmissionEnabled": "false", "browser.startup.homepage_override.mstone": '"ignore"'}.items()))
         process = subprocess.Popen([binary, "-profile", str(profile), *[w for w in words if not w.startswith("--app")]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         running.append(process)
         return running[0].pid
