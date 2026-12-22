@@ -359,6 +359,7 @@ final class SearchPanelModel: ObservableObject {
         typedUnderTimeline = timeline != nil
         if typedUnderTimeline { uncover() }
         typedOver = (marks.viewport, marks.selection)
+        if held != nil { held = nil }
         if let completed {
             if completed == request {
                 (shownEarly, hasLeft) = (false, false)

@@ -479,9 +479,9 @@ private func row(_ name: String) -> SearchItem {
     await typing.gate.release("violet")
     try await typing.waitFor { model.held != nil }
 
-    typing.type("violet i", pause: .seconds(60))
+    typing.type("violet in", pause: .seconds(60))
     #expect(model.held == nil)
-    try await typing.waitFor { model.completed?.query == "violet i" }
+    try await typing.waitFor { model.completed?.query == "violet in" }
     #expect(model.marks.selection.isEmpty)
     await typing.end()
 }
