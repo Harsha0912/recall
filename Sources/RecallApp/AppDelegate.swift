@@ -286,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.sources === sources else { return }
             if let lastSourceRefresh, lastSourceRefresh > now { return }
             lastSourceRefresh = now
+            lifecycleCoordinator.sourceLinesRead(lines, from: sources)
             if lines != controller.state.sourceLines {
                 controller.update { $0.sourceLines = lines }
             }

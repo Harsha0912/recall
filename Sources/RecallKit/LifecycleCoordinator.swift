@@ -12,10 +12,11 @@ public final class LifecycleCoordinator {
         didSet {
             sourcesRunning = false
             stillStopping = []
+            trouble = []
             if let sources {
                 Task { [weak self] in
-                    await sources.onReport { report in
-                        Task { @MainActor in self?.sourcesReported(report, from: sources) }
+                    await sources.onChange {
+                        Task { @MainActor in self?.readAgain(sources) }
                     }
                 }
             }
@@ -40,6 +41,7 @@ public final class LifecycleCoordinator {
     private var handledSimulation: Date?
     private var sourcesRunning = false
     private var stillStopping: [String] = []
+    private var trouble: SourceTrouble = []
     private var transitionsInFlight = 0
     private var vetoedNotices: Set<AwayReason> = []
     private var lockNoticed = false
@@ -152,7 +154,18 @@ public final class LifecycleCoordinator {
         guard reporter === sources else { return }
         sourcesRunning = report.running
         stillStopping = report.stillStopping
+        trouble = report.trouble
         publish()
+    }
+
+    private func readAgain(_ reporter: LiveSources) {
+        guard reporter === sources else { return }
+        enqueue { _ in }
+    }
+
+    public func sourceLinesRead(_ lines: [String], from reporter: LiveSources) {
+        guard sourcesRunning, SourceTrouble(lines: lines) != trouble else { return }
+        readAgain(reporter)
     }
 
     public func idle() async {
@@ -179,11 +192,13 @@ public final class LifecycleCoordinator {
         resumeOnWake = false
         guard running else { return }
         running = false
+        sources?.endStartRetries()
         enqueue({ await $0.stop() }, transition: true)
         publish()
     }
 
     public func forgetSources() {
+        sources?.endStartRetries()
         running = false
         resumeOnWake = false
         sources = nil
@@ -321,6 +336,7 @@ public final class LifecycleCoordinator {
         resumeOnWake = running
         if running {
             running = false
+            sources?.endStartRetries()
             enqueue({ await $0.stop() }, transition: true)
         }
         return "handled"
@@ -439,7 +455,8 @@ public final class LifecycleCoordinator {
             asleep: asleep,
             away: gate.activeReasons,
             control: control.currentOrPaused(),
-            visualRecordAllowed: visualRecordAllowed
+            visualRecordAllowed: visualRecordAllowed,
+            trouble: trouble
         )
         onChange(status)
     }
