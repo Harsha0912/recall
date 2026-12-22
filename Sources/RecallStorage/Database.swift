@@ -47,6 +47,7 @@ final class Database {
         }
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA secure_delete = ON")
+        try execute("PRAGMA checkpoint_fullfsync = ON")
     }
 
     deinit {
