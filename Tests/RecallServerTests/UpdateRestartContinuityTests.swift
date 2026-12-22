@@ -29,7 +29,7 @@ private struct GeneratedLaunch {
             queries: queries,
             dataDirectory: folder,
             claudeHidden: ShareFilter(),
-            lanes: .forOneTest()
+            lanes: TestLanes.make()
         )
         var bound: UInt16?
         var failure: (any Error)?
@@ -60,6 +60,27 @@ private struct GeneratedLaunch {
     }
 }
 
+private final class Watcher: NSObject, URLSessionTaskDelegate, Sendable {
+    let trace: ServerTrace?
+    init(_ trace: ServerTrace?) { self.trace = trace }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+        for item in metrics.transactionMetrics {
+            func since(_ date: Date?) -> String {
+                guard let date else { return "never" }
+                return String(format: "%.3f", date.timeIntervalSince(metrics.taskInterval.start))
+            }
+            trace?.mark(
+                "client times: fetch \(since(item.fetchStartDate)) connect \(since(item.connectStartDate)) connected \(since(item.connectEndDate)) sent \(since(item.requestEndDate)) answer \(since(item.responseStartDate)) done \(since(item.responseEndDate)) all \(metrics.taskInterval.duration)"
+            )
+        }
+    }
+}
+
 private func request(
     _ port: UInt16,
     _ path: String,
@@ -73,8 +94,20 @@ private func request(
     request.httpBody = body
     request.timeoutInterval = 5
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+    let trace = ServerTrace.current
+    trace?.mark("client asks \(method) \(path)")
+    let watcher = Watcher(trace)
+    let data: Data
+    let response: URLResponse
+    do {
+        (data, response) = try await URLSession(configuration: .ephemeral)
+            .data(for: request, delegate: watcher)
+    } catch {
+        trace?.mark("client FAILED \((error as? URLError)?.code.rawValue ?? 0)")
+        throw error
+    }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    trace?.mark("client got \(status)")
     return (status, try? JSONSerialization.jsonObject(with: data) as? [String: Any])
 }
 
@@ -98,6 +131,35 @@ private func pageToken(_ launch: GeneratedLaunch) async throws -> String {
 }
 
 @Test func historyAddressAndAuthSurviveTheRestartThatInstallsAnUpdate() async throws {
+    let trace = ServerTrace()
+    trace.probe([
+        ("shared threads", { work in Task { work() } }),
+        ("dispatch default", { work in DispatchQueue.global().async(execute: work) }),
+        ("new serial queue", { work in DispatchQueue(label: "probe").async(execute: work) }),
+        (
+            "request threads",
+            { work in if #available(macOS 15.0, *) { RequestThreads.quick.run(work) } else { work() } }
+        ),
+        (
+            "question threads",
+            { work in
+                if #available(macOS 15.0, *) { RequestThreads.questions.run(work) } else { work() }
+            }
+        ),
+    ])
+    var failure: (any Error)?
+    do {
+        try await ServerTrace.$current.withValue(trace) { try await restart() }
+    } catch {
+        failure = error
+        trace.mark("TEST FAILED")
+        try? await Task.sleep(for: .seconds(4))
+    }
+    for line in trace.finish() { print("TRACE", line) }
+    if let failure { throw failure }
+}
+
+private func restart() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("recall-update-restart-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -124,7 +186,9 @@ private func pageToken(_ launch: GeneratedLaunch) async throws -> String {
         before = snippets(first.json)
         #expect(before.count == 2)
         stalePage = try await pageToken(old)
+        ServerTrace.current?.mark("test stops the old server")
         old.server.stop()
+        ServerTrace.current?.mark("test stopped it")
     }
 
     let closed = await #expect(throws: URLError.self) {
