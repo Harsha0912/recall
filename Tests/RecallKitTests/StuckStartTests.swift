@@ -363,9 +363,20 @@ private func finishes(
         await rig.finish()
     }
 
-    @Test func aPauseThatEndsWithinTheSameReadSavesNothing() async throws {
+    @Test(arguments: [true, false])
+    func aPauseThatEndsWithinTheSameReadSavesNothing(canBeSaved: Bool) async throws {
         let control = RecordingControl(dataDirectory: temporaryFolder())
         try control.write(RecordingState())
+        let observation = control.observe(every: 600) { _ in }
+        defer { observation.cancel() }
+        let folder = control.dataDirectory.path
+        if !canBeSaved {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        }
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        }
+        let file = control.fileStamp()
         let pause = SavedPause(control: control)
         let store = try RecallDatabase.open(
             in: temporaryFolder(),
@@ -383,6 +394,7 @@ private func finishes(
             changes: pause.changes
         )
         await source.tick()
+        #expect((control.fileStamp() == file) == !canBeSaved)
         #expect(!pause.isPaused)
         #expect(try store.count() == 0)
         await source.tick()
@@ -601,7 +613,11 @@ private final class PausingProvider: ScreenSnapshotProvider {
 
     func snapshot() throws -> ScreenSnapshot? {
         reads += 1
-        if !resumes || reads == 1 { try control.update { $0.paused = true } }
+        if !resumes || reads == 1 {
+            do {
+                try control.update { $0.paused = true }
+            } catch let error as RecordingControlError where error.isPausedAnyway {}
+        }
         if resumes, reads == 1 { try control.update { $0.paused = false } }
         return makeSnapshot("generated page read while the pause was saved")
     }

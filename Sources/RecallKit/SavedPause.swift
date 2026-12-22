@@ -2,8 +2,13 @@ import Foundation
 import RecallCore
 import os
 
+struct SwitchStamp: Equatable {
+    let file: FileStamp?
+    let holdChanges: Int
+}
+
 public struct SwitchChanges: Sendable {
-    let stamp: @Sendable () -> FileStamp?
+    let stamp: @Sendable () -> SwitchStamp?
 
     public static let none = SwitchChanges { nil }
 }
@@ -22,11 +27,12 @@ public final class SavedPause: Sendable {
     }
 
     public var changes: SwitchChanges {
-        SwitchChanges { [control] in control.fileStamp() }
+        SwitchChanges { [control] in control.stamp() }
     }
 
     public var isPaused: Bool {
-        seen.withLock { seen in
+        if control.holdsUnsavedPause { return true }
+        return seen.withLock { seen in
             let stamp = control.fileStamp()
             if let stamp, stamp == seen.stamp { return seen.paused }
             let state = try? control.read()

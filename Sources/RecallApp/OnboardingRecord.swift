@@ -34,8 +34,8 @@ struct OnboardingRecord: Codable, Equatable {
     static func checkCaptureStart(in dataDirectory: URL) throws {
         guard load(from: dataDirectory) == nil else { return }
         let control = RecordingControl(dataDirectory: dataDirectory)
-        guard let state = try? control.read(), state.paused, !state.pauseIsUnknown,
-            state.pausedUntil == nil
+        guard let state = try? control.read(), state.paused, state.pausedUntil == nil,
+            !state.pauseIsUnknown, !state.pauseIsUnsaved
         else {
             throw InitialCaptureError.pauseNotConfirmed
         }

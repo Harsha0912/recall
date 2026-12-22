@@ -5,6 +5,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         didSet {
             pausedUntil = nil
             pauseIsUnknown = false
+            pauseIsUnsaved = false
         }
     }
     public var pausedUntil: Date?
@@ -20,6 +21,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
     public var screenAway = false
     public private(set) var pauseIsUnknown = false
     public private(set) var videoIsUnknown = false
+    public private(set) var pauseIsUnsaved = false
     private var trial: VisualTrial?
     private var ownWindowChoice: OwnWindowRecording?
     private var ownWindowMore: Bool?
@@ -129,6 +131,26 @@ public struct RecordingState: Equatable, Codable, Sendable {
             state.visualRecordEnabled = last.visualRecordEnabled
             state.videoIsUnknown = last.videoIsUnknown
         }
+        return state
+    }
+
+    package func keepsPause(until end: Date?) -> Bool {
+        paused && !pauseIsUnknown
+            && (pausedUntil ?? .distantFuture) >= (end ?? .distantFuture)
+    }
+
+    package func held(until end: Date?) -> RecordingState {
+        guard !keepsPause(until: end) else { return self }
+        var state = self
+        state.paused = true
+        state.pausedUntil = end
+        state.pauseIsUnsaved = true
+        return state
+    }
+
+    package var withSavedPause: RecordingState {
+        var state = self
+        state.pauseIsUnsaved = false
         return state
     }
 

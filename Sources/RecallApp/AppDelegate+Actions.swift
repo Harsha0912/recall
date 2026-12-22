@@ -149,7 +149,12 @@ extension AppDelegate {
             logger.log("switches: \(String(describing: change), privacy: .public)")
         } catch {
             logger.error("could not save switches: \(String(describing: error), privacy: .public)")
-            DeleteDialogs.showControlProblem(error)
+            if (error as? RecordingControlError)?.isPausedAnyway == true {
+                NSApp.activate()
+                UnsavedPause.alert(until: controller.state.pausedUntil).runModal()
+            } else {
+                DeleteDialogs.showControlProblem(error)
+            }
         }
     }
 
