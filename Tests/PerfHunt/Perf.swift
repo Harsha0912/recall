@@ -40,6 +40,9 @@ struct Perf {
         case "model":
             guard #available(macOS 15.0, *) else { fatalError("needs macOS 15") }
             try await PerfModel.run(in: folder)
+        case "speech":
+            guard #available(macOS 15.0, *) else { fatalError("needs macOS 15") }
+            try await PerfModel.speech(in: folder)
         case "scans": try await Opens(folder).scans()
         case "opens": try await Opens(folder).run()
         case "full":
