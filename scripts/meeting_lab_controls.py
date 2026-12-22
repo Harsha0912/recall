@@ -6,8 +6,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from meeting_lab_score import (
-    LENGTH, LIMITATIONS, ROUTES, TEST, TICK_MS, audio_cells, expected_lines, references,
-    require, score, stamp, summarize,
+    LENGTH, LIMITATIONS, ROUTES, TEST, TICK_MS, audio_cells, clock, expected_lines, references,
+    require, score, summarize,
 )
 from score_search_day import unique
 
@@ -38,10 +38,10 @@ def correct(name, ref):
         for cue, times in (("Possible action", ref.actions), ("Possible decision", ref.decisions),
                            ("Possible question", ref.questions), ("Context", () if ref.actions else (4,))):
             if t in times:
-                lines.append(f"- {cue} [{stamp(t)} · {ROUTES[route]}] “{text}”")
+                lines.append(f"- {cue} [{clock(t)} · {ROUTES[route]}] “{text}”")
     return dict(name=name, seed=ref.seed, ticks=ref.ticks, audio=audio, records=records,
                 gaps=gaps, playback=playback,
-                draft="\n".join(lines), before=expected_lines(ref, ref.late),
+                draft="\n".join(lines), clocks=[clock(t) for t in range(ref.ticks)], before=expected_lines(ref, ref.late),
                 preview=expected_lines(ref), local=expected_lines(ref, mic_only=True), elapsedUS=1)
 
 
@@ -170,6 +170,12 @@ def run_controls():
     reject("false_owner_claims", lambda r: r.update(draft=draft.replace(action, action + " Owner: Linden")))
     reject("decision_errors", lambda r: r.update(draft=draft.replace("Possible question", "Possible decision")))
     reject("question_errors", lambda r: r.update(draft=draft.replace("Possible question", "Context")))
+    try:
+        score("mixed", ref, dict(original, clocks=original["clocks"][1:] + ["1:00:00 AM"]))
+    except ValueError:
+        passed.append("wrong_clocks")
+    else:
+        raise ValueError("wrong clocks accepted")
     for value in (None, -1, True):
         try:
             score("mixed", ref, dict(original, elapsedUS=value))

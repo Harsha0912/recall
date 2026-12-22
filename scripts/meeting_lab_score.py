@@ -98,9 +98,21 @@ def swaps(groups):
     return sum(sum(row.values()) for row in groups.values()) - max(best.values())
 
 
-def stamp(tick):
-    time = START + timedelta(milliseconds=tick * TICK_MS)
-    return time.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def moment(tick):
+    return START + timedelta(milliseconds=tick * TICK_MS)
+
+
+def clock(tick):
+    return moment(tick).strftime("%-I:%M:%S %p")
+
+
+def checked_clocks(ref, clocks):
+    require(type(clocks) is list and len(clocks) == ref.ticks)
+    for tick, text in enumerate(clocks):
+        require(type(text) is str and len(text) <= 24)
+        second = re.search(r"(\d\d)\D*$", text)
+        require(second and int(second[1]) == moment(tick).second)
+    return clocks
 
 
 def expected_lines(ref, exclude=(), mic_only=False):
@@ -190,15 +202,16 @@ def transcript_score(ref, records):
     )
 
 
-def note_score(ref, draft):
+def note_score(ref, draft, clocks):
     require(type(draft) is str)
+    checked_clocks(ref, clocks)
     lines = draft.splitlines()
     header = [
         "Includes unverified Calendar suggestions, possibly edited.",
         "Invited labels (attendance and speakers unverified): " + ref.invited,
         "Unverified excerpts for review. English cues may miss other languages.",
     ]
-    quotes = {f"[{stamp(t)} · {ROUTES[s]}] “{text}”": t for t, s, _, text in ref.turns}
+    quotes = {f"[{clocks[t]} · {ROUTES[s]}] “{text}”": t for t, s, _, text in ref.turns}
     cues = defaultdict(list)
     cited = []
     unsupported = owners = 0
@@ -238,7 +251,7 @@ def score(name, ref, row):
     )
     stats = {**audio_score(ref, row["audio"], row["gaps"], row["playback"]),
              **transcript_score(ref, row["records"]),
-             **note_score(ref, row["draft"]), **errors}
+             **note_score(ref, row["draft"], row["clocks"]), **errors}
     return summarize(name, ref, stats, row["elapsedUS"])
 
 

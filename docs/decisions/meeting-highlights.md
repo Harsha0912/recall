@@ -1,6 +1,6 @@
 # Start meeting notes with unverified excerpts
 
-The draft uses only the masked lines supplied by the meeting preview. Each quote keeps its UTC timestamp and audio source so the reader can check it. The warning travels with the draft when copied. A partial preview gets an additional warning. Without usable lines, the draft stays empty.
+The draft uses only the masked lines supplied by the meeting preview. Each quote keeps its time, by the Mac's clock, and audio source so the reader can check it. The warning travels with the draft when copied. A partial preview gets an additional warning. Without usable lines, the draft stays empty.
 
 Question marks take priority over English phrases that suggest decisions or actions. The draft keeps the first two distinct matches per category in input order. If fewer than three match, it adds context up to three excerpts total. Repeated text keeps its first source, ignoring case and whitespace differences.
 

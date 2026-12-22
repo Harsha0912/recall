@@ -176,6 +176,11 @@ struct MeetingLabTests {
             "records": rows, "before": lines(before),
             "preview": lines(preview), "local": lines(local), "draft": exported,
             "elapsedUS": elapsed,
+            "clocks": (0..<script.ticks).map {
+                MeetingNotesRange.clock(
+                    start.addingTimeInterval(Double($0) * MeetingLabScript.seconds)
+                )
+            },
         ])
     }
 

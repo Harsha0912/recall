@@ -3,6 +3,10 @@ import Testing
 
 @testable import RecallApp
 
+private func clock(_ second: Double) -> String {
+    MeetingNotesRange.clock(Date(timeIntervalSince1970: second))
+}
+
 private func excerptLine(_ quote: String, _ second: Int = 0, stream: String = "Microphone")
     -> MeetingNotesLine
 {
@@ -26,9 +30,9 @@ private func excerptLine(_ quote: String, _ second: Int = 0, stream: String = "M
     #expect(
         draft == """
             Unverified excerpts for review. English cues may miss other languages.
-            - Possible decision [1970-01-01T00:00:01.000Z · Microphone] “We decided not to ship.”
-            - Possible action [1970-01-01T00:00:02.000Z · System audio] “I’ll ask [REDACTED] first.”
-            - Possible question [1970-01-01T00:00:03.000Z · Microphone] “We agreed to wait?”
+            - Possible decision [\(clock(1)) · Microphone] “We decided not to ship.”
+            - Possible action [\(clock(2)) · System audio] “I’ll ask [REDACTED] first.”
+            - Possible question [\(clock(3)) · Microphone] “We agreed to wait?”
             """
     )
 }
@@ -45,7 +49,19 @@ private func excerptLine(_ quote: String, _ second: Int = 0, stream: String = "M
     #expect(draft.contains("“Über  zwei Wochen.”"))
     #expect(!draft.contains("System audio"))
     #expect(draft.contains("“まだ送らないでください。”"))
-    #expect(draft.contains("Possible question [1970-01-01T00:00:03.000Z · Microphone] “متى نبدأ؟”"))
+    #expect(draft.contains("Possible question [\(clock(3)) · Microphone] “متى نبدأ؟”"))
+}
+
+@Test func quotesCarryAShortLocalTimeAndAnEmptyDraftStaysEmpty() {
+    let time = Date(timeIntervalSince1970: 1_700_000_001.2)
+    let text = MeetingNotesRange.clock(time)
+    #expect(text.count <= 16 && !text.contains("2023") && !text.contains(".200"))
+    #expect(text == time.formatted(.dateTime.hour().minute().second()))
+    var draft = MeetingNotesDraft()
+    draft.occasion = "Webex, today"
+    #expect(draft.export.isEmpty)
+    draft.notes = "Order the ninety"
+    #expect(draft.export.contains("Webex, today") && draft.export.hasSuffix("Order the ninety"))
 }
 
 @Test func highlightsSkipUnusableLinesWithoutClipping() {
