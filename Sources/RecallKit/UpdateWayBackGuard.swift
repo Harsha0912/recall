@@ -179,6 +179,7 @@ package struct UpdateWayBackGuard {
     }
 
     private func choicesAreSaved(_ record: UpdateWayBack.Record) throws {
+        try store.settingsCanBeSaved()
         guard let status = platform.status(), status.holdsUnsavedChoice,
             status.writtenAt >= record.savedAt.addingTimeInterval(-1)
         else { return }

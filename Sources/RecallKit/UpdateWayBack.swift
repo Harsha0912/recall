@@ -43,7 +43,7 @@ package struct UpdateWayBack: Sendable {
             case .settingsChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because it can’t read a setting that \(failed) saved and might record or share something you chose to keep out. Your history is still on this Mac. Install the newest Recall when it’s available."
             case .choiceNotSaved:
-                "Recall \(failed) didn’t start properly. Recall didn’t go back to \(version), because your last change to recording isn’t saved yet and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
+                "Recall \(failed) didn’t start properly. Recall didn’t go back to \(version), because your last change to recording may not be saved and \(version) might record something you chose to keep out. Your history is still on this Mac. Free up some disk space, then open Recall."
             case .historyChanged:
                 "Recall \(failed) didn’t start, and nothing is being recorded. Recall didn’t go back to \(version), because \(failed) may have changed how your history is stored and \(version) might not read it safely. Your history is still on this Mac. Don’t delete Recall’s data. Install the newest Recall when it’s available."
             case .couldNotGoBack:
@@ -185,6 +185,19 @@ package struct UpdateWayBack: Sendable {
         guard Self.settingNames(in: directory).allSatisfy(known.contains) else {
             throw Failure.settingsChanged
         }
+    }
+
+    package func settingsCanBeSaved() throws {
+        let probe = folder.deletingLastPathComponent()
+            .appendingPathComponent(".way-back-\(UUID().uuidString)")
+        let descriptor = open(probe.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Failure.choiceNotSaved }
+        defer { unlink(probe.path) }
+        let block = [UInt8](repeating: 1, count: 4_096)
+        let written = write(descriptor, block, block.count)
+        let flushed = fsync(descriptor) == 0
+        close(descriptor)
+        guard written == block.count, flushed else { throw Failure.choiceNotSaved }
     }
 
     static func settingNames(in directory: URL) -> [String] {

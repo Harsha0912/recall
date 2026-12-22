@@ -902,6 +902,23 @@ private final class World {
         #expect(world.told == [result?.line])
     }
 
+    @Test func nothingIsStoppedWhenTheDataFolderCannotBeWritten() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        update(rig, world) {
+            world.process = 20
+            world.report(20, open: false, state: .error)
+            chmod(rig.data.path, 0o500)
+        }
+        defer { chmod(rig.data.path, 0o700) }
+
+        #expect(try run(rig, world)?.outcome == .choiceNotSaved)
+        #expect(rig.installed == "1.1.0")
+        #expect(world.stopped.isEmpty)
+        #expect(rig.store.result()?.outcome == .choiceNotSaved)
+    }
+
     @Test func aPauseMadeWhileGoingBackStopsTheSwap() throws {
         let rig = try Rig()
         _ = try rig.prepare()

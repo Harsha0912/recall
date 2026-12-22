@@ -16,7 +16,7 @@ If the install itself fails and Recall isn't running, the guard opens the versio
 
 The guard compares `RecallSchemaVersion` in both apps. If they differ, or it can't read the new one, it never goes back, because the new version may have changed how history is stored. It keeps the new version and shows a message instead. The same goes for settings. If `config.json` or `control.json` holds something this version can’t read, it stays away, because it could record or share something the person had since kept out. Recall already refuses a `config.json` with any name it doesn’t know. In `control.json` only top-level names and unreadable values are noticed. Going back never touches the data folder’s history or settings.
 
-A pause that Recall holds only in memory, because it couldn't be saved, would end if the app were replaced. The app then sets `holdsUnsavedChoice` in its status, and the guard neither stops nor replaces it.
+A pause that Recall holds only in memory, because it couldn't be saved, would end if the app were replaced. The app then sets `holdsUnsavedChoice` in its status, and the guard neither stops nor replaces it. The same goes when the data folder can’t be written to, because the status could be out of date then.
 
 The guard never opens the library or reads the Keychain. Signed releases are all on schema 10 today, so this doesn't happen yet. Before the first release that changes the schema, Recall must also say so before the update starts.
 
