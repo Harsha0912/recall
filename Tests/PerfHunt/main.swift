@@ -37,6 +37,8 @@ case "writes":
     try WriteRuns.all()
 case "reload":
     try await WriteRuns.reload()
+case "release":
+    try await ReleaseRuns.run(Array(words.dropFirst()))
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":
