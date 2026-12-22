@@ -35,7 +35,8 @@ PATCH
     swift build --disable-keychain -c release --product LongSeed > "$work/seed.log" 2>&1 || { grep error: "$work/seed.log" | head; tail -3 "$work/seed.log"; finish 26; }
     bin=$(swift build --disable-keychain -c release --show-bin-path)
     printf '#!/bin/bash\nexec "%s/LongSeed" "$@"\n' "$bin" > "$work/seed" && chmod +x "$work/seed" || finish 26
-    "$work/seed" 2>&1 | grep -q "Only for cloud Macs" || { echo "THE HISTORY FILLER DOES NOT START"; "$work/seed" 2>&1 | head -c 600; finish 26; }
+    said=$("$work/seed" 2>&1)
+    case "$said" in *"Only for cloud Macs"*) ;; *) echo "THE HISTORY FILLER DOES NOT START"; echo "${said:0:600}"; finish 26 ;; esac
 fi
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o "$work/hands" 2>&1 | grep error: && finish 25
 bundle="$work/Call.app/Contents"
