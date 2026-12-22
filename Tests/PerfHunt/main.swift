@@ -43,6 +43,10 @@ case "release":
     try await ReleaseRuns.run(Array(words.dropFirst()))
 case "helper":
     try await HelperRuns.run()
+case "keep":
+    try await HelperRuns.keep(words[1])
+case "same":
+    try HelperRuns.same()
 case "hold":
     VideoRuns.hold(width: Int(number(1, 2_056)), height: Int(number(2, 1_328)))
 case "stages":

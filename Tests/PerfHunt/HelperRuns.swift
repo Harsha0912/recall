@@ -100,4 +100,72 @@ enum HelperRuns {
         let same = zip(mine, theirs).count { $0 == $1 }
         return "worst_difference \(worst) same_top10 \(same) of \(theirs.count)"
     }
+
+    static func file(_ name: String) -> URL {
+        let root = ProcessInfo.processInfo.environment["PERF_DIR"] ?? NSTemporaryDirectory()
+        return URL(fileURLWithPath: root).appendingPathComponent("same-\(name).json")
+    }
+
+    static func manyTexts() -> [String] {
+        (0..<400).flatMap { serial in
+            Scene.allCases.map { scene in
+                var maker = ScreenMaker(scene, serial: serial)
+                let text = maker.next(at: day0.addingTimeInterval(Double(serial) * 60)).text
+                return String(text.dropFirst((serial % 9) * 170).prefix(120 + (serial * 37) % 1_080))
+            }
+        }
+    }
+
+    static func manyQuestions() -> [String] {
+        var random = Seeded(state: 77)
+        return questions + (0..<290).map { _ in
+            (0..<(1 + Int(random.next() % 7))).map { _ in
+                ScreenMaker.words[Int(random.next() % UInt64(ScreenMaker.words.count))]
+            }.joined(separator: " ")
+        }
+    }
+
+    static func keep(_ name: String) async throws {
+        let engine: any EmbeddingEngine = try TextRuns.workerEngine()
+        var vectors: [[Float]] = []
+        for text in manyTexts() { vectors += try await engine.embed([text], as: .document) }
+        for question in manyQuestions() { vectors += try await engine.embed([question], as: .query) }
+        await engine.stop()
+        try JSONEncoder().encode(vectors).write(to: file(name))
+        say("same kept \(name) \(vectors.count)")
+    }
+
+    static func same() throws {
+        let count = manyTexts().count
+        let old = try JSONDecoder().decode([[Float]].self, from: Data(contentsOf: file("before")))
+        let new = try JSONDecoder().decode([[Float]].self, from: Data(contentsOf: file("after")))
+        func best(_ queries: ArraySlice<[Float]>, _ documents: ArraySlice<[Float]>) -> [[(Int, Float)]] {
+            queries.map { query in
+                Array(
+                    documents.enumerated().map { ($0.offset, VectorMath.dot(query, $0.element)) }
+                        .sorted { ($0.1, -$0.0) > ($1.1, -$1.0) }.prefix(20)
+                )
+            }
+        }
+        let now = best(old[count...], old[..<count])
+        for (name, other) in [
+            ("all_new", best(new[count...], new[..<count])),
+            ("new_search_old_index", best(new[count...], old[..<count])),
+        ] {
+            var orders = 0
+            var sets = 0
+            var widest: Float = 0
+            for (mine, theirs) in zip(other, now) {
+                if mine.map(\.0) == theirs.map(\.0) { orders += 1 }
+                if Set(mine.map(\.0)) == Set(theirs.map(\.0)) { sets += 1 }
+                for (left, right) in zip(mine, theirs) { widest = max(widest, abs(left.1 - right.1)) }
+            }
+            say(
+                "same \(name): searches \(now.count) texts \(count) same_top20_in_order \(orders) "
+                    + "same_top20 \(sets) widest_score_change \(widest)"
+            )
+        }
+        let worst = zip(old, new).flatMap { zip($0, $1).map { abs($0 - $1) } }.max() ?? 9
+        say("same worst_difference \(worst) sizes \(old.count) \(new.count)")
+    }
 }
