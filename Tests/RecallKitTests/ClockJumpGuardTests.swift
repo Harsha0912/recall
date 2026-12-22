@@ -430,6 +430,28 @@ func aMacThatSleptForDaysCleansUpMinutesLater(days: Double) throws {
     #expect(cleanups == 4)
 }
 
+@Test func afterARestartRecallAsksAgainAndDeletesNothing() throws {
+    let history = try ClockHistory()
+    defer { history.remove() }
+    let before = try history.left()
+    var app = history.app()
+    try app.timer(clock: history.truth)
+    let wrong = history.at(30)
+    try app.timer(clock: wrong)
+    #expect(app.jump?.asks == true)
+
+    for day in 1...10 {
+        app = try history.restartedApp()
+        let start = wrong + Double(day) * clockDay
+        for step in 0..<3 {
+            let ran = try app.timer(clock: start + Double(step) * quarter, after: quarter)
+            #expect(!ran)
+            #expect(app.jump?.asks == true)
+        }
+    }
+    #expect(try history.left() == before)
+}
+
 @Test func anUnansweredQuestionNeverCountsAsWaiting() throws {
     let history = try ClockHistory()
     defer { history.remove() }

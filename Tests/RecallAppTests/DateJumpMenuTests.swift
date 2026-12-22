@@ -32,11 +32,14 @@ private func keptLine(_ state: MenuState) -> RecallApp.MenuButton? {
     #expect(asking.menuWarning == nil)
 }
 
-@Test func keepingEverythingHidesTheLineUntilTheDateJumpsAgain() {
+@Test func keepingEverythingHidesTheLineUntilARestartOrAnotherJump() {
     var state = recording(DateJump(days: 365, since: noticed, wait: .anAnswer))
     state.keptAfterJump = noticed
     #expect(keptLine(state) == nil)
     #expect(state.dateJump?.asks == true)
+
+    let restarted = recording(state.dateJump)
+    #expect(keptLine(restarted) != nil)
 
     state.dateJump?.since = noticed.addingTimeInterval(86_400)
     #expect(keptLine(state) != nil)
