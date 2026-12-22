@@ -9,7 +9,8 @@ public enum SinceParser {
         calendar: Calendar = .current
     ) -> Date? {
         var input = text.trimmingCharacters(in: .whitespaces).lowercased()
-        if input.hasSuffix(" ago") {
+        let saysAgo = input.hasSuffix(" ago")
+        if saysAgo {
             input = String(input.dropLast(4)).trimmingCharacters(in: .whitespaces)
         }
         switch input {
@@ -21,7 +22,32 @@ public enum SinceParser {
         default:
             return relativeDate(from: input, now: now) ?? calendarDate(from: input, calendar)
                 ?? clockTime(from: input, now: now, calendar)
+                ?? (saysAgo ? nil : namedDayTime(from: input, now: now, calendar))
         }
+    }
+
+    private static func namedDayTime(
+        from input: String,
+        now: Date,
+        _ calendar: Calendar
+    ) -> Date? {
+        let words = input.split(separator: " ", omittingEmptySubsequences: false)
+        guard words.count == 2, ["today", "yesterday"].contains(words[0]),
+            let time = numbers(in: words[1], separator: ":", widths: [1, 2], [2, 2]),
+            time[0] < 24, time[1] < 60,
+            let day = date(from: String(words[0]), now: now, calendar: calendar)
+        else {
+            return nil
+        }
+        var wanted = calendar.dateComponents([.era, .year, .month, .day], from: day)
+        wanted.hour = time[0]
+        wanted.minute = time[1]
+        guard let found = calendar.date(from: wanted) else { return nil }
+        let back = calendar.dateComponents([.day, .hour, .minute], from: found)
+        guard back.day == wanted.day, back.hour == time[0], back.minute == time[1] else {
+            return nil
+        }
+        return found
     }
 
     private static func clockTime(

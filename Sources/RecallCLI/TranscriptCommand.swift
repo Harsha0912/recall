@@ -31,7 +31,9 @@ struct TranscriptFilters: ParsableArguments {
     func sinceDate(default fallback: String?) throws -> Date? {
         guard let text = since ?? fallback else { return nil }
         guard let date = SinceParser.date(from: text) else {
-            throw ValidationError("Cannot read --since \(text). Try 30m, 2h or today.")
+            throw ValidationError(
+                "Cannot read --since \(text). Try 30m, 2h, today or \"yesterday 10:00\"."
+            )
         }
         return date
     }
