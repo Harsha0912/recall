@@ -1,0 +1,39 @@
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static atomic_long inside, outside, readable, headers;
+static char where[1024];
+static void look(int fd, const void *b, size_t n) {
+  struct stat s;
+  int e = errno;
+  if (fstat(fd, &s) == 0 && S_ISREG(s.st_mode)) {
+    char p[1024] = "?";
+    fcntl(fd, F_GETPATH, p);
+    const char *r = getenv("HUNT_ROOT");
+    atomic_fetch_add(r && strstr(p, r) ? &inside : &outside, (long)n);
+    if (memmem(b, n, "plainmarkerzz", 13) && atomic_fetch_add(&readable, 1) == 0) strlcpy(where, p, sizeof where);
+    if (memmem(b, n, "SQLite format 3", 15)) atomic_fetch_add(&headers, 1);
+  }
+  errno = e;
+}
+__attribute__((destructor)) static void report(void) {
+  const char *f = getenv("HUNT_AUDIT");
+  if (!f) return;
+  FILE *o = fopen(f, "w");
+  if (!o) return;
+  fprintf(o, "%ld MB in the data folder, %ld MB outside, readable writes %ld, plain headers %ld %s\n",
+          atomic_load(&inside) / 1000000, atomic_load(&outside) / 1000000, atomic_load(&readable),
+          atomic_load(&headers), where);
+  fclose(o);
+}
+ssize_t a_pwrite(int fd, const void *b, size_t n, off_t o) { look(fd, b, n); return pwrite(fd, b, n, o); }
+ssize_t a_write(int fd, const void *b, size_t n) { look(fd, b, n); return write(fd, b, n); }
+extern ssize_t write_nc(int, const void *, size_t) __asm("_write$NOCANCEL");
+extern ssize_t pwrite_nc(int, const void *, size_t, off_t) __asm("_pwrite$NOCANCEL");
+#define I(r, o) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } i_##r##_##o = { (void *)r, (void *)o }
+I(a_pwrite, pwrite); I(a_write, write); I(a_write, write_nc); I(a_pwrite, pwrite_nc);
