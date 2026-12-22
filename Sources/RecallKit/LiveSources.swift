@@ -3,20 +3,31 @@ import RecallAudio
 import RecallCore
 import RecallScreen
 import RecallStorage
+import os
 
 public actor LiveSources {
     public struct Report: Equatable, Sendable {
         public var running: Bool
         public var stillStopping: [String]
+        public var trouble: SourceTrouble
     }
 
     public static let stopTimeout: TimeInterval = 10
     static let longestRetryWait: TimeInterval = 15
+    public static let firstStartRetry: TimeInterval = 2
+    public static let longestStartRetry: TimeInterval = 60
 
     private struct Retry {
         let at: Date
         var asks: [(ranges: [ClosedRange<Date>], isWanted: @Sendable () async -> Bool)]
         let task: Task<Void, Never>
+    }
+
+    private struct StartRetry {
+        let run: Int
+        var failures: Int
+        var delay: TimeInterval?
+        var timer: Task<Void, Never>?
     }
 
     public nonisolated let sources: [any CaptureSource]
@@ -31,11 +42,14 @@ public actor LiveSources {
     private var startedControl: RecordingControl?
     private var stillStopping: Set<Int> = []
     private var lateStops: [Int: Task<Void, Never>] = [:]
-    private var reportHandler: (@Sendable (Report) -> Void)?
+    private var changeHandler: (@Sendable () -> Void)?
+    private var startRetries: [Int: StartRetry] = [:]
+    private nonisolated let startRuns = OSAllocatedUnfairLock(initialState: 0)
     private var retry: Retry?
     private var retryDrops = 0
     private let now: @Sendable () -> Date
     private let retryWait: @Sendable (TimeInterval) async -> Void
+    private let startRetryWait: @Sendable (TimeInterval) async throws -> Void
 
     public init(
         sources: [any StatusSource],
@@ -46,6 +60,9 @@ public actor LiveSources {
         now: @escaping @Sendable () -> Date = { Date() },
         retryWait: @escaping @Sendable (TimeInterval) async -> Void = {
             try? await Task.sleep(for: .seconds($0))
+        },
+        startRetryWait: @escaping @Sendable (TimeInterval) async throws -> Void = {
+            try await Task.sleep(for: .seconds($0))
         }
     ) {
         self.reporters = sources
@@ -54,16 +71,22 @@ public actor LiveSources {
         self.onDiscard = onDiscard
         self.now = now
         self.retryWait = retryWait
+        self.startRetryWait = startRetryWait
     }
 
-    public func onReport(_ handler: @escaping @Sendable (Report) -> Void) {
-        reportHandler = handler
+    public func onChange(_ handler: @escaping @Sendable () -> Void) {
+        changeHandler = handler
     }
 
-    public func report() -> Report {
-        Report(
+    public func report() async -> Report {
+        var lines: [String] = []
+        for source in sources where started && SourceTrouble.sources.contains(source.name) {
+            lines.append(await line(of: source).text)
+        }
+        return Report(
             running: started,
-            stillStopping: stillStopping.sorted().map { sources[$0].name }
+            stillStopping: stillStopping.sorted().map { sources[$0].name },
+            trouble: SourceTrouble(lines: lines)
         )
     }
 
@@ -130,6 +153,7 @@ public actor LiveSources {
     }
 
     private func startNow(control: RecordingControl) async {
+        dropStartRetries()
         observation?.cancel()
         let watcher = control.observe { [weak self] _ in
             Task { await self?.follow(control) }
@@ -138,19 +162,103 @@ public actor LiveSources {
         let state = watcher.initial
         handledDiscardRequest = state.discardBuffersRequestedAt
         startedControl = control
-        for (index, source) in sources.enumerated() where !stillStopping.contains(index) {
-            await startOne(source, state: state)
+        for index in sources.indices where !stillStopping.contains(index) {
+            await startOne(index, state: state)
         }
         started = true
     }
 
-    private func startOne(_ source: any CaptureSource, state: RecordingState) async {
-        await source.apply(state)
+    private func startOne(_ index: Int, state: RecordingState) async {
+        await sources[index].apply(state)
+        do {
+            try await sources[index].start()
+            startWorked(index)
+        } catch {
+            startFailed(index, because: error)
+        }
+    }
+
+    public static func startRetryDelay(afterFailures failures: Int) -> TimeInterval {
+        let doublings = Double(max(0, min(failures - 1, 10)))
+        return min(longestStartRetry, firstStartRetry * pow(2, doublings))
+    }
+
+    private func startWorked(_ index: Int) {
+        startRetries.removeValue(forKey: index)?.timer?.cancel()
+        failures[sources[index].name] = nil
+    }
+
+    private func startFailed(_ index: Int, because error: any Error) {
+        failures[sources[index].name] = "\(error)"
+        startRetries[index]?.timer?.cancel()
+        let count = (startRetries[index]?.failures ?? 0) + 1
+        let delay = Self.startRetryDelay(afterFailures: count)
+        let run = startRun
+        let timer = Task { [weak self, startRetryWait] in
+            do { try await startRetryWait(delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.startRetryDue(index, run: run)
+        }
+        startRetries[index] = StartRetry(run: run, failures: count, delay: delay, timer: timer)
+    }
+
+    private var startRun: Int { startRuns.withLock { $0 } }
+
+    public nonisolated func endStartRetries() {
+        startRuns.withLock { $0 += 1 }
+    }
+
+    private func dropStartRetries() {
+        endStartRetries()
+        for retry in startRetries.values { retry.timer?.cancel() }
+        startRetries = [:]
+    }
+
+    private func holdStartRetry(_ index: Int) {
+        guard startRetries[index]?.delay != nil else { return }
+        defer { changeHandler?() }
+        startRetries[index]?.timer?.cancel()
+        startRetries[index]?.timer = nil
+        startRetries[index]?.delay = nil
+    }
+
+    private func startRetryDue(_ index: Int, run: Int) async {
+        await inOrder { await self.startAgain(index, run: run) }
+    }
+
+    private func startAgain(_ index: Int, run: Int) async {
+        guard run == startRun, started, startRetries[index] != nil, let control = startedControl
+        else { return }
+        defer { changeHandler?() }
+        let source = sources[index]
+        var held = currentState(control)
+        guard await source.mayStartAgain(held) else {
+            holdStartRetry(index)
+            return
+        }
+        held.paused = true
+        await source.apply(held)
+        guard run == startRun else { return }
         do {
             try await source.start()
-            failures[source.name] = nil
         } catch {
-            failures[source.name] = "\(error)"
+            if run == startRun { startFailed(index, because: error) }
+            return
+        }
+        guard run == startRun else { return }
+        startWorked(index)
+        let state = currentState(control)
+        guard await source.mayStartAgain(state), run == startRun else { return }
+        await source.apply(state)
+    }
+
+    private func followStartRetries(_ state: RecordingState) async {
+        for index in startRetries.keys.sorted() {
+            if await !sources[index].mayStartAgain(state) {
+                holdStartRetry(index)
+            } else if let retry = startRetries[index], retry.delay == nil {
+                await startAgain(index, run: retry.run)
+            }
         }
     }
 
@@ -165,6 +273,7 @@ public actor LiveSources {
             let state = await self.currentState(control)
             await self.applyNow(state)
             await self.discardIfAsked(state)
+            await self.followStartRetries(state)
         }
     }
 
@@ -345,11 +454,13 @@ public actor LiveSources {
     }
 
     public func stop() async {
+        dropStartRetries()
         await inOrder { await self.stopNow() }
     }
 
     private func stopNow() async {
         dropRetry()
+        dropStartRetries()
         observation?.cancel()
         observation = nil
         started = false
@@ -378,26 +489,37 @@ public actor LiveSources {
         stillStopping.remove(index)
         lateStops[index] = nil
         if started, let control = startedControl {
-            await startOne(sources[index], state: currentState(control))
+            await startOne(index, state: currentState(control))
         }
-        reportHandler?(report())
+        changeHandler?()
     }
 
     public func statusLines() async -> [String] {
         var lines: [String] = []
         for source in reporters {
-            let index = sources.firstIndex { $0 === source }
-            if let index, stillStopping.contains(index) {
-                lines.append(
-                    "\(source.name): stop still running after \(Int(Self.stopTimeout)) s"
-                )
-            } else if let failure = failures[source.name] {
-                lines.append("\(source.name): failed to start: \(failure)")
-            } else {
-                lines.append("\(source.name): \(await source.statusLine())")
+            let line = await line(of: source)
+            lines.append(line.text)
+            if line.isOwn {
                 lines += await source.statusDetails().map { "  " + $0 }
             }
         }
         return lines
+    }
+
+    private func line(of source: any StatusSource) async -> (text: String, isOwn: Bool) {
+        let index = sources.firstIndex { $0 === source }
+        if let index, stillStopping.contains(index) {
+            return (
+                "\(source.name): stop still running after \(Int(Self.stopTimeout)) s", false
+            )
+        }
+        if let failure = failures[source.name] {
+            let next = index.flatMap { startRetries[$0] }.map { retry in
+                retry.delay.map { ", trying again in \(Int($0.rounded(.up))) s" }
+                    ?? ", trying again when recording resumes"
+            }
+            return ("\(source.name): failed to start: \(failure)\(next ?? "")", false)
+        }
+        return ("\(source.name): \(await source.statusLine())", true)
     }
 }

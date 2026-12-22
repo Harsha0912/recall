@@ -59,4 +59,9 @@ public actor AwayAwareSource: CaptureSource {
     public func askToSaveBuffered(capturedIn ranges: [ClosedRange<Date>]) async -> EarlySaveAnswer {
         await wrapped.askToSaveBuffered(capturedIn: ranges)
     }
+
+    public func mayStartAgain(_ state: RecordingState) async -> Bool {
+        guard gate.audioEpoch != nil else { return false }
+        return await wrapped.mayStartAgain(gate.adjusted(state))
+    }
 }
