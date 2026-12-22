@@ -121,7 +121,7 @@ class Rig:
             source = self.work / f"{name}.c"
             source.write_text(program)
             run("clang", "-arch", "arm64", "-mmacosx-version-min=14.0", "-o", app / "Contents/MacOS/RecallApp", source)
-        identity = self.identities[signer]
+        identity = "-" if signer == "none" else self.identities[signer]
         sparkle = app / "Contents/Frameworks/Sparkle.framework"
         for path, extra in (
             (sparkle / "Versions/B/Autoupdate", ["--identifier", "org.sparkle-project.Sparkle.Autoupdate"]),
@@ -473,4 +473,5 @@ def main(names):
     stop()
 
 
-main(sys.argv[1:])
+if __name__ == "__main__":
+    main(sys.argv[1:])
