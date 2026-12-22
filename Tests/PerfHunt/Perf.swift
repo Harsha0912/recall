@@ -15,6 +15,7 @@ struct Perf {
 
     static func main() async throws {
         setvbuf(stdout, nil, _IOLBF, 0)
+        if try await Split.run(arguments) { return }
         precondition(folder.path.contains("recallperf"))
         switch arguments[1] {
         case "gen":

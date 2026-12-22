@@ -15,7 +15,8 @@ struct PerfKeys: KeyStore, Sendable {
 }
 
 struct PerfEngine: EmbeddingEngine {
-    static let model = "perf-standin@00000000"
+    static let model =
+        ProcessInfo.processInfo.environment["PERF_MODEL"] ?? "perf-standin@00000000"
     let modelID = PerfEngine.model
     static let size =
         ProcessInfo.processInfo.environment["PERF_DIMENSIONS"].flatMap(Int.init) ?? 384
@@ -52,6 +53,9 @@ enum PerfText {
         } while rest > 0
         return word + (index % 3 == 0 ? "s" : "")
     }
+
+    static let blocks =
+        ProcessInfo.processInfo.environment["PERF_BLOCKS"].flatMap(Int.init) ?? 3
 
     static func word(_ random: inout PerfRandom) -> String {
         if Int.random(in: 0..<20, using: &random) == 0 {
@@ -114,7 +118,7 @@ enum PerfHistory {
             let at = end.addingTimeInterval(-Double(perDay - index) * gap)
             let app = apps[Int.random(in: 0..<apps.count, using: &random)]
             var text = ""
-            for _ in 0..<3 { text += pool[Int.random(in: 0..<pool.count, using: &random)] }
+            for _ in 0..<PerfText.blocks { text += pool[Int.random(in: 0..<pool.count, using: &random)] }
             for _ in 0..<3 { text += PerfText.line(&random) }
             var url: String?
             if app == "Safari" {
