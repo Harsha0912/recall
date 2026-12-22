@@ -10,6 +10,7 @@ struct BackupLine: Equatable, Sendable {
 
     var id: UUID
     var place: String
+    var deletions = 0
     var restoredFrom: Source?
 
     private static let tables = """
@@ -17,32 +18,42 @@ struct BackupLine: Equatable, Sendable {
             only INTEGER PRIMARY KEY CHECK (only = 1),
             line TEXT NOT NULL,
             place TEXT NOT NULL,
+            deletions INTEGER NOT NULL,
             source_line TEXT,
             source_backup TEXT
         );
         CREATE TABLE IF NOT EXISTS backup_started (
             position INTEGER PRIMARY KEY,
             id TEXT NOT NULL UNIQUE,
-            finished INTEGER NOT NULL DEFAULT 0
+            deletions INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS backup_deletions (
+            number INTEGER PRIMARY KEY,
+            started_at REAL NOT NULL,
+            ended_at REAL NOT NULL,
+            moments BLOB NOT NULL
         );
         DELETE FROM backup_started;
+        DELETE FROM backup_deletions;
         """
 
     static func read(from database: Database) throws -> BackupLine? {
         guard try Schema.hasTable("backup_line", in: database) else { return nil }
         let row = try database.prepare(
-            "SELECT line, place, source_line, source_backup FROM backup_line"
+            "SELECT line, place, source_line, source_backup, deletions FROM backup_line"
         )
         guard try row.step() else { return nil }
         guard let id = row.string(at: 0).flatMap(UUID.init), let place = row.string(at: 1) else {
             throw StorageError.corruptRow("backup line")
         }
+        let deletions = row.int(at: 4)
         guard let line = row.optionalString(at: 2).flatMap(UUID.init),
             let backup = row.optionalString(at: 3).flatMap(UUID.init)
-        else { return BackupLine(id: id, place: place) }
+        else { return BackupLine(id: id, place: place, deletions: deletions) }
         return BackupLine(
             id: id,
             place: place,
+            deletions: deletions,
             restoredFrom: Source(line: line, backup: backup)
         )
     }
@@ -55,8 +66,8 @@ struct BackupLine: Equatable, Sendable {
         try database.execute(tables)
         let insert = try database.prepare(
             """
-            INSERT OR REPLACE INTO backup_line (only, line, place, source_line, source_backup)
-            VALUES (1, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO backup_line (only, line, place, deletions, source_line, source_backup)
+            VALUES (1, ?, ?, 0, ?, ?)
             """
         )
         try insert.bind(UUID().uuidString, at: 1)
@@ -108,24 +119,25 @@ extension RecallDatabase {
         }
     }
 
-    func noteBackupFinished(_ id: UUID) throws {
+    func noteBackupFinished(_ id: UUID, covering deletions: Int) throws {
         try inTransaction {
             let update = try database.prepare(
-                "UPDATE backup_started SET finished = 1 WHERE id = ?"
+                "UPDATE backup_started SET deletions = ?2 WHERE id = ?1"
             )
             try update.bind(id.uuidString, at: 1)
+            try update.bind(deletions, at: 2)
             _ = try update.step()
         }
     }
 
     func startedBackups() throws -> [UUID] {
-        try database.locked { try startedBackups(finishedOnly: false) }
+        try database.locked { try readStartedBackups() }
     }
 
     func forgetBackups(except kept: Set<UUID>) throws {
         try inTransaction {
             let delete = try database.prepare("DELETE FROM backup_started WHERE id = ?")
-            for id in try startedBackups(finishedOnly: false) where !kept.contains(id) {
+            for id in try readStartedBackups() where !kept.contains(id) {
                 try delete.reset()
                 try delete.bind(id.uuidString, at: 1)
                 _ = try delete.step()
@@ -143,21 +155,39 @@ extension RecallDatabase {
 
     private func startLine(after line: BackupLine?) throws -> BackupLine {
         var source = line?.restoredFrom
-        if let line, let last = try startedBackups(finishedOnly: true).last {
-            source = BackupLine.Source(line: line.id, backup: last)
+        var covered = 0
+        if let line, let last = try lastFinishedBackup() {
+            source = BackupLine.Source(line: line.id, backup: last.id)
+            covered = last.deletions
         }
+        let waiting = try deletionsWaitingForBackup().filter { $0.number > covered }
         try BackupLine.start(in: database, at: fileURL, restoredFrom: source)
+        for (index, var deletion) in waiting.enumerated() {
+            deletion.number = index + 1
+            try saveDeletion(deletion)
+        }
         guard let started = try BackupLine.read(from: database) else {
             throw StorageError.corruptRow("backup line")
         }
         return started
     }
 
-    private func startedBackups(finishedOnly: Bool) throws -> [UUID] {
-        let rows = try database.prepare(
-            "SELECT id FROM backup_started WHERE finished >= ? ORDER BY position"
+    private func lastFinishedBackup() throws -> (id: UUID, deletions: Int)? {
+        let row = try database.prepare(
+            """
+            SELECT id, deletions FROM backup_started
+            WHERE deletions IS NOT NULL ORDER BY position DESC LIMIT 1
+            """
         )
-        try rows.bind(finishedOnly ? 1 : 0, at: 1)
+        guard try row.step() else { return nil }
+        guard let id = row.string(at: 0).flatMap(UUID.init) else {
+            throw StorageError.corruptRow("backup")
+        }
+        return (id, row.int(at: 1))
+    }
+
+    private func readStartedBackups() throws -> [UUID] {
+        let rows = try database.prepare("SELECT id FROM backup_started ORDER BY position")
         var ids: [UUID] = []
         while try rows.step() {
             guard let id = rows.string(at: 0).flatMap(UUID.init) else {

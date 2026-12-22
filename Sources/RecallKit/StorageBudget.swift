@@ -367,7 +367,7 @@ public struct StorageBudget: Sendable {
         let wanted = Int((excess + perRecord - 1) / perRecord)
         let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
         let witnesses = Set(try coverage.localOnly(endedBefore: .distantFuture).flatMap(\.files))
-        let deleted = try database.deleteRecords(from: .distantPast, to: end)
+        let deleted = try database.deleteRecords(from: .distantPast, to: end, automatic: true)
         let video = deleted.videoSegments.filter { !witnesses.holdsWitness(of: $0) }
         report.textRecords += deleted.moments + deleted.transcriptSegments
         report.videoSegments += video

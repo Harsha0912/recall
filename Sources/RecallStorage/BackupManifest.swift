@@ -19,6 +19,7 @@ struct BackupManifest: Codable, Equatable, Sendable {
     var number: Int
     var madeAt: Date
     var schema: Int
+    var deletions: Int
     var parts: [Part]
     var settings: Data?
 
@@ -78,6 +79,9 @@ public struct BackupChoice: Equatable, Sendable, Identifiable {
 public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConvertible {
     case anotherIsRunning
     case deletionUnfinished
+    case deletedMeanwhile
+    case deletionsUnreadable
+    case backupReplaced
     case keysDoNotMatch
     case settingsUnreadable
     case diskCannotClone
@@ -99,6 +103,13 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
         case .anotherIsRunning: "Recall is already making or restoring a backup."
         case .deletionUnfinished:
             "Recall is still scrubbing something you deleted. The backup will wait for that."
+        case .deletedMeanwhile:
+            "Something was deleted while the backup ran. Recall stopped it and will start again."
+        case .backupReplaced:
+            "Another Mac finished a newer backup while this one was being restored. Try again."
+        case .deletionsUnreadable:
+            "Recall cannot read the list of what you deleted after this backup was made. "
+                + "It stopped so that deleted history does not come back."
         case .keysDoNotMatch: "The recovery key file does not match this history."
         case .settingsUnreadable:
             "config.json has a mistake, so a backup could not be restored. Fix it first."
