@@ -497,13 +497,13 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
     #expect(buttons(entries).first { $0.action == .openSearchPage }?.isEnabled == true)
     let details = infoLines(SettingsSection.diagnostics.entries(for: state))
     #expect(Array(details.suffix(state.sourceLines.count)) == state.sourceLines)
-    #expect(details.contains("Screen Recording Unavailable"))
+    #expect(details.contains("Screen Recording Access Needed"))
     #expect(details.contains("Shortcut conflict"))
     #expect(details.contains("Drive is full."))
     state.sourceLines.removeFirst()
     #expect(state.menuWarning?.action == .settings(.diagnostics))
     state.lastTick = .needsPermission
-    #expect(state.menuStatus == "Accessibility Unavailable")
+    #expect(state.menuStatus == "Accessibility Access Needed")
     #expect(state.menuWarning?.action == .settings(.permissions))
     state.openFailure = "synthetic failure"
     #expect(state.menuWarning?.action == .retry)
@@ -585,7 +585,7 @@ private func infoLines(_ entries: [MenuEntry]) -> [String] {
 
 @Test(arguments: [
     (
-        "Audio: mic needs Microphone permission, system recording", "Microphone Unavailable",
+        "Audio: mic needs Microphone permission, system recording", "Microphone Access Needed",
         SettingsSection.permissions
     ),
     (
