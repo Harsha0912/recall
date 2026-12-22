@@ -595,15 +595,17 @@ struct MeetingEndTests {
         let reported = OSAllocatedUnfairLock<[Int]>(initialState: [])
         duringSave.withLock {
             $0 = { [reports = call.reports] in
-                let count = reports.withLock { $0.count }
-                reported.withLock { $0.append(count) }
+                let before = reports.withLock { $0.count }
+                Thread.sleep(forTimeInterval: 0.1)
+                let after = reports.withLock { $0.count }
+                reported.withLock { $0 += [before, after] }
             }
         }
         try await call.talk()
         if kind == .busyOnce { try writer.database.execute("BEGIN IMMEDIATE") }
         call.hangUp()
         #expect(await call.report() == (kind != .diskFull))
-        #expect(reported.withLock { $0 } == [0])
+        #expect(reported.withLock { $0 } == [0, 0])
         #expect(try call.saved().count == (kind == .diskFull ? 0 : 1))
         await call.close()
     }
