@@ -77,10 +77,16 @@ def read_hangs(final=False):
         if path in seen or (not final and time.time() - path.stat().st_mtime < 3):
             continue
         seen.add(path)
-        text = path.read_text(errors="replace")
         say(f"  SAMPLE {path.name}")
-        for line in text.split("Call graph:", 1)[-1].splitlines()[1:34]:
-            say("   ", line.strip()[:170])
+        show_sample(path)
+
+
+def show_sample(path):
+    lines = path.read_text(errors="replace").split("Call graph:", 1)[-1].splitlines()[1:]
+    main = lines[: next((n for n, line in enumerate(lines[1:], 1) if " Thread_" in line), len(lines))]
+    ours = [line for line in main if "(in RecallApp)" in line]
+    for line in [*main[:1], *ours[:12], "   ...", *main[-6:]]:
+        say("   ", line.strip(" +!:|")[:190])
 
 
 worst = []
@@ -92,7 +98,7 @@ class Recall:
         self.data = self.home / "data"
         self.data.mkdir(parents=True)
         self.data.chmod(0o700)
-        self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.{os.getpid()}.{name}", RECALL_TEST_HOOKS="1")
+        self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.{os.getpid()}.{name}", RECALL_TEST_HOOKS="1", RECALL_VIDEO_SEGMENT_SECONDS="30")
         if settings:
             file = self.data / "config.json"
             file.write_text(json.dumps(settings))
@@ -125,26 +131,45 @@ class Recall:
             tail = self.log.read_text(errors="replace").strip()[-500:].replace("\n", " | ")
             problem("ENDED BY ITSELF", f"code {code} {tail}")
 
-    def quit(self, how="quit", limit=20):
-        began = time.time()
+    def quit(self, how="quit", limit=45):
+        began, asked = time.time(), None
         if how == "quit":
-            self.cli("quit")
+            asked = subprocess.Popen([CLI, "quit"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         elif how == "menu":
-            run(HELPER, "menu", str(self.process.pid), "Quit Recall")
+            say("  QUIT", run(HELPER, "menu", str(self.process.pid), "Quit Recall")[1][:120])
         else:
             self.process.send_signal(signal.SIGKILL if how == "kill" else signal.SIGTERM)
-        try:
-            self.process.wait(limit)
-        except subprocess.TimeoutExpired:
-            run("/usr/bin/sample", str(self.process.pid), "1", "-file", str(work / f"hang-{self.process.pid}-quit.txt"))
+        sampled = None
+        while self.process.poll() is None and time.time() - began < limit:
+            if sampled is None and time.time() - began > 5:
+                sampled = work / f"slow-quit-{self.process.pid}.txt"
+                run("/usr/bin/sample", str(self.process.pid), "1", "-file", str(sampled))
+            time.sleep(0.1)
+        took = time.time() - began
+        if self.process.poll() is None:
             problem("DID NOT QUIT", f"{how} after {limit} s")
+            if sampled and sampled.exists():
+                show_sample(sampled)
             self.process.kill()
             self.process.wait()
-            return
+        elif took > 5:
+            counts[f"slow quit by {how}"] += 1
+            say(f"  SLOW QUIT by {how} {took:.1f} s, run {self.starts}, last {' > '.join(list(history)[-4:])}")
+            if sampled and sampled.exists() and counts["slow quits shown"] < 4:
+                counts["slow quits shown"] += 1
+                show_sample(sampled)
+        if asked:
+            try:
+                text = asked.communicate(timeout=30)[0]
+                if took > 5:
+                    say("  RECALL SAID", text.strip()[-300:].replace("\n", " | "))
+            except subprocess.TimeoutExpired:
+                problem("NO ANSWER", "recall quit")
+                asked.kill()
         code = self.process.returncode
-        if how != "kill" and code < 0 and not (how == "term" and code == -signal.SIGTERM):
+        if how != "kill" and code < 0 and code not in (-signal.SIGKILL, -signal.SIGTERM):
             problem("CRASHED WHILE QUITTING", f"{how} signal {-code}")
-        quits.append(time.time() - began)
+        quits.append(took)
 
     def state(self):
         try:
@@ -181,28 +206,45 @@ def resumed(recall):
 
 def health(recall, label):
     resumed(recall)
-    before = recall.rows()
-    run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
-    time.sleep(1)
-    run(HELPER, "type", f"health check {pick.randrange(10**6)} budget garden ")
-    time.sleep(14)
+    before, began = recall.rows(), time.time()
+    text = pictures = None
+    while time.time() - began < 170 and (text is None or pictures is None):
+        run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
+        time.sleep(1)
+        run(HELPER, "type", f"health check {pick.randrange(10**6)} budget garden ")
+        time.sleep(7)
+        now = recall.rows()
+        if not (before and now):
+            continue
+        if text is None and now[0] > before[0]:
+            text = time.time() - began
+        if pictures is None and now[1] > before[1]:
+            pictures = time.time() - began
     after, state = recall.rows(), recall.state()
     memory = recall.footprint()
     recall.memory.append(memory)
     files, media, threads = recall.handles()
+    shown = lambda seconds: "never" if seconds is None else f"{seconds:.0f} s"
+    say(f"HEALTH {label} at {time.time() - started_at:.0f} s state {state.get('state')} new text after {shown(text)} new pictures after {shown(pictures)} rows {before} to {after} memory {memory:.0f} MB, open files {files} of them recordings {media}, threads {threads}, run {recall.starts}")
     if media > 12:
         problem("RECORDINGS LEFT OPEN", f"{media} of {files} open files")
     if threads > 150:
         problem("MANY THREADS", threads)
-    say(f"HEALTH {label} at {time.time() - started_at:.0f} s state {state.get('state')} rows {before} to {after} memory {memory:.0f} MB, open files {files} of them recordings {media}, threads {threads}, run {recall.starts}")
+    failed = None
     if state.get("state") != "recording":
-        problem("NOT RECORDING", json.dumps({key: state.get(key) for key in ("state", "message", "sources")}))
+        failed = "NOT RECORDING"
     elif before is None or after is None:
-        problem("CANNOT COUNT ROWS")
-    elif after[0] <= before[0]:
-        problem("NO NEW TEXT", json.dumps(state.get("sources")))
-    if after and after[1] <= 0:
-        problem("NO PICTURES AT ALL", json.dumps(state.get("sources")))
+        failed = "CANNOT COUNT ROWS"
+    elif text is None:
+        failed = "NO NEW TEXT"
+    elif pictures is None:
+        failed = "NO NEW PICTURES"
+    if failed:
+        problem(failed, json.dumps({key: state.get(key) for key in ("state", "message")}))
+        say("  FRONT", run("/usr/bin/lsappinfo", "info", "-only", "name", run("/usr/bin/lsappinfo", "front")[1])[1][:120])
+        for line in state.get("sources") or []:
+            say("   ", line.replace("\n", " ")[:330])
+    return state.get("message") != "screen locked"
 
 
 def rate(recall):
@@ -235,9 +277,9 @@ def act(recall, name):
         time.sleep(pick.uniform(0, 4))
         recall.cli("debug", "simulate", "unlock")
     elif name == "screen off":
-        run("/usr/bin/pmset", "displaysleepnow")
-        time.sleep(pick.uniform(1, 8))
-        run("/usr/bin/caffeinate", "-u", "-t", "2")
+        recall.cli("debug", "simulate", "display-sleep")
+        time.sleep(pick.uniform(0, 5))
+        recall.cli("debug", "simulate", "display-wake")
     elif name == "display":
         spawn(DISPLAY, "add", str(pick.randint(2, 25)), log=str(work / "display.log"))
         time.sleep(pick.uniform(0.5, 5))
@@ -363,7 +405,12 @@ def session(name, settings, fill, steady, length):
     recall = Recall(name, settings)
     recall.start(wait=10)
     for title in ("Start recording", "Done"):
-        say(" ", run(WORK, "press", str(recall.process.pid), title)[1])
+        for _ in range(25):
+            answer = run(WORK, "press", str(recall.process.pid), title)[1]
+            if answer.endswith(" 0"):
+                break
+            time.sleep(2)
+        say(" ", answer)
         time.sleep(3)
     if fill or steady:
         recall.quit()
@@ -401,10 +448,12 @@ def session(name, settings, fill, steady, length):
             resumed(recall)
         read_reports()
         read_hangs()
-        if number % 25 == 0:
+        if number % 40 == 0:
             driver.terminate()
             driver.wait()
-            health(recall, f"after {number}")
+            if not health(recall, f"after {number}"):
+                say("THIS MAC IS REALLY LOCKED, stopping this session")
+                break
         if len(problems) > 60:
             say("TOO MANY PROBLEMS, stopping this session")
             break

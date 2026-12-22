@@ -12,4 +12,4 @@ cat "$work/.piece"
 seen=$((seen + $(wc -l < "$work/.piece")))
 echo "$seen" > "$work/.seen"
 if [ "$(wc -l < "$work/main.log" | tr -d ' ')" -gt "$seen" ]; then echo "FOLLOW AGAIN $(date +%s)"; exit 0; fi
-if grep -q '^HOUR FINISHED' "$work/main.log"; then echo "FOLLOW DONE"; elif ! tmux -L hour has-session -t hour 2>/dev/null; then echo "HOUR DIED"; echo "FOLLOW DONE"; else echo "FOLLOW AGAIN $(date +%s)"; fi
+if grep -q '^HOUR FINISHED' "$work/main.log"; then echo "WHOLE RESULT"; cut -c1-900 "$work/main.log" | tail -c 24000; echo "FOLLOW DONE"; elif ! tmux -L hour has-session -t hour 2>/dev/null; then echo "HOUR DIED"; echo "FOLLOW DONE"; else echo "FOLLOW AGAIN $(date +%s)"; fi
