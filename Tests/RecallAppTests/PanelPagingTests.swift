@@ -305,7 +305,9 @@ func panelLatestMomentsKeepFiltersOnEveryPage(_ request: RecallKit.SearchRequest
 func panelKeywordMatchesPageInTheSameOrderAsOneDeepSearch(separator: String) async throws {
     let history = try PagingHistory(separator: separator)
     defer { history.clean() }
-    let request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
+    var request = RecallKit.SearchRequest(query: "ledger", mode: .keyword, limit: 40)
+    request.askedAt = history.fixture.start.addingTimeInterval(86_400)
+    request.newerFirst = NewerFirst.forPeople
 
     let scrolled = try await scroll(history.fixture.search, request)
 

@@ -5,6 +5,7 @@ struct ResultLists {
     private var items: [String: SearchItem] = [:]
     private var weakMatches: Set<String> = []
     private var unranked: [String] = []
+    private var modes: Set<SearchMode> = []
     private var snippets: [String: @Sendable () -> String] = [:]
 
     var hasKeywordMatches: Bool { items.values.contains { $0.foundBy.contains(.keyword) } }
@@ -47,6 +48,7 @@ struct ResultLists {
         foundBy mode: SearchMode,
         query: String = ""
     ) {
+        if !results.isEmpty { modes.insert(mode) }
         let phrase = mode == .keyword && results.count > 1 ? AdjacentWords(query) : nil
         var adjacent: [String] = []
         var keys: [String] = []
@@ -89,7 +91,13 @@ struct ResultLists {
         }
         let hasEveryWord = { (item: SearchItem) in item.foundBy.contains(.keyword) }
         let matches = fused.filter(hasEveryWord)
-        let newer = NewerFirst(query: query, matches: matches.count, strength: strength, now: now)
+        let newer = NewerFirst(
+            query: query,
+            matches: matches.count,
+            strength: strength,
+            now: now,
+            modes: modes.count
+        )
         let ranked =
             matches.map { ($0, newer.score($0, matching: $0.score)) }
             .enumerated()
@@ -97,7 +105,12 @@ struct ResultLists {
             .map(\.element.0) + fused.filter { !hasEveryWord($0) }
         let distinct = Diversify.apply(ranked)
         let grouped = groupingSpeech ? Diversify.groupSpeech(distinct) : distinct
-        return Diversify.repeatsLast(grouped, query: query, limit: limit).map { item in
+        return Diversify.repeatsLast(
+            grouped,
+            query: query,
+            limit: limit,
+            nearCopies: strength > 0
+        ).map { item in
             guard item.snippet.isEmpty, let snippet = snippets[Self.key(for: item.source)] else {
                 return item
             }

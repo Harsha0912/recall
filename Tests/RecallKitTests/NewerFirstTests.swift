@@ -46,10 +46,11 @@ private struct NameHistory {
         _ query: String,
         strength: Double = NewerFirst.forPeople,
         limit: Int = 40,
+        mode: SearchMode = .hybrid,
         in database: RecallDatabase? = nil
     ) async throws -> SearchResponse {
         try await fixture.indexEverything()
-        var request = SearchRequest(query: query, limit: limit)
+        var request = SearchRequest(query: query, mode: mode, limit: limit)
         request.newerFirst = strength
         request.askedAt = now
         return try await SearchService(
@@ -169,7 +170,7 @@ private func title(_ item: SearchItem) -> String? {
     let history = try NameHistory()
     for minute in 0..<3 {
         try history.page(
-            ["Ottilie designs gardens", "Ottilie visit \(minute)"],
+            (0..<9).map { "Ottilie garden \($0)" } + ["Ottilie visit \(minute)"],
             title: "Garden studio",
             minutesAgo: 20 + Double(minute) * 90
         )
@@ -253,4 +254,127 @@ private func title(_ item: SearchItem) -> String? {
 
     #expect(!answer.items.isEmpty)
     #expect(answer.items.allSatisfy { $0.time >= request.since! && $0.time < request.until! })
+}
+
+@Test(arguments: [10, 40]) func aChangedLineWithTheNameKeepsItsPlace(limit: Int) async throws {
+    let history = try NameHistory()
+    let sidebar = (0..<40).map { "channel \($0)" }
+    for (number, said) in ["approved", "rejected"].enumerated() {
+        try history.fixture.addMoment(
+            (sidebar + ["Ottilie \(said) the budget"]).joined(separator: "\n"),
+            app: "Chat",
+            title: "Team",
+            minutes: -30 - Double(number)
+        )
+    }
+    for number in 0..<80 {
+        try history.fixture.addMoment(
+            "channel \(number) budget",
+            title: "Other \(number)",
+            minutes: -100 - Double(number)
+        )
+    }
+
+    let answer = try await history.search("ottilie", limit: limit)
+
+    #expect(answer.items.prefix(2).allSatisfy { $0.text.contains("Ottilie") })
+}
+
+@Test func nearCopiesStayBeforeResultsWithoutTheWord() async throws {
+    let history = try NameHistory()
+    for minute in 0..<3 {
+        try history.page(
+            (0..<9).map { "Ottilie garden \($0)" } + ["Ottilie visit \(minute)"],
+            title: "Garden studio",
+            minutesAgo: 20 + Double(minute) * 90
+        )
+    }
+    for number in 0..<60 { try history.fixture.addMoment("garden \(number)", title: "\(number)") }
+
+    let answer = try await history.search("ottilie", limit: 10)
+
+    #expect(answer.items.prefix(3).allSatisfy { title($0) == "Garden studio" })
+}
+
+@Test(arguments: [SearchMode.hybrid, .keyword])
+func theBestOldMatchSurvivesManyRecentMentions(mode: SearchMode) async throws {
+    let history = try NameHistory()
+    try history.fixture.addMoment(
+        "Ottilie Ottilie",
+        app: "Browser",
+        title: "Ottilie",
+        minutes: -21 * NameHistory.day
+    )
+    for number in 0..<110 {
+        try history.page(
+            ["a note that Ottilie sent \(number)"],
+            title: "Note \(number)",
+            minutesAgo: 60 + Double(number)
+        )
+    }
+
+    let answer = try await history.search("ottilie", mode: mode)
+
+    #expect(answer.items.prefix(20).contains { title($0) == "Ottilie" })
+}
+
+@Test func aWholeSentenceSomeoneSearchesForIsNotTiny() async throws {
+    let history = try NameHistory()
+    let sentence = "Call the plumber tomorrow."
+    try history.fixture.addTranscript(sentence, minutes: -100)
+    try history.fixture.addTranscript("call the plumber or not, maybe tomorrow", minutes: -90)
+
+    let answer = try await history.search("call the plumber tomorrow")
+
+    #expect(answer.items.first?.text == sentence)
+}
+
+@Test(arguments: [
+    ("ottilie", "Ottilie solution.", 0.6, true),
+    ("ottilie", "Ottilie moved the fence before the rain", 0.6, false),
+    ("ottilie solution", "Ottilie solution.", 0.6, false),
+    ("ottilie", "Ottilie solution.", 0, false),
+    ("オティリー", "オティリーは昨日の午後に庭の新しい設計図を見せてくれました", 0.6, false),
+])
+func onlyAnEmptyLineAboutOneWordCountsHalf(
+    query: String,
+    line: String,
+    strength: Double,
+    halved: Bool
+) {
+    let newer = NewerFirst(
+        query: query,
+        matches: 3,
+        strength: strength,
+        now: MeaningFixture.start
+    )
+    let record = TranscriptRecord(
+        stream: .mic,
+        startedAt: MeaningFixture.start,
+        endedAt: MeaningFixture.start.addingTimeInterval(2),
+        speaker: "me",
+        text: line
+    )
+    let item = SearchItem(source: .audio(record), snippet: "", score: 0, foundBy: [.keyword])
+    let full = 2 / (RankFusion.k + 1)
+
+    #expect(abs(newer.score(item, matching: full) - (halved ? 0.5 : 1)) < 0.0001)
+}
+
+@Test func withoutThePullNothingChanges() async throws {
+    let history = try NameHistory()
+    try history.fixture.addTranscript("Ottilie.", minutes: -100)
+    for minute in 0..<3 {
+        try history.page(
+            (0..<9).map { "Ottilie garden \($0)" } + ["Ottilie visit \(minute)"],
+            title: "Garden studio",
+            minutesAgo: 20 + Double(minute) * 90
+        )
+    }
+    try history.page(["a word from Ottilie"], title: "Letters", minutesAgo: 60 * 30)
+
+    let answer = try await history.search("ottilie", strength: 0)
+
+    #expect(answer.items.first?.text == "Ottilie.")
+    #expect(answer.items.last.map(title) != "Garden studio")
 }
