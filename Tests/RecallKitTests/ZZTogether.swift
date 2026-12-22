@@ -153,7 +153,7 @@ private func live(_ life: Int) async throws -> (windows: Int, busy: Int, failure
         displaysAwake: { true }, isAway: { gate.isAway }, removalInterval: .milliseconds(20)
     )
     let sources = LiveSources(
-        sources: [flaky, audio, video].map { AwayAwareSource(wrapping: $0 as any CaptureSource, gate: gate) },
+        sources: ([flaky, audio, video] as [any CaptureSource]).map { AwayAwareSource(wrapping: $0, gate: gate) },
         startRetryWait: { try await Task.sleep(for: .milliseconds($0)) }
     )
     rig.coordinator.sources = sources
