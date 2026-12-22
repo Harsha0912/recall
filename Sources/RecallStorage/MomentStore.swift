@@ -136,7 +136,7 @@ public final class MomentStore: @unchecked Sendable {
         snippets: Bool = true
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
-        return try database.locked {
+        return try database.whileWanted {
             try search(
                 ftsQuery: ftsQuery,
                 phrase: phrase,
