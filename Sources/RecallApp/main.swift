@@ -8,11 +8,11 @@ guard VerificationLaunch.current != nil else { exit(EXIT_FAILURE) }
 _ = MenuState.runningBuild
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-if let location = DownloadLaunch.location(
+if DownloadLaunch.location(
     info: Bundle.main.infoDictionary ?? [:],
     bundle: Bundle.main.bundleURL
-) {
-    location.showInstructions()
+) != nil {
+    DownloadAdvice.current().show()
     exit(EXIT_SUCCESS)
 }
 
