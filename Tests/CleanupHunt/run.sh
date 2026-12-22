@@ -16,12 +16,12 @@ if [ "$job" = app ]; then
   for i in $(seq 44); do
     sleep 10
     kill -0 $app 2>/dev/null || { echo "APP ENDED" >> "$p/night.log"; break; }
-    { echo "--- $(date +%T)"; /usr/bin/perl -e 'alarm 8; exec @ARGV' "$o/recall" status 2>&1 | grep -E 'Recall app|Screen text|Visual|Audio:|Subsystems' | cut -c1-260; } >> "$d/status.out"
-    case $i in 5|14) /usr/sbin/screencapture -x "$d/shot$i.png"; sips -Z 1600 "$d/shot$i.png" > /dev/null 2>&1; sips -c 60 1600 --cropOffset 0 0 "$d/shot$i.png" > /dev/null 2>&1;; esac
+    /usr/bin/python3 -I Tests/CleanupHunt/status.py "$d/data/app-status.json" $((i * 10 + 8)) >> "$d/status.out" 2>&1
+    case $i in 14) /usr/sbin/screencapture -x "$d/shot.png"; sips -c 60 99999 --cropOffset 0 0 "$d/shot.png" > /dev/null 2>&1; sips -s format jpeg -s formatOptions 40 -Z 1100 "$d/shot.png" --out "$d/shot.jpg" > /dev/null 2>&1;; esac
   done
   kill $app 2>/dev/null
-  { grep TRIAL "$d/app.out"; tail -3 "$d/app.out"; awk '!/^---/{k=k $0 "\n"; next} {if (k != "" && k != last) printf "%s\n%s", t, k; last=k; k=""; t=$0} END{printf "%s\n%s", t, k}' "$d/status.out" | sed -E 's/(reported|since) [0-9]+ s ago/\1 N s ago/' ; } | cut -c1-400 | head -150 >> "$p/night.log"
-  for i in 5 14; do [ -s "$d/shot$i.png" ] && echo "SHOT $i $(base64 < "$d/shot$i.png" | tr -d '\n')" | cut -c1-90000 >> "$p/night.log"; done
+  { grep TRIAL "$d/app.out"; echo "STATUS FILE"; uniq -f 3 "$d/status.out"; } | cut -c1-400 | head -120 >> "$p/night.log"
+  [ -s "$d/shot.jpg" ] && [ "$(stat -f %z "$d/shot.jpg")" -lt 14000 ] && echo "SHOT $(base64 < "$d/shot.jpg" | tr -d '\n')" >> "$p/night.log"
   security delete-generic-password -s invalid.recall.quiet-trial > /dev/null 2>&1
 fi
 if [ "$job" = ai ]; then
@@ -34,6 +34,7 @@ if [ "$job" = ai ]; then
   .build/release/PerfHunt loss "$d/recallperf-year" 2>&1 | cut -c1-400 >> "$p/night.log"
 fi
 case "$job" in
+  app|ai) set --;;
   stalls) set -- "locked 180" "threads 330" "cost 300" "costoff 300";;
   calm) set -- "changing 1200" "still 1200" "excluded 1200" "paused 1200" "untrusted 1200";;
   busy) set -- "busy 600";;
