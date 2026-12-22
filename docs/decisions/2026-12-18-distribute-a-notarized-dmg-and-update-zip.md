@@ -10,7 +10,7 @@ A Developer ID build without timestamps is refused unless `--resign` is passed. 
 
 The copy is notarized and stapled first, so the app carries its own ticket and opens offline after it leaves the disk image. The disk image holds that app and a link to Applications, is signed with the same certificate, and is notarized and stapled on its own. A second zip of the stapled app is the Sparkle update archive. It sits alone in `updates/` so that `scripts/make-appcast.sh` finds one archive per version, and Sparkle's EdDSA signature never changes its bytes. `SHA256SUMS` and `release.json` list both files.
 
-The disk image is UDZO with an HFS+ volume. Both open on every macOS that Recall supports and need no extra tooling. It has no custom background or icon layout, because that needs Finder scripting, which a headless release step should not drive.
+The disk image is UDZO with an HFS+ volume. Both open on every macOS that Recall supports and need no extra tooling. Its window layout is written without Finder scripting, see `2026-12-22-write-the-download-window-without-finder.md`.
 
 Nothing reaches the output folder until the final files pass the same checks that `distribute.py verify` runs: checksums, strict signature checks, Apple's notarization check, Gatekeeper's assessment, stapled tickets, and a read-only mount that proves the disk image and the update zip hold the same app. The folder appears by a single rename.
 
