@@ -19,7 +19,11 @@ public enum ConfigFile {
             guard let data = try read(fileURL) else { return defaults }
             return try UserSettings.decode(from: data).applied(to: defaults)
         } catch let error as UserSettingsError {
-            throw ConfigFileError(path: fileURL.path, reason: error.description)
+            throw ConfigFileError(
+                path: fileURL.path,
+                reason: error.description,
+                isSettingsProblem: true
+            )
         } catch {
             throw ConfigFileError(path: fileURL.path, reason: error.localizedDescription)
         }
@@ -196,6 +200,7 @@ public enum ConfigFile {
 public struct ConfigFileError: Error, Equatable, CustomStringConvertible {
     public var path: String
     public var reason: String
+    package var isSettingsProblem = false
 
     public var description: String {
         "Cannot use \(path): \(reason) Fix or delete the file."

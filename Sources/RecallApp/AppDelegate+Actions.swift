@@ -237,18 +237,11 @@ extension AppDelegate {
                 guard isCurrent() else { return }
                 searchPanel.dismiss()
                 logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                let failures = report.fileErrors.joined(separator: "\n")
-                DeleteDialogs.showResult(
-                    report.fileErrors.isEmpty ? report.summary : report.summary + "\n" + failures,
-                    failed: report.hasFailures
-                )
+                DeleteDialogs.showResult(report)
             } catch {
                 logger.error("delete failed: \(String(describing: error), privacy: .private)")
                 guard isCurrent() else { return }
-                DeleteDialogs.showResult(
-                    "Deletion did not finish. Some recordings may remain. Try again.\n\(error)",
-                    failed: true
-                )
+                DeleteDialogs.showProblem(error)
             }
         }
     }
