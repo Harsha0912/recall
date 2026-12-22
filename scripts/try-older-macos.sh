@@ -96,20 +96,33 @@ L
 }
 find_it() { echo "  SEARCH $1: $(limit 40 env $vars "$recall" search "$1" 2>&1 | head -6 | tr '\n' '|' | cut -c1-400)"; }
 alive() { kill -0 "$pid" 2>/dev/null && echo "  RUNNING" || { echo "  NOT RUNNING"; tail -20 "$d/app.log"; }; }
+asked() { if "$p/ui" windows | grep -q "SecurityAgent"; then echo "STOPPED: macOS is asking for a password at: $1"; shot asked; kill "$pid" 2>/dev/null; exit 3; fi; }
+seek() {
+  "$p/ui" pick "$pid" "Search Recall…" | tail -1; sleep 3; "$p/ui" type "$pid" "$1"; sleep 5; asked "search $1"
+  "$p/ui" tree "$pid" | grep -E "Keywords|Meaning|No results|No match|Nothing" | head -5 | sed "s/^/  RESULT $1:/"
+}
+texts() { for w in marigold juniper; do printf "The purple %s lantern waits by the harbor.\n" "$w" > "$p/$w.txt"; open -a TextEdit "$p/$w.txt"; sleep 10; done; }
+allow() {
+  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+    sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE client='/bin/bash' AND service IN ($1); UPDATE t SET client='io.github.harsha0912.recall', client_type=0, csreq=NULL, auth_value=2; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT 'GIVEN', service FROM t;" 2>&1 | head -5
+  done
+  sudo pkill -x tccd; sleep 3
+}
 begin first
-echo "== FIRST LAUNCH"; child; sleep 15; alive; "$p/ui" windows; "$p/ui" tree "$pid" | head -30; shot 1-first; show "$d/data"
-echo "== CLOSE THE WINDOW"; "$p/ui" close "$pid"; sleep 6; "$p/ui" shot "$pid" "$shots/2-menu.png"
-echo "== START RECORDING"; "$p/ui" pick "$pid" "Finish Setup…"; sleep 2; env $vars "$recall" resume 2>&1 | head -3; sleep 3; lines started; shot 3-started
-echo "== SCREEN TEXT"; for w in marigold juniper; do printf "The purple %s lantern waits by the harbor.\n" "$w" > "$p/$w.txt"; open -a TextEdit "$p/$w.txt"; sleep 15; done; lines text; shot 4-text
-find_it marigold; find_it zebra
-echo "== SEARCH WINDOW"; "$p/ui" pick "$pid" "Search Recall…"; sleep 4; "$p/ui" type "$pid" "purple juniper"; sleep 5; "$p/ui" tree "$pid" | head -40; shot 5-search
-echo "== SETTINGS"; "$p/ui" pick "$pid" "Settings…"; sleep 4; "$p/ui" tree "$pid" | head -60; shot 6-settings; alive
-echo "== SPEECH"; env $vars "$recall" call-mode on 2>&1 | head -2; sleep 4
-say -o "$p/v.aiff" "The orange compass is ready for the meeting tomorrow morning. Please bring the blue folder and the train tickets."; afplay "$p/v.aiff"; sleep 5; afplay "$p/v.aiff"
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 15; [ $((i % 4)) = 0 ] && lines "speech $((i*15))s"; done; find_it compass
-echo "== STATUS COMMAND"; limit 60 env $vars "$recall" status 2>&1 | head -60 | cut -c1-220
-echo "== PAUSE AND RESUME"; env $vars "$recall" pause; sleep 6; "$p/ui" shot "$pid" "$shots/7-paused.png"; env $vars "$recall" resume; sleep 6; lines resumed
-echo "== QUIT AND OPEN AGAIN"; stop; child; sleep 15; alive; lines reopened; find_it marigold; shot 8-reopened; stop
+echo "== FIRST LAUNCH"; child; sleep 12; alive; asked launch; shot 1-first
+"$p/ui" press "$pid" "Start recording"; sleep 4; shot 2-done; "$p/ui" tree "$pid" | head -30; "$p/ui" press "$pid" "Done"; sleep 1
+echo "== SPEECH AND TEXT"; env $vars "$recall" call-mode on 2>&1 | head -2; sleep 4
+say -o "$p/v.aiff" "The orange compass is ready for the meeting tomorrow morning. Please bring the blue folder and the train tickets."; afplay "$p/v.aiff"
+texts; seek marigold; seek zebra
+echo "== OPEN A MOMENT"; seek "purple juniper"; "$p/ui" press "$pid" "Open moment"; sleep 5; "$p/ui" tree "$pid" | head -40; shot 3-moment; asked moment
+echo "== TIMELINE"; seek "purple juniper"; "$p/ui" press "$pid" "Show in Timeline"; sleep 6; "$p/ui" tree "$pid" | head -40; shot 4-timeline; asked timeline
+echo "== SPOKEN WORDS"; for i in 1 2 3 4 5 6 7 8; do lines wait | grep Transcription; lines wait | grep -q "Transcription: [1-9].* 0 clips pending" && break; sleep 15; done; seek "orange compass"; shot 5-spoken
+echo "== QUIT AND OPEN AGAIN"; stop; child; sleep 12; alive; seek marigold; seek "orange compass"; shot 6-again; stop
+echo "== LARGER TEXT"; defaults write com.apple.universalaccess FontSizeCategory -dict global XXXL 2>&1 | head -1; begin large; child; sleep 10; shot 7-large; "$p/ui" press "$pid" "Start recording"; sleep 3; shot 8-large-done; stop; defaults delete com.apple.universalaccess FontSizeCategory 2>/dev/null
+echo "== NO PERMISSIONS"; begin none; own none; sleep 12; show "$d/data"; "$p/ui" windows; "$p/ui" tree "$pid" | head -30; shot 9-none; asked none
+"$p/ui" press "$pid" "Start recording"; sleep 4; "$p/ui" tree "$pid" | head -20; shot 10-none-started; "$p/ui" press "$pid" "Done"; "$p/ui" pick "$pid" "none" | head -2
+echo "== TEXT PERMISSION GIVEN LATER"; allow "'kTCCServiceAccessibility'"; sleep 8; show "$d/data"; texts; show "$d/data" | grep "Screen text"; seek marigold
+echo "== SCREEN AND MICROPHONE GIVEN LATER"; allow "'kTCCServiceScreenCapture','kTCCServiceMicrophone'"; sleep 10; show "$d/data"; shot 11-later; stop; own none; sleep 12; asked reopened; show "$d/data"; seek marigold; shot 12-later-again; stop
 echo "== CRASH REPORTS"; ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i recall || echo none
 for f in "$HOME/Library/Logs/DiagnosticReports"/*ecall*; do [ -f "$f" ] && cp "$f" "$out/"; done
 kill "$(pgrep -x TextEdit)" 2>/dev/null
