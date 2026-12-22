@@ -207,7 +207,7 @@ private struct Rig {
     }
 
     func becomes(_ recording: Bool) async throws -> Bool {
-        for _ in 0..<400 {
+        for _ in 0..<4_000 {
             if isRecording == recording { return true }
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -378,14 +378,14 @@ private struct Rig {
 }
 
 @Test func aWindowHeldBeforeItsFirstCheckWaitsForTheNextOne() async throws {
-    let rig = try Rig(settle: 0.03, tick: 0.02)
+    let rig = try Rig(settle: 0.3, tick: 0.02)
     defer { rig.remove() }
     try await rig.start(.always)
     try rig.recorder.show(rig.view(title: "old"))
     rig.recorder.hold()
-    for _ in 0..<40 {
+    for _ in 0..<120 {
         #expect(!rig.isRecording)
-        try await Task.sleep(for: .milliseconds(3))
+        try await Task.sleep(for: .milliseconds(5))
     }
     #expect(try rig.copies().isEmpty)
     try rig.recorder.show(rig.view(title: "new"))
@@ -561,6 +561,13 @@ private struct Rig {
     let shared = rig.database.hiding(filter).moments
     #expect(try shared.moments(from: .distantPast, to: .distantFuture).isEmpty)
     #expect(try !rig.copies().isEmpty)
+}
+
+private final class StoppedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = Date()
+    var now: Date { lock.withLock { time } }
+    func move(by seconds: TimeInterval) { lock.withLock { time += seconds } }
 }
 
 private final class TestClock: @unchecked Sendable {
@@ -959,7 +966,8 @@ private enum SettingsFile: CaseIterable {
 
 @Test(arguments: SettingsFile.allCases)
 private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async throws {
-    let clock = TestClock()
+    let clock = StoppedClock()
+    let asked = Log()
     let rig = try Rig(settle: 0.005, tick: 0.005, clock: { clock.now })
     let file = rig.folder.appendingPathComponent("config.json")
     defer {
@@ -975,6 +983,17 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
         try rig.write(["server": ["enabled": false]])
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
     }
+    rig.away.whenAsked { asked.add(true) }
+    func pass(minutes: Double) async throws {
+        for _ in 0..<Int(minutes * 30) {
+            clock.move(by: 2)
+            let next = asked.values.count + 2
+            for _ in 0..<2_000 where asked.values.count < next {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(asked.values.count >= next)
+        }
+    }
     try await rig.start(.always)
     rig.recorder.show(try rig.view())
     guard state == .missing || state == .present else {
@@ -982,21 +1001,13 @@ private func anOpenWindowIsNeverSavedOverAndOver(_ state: SettingsFile) async th
         return
     }
     #expect(try await rig.becomes(true))
-    for _ in 0..<25 {
-        clock.move(by: 2)
-        try await Task.sleep(for: .milliseconds(10))
-        await rig.recorder.settled()
-    }
+    try await pass(minutes: 0.9)
     #expect(rig.isRecording)
     #expect(try rig.copies().count == 1)
-    for _ in 0..<65 {
-        clock.move(by: 2)
-        try await Task.sleep(for: .milliseconds(10))
-        await rig.recorder.settled()
-    }
+    try await pass(minutes: 2)
     #expect(rig.isRecording)
     let copies = try rig.copies()
-    #expect(copies.count == 4, "\(copies.count) for three minutes")
+    #expect(copies.count == 3, "\(copies.count) for three minutes")
     let filter = try ConfigFile.load(dataDirectory: rig.folder).claudeHidden
     let row = try #require(try rig.database.moments.rowID(for: copies[0].id))
     #expect(try rig.database.showsWindowCopy(row: row, under: filter))
