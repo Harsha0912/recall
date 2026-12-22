@@ -142,7 +142,7 @@ recall transcribe meeting.m4a              # any audio file, with speaker labels
 
 | Client | Connect |
 | --- | --- |
-| Claude Code | **Connect** in the welcome window, or `recall connect` |
+| Claude Code | **Connect** in the welcome window, or `/Applications/Recall.app/Contents/MacOS/recall connect` |
 | Claude Desktop and Codex | **Settings… > AI Apps on This Mac > Manage Codex and Claude Desktop…** |
 | Codex from Terminal | `/Applications/Recall.app/Contents/MacOS/recall connect --client codex` |
 
