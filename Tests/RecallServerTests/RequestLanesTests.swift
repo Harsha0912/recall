@@ -1,0 +1,403 @@
+import Foundation
+import RecallCore
+import RecallKit
+import Testing
+import os
+
+@testable import RecallServer
+
+private func request(_ method: String, _ path: String, _ body: String = "") -> HTTPRequest {
+    HTTPRequest(method: method, path: path, body: Data(body.utf8))
+}
+
+private func call(_ method: String, _ tool: String? = nil) -> String {
+    let params = tool.map { #","params":{"name":"\#($0)","arguments":{}}"# } ?? ""
+    return #"{"jsonrpc":"2.0","id":1,"method":"\#(method)"\#(params)}"#
+}
+
+private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<3_000 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
+private final class Door: Sendable {
+    private let opened = OSAllocatedUnfairLock(initialState: false)
+
+    func open() { opened.withLock { $0 = true } }
+
+    func wait() async {
+        while !opened.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+}
+
+private struct Asker {
+    let socket: Int32
+
+    init(_ text: String, port: UInt16) throws {
+        socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        var timeout = timeval(tv_sec: 60, tv_usec: 0)
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var on: Int32 = 1
+        setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var target = sockaddr_in()
+        target.sin_family = sa_family_t(AF_INET)
+        target.sin_port = port.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &target.sin_addr)
+        let connected = withUnsafePointer(to: &target) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { throw RawHTTP.ConnectFailed(code: errno) }
+        send(text)
+    }
+
+    func send(_ text: String) {
+        let bytes = Array(text.utf8)
+        _ = bytes.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, bytes.count, 0) }
+    }
+
+    func hangUp() { close(socket) }
+
+    func answer() async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                var received = Data()
+                var buffer = [UInt8](repeating: 0, count: 4_096)
+                while true {
+                    let count = recv(socket, &buffer, buffer.count, 0)
+                    guard count > 0 else { break }
+                    received.append(contentsOf: buffer[0..<count])
+                }
+                close(socket)
+                continuation.resume(returning: String(decoding: received, as: UTF8.self))
+            }
+        }
+    }
+}
+
+private let big = "GET /v1/digest HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+private let search = "GET /v1/search HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+private let small = "GET /v1/timeline HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+private let health = "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+
+@Test func questionsAreSortedByHowMuchTheyRead() {
+    for path in ["/v1/digest", "/v1/activity", "/v1/apps"] {
+        #expect(QuestionSize(of: request("GET", path)) == .big)
+    }
+    for path in ["/v1/timeline", "/v1/frame", "/v1/context"] {
+        #expect(QuestionSize(of: request("GET", path)) == .small)
+    }
+    #expect(QuestionSize(of: request("GET", "/v1/search")) == .search)
+    for tool in ["search", "ask"] {
+        #expect(QuestionSize(of: request("POST", "/mcp", call("tools/call", tool))) == .search)
+    }
+    for tool in ["get_digest", "get_recent_errors"] {
+        #expect(QuestionSize(of: request("POST", "/mcp", call("tools/call", tool))) == .big)
+        #expect(QuestionSize(of: request("POST", "/mcp", call(#"tools\/call"#, tool))) == .big)
+    }
+    #expect(
+        QuestionSize(of: request("POST", "/mcp", call("tools/call", "get_transcript"))) == .small
+    )
+    let odd = #"{"method":"resources/read","params":{"uri":"recall://context/current","name":5}}"#
+    #expect(QuestionSize(of: request("POST", "/mcp", odd)) == .small)
+    for name in MCPTools.names {
+        #expect(QuestionSize(of: request("POST", "/mcp", call("tools/call", name))) != nil)
+    }
+}
+
+@Test func controlImagesAndGreetingsNeverWaitForATurn() {
+    for path in ["/v1/health", "/v1/recording", "/ui/", "/"] {
+        #expect(QuestionSize(of: request("GET", path)) == nil)
+    }
+    #expect(QuestionSize(of: request("POST", "/v1/control", #"{"callMode":true}"#)) == nil)
+    for tool in [VisualTool.name, VisualCheckTool.name, "unknown"] {
+        #expect(QuestionSize(of: request("POST", "/mcp", call("tools/call", tool))) == nil)
+    }
+    for method in ["initialize", "ping", "tools/list", "notifications/initialized"] {
+        #expect(QuestionSize(of: request("POST", "/mcp", call(method))) == nil)
+    }
+    #expect(QuestionSize(of: request("POST", "/mcp", "not json")) == nil)
+}
+
+@Test func onlyTheAllowedNumberOfQuestionsRunAtOnce() async throws {
+    let turns = RequestTurns(limit: 2)
+    let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0, done: 0))
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<20 {
+            group.addTask {
+                try await turns.whileHeld {
+                    running.withLock {
+                        $0.now += 1
+                        $0.most = max($0.most, $0.now)
+                    }
+                    try? await Task.sleep(for: .milliseconds(5))
+                    running.withLock {
+                        $0.now -= 1
+                        $0.done += 1
+                    }
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    let result = running.withLock { $0 }
+    #expect(result.most == 2)
+    #expect(result.done == 20)
+    #expect(turns.waitingCount == 0)
+}
+
+@Test func aCancelledQuestionLeavesTheLineAndNeverRuns() async throws {
+    let turns = RequestTurns(limit: 1)
+    let door = Door()
+    let ran = OSAllocatedUnfairLock(initialState: 0)
+    let holder = Task { try await turns.whileHeld { await door.wait() } }
+    let first = Task { try await turns.whileHeld { ran.withLock { $0 += 1 } } }
+    #expect(await eventually { turns.waitingCount == 1 })
+    first.cancel()
+    await #expect(throws: CancellationError.self) { try await first.value }
+    #expect(turns.waitingCount == 0)
+    door.open()
+    try await holder.value
+    try await turns.whileHeld { ran.withLock { $0 += 10 } }
+    #expect(ran.withLock { $0 } == 10)
+}
+
+@Test(arguments: [true, false])
+func smallQuestionsAndHealthAnswerWhileEveryBigTurnIsTaken(ownThreads: Bool) async throws {
+    let lanes = RequestLanes(turns: 2, usesOwnThreads: ownThreads)
+    let door = Door()
+    let server = HTTPListener(lanes: lanes) { request in
+        if request.path == "/v1/digest" { await door.wait() }
+        return .json(["path": request.path])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let waiting = try (0..<6).map { _ in try Asker(big, port: port) }
+    #expect(await eventually { lanes.big.waitingCount == 4 })
+
+    #expect(try await RawHTTP.send(health, port: port).hasPrefix("HTTP/1.1 200"))
+    #expect(try await RawHTTP.send(small, port: port).hasPrefix("HTTP/1.1 200"))
+
+    door.open()
+    for asker in waiting { #expect(await asker.answer().hasPrefix("HTTP/1.1 200")) }
+    #expect(lanes.big.waitingCount == 0)
+}
+
+@Test func hangingUpLeavesTheLineAndStopsARunningQuestion() async throws {
+    let lanes = RequestLanes(turns: 1)
+    let started = OSAllocatedUnfairLock(initialState: 0)
+    let stopped = OSAllocatedUnfairLock(initialState: 0)
+    let server = HTTPListener(lanes: lanes) { _ in
+        started.withLock { $0 += 1 }
+        while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        stopped.withLock { $0 += 1 }
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let running = try Asker(big, port: port)
+    #expect(await eventually { started.withLock { $0 } == 1 })
+    let waiting = try Asker(big, port: port)
+    #expect(await eventually { lanes.big.waitingCount == 1 })
+
+    waiting.hangUp()
+    #expect(await eventually { lanes.big.waitingCount == 0 })
+    #expect(stopped.withLock { $0 } == 0)
+    running.hangUp()
+    #expect(await eventually { stopped.withLock { $0 } == 1 })
+    #expect(started.withLock { $0 } == 1)
+}
+
+@Test func aQuestionThatWaitsTooLongIsToldToTryAgain() async throws {
+    let lanes = RequestLanes(turns: 1)
+    let door = Door()
+    let held = Task { try await lanes.big.whileHeld { await door.wait() } }
+    let ran = OSAllocatedUnfairLock(initialState: 0)
+    let server = HTTPListener(timeouts: HTTPTimeouts(read: 10, handler: 0.5), lanes: lanes) { _ in
+        ran.withLock { $0 += 1 }
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    while try await RawHTTP.send(health, port: port).isEmpty {}
+    let before = ran.withLock { $0 }
+
+    let answer = try await RawHTTP.send(big, port: port)
+
+    #expect(answer.hasPrefix("HTTP/1.1 503"))
+    #expect(answer.contains("busy"))
+    #expect(answer.contains("Try again"))
+    #expect(await eventually { lanes.big.waitingCount == 0 })
+    door.open()
+    try await held.value
+    #expect(ran.withLock { $0 } == before)
+}
+
+@Test func anAppHiddenWhileAQuestionWaitsIsLeftOutOfTheAnswer() async throws {
+    let test = try await TestServer.start()
+    defer { test.stop() }
+    let lanes = RequestLanes(turns: 1)
+    let door = Door()
+    let held = Task { try await lanes.big.whileHeld { await door.wait() } }
+    let claude = test.queries.hiding(ShareFilter())
+    let bound = OSAllocatedUnfairLock(initialState: UInt16(0))
+    let token = test.token
+    let page = SearchPageRoutes(readToken: { token }, pageToken: { _ in "page" })
+    let router = Router(
+        queries: test.queries,
+        claude: claude,
+        mcp: MCPServer(queries: claude),
+        requestGuard: RequestGuard(
+            port: { bound.withLock { $0 } },
+            allowedOrigins: [],
+            token: { token },
+            readOnlyToken: { _ in "page" }
+        ),
+        searchPage: page
+    )
+    let server = HTTPListener(lanes: lanes) { await router.respond(to: $0) }
+    let port = try await server.start(port: 0)
+    bound.withLock { $0 = port }
+    defer { server.stop() }
+    let headers = "Host: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(token)\r\n"
+    let body = call("tools/call", "get_recent_activity")
+    let asked = [
+        try Asker("GET /v1/apps HTTP/1.1\r\n\(headers)\r\n", port: port),
+        try Asker(
+            "POST /mcp HTTP/1.1\r\n\(headers)Content-Length: \(body.utf8.count)\r\n\r\n\(body)",
+            port: port
+        ),
+    ]
+    #expect(await eventually { lanes.big.waitingCount == 2 })
+
+    try Data(#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#.utf8)
+        .write(to: ConfigFile.url(in: test.folder), options: .atomic)
+    door.open()
+    try await held.value
+
+    for asker in asked {
+        let answer = await asker.answer()
+        #expect(answer.hasPrefix("HTTP/1.1 200"))
+        #expect(answer.contains("Notes"))
+        #expect(!answer.contains("Safari"))
+    }
+}
+
+@Test func aHundredQuestionsAtOnceAreAllAnswered() async throws {
+    let lanes = RequestLanes(turns: 2)
+    let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0))
+    let server = HTTPListener(lanes: lanes) { _ in
+        running.withLock {
+            $0.now += 1
+            $0.most = max($0.most, $0.now)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        running.withLock { $0.now -= 1 }
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let askers = try (0..<100).map { _ in try Asker(big, port: port) }
+    var answered = 0
+    for asker in askers where await asker.answer().hasPrefix("HTTP/1.1 200") { answered += 1 }
+    #expect(answered == 100)
+    #expect(running.withLock { $0.most } <= 2)
+    #expect(lanes.big.waitingCount == 0)
+}
+
+@Test func searchesThatNeverFinishLeaveATurnForOtherBigQuestions() async throws {
+    let lanes = RequestLanes(turns: 2)
+    let door = Door()
+    let server = HTTPListener(lanes: lanes) { request in
+        if request.path == "/v1/search" { await door.wait() }
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let stuck = try (0..<4).map { _ in try Asker(search, port: port) }
+    #expect(await eventually { lanes.searching.waitingCount == 3 })
+    #expect(try await RawHTTP.send(big, port: port).hasPrefix("HTTP/1.1 200"))
+    door.open()
+    for asker in stuck { #expect(await asker.answer().hasPrefix("HTTP/1.1 200")) }
+}
+
+@Test func cancellingWhileATurnIsHandedOverNeverLosesOrDoublesIt() async throws {
+    let turns = RequestTurns(limit: 2)
+    let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0))
+    await withTaskGroup(of: Void.self) { group in
+        for index in 0..<2_000 {
+            group.addTask {
+                let question = Task {
+                    try await turns.whileHeld {
+                        running.withLock {
+                            $0.now += 1
+                            $0.most = max($0.most, $0.now)
+                        }
+                        await Task.yield()
+                        running.withLock { $0.now -= 1 }
+                    }
+                }
+                if index % 2 == 0 {
+                    if index % 4 == 0 { await Task.yield() }
+                    question.cancel()
+                }
+                _ = await question.result
+            }
+        }
+    }
+    #expect(running.withLock { $0.most } <= 2)
+    #expect(running.withLock { $0.now } == 0)
+    #expect(turns.waitingCount == 0)
+    let door = Door()
+    let holders = (0..<2).map { _ in Task { try await turns.whileHeld { await door.wait() } } }
+    let third = Task { try await turns.whileHeld {} }
+    #expect(await eventually { turns.waitingCount == 1 })
+    door.open()
+    for holder in holders { try await holder.value }
+    try await third.value
+}
+
+@Test func anAppThatKeepsSendingStillGetsOneAnswer() async throws {
+    let lanes = RequestLanes(turns: 1)
+    let door = Door()
+    let server = HTTPListener(lanes: lanes) { _ in
+        await door.wait()
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let asker = try Asker(big + big + big, port: port)
+    for _ in 0..<20 { asker.send(big) }
+    try await Task.sleep(for: .milliseconds(100))
+    door.open()
+    let answer = await asker.answer()
+    #expect(answer.components(separatedBy: "HTTP/1.1 200").count == 2)
+}
+
+@Test func busyRequestsLeaveTheSharedThreadsFree() async throws {
+    guard #available(macOS 15.0, *) else { return }
+    let count = min(ProcessInfo.processInfo.activeProcessorCount * 2, 48)
+    let state = OSAllocatedUnfairLock(initialState: (busy: true, started: 0, gaveUp: 0))
+    let server = HTTPListener(lanes: RequestLanes(turns: 1)) { _ in
+        state.withLock { $0.started += 1 }
+        let end = ContinuousClock.now + .seconds(30)
+        while state.withLock({ $0.busy }), ContinuousClock.now < end { usleep(5_000) }
+        state.withLock { if $0.busy { $0.gaveUp += 1 } }
+        return .json(["ok": true])
+    }
+    let port = try await server.start(port: 0)
+    defer { server.stop() }
+    let sent = ContinuousClock.now
+    let askers = try (0..<count).map { _ in try Asker(health, port: port) }
+    #expect(await eventually { state.withLock { $0.started } == count })
+    await Task {}.value
+    let waited = ContinuousClock.now - sent
+    state.withLock { $0.busy = false }
+    #expect(waited < .seconds(20))
+    #expect(state.withLock { $0.gaveUp } == 0)
+    for asker in askers { #expect(await asker.answer().hasPrefix("HTTP/1.1 200")) }
+}
