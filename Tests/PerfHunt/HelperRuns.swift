@@ -11,6 +11,8 @@ enum HelperRuns {
         "terminal command that failed",
     ]
 
+    static let shortTexts = ["Okay", "Yes", "No", "Thanks", "Right", "Sure", "Hello", "Good", "", "Hi."]
+
     static func texts() -> [String] {
         (0..<40).flatMap { serial in
             Scene.allCases.map { scene in
@@ -53,6 +55,14 @@ enum HelperRuns {
                 if vectors.count < documents.count + questions.count { vectors += vector }
             }
         }
+        var short: [Double] = []
+        for _ in 0..<5 {
+            for word in shortTexts {
+                let start = Date()
+                _ = try await engine.embed([word], as: .document)
+                short.append(Date().timeIntervalSince(start) * 1_000)
+            }
+        }
         try await Task.sleep(for: .seconds(2))
         let rested = await usage()
         var again: [Double] = []
@@ -74,7 +84,7 @@ enum HelperRuns {
         say(
             "helper loaded_MB \(f(loaded.footprint)) used_MB \(f(rested.footprint)) peak_MB \(f(rested.lifetimePeak)) "
                 + "cpu_ms_per_text \(f((used.cpu - loaded.cpu) * 1_000 / Double(documents.count), 2)) "
-                + "search_ms \(f(middle(each), 2)) restart_ms \(f(middle(again), 0)) "
+                + "search_ms \(f(middle(each), 2)) one_word_ms \(f(middle(short), 1)) restart_ms \(f(middle(again), 0)) "
                 + "restart_cold_ms \(f(middle(cold), 0)) still_cached_pct \(f(left, 0)) "
                 + "\(try compare(vectors, documents: documents.count))"
         )
@@ -107,7 +117,7 @@ enum HelperRuns {
     }
 
     static func manyTexts() -> [String] {
-        (0..<400).flatMap { serial in
+        shortTexts + (0..<400).flatMap { serial in
             Scene.allCases.map { scene in
                 var maker = ScreenMaker(scene, serial: serial)
                 let text = maker.next(at: day0.addingTimeInterval(Double(serial) * 60)).text
