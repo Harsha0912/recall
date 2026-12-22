@@ -30,6 +30,17 @@ public struct RetentionReport: Equatable, Sendable {
         self.frames = frames
     }
 
+    public func limitNote(calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        budget?.deletionNote(calendar: calendar, locale: locale).flatMap(withAdvice)
+    }
+
+    func withAdvice(_ deletion: String) -> String? {
+        guard let budget else { return nil }
+        let gigabytes = (max(budget.after, budget.budget) + 999_999_999) / 1_000_000_000
+        return deletion + " To keep more, \(budget.keepsHistory ? "free up space, or " : "")"
+            + "set storage.budgetGB above \(gigabytes) in config.json and reopen Recall."
+    }
+
     public var summary: String {
         let verb = dryRun ? "Would delete" : "Deleted"
         let audio = "\(audioSegments.count) audio files older than \(policy.audioDays) days"

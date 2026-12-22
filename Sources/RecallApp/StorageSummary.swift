@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StorageSummary: View {
     let measure: @Sendable () async throws -> StorageSnapshot
+    var limitNote: String?
     @State private var snapshot: StorageSnapshot?
     @State private var loading = true
     @State private var request = UUID()
@@ -19,6 +20,10 @@ struct StorageSummary: View {
                     request = UUID()
                 }
                 .disabled(loading)
+            }
+            if let limitNote {
+                Text(limitNote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let snapshot {
                 LabeledContent("Database and backups", value: size(snapshot.database))

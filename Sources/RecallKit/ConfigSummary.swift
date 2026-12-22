@@ -44,7 +44,7 @@ public enum ConfigSummary {
 
     private static func storageLine(_ retention: RetentionPolicy) -> String {
         guard let budget = retention.budgetBytes else { return "no budget" }
-        let fit = retention.fitsFreeSpace ? ", lower when the disk is short of space" : ""
+        let fit = retention.fitsFreeSpace ? ", or what it already uses when space is low" : ""
         return "budget \(Bytes.text(budget))\(fit); when full, the oldest video goes first, then "
             + "the oldest audio, "
             + (retention.deletesOldTextWhenFull ? "then the oldest text" : "and text is kept")
