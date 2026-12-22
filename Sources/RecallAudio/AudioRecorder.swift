@@ -110,7 +110,7 @@ public actor AudioRecorder: CaptureSource {
                 timing: timing,
                 speechCheck: speechCheck,
                 saveGate: saveGate,
-                gaps: stream == .mic ? microphoneGaps : nil,
+                gaps: nil,
                 onLoss: { range in
                     if stream == .mic { lostSound.withLock { $0 }(range) }
                 },
