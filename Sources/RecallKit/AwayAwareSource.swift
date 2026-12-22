@@ -6,7 +6,9 @@ public actor AwayAwareSource: CaptureSource {
     private let wrapped: any CaptureSource
     private let gate: AwayGate
     private var requested: RecordingState?
+    private var requestedOrder: Int?
     private var sent: RecordingState?
+    private var newest = NewestChange()
 
     public init(wrapping source: any CaptureSource, gate: AwayGate) {
         self.name = source.name
@@ -19,8 +21,7 @@ public actor AwayAwareSource: CaptureSource {
         guard let requested else { return }
         let current = gate.adjusted(requested)
         if current != sent {
-            sent = current
-            await wrapped.apply(current)
+            await send(current, order: requestedOrder)
         }
     }
 
@@ -29,10 +30,27 @@ public actor AwayAwareSource: CaptureSource {
     }
 
     public func apply(_ state: RecordingState) async {
+        await request(state, order: nil)
+    }
+
+    public func apply(_ state: RecordingState, order: Int) async {
+        guard newest.allows(state, order: order) else { return }
+        await request(state, order: order)
+    }
+
+    private func request(_ state: RecordingState, order: Int?) async {
         requested = state
-        let adjusted = gate.adjusted(state)
-        sent = adjusted
-        await wrapped.apply(adjusted)
+        requestedOrder = order
+        await send(gate.adjusted(state), order: order)
+    }
+
+    private func send(_ state: RecordingState, order: Int?) async {
+        sent = state
+        if let order {
+            await wrapped.apply(state, order: order)
+        } else {
+            await wrapped.apply(state)
+        }
     }
 
     public func statusLine() async -> String {
