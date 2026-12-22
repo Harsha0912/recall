@@ -30,7 +30,7 @@ extension AppDelegate {
             try ConfigFile.setServerEnabled(enabled, dataDirectory: dataDirectory)
         } catch {
             logger.error("server switch: \(String(describing: error), privacy: .public)")
-            Self.showServerProblem("Recall could not save config.json: \(error)")
+            Self.showServerProblem(ProblemAlert.advice(for: error), details: "\(error)")
             return
         }
         logger.log("server switch: enabled \(enabled)")
@@ -41,23 +41,26 @@ extension AppDelegate {
                 try await server.setEnabled(enabled)
                 await self?.refreshSourceLines()
             } catch {
-                var message = "The local server could not start. \(error)"
+                var message =
+                    "The local server could not start. " + ProblemAlert.advice(for: error)
+                var details = "\(error)"
                 do {
                     try await server.setEnabled(false)
                 } catch {
-                    message += "\n\nRecall could not disable the server. \(error)"
+                    message += "\n\nRecall could not turn the server off again."
+                    details += "\n\(error)"
                 }
-                await self?.serverDidNotStart(message)
+                await self?.serverDidNotStart(message, details: details)
             }
         }
     }
 
-    private func serverDidNotStart(_ message: String) {
+    private func serverDidNotStart(_ message: String, details: String) {
         let text = Self.rollbackServerSetting(in: dataDirectory, message: message)
-        logger.error("server start: \(text, privacy: .private)")
+        logger.error("server start: \(details, privacy: .private)")
         controller.update { $0.isServerEnabled = false }
         refreshSourceLines()
-        Task { Self.showServerProblem(text) }
+        Task { Self.showServerProblem(text, details: details) }
     }
 
     static func rollbackServerSetting(in directory: URL, message: String) -> String {
@@ -70,13 +73,11 @@ extension AppDelegate {
         }
     }
 
-    private static func showServerProblem(_ text: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = "Recall could not change the local server"
-        alert.informativeText = text
-        alert.addButton(withTitle: "OK")
-        NSApp.activate()
-        alert.runModal()
+    private static func showServerProblem(_ text: String, details: String) {
+        ProblemAlert.show(
+            "Recall could not change the local server",
+            message: text,
+            details: details
+        )
     }
 }
