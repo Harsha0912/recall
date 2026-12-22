@@ -336,17 +336,18 @@ def ask(process, number, method, params=None):
 
 def fill(leave):
     path = HOME / "filler"
-    stream = open(path, "wb")
-    free = shutil.disk_usage("/").free
-    size = max(0, free - leave)
-    for part in (size, size * 9 // 10, size // 2):
-        try:
-            fcntl.fcntl(stream, 42, struct.pack("=IiqqQ", 4, 3, 0, part, 0))
-            os.ftruncate(stream.fileno(), part)
-            break
-        except OSError:
-            continue
-    stream.close()
+    size, part = 0, 16 << 30
+    with open(path, "wb") as stream:
+        while part >= 1 << 20:
+            if shutil.disk_usage("/").free - leave < part:
+                part //= 2
+                continue
+            try:
+                fcntl.fcntl(stream, 42, struct.pack("=IiqqQ", 4, 3, 0, part, 0))
+                size += part
+                os.ftruncate(stream.fileno(), size)
+            except OSError:
+                part //= 2
     return path
 
 
@@ -366,7 +367,7 @@ def case(rig, apps, name):
         first = ask(process, 1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
         said = click()
         second = ask(process, 2, "tools/list")
-        third = ask(process, 3, "tools/call", {"name": "search_memory", "arguments": {"query": "harbor lanterns"}})
+        third = ask(process, 3, "tools/call", {"name": "search", "arguments": {"query": "harbor lanterns"}})
         during = [c for c in processes().values() if "update-guard" in c]
         until(lambda: not any("update-guard" in c for c in processes().values()), 45)
         process.kill()
