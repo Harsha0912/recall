@@ -58,10 +58,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
             NSApp.activate()
             return
         }
-        let model = OnboardingModel(menuBarItemShown: menuBarItemShown)
-        model.isReturning = returning
-        model.hasMoved = moved
-        if moved { model.wasSkipped = OnboardingRecord.load(from: dataDirectory)?.skipped ?? [] }
+        let model = makeModel(returning: returning, moved: moved)
         let window = makeWindow(model: model)
         if returning { window.title = "Recall" }
         window.center()
@@ -69,6 +66,27 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         if returning || moved { window.orderFrontRegardless() }
+    }
+
+    func makeModel(
+        returning: Bool,
+        moved: Bool,
+        loginItem: LoginItem = .system,
+        check: @escaping () -> PermissionReport = { Permissions.current() }
+    ) -> OnboardingModel {
+        let control = RecordingControl(dataDirectory: dataDirectory)
+        let record = OnboardingRecord.load(from: dataDirectory)
+        let model = OnboardingModel(
+            loginItem: loginItem,
+            check: check,
+            menuBarItemShown: menuBarItemShown,
+            isPaused: { control.currentOrPaused().paused }
+        )
+        model.isReturning = returning
+        model.wasSetUp = record != nil
+        model.hasMoved = moved
+        if moved { model.wasSkipped = record?.skipped ?? [] }
+        return model
     }
 
     func makeWindow(model: OnboardingModel) -> NSWindow {
@@ -131,6 +149,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func finish(startRecording: Bool) {
         guard let model, let window else { return }
+        let startRecording = startRecording && !model.keepsRecording
         if startRecording {
             guard model.startRecording(in: dataDirectory) else {
                 if let error = model.startError {

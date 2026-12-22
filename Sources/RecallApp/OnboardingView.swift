@@ -60,6 +60,10 @@ struct OnboardingView: View {
             if let summary = model.returnSummary {
                 Text(summary).fixedSize(horizontal: false, vertical: true)
             }
+            if let note = model.pauseNote {
+                Label(note, systemImage: "pause.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(
@@ -121,24 +125,36 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Text(
-                    "Skip for now leaves recording as it is. If paused, choose "
-                        + "Resume Recording in the Recall menu when you’re ready."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Skip for now", action: onSkip)
-                Button("Start recording", action: onFinish)
-                    .buttonStyle(.borderedProminent)
+            if model.keepsRecording {
+                HStack {
+                    Spacer()
+                    Button("Done", action: onSkip)
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                choices
             }
         }
         .padding(24)
         .frame(width: 560)
         .frame(maxHeight: model.maxHeight)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var choices: some View {
+        HStack {
+            Text(
+                "Skip for now leaves recording as it is. If paused, choose "
+                    + "Resume Recording in the Recall menu when you’re ready."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Skip for now", action: onSkip)
+            Button("Start recording", action: onFinish)
+                .buttonStyle(.borderedProminent)
+        }
     }
 
     private var startAtLogin: Binding<Bool> {
