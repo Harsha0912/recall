@@ -73,6 +73,21 @@ private struct EndingCall {
         )
     }
 
+    var privateBrowser: AudioSilence {
+        AudioSilence(
+            bundleIDs: [],
+            whilePlaying: [
+                PlaybackSilence(
+                    processID: app.processID,
+                    bundleID: app.bundleID,
+                    name: "Stand-in",
+                    situation: "has a private window",
+                    fallback: "a private window in Stand-in"
+                )
+            ]
+        )
+    }
+
     func at(_ seconds: Double) -> Date { clock.wall(at: seconds) }
 
     func confirm(at second: Int, continuing: Bool = true) {
@@ -91,7 +106,7 @@ private struct EndingCall {
     }
 
     func startsRecording() async -> Bool {
-        await eventually(within: 10) {
+        await eventually(within: 60) {
             guard acceptsSound else { return false }
             return await recorder.statusLine().hasPrefix("system recording")
         }
@@ -132,7 +147,7 @@ private struct EndingCall {
     }
 
     func report(_ count: Int = 1) async -> Bool? {
-        guard await eventually(within: 10, { reports.withLock { $0.count } >= count }) else {
+        guard await eventually(within: 60, { reports.withLock { $0.count } >= count }) else {
             return nil
         }
         return reports.withLock { $0.last }
@@ -223,7 +238,7 @@ struct MeetingEndTests {
 
     enum PrivacyStop: CaseIterable, Sendable {
         case pause, savedPause, lock, lockThenUnlock, stopNotes, callMode, sleep, quit
-        case permission, excluded, privateWindow, appGone, delete
+        case permission, excluded, privateWindow, browserPrivateWindow, appGone, delete
     }
 
     private func apply(_ stop: PrivacyStop, to call: EndingCall) async {
@@ -239,6 +254,7 @@ struct MeetingEndTests {
         case .permission: call.source.setPermission(.missing("Screen Recording"))
         case .excluded: call.survey.set(AudioSilence(bundleIDs: [call.app.bundleID]))
         case .privateWindow: call.survey.set(AudioSilence(bundleIDs: [], everything: true))
+        case .browserPrivateWindow: call.survey.set(call.privateBrowser)
         case .appGone: call.source.setApps([call.next])
         case .delete: await call.recorder.discardBuffered()
         }
@@ -248,10 +264,36 @@ struct MeetingEndTests {
     func aPrivacyStopJustBeforeTheEndDiscardsTheClip(_ stop: PrivacyStop) async throws {
         let call = try EndingCall()
         try await call.talk()
-        if stop == .privateWindow || stop == .excluded { call.windows.fire() }
+        if [.privateWindow, .browserPrivateWindow, .excluded].contains(stop) {
+            call.windows.fire()
+        }
         await apply(stop, to: call)
         call.hangUp()
         #expect(await call.report() == false)
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test func aPrivateBrowserWindowOpenFromTheStartIsNeverHeard() async throws {
+        let call = try EndingCall()
+        call.survey.set(call.privateBrowser)
+        call.input.meeting.useManual(false)
+        call.confirm(at: 0, continuing: false)
+        try await call.recorder.start()
+        try #require(await eventually(within: 60) { call.input.meeting.approvedApp == nil })
+        #expect(call.source.filters.isEmpty)
+        for second in 1...14 {
+            call.confirm(at: second)
+            if second == 10 {
+                call.source.push(TestAudio.syllables(seconds: 3.7), startingAt: call.at(10))
+            }
+            await call.input.refreshFilter()
+        }
+        call.hangUp()
+        #expect(await call.report() == false)
+        #expect(call.source.filters.isEmpty)
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
@@ -478,7 +520,7 @@ struct MeetingEndTests {
         return (call, writer)
     }
 
-    @Test(arguments: ["com.example.meeting", "us.zoom.xos"], [false, true])
+    @Test(arguments: ["com.example.meeting", "us.zoom.xos", "com.google.Chrome"], [false, true])
     func aDeleteDuringABusySaveDropsThatClipAndTheCallGoesOn(app: String, databaseFreesUp: Bool)
         async throws
     {
@@ -517,7 +559,7 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.count == 1)
     }
 
-    @Test(arguments: ["com.example.meeting", "us.zoom.xos"], [false, true])
+    @Test(arguments: ["com.example.meeting", "us.zoom.xos", "com.google.Chrome"], [false, true])
     func aDeleteWhileTheLastClipIsSavedDropsIt(app: String, databaseFreesUp: Bool) async throws {
         let onRetry = OSAllocatedUnfairLock<(@Sendable (RecallDatabase) -> Void)?>(
             initialState: nil

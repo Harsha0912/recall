@@ -31,7 +31,7 @@ struct MeetingSettings: View {
                     }
                 }
                 Text(
-                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time and uses only your microphone, so the other people aren’t included yet."
+                    "Recall can add sound from the entire meeting app, including other windows. This may include other people. Get their consent first. Zoom asks every time, and its notes use only your microphone until the call is confirmed. Google Meet, in Chrome and Safari, also asks every time, and records sound from every tab in that browser until the call ends. Another call in that browser can keep it going."
                 )
                 .foregroundStyle(.secondary)
                 Text(
