@@ -4,7 +4,7 @@ import RecallScreen
 import RecallStorage
 
 extension RecallQueries {
-    static let nearestFrameWindow: TimeInterval = 600
+    package static let nearestFrameWindow: TimeInterval = 600
 
     public func frames(_ parameters: QueryParameters) throws -> FrameList {
         try parameters.requireOnly(["since", "until", "display", "limit"])

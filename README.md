@@ -317,7 +317,7 @@ Before anything is recorded, `recall search` prints "No recordings yet." and cre
 ]
 ```
 
-`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses.
+`recall status` shows two different permissions. "Recall app" is what the menu bar app last reported in `app-status.json`, including all three of its permissions. "This terminal" is the Accessibility permission of the terminal you typed the command in, which is what `recall capture` uses. The "Switches" line says "recording" only while Recall.app reports it. While recording is paused it says "paused". Otherwise it says "not paused", and the line under it says why and what to do. A missing permission gets a line there too. `recall resume` prints the same.
 
 You can also capture screen text from a terminal with `recall capture --once` or `recall capture --interval 5`. In a terminal, macOS checks the terminal app's Accessibility permission, not Recall's, so add your terminal to the same list if you want this.
 
@@ -394,6 +394,8 @@ recall frame --at "2026-11-28 14:03:05" --out frame.png
 recall frame --at 10m --out frame.png               # ten minutes ago
 recall frame --moment 4211 --out frame.png          # accepts a numeric row ID or a screen result UUID from search --json
 ```
+
+`--at` saves the nearest picture within 10 minutes. If there is none, the command writes no file, names the nearest time that has a picture and exits with an error.
 
 The PNG is written readable by you only.
 
