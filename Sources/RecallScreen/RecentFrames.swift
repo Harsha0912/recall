@@ -14,7 +14,12 @@ public struct WindowPlace: Equatable, Sendable {
         self.title = title
     }
 
-    func isSameWindow(asListed listed: WindowPlace) -> Bool {
+    func isSameWindow(
+        asListed listed: WindowPlace,
+        withoutSoundMark: (String, Int32) -> String? = {
+            SoundMark.removed(from: $0, processID: $1)
+        }
+    ) -> Bool {
         guard processID == listed.processID,
             BrowserWindowAddresses.isSamePlace(frame, listed.frame)
         else { return false }
@@ -22,7 +27,7 @@ public struct WindowPlace: Equatable, Sendable {
         return BrowserWindowAddresses.titleMatches(
             accessibility: title,
             windowList: listed.title,
-            withoutSoundMark: SoundMark.removed(from: listed.title, processID: processID)
+            withoutSoundMark: withoutSoundMark(listed.title, processID)
         )
     }
 }

@@ -16,10 +16,26 @@ enum SoundMark {
         return String(title.dropLast(ending.count))
     }
 
-    static func removed(from title: String, processID: Int32) -> String? {
+    static func removed(
+        from title: String,
+        processID: Int32,
+        bundleIDOf: (Int32) -> String? = {
+            NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+        }
+    ) -> String? {
         guard endings.contains(where: title.hasSuffix),
-            let bundleID = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier
+            let bundleID = bundleIDOf(processID)
         else { return nil }
         return removed(from: title, bundleID: bundleID)
+    }
+}
+
+extension ScreenWindow {
+    func marked(by bundleID: String?) -> ScreenWindow {
+        var window = self
+        window.titleWithoutSoundMark = bundleID.flatMap {
+            SoundMark.removed(from: title, bundleID: $0)
+        }
+        return window
     }
 }

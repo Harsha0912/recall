@@ -26,9 +26,8 @@ private func window(
     _ title: String,
     in browser: String = "com.google.Chrome"
 ) -> ScreenWindow {
-    var window = ScreenWindow(windowID: windowID, processID: 12, title: title, frame: place)
-    window.titleWithoutSoundMark = SoundMark.removed(from: title, bundleID: browser)
-    return window
+    ScreenWindow(windowID: windowID, processID: 12, title: title, frame: place)
+        .marked(by: browser)
 }
 
 private func read(_ windows: [ScreenWindow], _ listed: [Listed]) -> BrowserWindowReads {
@@ -161,4 +160,61 @@ func aPageThatWritesTheMarkItselfIsReadAsItself(title: String) {
     #expect(look("Song 🔊", playing + " (Incognito)", song).isEmpty)
     #expect(look("Song", quiet, bank).isEmpty)
     #expect(look("Song", quiet, song) == [7])
+}
+
+@Test func systemSoundFollowsTheSameAnswer() {
+    func inDoubt(_ listed: Listed) -> Bool {
+        let windows = [window(7, "Song 🔊")]
+        return AudioPrivacySurvey.privacy(
+            apps: [chrome],
+            windows: windows,
+            reads: read(windows, [listed]),
+            exclusions: rules
+        ).browserInDoubt
+    }
+    let playing = "Song - Audio playing - Google Chrome"
+    #expect(!inDoubt(Listed(title: playing, url: song)))
+    #expect(inDoubt(Listed(title: playing, url: bank)))
+    #expect(inDoubt(Listed(title: playing, url: nil)))
+    #expect(inDoubt(Listed(title: playing + " (Incognito)", url: song)))
+    #expect(inDoubt(Listed(title: "News - Google Chrome", url: song)))
+}
+
+@Test func readingTextFromAPictureFindsTheSameWindow() {
+    func isSame(_ spoken: String, _ listed: String, _ bundleID: String?) -> Bool {
+        WindowPlace(processID: 12, frame: place, title: spoken).isSameWindow(
+            asListed: WindowPlace(processID: 12, frame: place, title: listed),
+            withoutSoundMark: {
+                SoundMark.removed(from: $0, processID: $1, bundleIDOf: { _ in bundleID })
+            }
+        )
+    }
+    #expect(isSame("Song - Google Chrome", "Song 🔊", "com.google.Chrome"))
+    #expect(!isSame("News - Google Chrome", "Song 🔊", "com.google.Chrome"))
+    #expect(!isSame("Song - Player", "Song 🔊", "com.example.player"))
+    #expect(!isSame("Song - Google Chrome", "Song 🔊", nil))
+}
+
+@Test func aPageKeptOnThisMacOnlyStaysThatWayWithSound() {
+    func verdict(_ spoken: String) -> FrontWindowVerdict {
+        FrontWindowJudge.verdict(
+            windows: [OnScreenWindow(windowID: 7, processID: 12, title: "Song 🔊", frame: place)],
+            ownProcessID: 99,
+            filter: nil,
+            exclusions: rules,
+            unreadAddress: .keepLocalOnly,
+            app: {
+                FrontApp(
+                    processID: $0,
+                    bundleID: "com.google.Chrome",
+                    name: "Google Chrome",
+                    isBrowser: true
+                )
+            },
+            read: { _, _ in FrontWindowRead(title: spoken, page: .unread) }
+        )
+    }
+    #expect(verdict("Song - Google Chrome").visibility?.isLocalOnly == true)
+    #expect(verdict("News - Google Chrome").visibility == nil)
+    #expect(verdict("Song - Google Chrome (Incognito)").visibility == nil)
 }
