@@ -106,7 +106,7 @@ final class SearchPanelModel: ObservableObject {
     private var choice = Choice.top
     private var running: Running?
     private var runs = 0
-    private var typingSince: ContinuousClock.Instant?
+    private var typedAt = ContinuousClock.now
     private var uncovered: CheckedContinuation<Void, Never>?
     var typingPause: Duration = .milliseconds(130)
     private var cursor: PanelCursor?
@@ -123,7 +123,8 @@ final class SearchPanelModel: ObservableObject {
     private var extended = false
     private static let lookahead = 15
     static let latestInterval: Duration = .seconds(1)
-    private static let shortestEarlyQuery = 3
+    private static let shortestEarlyQuery = 4
+    private static let longestEarlySearch: Duration = .milliseconds(250)
 
     private enum Choice {
         case top
@@ -134,6 +135,7 @@ final class SearchPanelModel: ObservableObject {
     private struct Running {
         let id: Int
         let input: SearchRequest
+        let since = ContinuousClock.now
         let task: Task<Void, Never>
     }
 
@@ -174,14 +176,20 @@ final class SearchPanelModel: ObservableObject {
     static func follows(_ shown: SearchRequest, _ typed: SearchRequest) -> Bool {
         var same = shown
         same.query = typed.query
+        if same.mode == .keyword, typed.mode == .hybrid { same.mode = .hybrid }
         let from = shown.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let to = typed.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard same == typed, let first = from.first, let next = to.first else { return false }
         return first.lowercased() == next.lowercased()
     }
 
-    private static func searchesEarly(_ request: SearchRequest) -> Bool {
-        request.query.trimmingCharacters(in: .whitespacesAndNewlines).count >= shortestEarlyQuery
+    private static func early(_ request: SearchRequest) -> SearchRequest? {
+        let words = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count >= shortestEarlyQuery, request.phrase || request.mode != .meaning
+        else { return nil }
+        var early = request
+        if !early.phrase { early.mode = .keyword }
+        return early
     }
 
     static func isLatest(_ request: SearchRequest) -> Bool {
@@ -248,7 +256,8 @@ final class SearchPanelModel: ObservableObject {
     var listTitle: String {
         if loading, showsEarlierWords, let completed {
             let words = completed.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(request.phrase ? "Phrase" : "Top") matches for “\(words)”"
+            let kind = request.phrase ? "Phrase" : completed.mode == request.mode ? "Top" : "Word"
+            return "\(kind) matches for “\(words)”"
         }
         if request.phrase { return "Phrase matches · Previews may omit words" }
         if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -283,14 +292,17 @@ final class SearchPanelModel: ObservableObject {
         }
         if running?.input != input {
             if !input.query.isEmpty {
-                let now = ContinuousClock.now
-                var wait = typingPause
-                if running == nil, Self.searchesEarly(input) {
-                    wait -= now - (typingSince ?? now)
+                if let running, running.input != Self.early(running.input) { stopSearching() }
+                if running == nil, let early = Self.early(input), completed != early {
+                    start(early, using: search)
                 }
-                if typingSince == nil { typingSince = now }
                 do {
-                    try await Task.sleep(for: max(.zero, wait))
+                    try await Task.sleep(for: typingPause)
+                    while let running, running.input != input,
+                        ContinuousClock.now - running.since < Self.longestEarlySearch
+                    {
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
                 } catch {
                     return
                 }
@@ -304,7 +316,6 @@ final class SearchPanelModel: ObservableObject {
     func stopSearching() {
         running?.task.cancel()
         running = nil
-        typingSince = nil
         uncover()
     }
 
@@ -314,6 +325,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     private func typed() {
+        typedAt = .now
         if let running, !Self.follows(running.input, request) { stopSearching() }
         if choice == .cleared || !showsEarlierWords { choice = .top }
     }
@@ -363,7 +375,10 @@ final class SearchPanelModel: ObservableObject {
             error = (failure as? PanelSearchError)?.errorDescription ?? "Search unavailable."
         case .failure: break
         }
-        if loading, request != input, Self.searchesEarly(request) { start(request, using: search) }
+        guard loading, ContinuousClock.now - typedAt < typingPause,
+            let early = Self.early(request), early != input, completed != early
+        else { return }
+        start(early, using: search)
     }
 
     func accept(
@@ -388,7 +403,7 @@ final class SearchPanelModel: ObservableObject {
         mark: LatestMark?
     ) {
         let kept =
-            choice == .picked && completed.map { Self.follows($0, input) } == true
+            choice == .picked && completed.map { Self.follows($0, request) } == true
                 && items.indices.contains(selection) ? items[selection].rowKey : nil
         stopPage()
         furthest = 0

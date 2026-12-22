@@ -94,7 +94,7 @@ private final class Typing {
     func show(_ words: String) async throws {
         type(words)
         await gate.release(words)
-        try await waitFor { model.completed == model.request }
+        try await waitFor { !model.loading }
         #expect(!model.items.isEmpty)
     }
 
@@ -111,44 +111,57 @@ private final class Typing {
 @MainActor @Test func resultsShowWhileTypingAndTheLastListIsTheWholeAnswer() async throws {
     let typing = try await Typing()
     let model = typing.model
-    typing.type("vio")
-    try await typing.gate.waitUntilAsked("vio")
-    typing.type("violet", pause: .seconds(60))
+    typing.type("viol", pause: .seconds(60))
     #expect(model.searching)
-    await typing.gate.release("vio")
-    try await typing.waitFor { model.completed?.query == "vio" }
-
+    try await typing.waitFor { model.completed?.query == "viol" }
     #expect(model.loading)
     #expect(!model.searching)
     #expect(!model.items.isEmpty)
-    #expect(model.listTitle == "Top matches for “vio”")
+    #expect(model.listTitle == "Word matches for “viol”")
 
-    try await typing.gate.waitUntilAsked("violet")
+    typing.type("violet", pause: .seconds(60))
     #expect(!model.searching)
-    await typing.gate.release("violet")
     try await typing.waitFor { model.completed?.query == "violet" }
-    #expect(!model.loading)
+    #expect(model.loading)
+    #expect(model.listTitle == "Word matches for “violet”")
+
+    typing.type("violet")
+    await typing.gate.release("violet")
+    try await typing.waitFor { !model.loading }
     #expect(model.listTitle == "Top matches · Any time")
     let whole = try await typing.search.results(model.request).items
     #expect(model.items == whole)
     await typing.end()
 }
 
+@MainActor @Test func listsKeepComingWhenEveryLetterOutlastsThePause() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    for words in ["viol", "viole", "violet"] {
+        typing.type(words, pause: .milliseconds(20))
+        try await typing.waitFor { model.completed?.query == words }
+        try await typing.gate.waitUntilAsked(words)
+        #expect(model.loading)
+        #expect(!model.searching)
+    }
+    await typing.end()
+}
+
 @MainActor @Test func anOlderSearchThatEndsLateNeverReplacesANewerOne() async throws {
     let typing = try await Typing()
     let model = typing.model
-    typing.type("vio")
-    try await typing.gate.waitUntilAsked("vio")
     typing.type("violet")
     try await typing.gate.waitUntilAsked("violet")
-    await typing.gate.release("violet")
-    try await typing.waitFor { model.completed?.query == "violet" }
+    typing.type("violet invoice")
+    try await typing.gate.waitUntilAsked("violet invoice")
+    await typing.gate.release("violet invoice")
+    try await typing.waitFor { !model.loading }
     let shown = model.items
 
-    await typing.gate.release("vio")
+    await typing.gate.release("violet")
     try await Task.sleep(for: .milliseconds(100))
 
-    #expect(model.completed?.query == "violet")
+    #expect(model.completed?.query == "violet invoice")
     #expect(model.items == shown)
     await typing.end()
 }
@@ -167,6 +180,10 @@ private final class Typing {
     #expect(model.searching)
     model.request.query = "violet"
     model.request.app = "Notes"
+    #expect(model.searching)
+    model.request.app = nil
+    #expect(!model.searching)
+    model.request.mode = .meaning
     #expect(model.searching)
     await typing.end()
 }
@@ -190,18 +207,16 @@ private final class Typing {
     let model = typing.model
     model.request.app = "Nowhere"
     model.request.query = "vio"
-    let kept = try await typing.search.context.database.moments.search("violet").map {
+    let kept = try typing.search.context.database.moments.search("violet").map {
         SearchItem(source: .screen($0.moment), snippet: "", score: 1, foundBy: [.keyword])
     }
     model.accept(SearchResponse(items: kept, mode: .hybrid), for: model.request)
-    typing.type("viol")
-    try await typing.gate.waitUntilAsked("viol")
     typing.type("violet", pause: .seconds(60))
-    await typing.gate.release("viol")
-    try await typing.gate.waitUntilAsked("violet")
+    try await Task.sleep(for: .milliseconds(300))
     #expect(model.completed?.query == "vio")
     #expect(model.items == kept)
     #expect(!model.searching)
+    typing.type("violet")
     await typing.gate.release("violet")
     try await typing.waitFor { !model.loading }
     #expect(model.items.isEmpty)
@@ -211,15 +226,12 @@ private final class Typing {
 @MainActor @Test func whatWasDeletedWhileTypingIsNotInTheNextList() async throws {
     let typing = try await Typing()
     let model = typing.model
-    try await typing.show("vio")
+    try await typing.show("viol")
     let kept = typing.fixture.start.addingTimeInterval(4 * 3_600)
     #expect(model.items.contains { $0.time < kept })
     _ = try typing.fixture.context.database.deleteRecords(from: .distantPast, to: kept)
-    typing.type("viol")
-    try await typing.gate.waitUntilAsked("viol")
     typing.type("violet", pause: .seconds(60))
-    await typing.gate.release("viol")
-    try await typing.waitFor { model.completed?.query == "viol" }
+    try await typing.waitFor { model.completed?.query == "violet" }
     #expect(!model.items.isEmpty)
     #expect(model.items.allSatisfy { $0.time >= kept })
     await typing.end()
@@ -230,11 +242,10 @@ private final class Typing {
     let model = typing.model
     try await typing.show("violet")
     let shown = model.items
-    typing.type("violet invoice")
-    try await typing.gate.waitUntilAsked("violet invoice")
     model.marks.pointerDown(row: 1, modifiers: [])
+    typing.type("violet invoice")
     await typing.gate.release("violet invoice")
-    try await Task.sleep(for: .milliseconds(200))
+    try await Task.sleep(for: .milliseconds(500))
     #expect(model.completed?.query == "violet")
     #expect(model.items == shown)
     #expect(model.marks.pointerUp(row: 1) == .open(1))
