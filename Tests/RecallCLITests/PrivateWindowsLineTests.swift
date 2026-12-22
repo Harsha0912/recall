@@ -21,6 +21,7 @@ import Testing
     #expect(
         PrivateWindowsLine.mismatch(configured: true, running: false)
             == "Private windows: the running app still has them left out. "
-            + "Quit and reopen Recall to apply config.json."
+            + "To apply config.json, look at the Recall menu. "
+            + "Unless it says Pause Not Saved, quit and reopen Recall."
     )
 }

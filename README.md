@@ -149,7 +149,7 @@ The menu bar icon is an arch, open at the bottom, like the one in Recall’s log
 | A dot | Recording |
 | Two bars | Paused by you |
 | A padlock | Paused because the screen is locked |
-| `!` | Needs the Accessibility permission |
+| `!` | Needs the Accessibility permission, or is recording without screen video because your saved choice was lost |
 | An X | Stopped with an error |
 | Three small dots | Starting |
 

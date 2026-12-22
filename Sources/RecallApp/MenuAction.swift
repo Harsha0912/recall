@@ -8,6 +8,7 @@ enum ControlAction: Equatable {
     case pauseFor(minutes: Int)
     case toggleCallMode
     case toggleVisualRecord
+    case keepVisualRecordOff
     case toggleSteadySampling
     case toggleKeepUnreadAddressLocally
     case recordOwnWindows(OwnWindowRecording)
