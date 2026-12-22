@@ -258,6 +258,31 @@ private final class Typing {
     await typing.end()
 }
 
+@MainActor @Test(.timeLimit(.minutes(1)))
+func aListWaitsForATimelineOpenedOverItButNotForANewSearchUnderIt() async throws {
+    let typing = try await Typing()
+    let model = typing.model
+    try await typing.show("violet")
+    let shown = model.items
+    typing.type("violet invoice")
+    try await typing.gate.waitUntilAsked("violet invoice")
+    model.showTimeline(shown)
+    await typing.gate.release("violet invoice")
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(model.completed?.query == "violet")
+    #expect(model.items == shown)
+    model.closeTimeline()
+    try await typing.waitFor { !model.loading }
+    #expect(model.completed?.query == "violet invoice")
+
+    model.showTimeline(model.items)
+    typing.type("violet")
+    try await typing.waitFor { !model.loading }
+    #expect(model.completed?.query == "violet")
+    model.closeTimeline()
+    await typing.end()
+}
+
 private func row(_ name: String) -> SearchItem {
     SearchItem(
         source: .screen(

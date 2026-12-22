@@ -107,6 +107,7 @@ final class SearchPanelModel: ObservableObject {
     private var running: Running?
     private var runs = 0
     private var typedAt = ContinuousClock.now
+    private var typedUnderTimeline = false
     private var uncovered: CheckedContinuation<Void, Never>?
     var typingPause: Duration = .milliseconds(130)
     private var cursor: PanelCursor?
@@ -326,6 +327,8 @@ final class SearchPanelModel: ObservableObject {
 
     private func typed() {
         typedAt = .now
+        typedUnderTimeline = timeline != nil
+        if typedUnderTimeline { uncover() }
         if let running, !Self.follows(running.input, request) { stopSearching() }
         if choice == .cleared || !showsEarlierWords { choice = .top }
     }
@@ -359,7 +362,7 @@ final class SearchPanelModel: ObservableObject {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
         }
         guard running?.id == id else { return }
-        if timeline != nil { await withCheckedContinuation { uncovered = $0 } }
+        if timeline != nil, !typedUnderTimeline { await withCheckedContinuation { uncovered = $0 } }
         guard running?.id == id else { return }
         running = nil
         switch found {
