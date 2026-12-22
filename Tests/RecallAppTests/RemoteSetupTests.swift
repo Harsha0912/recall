@@ -39,9 +39,11 @@ private struct SetupNode {
     }
 
     var descendants: [Self] {
-        let read: (() -> [any NSAccessibilityElementProtocol]?)? =
-            object.accessibilityChildrenInNavigationOrder
-        return ((read?() ?? nil) ?? []).flatMap {
+        let read = NSSelectorFromString("accessibilityChildrenInNavigationOrder")
+        guard object.responds(to: read),
+            let children = object.perform(read)?.takeUnretainedValue() as? NSArray
+        else { return [] }
+        return children.flatMap {
             let child = Self(object: $0 as AnyObject)
             return [child] + child.descendants
         }
@@ -55,8 +57,36 @@ private struct SetupNode {
 
 @MainActor
 struct SetupPanel {
+    let controller: SearchPanelController
+    let settings: SettingsModel
     let window: NSWindow
     fileprivate let nodes: [SetupNode]
+
+    static func open(_ model: any RemoteSetupModel) throws -> (SearchPanelController, SettingsModel)
+    {
+        _ = NSApplication.shared
+        let controller = SearchPanelController()
+        controller.present = { _ in }
+        controller.restore = { _ in }
+        controller.frontmost = { nil }
+        controller.hasModalWindow = { false }
+        controller.pointer = { NSPoint(x: 100, y: 100) }
+        controller.displays = {
+            [PanelDisplay(id: 1, visible: NSRect(x: 0, y: 0, width: 1200, height: 1000))]
+        }
+        let settings = SettingsModel(
+            dataDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
+                UUID().uuidString
+            ),
+            usage: { nil },
+            handle: { _ in Issue.record("Unexpected settings action") }
+        )
+        settings.remote = model
+        settings.present(.aiApps, state: MenuState())
+        settings.openRemote()
+        controller.show(search: nil, state: MenuState(), settings: settings) { _ in false }
+        return (controller, settings)
+    }
 
     init(_ model: any RemoteSetupModel, frame: String, appearance: NSAppearance.Name = .darkAqua)
         throws
@@ -66,9 +96,32 @@ struct SetupPanel {
             with: NSNumber(value: true),
             with: "AXEnhancedUserInterface"
         )
-        let window = model.makePanel()
-        self.window = window
+        let (controller, settings) = try Self.open(model)
+        let window = try #require(controller.window)
         window.appearance = NSAppearance(named: appearance)
+        window.setContentSize(NSSize(width: 720, height: 900))
+        try self.init(controller: controller, settings: settings, window: window, frame: frame)
+    }
+
+    func again(_ frame: String) async throws -> Self {
+        for _ in 0..<10 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try Self(controller: controller, settings: settings, window: window, frame: frame)
+    }
+
+    func leave() { #expect(controller.handle(53)) }
+
+    private init(
+        controller: SearchPanelController,
+        settings: SettingsModel,
+        window: NSWindow,
+        frame: String
+    ) throws {
+        self.controller = controller
+        self.settings = settings
+        self.window = window
         let host = try #require(window.contentView)
         host.layoutSubtreeIfNeeded()
         #expect(!window.isVisible)
@@ -93,6 +146,21 @@ struct SetupPanel {
 
     func hasButton(_ title: String) -> Bool {
         nodes.contains { $0.role == .button && $0.label == title }
+    }
+
+    func box(_ title: String) -> NSRect? {
+        guard let host = window.contentView,
+            let frame = SetupNode(object: host).descendants.first(where: {
+                $0.label == title || $0.value == title
+            })?
+            .frame
+        else { return nil }
+        return host.convert(window.convertFromScreen(frame), from: nil)
+    }
+
+    func shows(_ title: String) -> Bool {
+        guard let host = window.contentView, let box = box(title) else { return false }
+        return !box.isEmpty && host.bounds.insetBy(dx: -1, dy: -1).contains(box)
     }
 
     func press(_ title: String) -> Bool {
@@ -199,7 +267,7 @@ struct RemoteSetupTests {
         await access.checkRoute()?.value
         let first = try SetupPanel(access, frame: "before-close")
         try #require(first.hasButton("Copy URL"))
-        first.window.close()
+        first.leave()
         #expect(access.proposed == nil)
         let reopened = try SetupPanel(access, frame: "after-close")
         #expect(!reopened.hasButton("Copy URL"))
@@ -228,7 +296,7 @@ struct RemoteSetupTests {
             try #require(panel.press(recheck ? "Check Again" : "Check Tailscale"))
             #expect(access.checking)
             #expect(access.server == nil)
-            panel.window.close()
+            panel.leave()
             #expect(!access.checking)
             #expect(access.proposed == nil)
             #expect(access.server == nil)
@@ -293,7 +361,7 @@ struct RemoteSetupTests {
         #expect(board.changeCount == previous)
         try #require(recovered.press("Copy URL"))
         #expect(board.string(forType: .string) == "https://desk.example.ts.net:8443/mcp")
-        let copied = try SetupPanel(access, frame: "proposed-copied")
+        let copied = try await recovered.again("proposed-copied")
         #expect(copied.contains(access.urlStatus))
         access.update(suspended: true, images: true)
         access.update(suspended: false, images: true)
@@ -372,6 +440,38 @@ private final class ReturningSetup: RemoteSetupModel {
 }
 
 extension RemoteSetupTests {
+    @Test func copyButtonsThatAppearCountAsNewControls() {
+        let model = ReturningSetup(
+            host: "desk.example.ts.net",
+            clipboard: RemoteClipboard(pasteboard: { .withUniqueName() })
+        )
+        let (rows, buttons) = (model.rows, model.buttons)
+        model.checking = true
+        #expect(model.server == nil && model.rows != rows)
+        #expect(model.buttons == buttons)
+        model.checking = false
+        #expect(model.server != nil && model.rows == rows)
+        model.stop()
+        #expect(model.buttons != buttons)
+    }
+
+    @Test func stopSaysWhoItDisconnectsWithoutScrolling() async throws {
+        let model = ReturningSetup(
+            host: "desk.example.ts.net",
+            clipboard: RemoteClipboard(pasteboard: { .withUniqueName() })
+        )
+        let page = try SetupPanel(model, frame: "stop-usual")
+        defer { page.controller.dismiss() }
+        page.window.setContentSize(PanelPlaces.size)
+        for _ in 0..<10 {
+            page.window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let line = "All clients share the same access. Stop and Revoke disconnects them all."
+        #expect(page.shows(line) && page.shows("Stop and Revoke"))
+        #expect(try #require(page.box(line)).maxY <= #require(page.box("Stop and Revoke")).minY)
+    }
+
     @Test func pausedRetryKeepsCleanupGuidanceWithoutCopyControls() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
