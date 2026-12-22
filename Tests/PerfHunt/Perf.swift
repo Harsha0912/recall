@@ -40,7 +40,10 @@ struct Perf {
         case "scans": try await Opens(folder).scans()
         case "opens": try await Opens(folder).run()
         case "full":
-            try Full(folder: folder, hours: Double(arguments[3])!, journal: arguments[4]).run()
+            try Full(
+                folder: folder, hours: Double(arguments[3])!, journal: arguments[4],
+                room: Int(arguments[5])!, probes: arguments.count > 6
+            ).run()
         case "ui": await PerfWindow(folder).run()
         default: fatalError("unknown command")
         }

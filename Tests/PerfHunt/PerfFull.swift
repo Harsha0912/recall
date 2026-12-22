@@ -8,6 +8,8 @@ struct Full {
     let folder: URL
     let hours: Double
     let journal: String
+    var room = 0
+    var probes = false
 
     func free() -> Int64 {
         var info = statfs()
@@ -46,6 +48,59 @@ struct Full {
             close(file)
         }
         return "made \(made) size \(size ?? -1) flush \(flushed)"
+    }
+
+    func probe(_ urls: [URL]) {
+        for (index, url) in urls.enumerated() {
+            _ = fill()
+            let before = free()
+            let moved = url.deletingLastPathComponent().appendingPathComponent(".moved-\(index)")
+            var line = "  PROBE \(index)"
+            for step in index == 0 ? ["rename", "truncate", "unlink"] : ["truncate", "rename", "unlink"] {
+                let current = FileManager.default.fileExists(atPath: moved.path) ? moved : url
+                errno = 0
+                let code =
+                    step == "rename"
+                    ? rename(url.path, moved.path)
+                    : step == "truncate" ? truncate(current.path, 0) : unlink(current.path)
+                let problem = code == 0 ? "ok" : "errno \(errno)"
+                sync()
+                line += "\t\(step) \(problem) free \((free() - before) >> 10) KB"
+            }
+            print(line)
+        }
+    }
+
+    func left(_ database: RecallDatabase, now: Date) throws -> String {
+        let cutoff = now.addingTimeInterval(-14 * 86_400)
+        let audio = try database.audioSegments.segments(from: .distantPast, to: .distantFuture)
+        let video = try database.video.segments(from: .distantPast, to: .distantFuture)
+        func onDisk(_ files: [String]) -> Int {
+            files.filter {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+            }.count
+        }
+        let old = video.filter { $0.endedAt < cutoff }.map(\.file)
+        let new = video.filter { $0.endedAt >= cutoff }.map(\.file)
+        return "audio \(audio.count)/\(onDisk(audio.map(\.file))) old video \(old.count)/\(onDisk(old)) "
+            + "new video \(new.count)/\(onDisk(new)) moments \(try database.moments.count())"
+    }
+
+    func save(_ database: RecallDatabase, _ files: EncryptedFileStore, at date: Date) -> String {
+        do {
+            let path = try files.write(
+                Data(repeating: 3, count: 1 << 20), kind: .audio, startedAt: date,
+                fileExtension: "m4a")
+            try database.audioSegments.insert(
+                AudioSegment(
+                    stream: .mic, file: path, startedAt: date, endedAt: date.addingTimeInterval(5),
+                    bytes: 1 << 20))
+            try database.moments.insert(
+                Moment(
+                    timestamp: date, appName: "After", bundleID: "after", windowTitle: "after",
+                    text: "saved afterwards", source: .accessibility))
+            return "ok"
+        } catch { return "FAILED \(error)" }
     }
 
     func journalBytes() -> Int {
@@ -105,14 +160,28 @@ struct Full {
                 )
             }
         }
+        let cushion = folder.deletingLastPathComponent().appendingPathComponent("cushion")
+        if room > 0 { try Data(repeating: 9, count: room << 20).write(to: cushion) }
+        var spare: [URL] = []
+        if probes {
+            for index in 0..<4 {
+                let url = folder.appendingPathComponent("probe-\(index)")
+                try Data(repeating: 5, count: 1 << 20).write(to: url)
+                spare.append(url)
+            }
+        }
         let filled = fill()
-        print("FULL\thours \(hours)\tjournal \(journal) \(journalBytes())\tfilled \(filled >> 20) MB\tfree \(free())")
+        print("FULL\thours \(hours)\tjournal \(journal) \(journalBytes())\troom \(room) MB\tfilled \(filled >> 20) MB\tfree \(free())")
         print("  SMALL 36 bytes\t\(smallFile(Data(UUID().uuidString.utf8)))")
         print("  SMALL empty\t\(smallFile(Data()))")
         for name in ["small-36", "small-0"] {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
+        if probes { return probe(spare) }
         _ = fill()
+        try? FileManager.default.removeItem(at: cushion)
+        sync()
+        print("  START\tfree \(free() >> 20) MB\t\(try left(database, now: now))")
         let used = try StorageUsage.measure(dataDirectory: folder, database: database, now: now)
             .sizes.total
         let job = RetentionJob(
@@ -136,11 +205,10 @@ struct Full {
                         + "\(report.budget?.videoSegments.count ?? -1) limit errors "
                         + "\(report.budget?.errors ?? []) pending \(database.hasPendingPurge)"
                 )
+                if round == 1 { print("    SAYS \(report.summary)") }
             } catch { print("  RUN \(round)\tFAILED \(error)") }
-            let media = try database.audioSegments.segments(
-                from: .distantPast, to: .distantFuture
-            ).count + database.video.segments(from: .distantPast, to: .distantFuture).count
-            print("    free \(before) -> \(free())\tmedia rows \(media)\tjournal \(journalBytes())")
+            print("    free \(before) -> \(free())\tjournal \(journalBytes())\t\(try left(database, now: now))")
         }
+        print("  SAVE AFTERWARDS\t\(save(database, files, at: now.addingTimeInterval(60)))")
     }
 }
