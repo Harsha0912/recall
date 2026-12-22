@@ -20,6 +20,8 @@ actor StreamWorker {
     var droppable: Set<AudioSegment.Identity> = []
     var droppedLate: Set<AudioSegment.Identity> = []
     var modelFailure: TranscriptionError?
+    var waitsRunOut = 0
+    var otherSideIsLate = false
     var stoppedWaitingFor: Set<AudioSegment.Identity> = []
     private var queue: [AudioChunk] = []
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
@@ -186,6 +188,7 @@ actor StreamWorker {
             counts.lastError = nil
             currentFailure = nil
         } catch is TranscriptSaver.SourceChanged {
+            heardWords.lost(stream, from: chunk.startedAt, to: chunk.endedAt)
             needsCatchUp = true
         } catch TranscriptionError.noTextForSound {
             if let identity = chunk.audioSegment?.identity {
@@ -207,20 +210,41 @@ actor StreamWorker {
         let deletes = heardWords.deletes(of: stream)
         let heard = try await transcriber.listen(to: samples)
         let lines = transcriber.lines(from: heard, stream: stream, startedAt: startedAt)
+        if lines.isEmpty { heardWords.lost(stream, from: startedAt, to: endedAt) }
         let clip = heardWords.hear(
             lines,
             stream: stream,
             source: audioSegment?.identity,
             deletesBefore: deletes
         )
+        var otherSide: OtherSide?
+        var otherSideIsKnown = false
         if let own = audioSegment?.identity {
-            try await hearOtherSide(of: lines, droppable: dropsOnPause ? own : nil)
+            (otherSide, otherSideIsKnown) = try await hearOtherSide(
+                of: lines,
+                droppable: dropsOnPause ? own : nil
+            )
             if droppedLate.contains(own) {
                 keepCue(of: clip, lines: lines, spoken: lines.last?.words)
                 throw TranscriptSaver.SourceChanged()
             }
         }
-        let around = try linesAround(lines, besides: clip, saved: audioSegment != nil)
+        var around = try linesAround(lines, besides: clip, saved: audioSegment != nil)
+        if let otherSide {
+            if otherSide.isAllowed() {
+                around += otherSide.lines
+            } else {
+                otherSideIsKnown = false
+            }
+        }
+        var wordsMayBeMissing = !otherSideIsKnown
+        if let first = lines.first, otherSideIsKnown {
+            wordsMayBeMissing = heardWords.mayMissWords(
+                before: first.startedAt,
+                on: stream,
+                besides: otherSide?.clipStarts ?? []
+            )
+        }
         let priorLabels = labels
         var spoken: TranscriptRedactor.Spoken?
         let records = transcriber.records(
@@ -232,7 +256,7 @@ actor StreamWorker {
             labels: &labels,
             previous: &spoken,
             around: around,
-            wordsMayBeMissing: audioSegment != nil
+            wordsMayBeMissing: audioSegment != nil && wordsMayBeMissing
         )
         heardWords.replace(
             clip,

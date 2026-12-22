@@ -669,6 +669,41 @@ struct ClipStartTests {
         )
     }
 
+    @Test func aNewClipWaitsForOnlyTheLastMinuteOfABacklog() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let before = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        let engine = Words { level, _ in
+            count.withLock { $0 += 1 }
+            guard level == plain else { return }
+            before.withLock { $0 = $0 ?? count.withLock { $0 } }
+        }
+        let pipeline = rig.pipeline(engine)
+        for index in 0..<180 { _ = try rig.clip(other, at: 1_000 + Double(index) * 10) }
+        try await pipeline.handle(try rig.clip(plain, at: 2_800))
+        #expect(await eventually { (try? rig.writer.transcripts.search("orchard").count) == 1 })
+        #expect(before.withLock { $0 } == 8)
+        await pipeline.waitUntilIdle()
+        #expect(try rig.texts().count == 181)
+    }
+
+    @Test func aPauseAfterALongBacklogLosesOnlyTheNewestSeconds() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let engine = Words(holding: [other])
+        let pipeline = rig.pipeline(engine)
+        for index in 0..<180 { _ = try rig.clip(other, at: 1_000 + Double(index) * 10) }
+        let live = try rig.clip(plain, at: 2_800)
+        try await pipeline.handle(live)
+        try #require(await eventually { await engine.isHolding(other) })
+        let dropped = await pipeline.discardWaiting()
+        #expect(dropped == [try #require(live.audioSegment?.identity)])
+        await engine.letGo(other)
+        await pipeline.waitUntilIdle()
+        #expect(try rig.texts() == Array(repeating: "one moment", count: 180))
+    }
+
     @Test func aClipWhoseFileCouldNotBeReadIsStillHeardLive() async throws {
         struct Unreadable: StoredAudioReader {
             func samples(of segment: AudioSegment) throws -> [Float] {

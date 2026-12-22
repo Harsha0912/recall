@@ -28,6 +28,10 @@ struct HeldSystemAudio: Sendable {
         Double(heldSamples) / Self.rate
     }
 
+    func holdsSound(before date: Date, loudness gate: Float) -> Bool {
+        pieces.contains { $0.isSound(before: date, loudness: gate) }
+    }
+
     mutating func hold(_ piece: AudioSamples) -> [AudioDrop: TimeInterval] {
         guard !piece.samples.isEmpty else { return [:] }
         guard let keptFrom, piece.heardAt >= keptFrom else { return [.settling: piece.seconds] }
@@ -96,6 +100,10 @@ struct HeldSystemAudio: Sendable {
 }
 
 extension AudioSamples {
+    func isSound(before date: Date, loudness gate: Float) -> Bool {
+        startedAt < date && samples[...].decibels >= gate
+    }
+
     var seconds: TimeInterval {
         Double(samples.count) / Double(AudioChunk.transcriptionSampleRate)
     }

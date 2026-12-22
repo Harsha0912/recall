@@ -34,6 +34,7 @@ final class HeardWords: Sendable {
 
     private struct Side {
         weak var worker: StreamWorker?
+        weak var recorder: StreamRecorder?
     }
 
     private struct State {
@@ -51,11 +52,40 @@ final class HeardWords: Sendable {
     }
 
     func join(_ worker: StreamWorker) {
-        state.withLock { $0.sides[worker.stream] = Side(worker: worker) }
+        state.withLock { $0.sides[worker.stream, default: Side()].worker = worker }
     }
 
     func worker(for stream: AudioStream) -> StreamWorker? {
         state.withLock { $0.sides[stream]?.worker }
+    }
+
+    func listen(to recorder: StreamRecorder) {
+        state.withLock { $0.sides[recorder.stream, default: Side()].recorder = recorder }
+    }
+
+    func recorder(for stream: AudioStream) -> StreamRecorder? {
+        state.withLock { $0.sides[stream]?.recorder }
+    }
+
+    func lost(_ stream: AudioStream, from start: Date, to end: Date) {
+        recorder(for: stream)?.losses.lost(from: start, to: end)
+    }
+
+    func mayMissWords(
+        before start: Date,
+        on stream: AudioStream,
+        besides listenedTo: [Date] = []
+    ) -> Bool {
+        guard recorder(for: stream) != nil else { return true }
+        let from = start.addingTimeInterval(-TranscriptRedactor.carriedSeconds)
+        return [AudioStream.mic, .system].contains { side in
+            recorder(for: side)?.losses.mayMiss(
+                from: from,
+                to: start,
+                besides: side == stream ? [] : listenedTo,
+                hasHeard: hasHeard
+            ) == true
+        }
     }
 
     func deletes(of stream: AudioStream) -> Int {

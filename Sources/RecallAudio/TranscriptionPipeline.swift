@@ -2,7 +2,7 @@ import Foundation
 import RecallCore
 import RecallStorage
 
-public final class TranscriptionPipeline: AudioChunkHandler {
+public final class TranscriptionPipeline: AudioChunkHandler, HearsUnsavedSpeech {
     public static let defaultQueueCapacity = 4
 
     private let micWorker: StreamWorker
@@ -59,6 +59,10 @@ public final class TranscriptionPipeline: AudioChunkHandler {
             database: context.database,
             storedAudio: EncryptedAudioReader(mediaFiles: context.mediaFiles)
         )
+    }
+
+    func listen(to recorders: [StreamRecorder]) {
+        recorders.forEach(heardWords.listen)
     }
 
     public func handle(_ chunk: AudioChunk) async throws {

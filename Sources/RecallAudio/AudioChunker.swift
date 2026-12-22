@@ -24,6 +24,7 @@ public struct AudioChunker: Sendable {
     private var replayCutSamplesLeft: Int?
     private var samplesSinceReplayCut: Int?
     private var pauseMark: PauseMark?
+    private var lostSpeech: [(from: Date, to: Date)] = []
     private var replayCutMark: PauseMark?
 
     private struct OpenChunk {
@@ -113,6 +114,26 @@ public struct AudioChunker: Sendable {
         return open.samples.count + leftover.count < sampleCount(for: rules.shortestFinalChunk)
     }
 
+    mutating func takeLostSpeech() -> [(from: Date, to: Date)] {
+        defer { lostSpeech = [] }
+        return lostSpeech
+    }
+
+    private mutating func lose(_ chunk: OpenChunk) {
+        guard chunk.speechSamples >= sampleCount(for: rules.leastSpeech) else { return }
+        let seconds = Double(chunk.samples.count) / sampleRate
+        lostSpeech.append((chunk.startedAt, chunk.startedAt.addingTimeInterval(seconds)))
+    }
+
+    var openSpeech: AudioChunk? {
+        guard let open, open.speechSamples > 0 else { return nil }
+        return AudioChunk(
+            stream: stream,
+            startedAt: open.startedAt,
+            samples: open.samples + leftover
+        )
+    }
+
     public mutating func append(_ samples: [Float], startingAt date: Date) -> [AudioChunk] {
         appendSlice(samples[...], startingAt: date)
     }
@@ -153,6 +174,7 @@ public struct AudioChunker: Sendable {
         guard let open else { return nil }
         guard open.samples.count >= sampleCount(for: rules.shortestFinalChunk) else {
             gates?.tooShort += 1
+            lose(open)
             return nil
         }
         return keepUnlessSilent(open)
@@ -278,6 +300,7 @@ public struct AudioChunker: Sendable {
         if !chunk.continuesSpeech {
             if let gate = rules.silenceGate, chunk.loudestFrame < gate {
                 gates?.silent += 1
+                lose(chunk)
                 return nil
             }
             if rules.gatesOnSpeech, chunk.speechSamples < sampleCount(for: rules.leastSpeech) {

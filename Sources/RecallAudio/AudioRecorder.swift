@@ -108,6 +108,7 @@ public actor AudioRecorder: CaptureSource {
                 now: now
             )
         }
+        (self.chunkHandler as? any HearsUnsavedSpeech)?.listen(to: recorders)
     }
 
     @discardableResult

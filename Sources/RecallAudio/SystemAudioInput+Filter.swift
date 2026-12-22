@@ -147,10 +147,12 @@ extension SystemAudioInput {
             )
             ledger.dropped(dropped)
             ledger.released(released.reduce(0) { $0 + $1.seconds })
+            if onSamples != nil { delivering[current] = released }
             return (released, onSamples)
         }
         if let deliver {
             released.forEach(deliver)
+            lock.withLock { delivering[current] = nil }
         }
     }
 

@@ -420,6 +420,38 @@ private func sourceIsOverdue(_ input: SystemAudioInput) -> Bool {
         #expect(saved.isEmpty == (moment != .never))
     }
 
+    @Test func nothingIsListenedToWhileSystemSoundIsStillClosing() async throws {
+        let source = StallingSource(apps: [caller])
+        let timer = TestTimer()
+        defer {
+            source.finishStops()
+            timer.setFiresAtOnce(true)
+            timer.releaseAll()
+        }
+        let input = systemInput(
+            source,
+            sourceDeadline: SurveyDeadline(sleep: { _ in await timer.wait() })
+        )
+        try await input.start(onSamples: { _ in }, onStop: { _ in })
+        let before = input.speechPermission()
+        #expect(before())
+        source.stallStops(true)
+        let stopping = Task { await input.stop() }
+        try #require(await eventually(within: 5) { source.waitingStops == 1 })
+        #expect(!before())
+        #expect(!input.speechPermission()())
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await stopping.value
+        #expect(input.isStillClosing)
+        #expect(!before())
+        #expect(!input.speechPermission()())
+        source.finishStops()
+        #expect(await eventually(within: 5) { !input.isStillClosing })
+        #expect(!before())
+        #expect(!input.speechPermission()())
+    }
+
     @Test func aTimedOutSurveyKeepsOneWindowListingWaitingAndFailsClosed() async throws {
         let source = StallingSource(apps: [caller], answeringListings: 1)
         let input = systemInput(

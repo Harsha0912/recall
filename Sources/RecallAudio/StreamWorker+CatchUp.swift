@@ -78,6 +78,7 @@ extension StreamWorker {
             recovered(identity)
             return true
         } catch is TranscriptSaver.SourceChanged {
+            heardWords.lost(stream, from: segment.startedAt, to: segment.endedAt)
             return true
         } catch {
             modelFailure = Self.modelFailure(error)

@@ -35,7 +35,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var windowEventTimes: [ContinuousClock.Instant] = []
     var onSamples: (@Sendable (AudioSamples) -> Void)?
     var onStop: (@Sendable (String) -> Void)?
-    var filter: SystemAudioFilter?
+    var filter: SystemAudioFilter? {
+        didSet {
+            guard let oldValue, filter?.leavesOutMore(than: oldValue) ?? true else { return }
+            tightenings += 1
+        }
+    }
+    private var tightenings = 0
+    var delivering: [Int: [AudioSamples]] = [:]
     var appliedFilter: SystemAudioFilter?
     var lastAudibleFilter = SystemAudioFilter.hearingNothing
     var filterTask: Task<Void, Never>?
@@ -166,6 +173,25 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     }
 
     var bufferedGeneration: Int { meeting.generation }
+
+    func holdsSound(before date: Date, loudness gate: Float) -> Bool {
+        lock.withLock {
+            held.holdsSound(before: date, loudness: gate)
+                || delivering.values.joined().contains {
+                    $0.isSound(before: date, loudness: gate)
+                }
+        }
+    }
+
+    func speechPermission() -> @Sendable () -> Bool {
+        let before = lock.withLock { tightenings }
+        return { [self] in
+            lock.withLock {
+                tightenings == before && filter != nil && filter != .hearingNothing
+                    && !needsFilterSurvey && !sourceCalls.anyOverdue
+            }
+        }
+    }
 
     func beginBuffering(generation: Int) {
         meeting.beginBuffering(generation: generation)

@@ -14,6 +14,11 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
     private let holdsStoppingStarts: Bool
     private let holdsStops: Bool
     private let heard: @Sendable (Date) -> ContinuousClock.Instant
+    private var nothingSaved: String?
+    private var ending: ContinuousClock.Instant?
+    private var lastOnSamples: (@Sendable (AudioSamples) -> Void)?
+    private var holding = false
+    private var stillClosing = false
     private(set) var startCount = 0
     private(set) var permissionChecks = 0
     private var startWatchers: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -42,6 +47,28 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
 
     var isRunning: Bool { lock.withLock { onSamples != nil } }
 
+    func setSavingNothing(_ reason: String?) { lock.withLock { nothingSaved = reason } }
+
+    func savingNothing() -> String? { lock.withLock { nothingSaved } }
+
+    func setEnding(_ through: ContinuousClock.Instant?) { lock.withLock { ending = through } }
+
+    func endingThrough(generation: Int) -> ContinuousClock.Instant? { lock.withLock { ending } }
+
+    func pushLate(_ samples: [Float], startingAt start: Date) {
+        lock.withLock { lastOnSamples }?(
+            AudioSamples(samples: samples, startedAt: start, heardAt: heard(start))
+        )
+    }
+
+    var isStillClosing: Bool { lock.withLock { stillClosing } }
+
+    func setStillClosing(_ value: Bool) { lock.withLock { stillClosing = value } }
+
+    func setHoldsSound(_ value: Bool) { lock.withLock { holding = value } }
+
+    func holdsSound(before date: Date, loudness gate: Float) -> Bool { lock.withLock { holding } }
+
     var isHoldingStart: Bool { lock.withLock { heldStart != nil } }
 
     var isHoldingStop: Bool { lock.withLock { heldStop != nil } }
@@ -64,6 +91,7 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
                 throw CocoaError(.fileLocking)
             }
             self.onSamples = onSamples
+            lastOnSamples = onSamples
             self.onStop = onStop
             guard stopsLeft > 0 else { return false }
             stopsLeft -= 1
@@ -167,6 +195,11 @@ final class FakeAudioInput: AudioInput, @unchecked Sendable {
         onSamples(
             AudioSamples(samples: samples, startedAt: start, heardAt: heard(start))
         )
+    }
+
+    func stopForGood() {
+        lock.withLock { failuresLeft = .max }
+        interrupt()
     }
 
     func interrupt() {

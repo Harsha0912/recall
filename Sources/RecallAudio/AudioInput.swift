@@ -96,12 +96,22 @@ protocol AudioInput: AnyObject, Sendable {
     func discardHeld()
 
     var isStillClosing: Bool { get }
+
+    func holdsSound(before date: Date, loudness gate: Float) -> Bool
+
+    func speechPermission() -> @Sendable () -> Bool
 }
 
 extension AudioInput {
     var isStillClosing: Bool { false }
 
     var bufferedGeneration: Int { 0 }
+
+    func holdsSound(before date: Date, loudness gate: Float) -> Bool { false }
+
+    func speechPermission() -> @Sendable () -> Bool {
+        { self.savingNothing() == nil && !self.isStillClosing }
+    }
 
     func beginBuffering(generation: Int) {}
 

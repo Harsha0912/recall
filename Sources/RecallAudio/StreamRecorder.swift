@@ -11,6 +11,7 @@ actor StreamRecorder {
     }
 
     nonisolated let stream: AudioStream
+    nonisolated let losses = SoundLosses()
     private let input: any AudioInput
     private let saver: AudioSegmentSaver
     private let timing: RetryTiming
@@ -55,6 +56,10 @@ actor StreamRecorder {
     private var endedMeetings: [Int: EndedMeeting] = [:]
     private var stopWaiters: [CheckedContinuation<Void, Never>] = []
     private var retryTask: Task<Void, Never>?
+    private var closing: ClosingClip?
+    private var closings = 0
+    private var access = SpeechAccess()
+    private var onItsWay = SoundOnItsWay()
 
     init(
         input: any AudioInput,
@@ -107,6 +112,7 @@ actor StreamRecorder {
         }
         offSince = nil
         wanted = true
+        if !running { losses.expected() }
         if running || retryTask != nil, inputGeneration != input.bufferedGeneration {
             retryTask?.cancel()
             retryTask = nil
@@ -123,8 +129,10 @@ actor StreamRecorder {
     ) async {
         guard !isOutdated(order) else { return }
         let keep = !answer(request) && wantsChunk
+        endAccess()
         if wanted, starting { offSince = now() }
         wanted = false
+        losses.notExpected()
         if !keep {
             discardOnStop = true
             discards += 1
@@ -161,6 +169,8 @@ actor StreamRecorder {
     }
 
     private func dropChunk() {
+        endAccess()
+        losses.lost()
         chunker.discard()
         incompleteMeeting = inputGeneration
     }
@@ -237,7 +247,10 @@ actor StreamRecorder {
                 retryTask = nil
                 continue
             }
-            if !running, retryTask == nil { phase = .off }
+            if !running, retryTask == nil {
+                phase = .off
+                losses.notExpected()
+            }
             return
         }
     }
@@ -261,6 +274,14 @@ actor StreamRecorder {
         offDuringStart = []
         let current = session
         let (pieces, continuation) = AsyncStream.makeStream(of: AudioSamples?.self)
+        let onItsWay = SoundOnItsWay()
+        self.onItsWay = onItsWay
+        let send: @Sendable (AudioSamples) -> Void = { batch in
+            onItsWay.add(batch.startedAt)
+            if case .terminated = continuation.yield(batch) {
+                onItsWay.removeLast(batch.startedAt)
+            }
+        }
         let previews = self.previews
         let isAway = self.isAway
         let stream = self.stream
@@ -271,13 +292,14 @@ actor StreamRecorder {
                 generation: inputGeneration,
                 isAway: isAway,
                 onSamples: { batch in
+                    defer { onItsWay.arrived(through: batch.startedAt + batch.seconds) }
                     guard !isAway() else {
                         continuation.yield(nil)
                         return
                     }
                     if batch.startsAfterGap { continuation.yield(nil) }
                     guard let excluded = previews.excludedParts(of: batch, in: stream) else {
-                        continuation.yield(batch)
+                        send(batch)
                         return
                     }
                     if excluded.count == batch.partCount {
@@ -292,7 +314,7 @@ actor StreamRecorder {
                             inGap = true
                         } else {
                             inGap = false
-                            continuation.yield(
+                            send(
                                 AudioSamples(
                                     samples: Array(batch.samples[part.range]),
                                     startedAt: part.startedAt,
@@ -308,6 +330,7 @@ actor StreamRecorder {
             )
         } catch {
             continuation.finish()
+            self.onItsWay = SoundOnItsWay()
             guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else { return }
             failuresInARow += 1
             phase = .waiting("\(error)")
@@ -319,6 +342,7 @@ actor StreamRecorder {
             askedInputAt = now()
             await input.stop()
             continuation.finish()
+            self.onItsWay = SoundOnItsWay()
             if wanted, inputGeneration == input.bufferedGeneration {
                 scheduleRetry(after: timing.afterInterruption)
             }
@@ -326,12 +350,13 @@ actor StreamRecorder {
         }
         input.beginBuffering(generation: inputGeneration)
         running = true
+        losses.began()
         discardOnStop = false
         runningSince = now()
         runSamples = 0
         samplesIn = continuation
         phase = .recording
-        drainTask = Task { await self.drain(pieces, session: current) }
+        drainTask = Task { await self.drain(pieces, session: current, onItsWay: onItsWay) }
         if let reason = stopDuringStart {
             stopDuringStart = nil
             Task { await self.inputStopped(reason, session: current) }
@@ -339,17 +364,21 @@ actor StreamRecorder {
     }
 
     private func stopInput(keepingOpenChunk keep: Bool) async {
+        endAccess()
         guard running, !busy else { return }
         busy = true
         defer {
             input.endBuffering(generation: inputGeneration)
             input.closeMeetingEnd(generation: inputGeneration)
             endClips = []
+            losses.ended()
+            if wanted { losses.expected() }
             busy = false
             for waiter in stopWaiters { waiter.resume() }
             stopWaiters.removeAll()
         }
         running = false
+        losses.ended()
         guard input.endingThrough(generation: inputGeneration) == nil else {
             let before = discards
             let ending = Task { await endMeeting(discardsBefore: before) }
@@ -372,6 +401,7 @@ actor StreamRecorder {
             }
         } else {
             session += 1
+            onItsWay = SoundOnItsWay()
             drain?.cancel()
             chunker.discard()
         }
@@ -465,6 +495,7 @@ actor StreamRecorder {
     private func scheduleRetry(after delay: TimeInterval) {
         guard wanted, input.allowsBufferedAudio(generation: inputGeneration) else {
             phase = .off
+            losses.notExpected()
             return
         }
         retryTask?.cancel()
@@ -474,17 +505,23 @@ actor StreamRecorder {
         }
     }
 
-    private func drain(_ pieces: AsyncStream<AudioSamples?>, session drained: Int) async {
+    private func drain(
+        _ pieces: AsyncStream<AudioSamples?>,
+        session drained: Int,
+        onItsWay: SoundOnItsWay
+    ) async {
         var interrupted = false
         for await batch in pieces {
             guard let batch else {
                 interrupted = true
                 continue
             }
+            defer { onItsWay.removeFirst() }
             for index in 0..<batch.partCount {
                 guard drained == session else { return }
                 guard input.allowsBufferedAudio(generation: inputGeneration) || isEndingMeeting
                 else {
+                    losses.lost()
                     chunker.discard()
                     continue
                 }
@@ -501,6 +538,13 @@ actor StreamRecorder {
                 if failuresInARow > 0, let runningSince, now() - runningSince > .seconds(30) {
                     failuresInARow = 0
                 }
+                losses.arrived(
+                    from: piece.startedAt,
+                    to: piece.startedAt.addingTimeInterval(
+                        Double(piece.range.count) / Double(AudioChunk.transcriptionSampleRate)
+                    ),
+                    afterGap: interrupted
+                )
                 if interrupted {
                     interrupted = false
                     if let chunk = chunker.finish() {
@@ -514,10 +558,12 @@ actor StreamRecorder {
                 if reportsStreamCounts { processedSamples += piece.range.count }
                 runSamples += piece.range.count
                 remember(piece)
-                for chunk in chunker.appendSlice(
+                let finished = chunker.appendSlice(
                     batch.samples[piece.range],
                     startingAt: piece.startedAt
-                ) {
+                )
+                for lost in chunker.takeLostSpeech() { losses.lost(from: lost.from, to: lost.to) }
+                for chunk in finished {
                     guard drained == session, !discardOnStop else { break }
                     await save(chunk)
                 }
@@ -585,7 +631,55 @@ actor StreamRecorder {
         }
     }
 
+    private func endAccess() {
+        access.end()
+        access = SpeechAccess()
+    }
+
+    func unsettledSpeech(from start: Date, before end: Date) -> UnsettledSpeech {
+        guard !discardOnStop else { return .settled }
+        let gate = chunker.rules.silenceGate ?? -50
+        let isClosing = busy && !running && !starting
+        guard !isClosing, !isEndingMeeting, endClips.isEmpty,
+            !input.holdsSound(before: end, loudness: gate),
+            !onItsWay.mayBring(before: end, expectingMore: stream == .mic && running)
+        else { return .waiting }
+        let allowed = input.savePermission(generation: inputGeneration)
+        let hears = input.speechPermission()
+        let saving = closing.flatMap {
+            $0.session == session && $0.discards == discards ? $0.chunk : nil
+        }
+        let chunks = [saving, chunker.openSpeech].compactMap { $0 }
+        let speech = chunks.filter { $0.startedAt < end && $0.endedAt > start }.map { chunk in
+            let permission =
+                saveGate?.permission(
+                    startedAt: chunk.startedAt,
+                    answered: answeredDiscards,
+                    input: allowed
+                ) ?? allowed
+            let rate = Double(chunk.sampleRate)
+            let first = max(0, Int(start.timeIntervalSince(chunk.startedAt) * rate))
+            let last = min(chunk.samples.count, Int(end.timeIntervalSince(chunk.startedAt) * rate))
+            return UnsavedSpeech(
+                stream: stream,
+                clipStart: chunk.startedAt,
+                startedAt: chunk.startedAt.addingTimeInterval(Double(first) / rate),
+                samples: Array(chunk.samples[first..<max(first, last)]),
+                isAllowed: { [access, isAway, input] in
+                    access.isOpen && !isAway() && !input.isStillClosing && permission.allows()
+                        && hears()
+                }
+            )
+        }
+        guard !speech.isEmpty else { return .settled }
+        return speech.allSatisfy { $0.isAllowed() } ? .heard(speech) : .waiting
+    }
+
     private func save(_ chunk: AudioChunk) async {
+        closings += 1
+        let turn = closings
+        closing = ClosingClip(chunk: chunk, session: session, discards: discards, turn: turn)
+        defer { if closing?.turn == turn { closing = nil } }
         var outcome: SpeechOutcome?
         if !chunk.skipsSpeechCheck {
             switch await judge(chunk.samples) {
@@ -593,8 +687,10 @@ actor StreamRecorder {
                 outcome = known
             case .noSpeech:
                 skippedWithoutSpeech += 1
+                losses.lost(from: chunk.startedAt, to: chunk.endedAt)
                 return
             case .invalidated:
+                losses.lost(from: chunk.startedAt, to: chunk.endedAt)
                 return
             }
         }
@@ -641,6 +737,9 @@ actor StreamRecorder {
             ) ?? allowed
         do {
             let segment = try saver.save(chunk, permission: permission)
+            if let identity = segment.identity {
+                losses.saved(identity, from: chunk.startedAt, to: chunk.endedAt)
+            }
             var saved = chunk
             saved.audioSegment = segment
             saved.startsNewStretch = startsNewStretch
@@ -650,8 +749,10 @@ actor StreamRecorder {
             lastSaveError = nil
             return .saved(segment.identity)
         } catch is CancellationError {
+            losses.lost(from: chunk.startedAt, to: chunk.endedAt)
             return .refused
         } catch {
+            losses.lost(from: chunk.startedAt, to: chunk.endedAt)
             chunker.gates?.saveFailures += 1
             lastSaveError = "\(error)"
             AudioLog.logger.error(

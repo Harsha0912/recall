@@ -116,12 +116,12 @@ public struct ChunkTranscriber: Sendable {
                 before = line.words
             }
             var masked = redactor.redact(text, startingAt: segmentStart, after: before)
-            masked = redactor.redact(
-                masked,
-                startingAt: segmentStart,
-                after: Self.latest(of: otherSide, before: segmentStart)?.words
-            )
-            if wordsMayBeMissing, records.isEmpty,
+            let answered = Self.latest(of: otherSide, before: segmentStart)?.words
+            masked = redactor.redact(masked, startingAt: segmentStart, after: answered)
+            let followsCue =
+                audioSegmentID != nil
+                && [before, answered].contains { redactor.maskingCue(from: $0) != nil }
+            if wordsMayBeMissing || followsCue, records.isEmpty,
                 !redactor.followsClosely(segmentStart, after: before)
             {
                 masked = redactor.maskOpening(of: masked)
