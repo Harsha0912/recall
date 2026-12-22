@@ -13,6 +13,11 @@ protocol CapturedDisplay: AnyObject, Sendable {
     func update(_ filter: SCContentFilter) async -> Bool
     func takeTicketDenial() -> Bool
     func steadyCounts() -> SteadyCounts?
+    func pictureOwnWindow()
+}
+
+extension CapturedDisplay {
+    func pictureOwnWindow() {}
 }
 
 private final class DisplayReference: @unchecked Sendable {
@@ -344,6 +349,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         }
         for frame in result.released {
             deliver?(frame)
+        }
+        if flow.gate.ownWindowNeedsPicture {
+            for stream in streams { stream.pictureOwnWindow() }
         }
     }
 

@@ -18,6 +18,7 @@ final class CaptureGate: @unchecked Sendable {
     private let ownWindows: OwnWindows
     private let now: @Sendable () -> ContinuousClock.Instant
     private var ownPlace: OwnPlace?
+    private var pictured: UUID?
     private var ownPast: [(place: OwnPlace, until: ContinuousClock.Instant)] = []
     static let ownFramesInFlight: Duration = .seconds(2)
 
@@ -95,6 +96,18 @@ final class CaptureGate: @unchecked Sendable {
             ownPlace = nil
             ownPast = []
         }
+    }
+
+    func ownWindowPictured(_ token: UUID) {
+        lock.withLock { pictured = token }
+    }
+
+    var ownWindowNeedsPicture: Bool {
+        let (plan, pictured) = lock.withLock { (self.plan, self.pictured) }
+        guard let windowID = plan?.ownWindows.keys.first,
+            let token = ownWindows.admitted(windowID)
+        else { return false }
+        return token != pictured
     }
 
     private func leaveOwnPlaceLocked() {
@@ -226,7 +239,8 @@ final class CaptureGate: @unchecked Sendable {
             visibility: pending.isEmpty
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
-            requestedAt: requestedAt
+            requestedAt: requestedAt,
+            ownWindow: admitted.ownWindow
         )
     }
 

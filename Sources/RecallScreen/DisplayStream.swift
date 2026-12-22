@@ -121,6 +121,22 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         lock.withLock { cadence?.takeDenial() ?? false }
     }
 
+    func pictureOwnWindow() {
+        guard !steady else { return }
+        let requestedAt = Date()
+        lock.withLock {
+            guard let ticket = fillTicket?(displayID), ticket.ownWindow != nil else { return }
+            let generation = filterGeneration
+            takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+                [weak self] frame in
+                guard let self, var frame, Self.snapshotFailure(frame) == nil else { return }
+                frame.heldAt = .now
+                let send = lock.withLock { filterGeneration == generation ? onFrame : nil }
+                send?(frame)
+            }
+        }
+    }
+
     func steadyCounts() -> SteadyCounts? {
         lock.withLock { cadence?.report(at: .now) }
     }
@@ -200,6 +216,18 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
         requestedAt: Date,
         ticket: FillTicket
     ) {
+        takeSnapshot(filter: filter, requestedAt: requestedAt, ticket: ticket) {
+            [weak self] frame in
+            self?.snapshotArrived(frame, token: token)
+        }
+    }
+
+    private func takeSnapshot(
+        filter: SCContentFilter,
+        requestedAt: Date,
+        ticket: FillTicket,
+        arrived: @escaping @Sendable (ScreenFrame?) -> Void
+    ) {
         let displayID = displayID
         SCScreenshotManager.captureSampleBuffer(
             contentFilter: filter,
@@ -218,9 +246,7 @@ final class DisplayStream: NSObject, CapturedDisplay, SCStreamOutput, @unchecked
                 return frame
             }
             guard let self else { return }
-            queue.async {
-                self.snapshotArrived(frame, token: token)
-            }
+            queue.async { arrived(frame) }
         }
     }
 

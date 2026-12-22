@@ -330,3 +330,35 @@ private func mark(_ gate: CaptureGate, _ displayID: UInt32, _ frame: CGRect) -> 
     #expect(throws: WindowCopyGone.self) { try saver.save(closed) }
     #expect(MediaSweep.files(under: folder.root) == kept)
 }
+
+@Test func anApprovedWindowAsksForOnePictureEvenWhenTheScreenIsStill() async throws {
+    let token = UUID()
+    let own = OwnWindows()
+    own.show(9, as: token)
+    let flow = FrameFlow(
+        maxFramesPerSecond: 1,
+        displays: 1,
+        exclusions: .defaults,
+        ledger: FrameLedger(),
+        listWindows: { [search, notes] },
+        ownWindows: own
+    )
+    #expect(!flow.gate.ownWindowNeedsPicture)
+    await flow.started(plan: plan([9: token]), displays: [1])
+    #expect(!flow.gate.ownWindowNeedsPicture)
+    #expect(flow.fillTicket(onDisplay: 1, at: display) == nil)
+    own.approve(token)
+    #expect(flow.gate.ownWindowNeedsPicture)
+    let ticket = try #require(flow.fillTicket(onDisplay: 1, at: display))
+    #expect(ticket.ownWindow == token)
+    #expect(flow.fillTicket(onDisplay: 2, at: other)?.ownWindow == nil)
+    #expect(!flow.arrived(squareFrame(x: 10, at: 0), onDisplayAt: display))
+    #expect(!flow.gate.ownWindowNeedsPicture)
+    let next = UUID()
+    own.show(9, as: next)
+    #expect(!flow.gate.ownWindowNeedsPicture)
+    own.approve(next)
+    #expect(flow.gate.ownWindowNeedsPicture)
+    own.clear()
+    #expect(!flow.gate.ownWindowNeedsPicture)
+}
