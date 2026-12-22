@@ -263,14 +263,16 @@ func aListWaitsForATimelineOpenedOverItButNotForANewSearchUnderIt() async throws
     let typing = try await Typing()
     let model = typing.model
     try await typing.show("violet")
-    let shown = model.items
     typing.type("violet invoice")
     try await typing.gate.waitUntilAsked("violet invoice")
+    let (early, shown) = (model.completed, model.items)
+    #expect(model.loading)
     model.showTimeline(shown)
     await typing.gate.release("violet invoice")
     try await Task.sleep(for: .milliseconds(300))
-    #expect(model.completed?.query == "violet")
+    #expect(model.completed == early)
     #expect(model.items == shown)
+    #expect(model.loading)
     model.closeTimeline()
     try await typing.waitFor { !model.loading }
     #expect(model.completed?.query == "violet invoice")
