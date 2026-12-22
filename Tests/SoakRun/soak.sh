@@ -67,6 +67,18 @@ growth() {
     $1~/^[0-9]+$/&&$2~/^[0-9]+$/{k="";for(j=4;j<=NF;j++)k=k" "$j;d=$2-a[k];if(d>20000)print d,$1-c[k],k}' "$first" "$last" |
     sort -rn | head -"$1" | cut -c1-140
 }
+regions() {
+  f=$(ls "$work"/heap/*.vm.txt 2>/dev/null | sort -V | sed -n 2p)
+  l=$(ls "$work"/heap/*.vm.txt 2>/dev/null | sort -V | tail -1)
+  [ -n "$f" ] && [ "$f" != "$l" ] || return 0
+  echo "REGIONS dirty plus swapped, MB, $(basename "$f") to $(basename "$l")"
+  awk 'function mb(x){u=substr(x,length(x));v=x+0;return u=="G"?v*1024:u=="M"?v:v/1024}
+    /^ReadOnly|^=|^Physical/{next}
+    {n="";k=0;for(j=1;j<=NF;j++){if($j~/^[0-9.]+[KMG]$/){k=j;break}n=n" "$j}
+     if(!k||n=="")next;d=mb($(k+2))+mb($(k+3));if(NR==FNR){if(!(n in a))a[n]=d}else if(!(n in b)){b[n]=d;e=d-a[n];if(e>0.5||e<-0.5)printf "%+.1f now %.1f%s\n",e,d,n}}' "$f" "$l" |
+    sort -rn | head -14
+  grep -A3 'MALLOC ZONE' "$l" | tail -3 | cut -c1-150
+}
 i=0
 while kill -0 $soak 2>/dev/null; do
   sleep 5
@@ -76,6 +88,7 @@ while kill -0 $soak 2>/dev/null; do
     heap -s $soak > "$work/heap/$i.txt" 2>&1
     vmmap -summary $soak > "$work/heap/$i.vm.txt" 2>&1
     growth 12
+    regions
   fi
 done
 wait $soak
@@ -84,6 +97,7 @@ sleep 1
 kill $client 2>/dev/null
 echo "RUN EXIT $code"
 growth 25
+regions
 last=$(ls "$work"/heap/*.txt 2>/dev/null | grep -v vm.txt | sort -V | tail -1)
 [ -n "$last" ] && grep -E '^(MALLOC|IOSurface|VM_ALLOCATE|Stack |mapped file|TOTAL|IOAccel|Neural|CoreMedia|CG )' "${last%.txt}.vm.txt" | cut -c1-140
 grep -h 'C END' "$work/client.log"

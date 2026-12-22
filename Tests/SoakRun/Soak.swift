@@ -230,15 +230,16 @@ final class Soak {
         var policy = context.retention
         if profile == "small" {
             policy.fitsFreeSpace = false
-            policy.budgetBytes = 150_000_000
+            policy.budgetBytes = 60_000_000
         }
         let job = RetentionJob(
             database: database, mediaFolder: MediaFolder(dataDirectory: folder), policy: policy,
             mediaFiles: context.mediaFiles
         )
         let start = Date()
+        let pretend = profile == "small" ? start.addingTimeInterval(23 * 3_600) : start
         Task {
-            let result = await Task.detached(priority: .utility) { Result { try job.run() } }.value
+            let result = await Task.detached(priority: .utility) { Result { try job.run(now: pretend) } }.value
             cleaning = false
             switch result {
             case .success(let report):
