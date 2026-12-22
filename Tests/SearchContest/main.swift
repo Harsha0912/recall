@@ -231,6 +231,7 @@ func ask(
     let now = statement.date(at: 0).addingTimeInterval(60)
     let clock = AskTool.Clock(now: now, zone: .gmt)
     let doors = Doors(database: database, search: search, queries: queries, folder: folder, now: now)
+    let dayTimes = way == "days" ? try DayTimes(database) : nil
     let asked = try JSONDecoder().decode([AskedQuestion].self, from: Data(contentsOf: questions))
     let encoder = JSONEncoder()
     var lines = Data()
@@ -246,6 +247,8 @@ func ask(
             hits = try await doors.people(question.q)
         } else if mergeWays.contains(way) {
             hits = try await doors.merged(way, question)
+        } else if way == "days" {
+            hits = try await doors.days(question, database: database, engine: engine, times: dayTimes!)
         } else if way == "each" {
             hits = try await doors.each(question)
         } else if way == "scored" {

@@ -24,7 +24,7 @@ if "var askedAt" in asked:
     text = doors.read_text()
     empty = "_ now: Date) {\n}"
     assert text.count(empty) == 1
-    doors.write_text(text.replace(empty, "_ now: Date) {\n    request.askedAt = now\n}"))
+    doors.write_text(text.replace(empty, "_ now: Date) {\n    request.askedAt = now\n    request.newerFirst = NewerFirst.forApps\n}"))
 panel = root / "Sources/RecallApp/PanelSearch.swift"
 shutil.copy(panel, target / "PanelSearch.swift")
 matches = (root / "Sources/RecallApp/SearchMatches.swift").read_text()

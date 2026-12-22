@@ -19,6 +19,7 @@ func spot(_ item: SearchItem) -> [Double] {
 struct Doors {
     let panel: PanelSearch
     let queries: RecallQueries
+    let search: ServiceSearch
     let now: Date
 
     init(database: RecallDatabase, search: ServiceSearch, queries: RecallQueries, folder: URL, now: Date) {
@@ -32,6 +33,7 @@ struct Doors {
             search: search
         )
         self.queries = queries
+        self.search = search
         self.now = now
     }
 
