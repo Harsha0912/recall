@@ -74,10 +74,11 @@ extension RecallDatabase {
                     preserving: mediaFilePaths
                 )
             }
+            markPurgePending()
             return deleted
         }
         deleted.purged = (try? purgeDeletedContent()) ?? false
-        if !deleted.purged {
+        if !deleted.purged, !hasPendingPurge {
             markPurgePending()
         }
         do {
