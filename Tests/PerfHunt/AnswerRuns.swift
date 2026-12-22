@@ -5,7 +5,9 @@ import RecallCore
 import ScreenCaptureKit
 
 @testable import RecallAudio
+@testable import RecallKit
 @testable import RecallScreen
+@testable import RecallStorage
 
 enum AnswerRuns {
     static let queue = DispatchQueue(label: "answers", attributes: .concurrent)
@@ -136,5 +138,59 @@ enum AnswerRuns {
             if gap > 0 { try await Task.sleep(for: .milliseconds(gap)) }
         }
         say("answers \(name) all \(calls) answered in \(seconds())s, stop \(await stop(stream)) replayd \(replayd())")
+    }
+}
+
+struct CountedChunks: AudioChunkHandler {
+    let tally: Tally
+    func handle(_ chunk: AudioChunk) async throws { tally.add("chunks") }
+    func finishStretches() async {}
+    func discardBuffered() async {}
+    func discardWaiting() async -> Set<AudioSegment.Identity> { [] }
+}
+
+enum OutliveRuns {
+    static func run(seconds: Int) async throws {
+        _ = await MainActor.run { NSApplication.shared }
+        guard CGPreflightScreenCaptureAccess() else { return say("outlive: NOT ALLOWED") }
+        let folder = try scratch("outlive")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try VideoRuns.context(folder, tier: .light)
+        var state = RecordingState()
+        state.callMode = true
+        let frames = FrameRecorder(context: context, reportsSurveyCounts: true)
+        let memory = WindowRecords()
+        let tally = Tally()
+        let sound = AudioRecorder(
+            context: context,
+            chunkHandler: CountedChunks(tally: tally),
+            options: AudioRecorderOptions(streams: [.system]),
+            silencedApps: {
+                await SystemAudioPrivacy.silence(
+                    exclusions: .defaults, memory: memory, detection: .shared
+                )
+            },
+            windowEvents: BrowserWindowEvents(),
+            watchesSleep: false,
+            reportsStreamCounts: true
+        )
+        for source in [frames, sound] as [any CaptureSource] {
+            await source.apply(state)
+            try await source.start()
+        }
+        let began = ContinuousClock.now
+        var received = 0
+        var chunks = 0.0
+        while (ContinuousClock.now - began) / .seconds(1) < Double(seconds) {
+            try await Task.sleep(for: .seconds(10))
+            let snapshot = await frames.ledger.snapshot
+            let counts = await frames.frameCounts()
+            chunks += tally.take()["chunks"] ?? 0
+            let totals = snapshot.lines.first { $0.hasPrefix("screen totals") } ?? ""
+            say("outlive \(f((ContinuousClock.now - began) / .seconds(1), 0))s replayd \(AnswerRuns.replayd()) pictures +\(snapshot.received - received) kept \(counts.kept) sound_pieces \(f(chunks, 0)) \(totals.suffix(110))")
+            received = snapshot.received
+            say("outlive status \(await frames.statusLine().prefix(150)) | \(await sound.statusLine().prefix(150))")
+        }
+        for source in [frames, sound] as [any CaptureSource] { await source.stop() }
     }
 }
