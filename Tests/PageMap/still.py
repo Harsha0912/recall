@@ -3,7 +3,9 @@ import base64, gzip, http.server, json, os, pathlib, re, subprocess, sys, thread
 work, runs = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
 HERE = pathlib.Path(__file__).resolve().parent
 PORT = 45123
-PAGES = {"still": "1FA05A", "moving": "E0218A", "still again": "F2C200"}
+PAGES = {"window": "1FA05A", "start": "E0218A", "tab": "F2C200", "link": "2F6FE0", "later": "D8442A"}
+NEXT = {"tab": ("link", 28), "link": ("later", 28)}
+events = []
 result = {"runs": [], "states": {}, "notes": {}}
 started = time.time()
 
@@ -11,11 +13,21 @@ started = time.time()
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = urllib.parse.unquote(self.path.strip("/"))
+        kind, _, page_name = name.partition("-")
+        if kind in ("loaded", "moved") and page_name in PAGES:
+            events.append([time.time(), kind, page_name])
+            self.send_response(204)
+            return self.end_headers()
         if name not in PAGES:
             return self.send_error(404)
+        events.append([time.time(), "asked", name])
         lines = "".join(f"<p>Entry {n} about the {name} page: the garden budget needs another look.</p>" for n in range(1, 9))
-        moves = "<div id=b style='width:220px;height:120px;background:white'></div><script>setInterval(()=>{b.style.marginLeft=(b.style.marginLeft=='300px'?'0':'300px')},1000)</script>" if name == "moving" else ""
-        page = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>html{{background:#{PAGES[name]};font:18px system-ui}}</style>{lines}{moves}".encode()
+        script = f"addEventListener('load',()=>fetch('/loaded-{name}'));"
+        if name in NEXT:
+            script += f"setTimeout(()=>{{location.href='/{NEXT[name][0]}'}},{NEXT[name][1] * 1000});"
+        if name == "later":
+            script += "setTimeout(()=>{b.style.background='white';fetch('/moved-later')},20000);"
+        page = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>html{{background:#{PAGES[name]};font:18px system-ui}}#b{{width:90px;height:40px}}</style>{lines}<div id=b></div><script>{script}</script>".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
@@ -61,7 +73,7 @@ def one(number, name):
     (data / "config.json").write_text(json.dumps({"server": {"enabled": True, "port": PORT}}))
     (data / "config.json").chmod(0o600)
     env = dict(os.environ, RECALL_DATA_DIR=str(data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"still.{os.getpid()}.{number}")
-    run = {"commit": name, "pages": {}, "frames": [], "moments": []}
+    run = {"commit": name, "events": [], "looks": [], "frames": [], "moments": []}
     result["runs"].append(run)
 
     def ask(path, **parameters):
@@ -90,29 +102,48 @@ def one(number, name):
             tool("press", recall.pid, title)
             time.sleep(3)
         time.sleep(8)
-        for page in PAGES:
-            seen = {"from": time.time(), "looks": []}
-            run["pages"][page] = seen
-            subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/{urllib.parse.quote(page)}"], check=True)
-            time.sleep(2)
-            pid = int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
-            tool("front", pid)
-            for look in range(12):
-                small = json.loads(tool("small", pid) or "{}")
-                seen["looks"].append({"at": round(time.time() - seen["from"], 1), "front": small.get("front"), "title": (small.get("window") or {}).get("title"), "areas": [a.get("url") for a in small.get("tree", {}).get("areas", [])], "windows": small.get("windows"), "status": lines()})
-                if look in (2, 10):
-                    shot = work / "shot.png"
-                    subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
-                    seen["looks"][-1]["on screen"] = tool("colors", pid, f"page={PAGES[page]}", shot).split(" ", 1)[1:]
-                time.sleep(3)
-            subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
-            seen["to"] = time.time()
-            time.sleep(9)
+        events.clear()
+
+        def watch(seconds):
+            until = time.time() + seconds
+            while time.time() < until:
+                run["looks"].append([time.time(), lines()])
+                time.sleep(2)
+
+        def visit(page):
+            subprocess.run(["/usr/bin/open", "-a", "Safari", f"http://127.0.0.1:{web}/{page}"], check=True)
+
+        visit("window")
+        watch(30)
+        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+        time.sleep(8)
+        visit("start")
+        watch(12)
+        visit("tab")
+        watch(90)
+        pid = int((subprocess.run(["/usr/bin/pgrep", "-x", "Safari"], capture_output=True, text=True).stdout.split() or ["0"])[0])
+        shot = work / "shot.png"
+        events.append([time.time(), "own screenshot", ""])
+        subprocess.run(["/usr/sbin/screencapture", "-x", str(shot)], capture_output=True)
+        run["on screen"] = tool("colors", pid, f"later={PAGES['later']}", shot).split(" ", 1)[1:]
+        small = json.loads(tool("small", pid) or "{}")
+        run["reads"] = [(small.get("window") or {}).get("title"), [a.get("url") for a in small.get("tree", {}).get("areas", [])]]
+        watch(6)
+        subprocess.run(["/usr/bin/pkill", "-x", "Safari"])
+        run["events"] = list(events)
+        time.sleep(3)
         env_recall = [str(app / "Contents/MacOS/recall"), "pause"]
         subprocess.run(env_recall, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         time.sleep(10)
+        frames, same = [], 0
+        for _ in range(12):
+            before = len(frames)
+            frames = json.loads(ask("/v1/frames", since=stamp(began - 60), until=stamp(time.time() + 60), limit=1000) or b"{}").get("frames", [])
+            same = same + 1 if frames and len(frames) == before else 0
+            if same == 2:
+                break
+            time.sleep(5)
         run["end"] = lines()
-        frames = json.loads(ask("/v1/frames", since=stamp(began - 60), until=stamp(time.time() + 60), limit=1000) or b"{}").get("frames", [])
         folder = work / f"pictures{number}"
         folder.mkdir()
         for frame in frames[:200]:
@@ -122,13 +153,13 @@ def one(number, name):
         colors = {}
         names = sorted(folder.glob("*.jpg"))
         if names:
-            wanted = ",".join(f"{name.replace(' ', '-')}={shade}" for name, shade in PAGES.items())
+            wanted = ",".join(f"{name}={shade}" for name, shade in PAGES.items())
             for line in tool("colors", 1, wanted, *names).splitlines():
                 path, *found = line.split()
                 colors[pathlib.Path(path).stem] = found
         run["frames"] = [[frame.get("capturedAt"), colors.get(str(frame["id"]))] for frame in frames]
         raw = ask("/v1/timeline", since=stamp(began - 60), until=stamp(time.time() + 60)).decode(errors="replace")
-        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (still|moving)", raw)][:8]
+        run["moments"] = [raw[max(0, m.start() - 500):m.start() + 200] for m in re.finditer("Page (window|start|tab|link|later)", raw)][:8]
     finally:
         try:
             subprocess.run([str(app / "Contents/MacOS/recall"), "quit"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
