@@ -39,14 +39,13 @@ extension AppDelegate {
             !awayGate.isAway && !controller.state.isAsleep
                 && OnboardingRecord.load(from: dataDirectory) != nil
         }
-        let calls = UpdateCallCheck()
         var quiet = UpdateClientWindow()
         updater.appWait = { [unowned self] in
             let busy =
                 localServer?.hasActiveRequests == true || visualSharing.hasActiveRequests
                 || remoteAccess.hasActiveRequests
             let settled = quiet.ready(busy: busy, at: .now)
-            if let reason = updateRelaunchWait(calls: calls) { return reason }
+            if let reason = updateRelaunchWait() { return reason }
             if busy { return .held(.clientRequest) }
             guard settled else {
                 Task { @MainActor [weak appUpdater] in
@@ -77,12 +76,12 @@ extension AppDelegate {
         updater.tick()
     }
 
-    func updateRelaunchWait(calls: UpdateCallCheck) -> UpdateWait? {
+    func updateRelaunchWait() -> UpdateWait? {
         let state = controller.state
         if awayGate.isAway || state.isAway || state.isAsleep { return .locked }
         return UpdateWait.app(
             callMode: state.control.callMode || meetings.status.inCall,
-            onCall: calls.onCall,
+            onCall: UpdateCallCheck().onCall,
             backupRemoval: state.backupRemovalPending,
             libraryOpen: context != nil,
             libraryFailed: state.openFailure != nil,
