@@ -19,6 +19,7 @@ extension AppDelegate {
                 latest: try? lookup?.get(),
                 replacing: approved
             )
+            statusWriter.write(controller.state, evenIfUnchanged: true)
             if let settings = searchPanel.model?.settings, settings.section == .hiddenApps {
                 settings.refresh()
             }
