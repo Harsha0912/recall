@@ -14,6 +14,8 @@ import Vision
 @testable import RecallStorage
 
 enum LightRuns {
+    typealias SoundStream = RecallCore.AudioStream
+
     static func digest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
@@ -85,8 +87,8 @@ enum LightRuns {
 
     static func speech(_ at: Int, longest: Double, earliest: Double, files: [String]) async throws {
         let voice = try AudioRuns.speech(files)
-        let truth = try truth(files)
-        let clips = clips(voice, longest: longest, earliest: earliest)
+        let truth = try Self.truth(files)
+        let clips = Self.clips(voice, longest: longest, earliest: earliest)
         let models = try await AsrModels.downloadAndLoad(version: .v2)
         let manager = AsrManager(
             config: ASRConfig(
@@ -126,8 +128,8 @@ enum LightRuns {
 
     static func engine(files: [String]) async throws {
         let voice = try AudioRuns.speech(files)
-        let truth = try truth(files)
-        let clips = clips(voice, longest: 30, earliest: 20)
+        let truth = try Self.truth(files)
+        let clips = Self.clips(voice, longest: 30, earliest: 20)
         let engine = SpeechModels.engine(for: .light)
         try await engine.prepare()
         let before = Usage.of()
@@ -152,7 +154,7 @@ enum LightRuns {
     }
 
     static func check(files: [String]) async throws {
-        let clips = clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
+        let clips = Self.clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
         let check = SileroSpeechCheck()
         _ = await check.verdict(on: clips[0].samples)
         let before = Usage.of()
@@ -171,7 +173,7 @@ enum LightRuns {
     private struct Speakers: @unchecked Sendable { let manager: DiarizerManager }
 
     static func speakers(_ how: String, files: [String]) async throws {
-        let clips = clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
+        let clips = Self.clips(try AudioRuns.speech(files), longest: 30, earliest: 20)
         let empty = Usage.of()
         var turns: [([Float]) async throws -> String] = []
         if how == "shared" {
@@ -273,8 +275,9 @@ enum LightRuns {
         let empty = Usage.of()
         let queue = DispatchQueue(label: "perf.ocr", qos: .utility)
         func once(_ image: CGImage) async throws -> String {
-            try await withCheckedThrowingContinuation { done in
-                queue.async { done.resume(with: Result { try read(image, how) }) }
+            nonisolated(unsafe) let picture = image
+            return try await withCheckedThrowingContinuation { done in
+                queue.async { done.resume(with: Result { try read(picture, how) }) }
             }
         }
         let began = Date()
@@ -328,7 +331,7 @@ enum LightRuns {
         defer { try? FileManager.default.removeItem(at: folder) }
         let context = try VideoRuns.context(folder, tier: .light)
         let handler = TranscribingChunkHandler(context: context)
-        let inputs: [AudioStream: PushInput] = [.mic: PushInput(), .system: PushInput()]
+        let inputs: [SoundStream: PushInput] = [.mic: PushInput(), .system: PushInput()]
         let recorder = AudioRecorder(
             context: context, chunkHandler: handler, inputs: inputs, options: AudioRecorderOptions(),
             watchesSleep: false, speechCheck: SileroSpeechCheck()
@@ -351,7 +354,7 @@ enum LightRuns {
         var highest = 0.0
         var middle: [Double] = []
         for block in 0..<blocks {
-            for (index, stream) in [AudioStream.mic, .system].enumerated() {
+            for (index, stream) in [SoundStream.mic, .system].enumerated() {
                 let from = block * 8_000 + index * voice.count / 2
                 let samples = (0..<8_000).map { voice[(from + $0) % voice.count] }
                 inputs[stream]?.push(samples, at: origin.addingTimeInterval(Double(block) * 0.5))
@@ -383,7 +386,7 @@ enum LightRuns {
         try await Task.sleep(for: .seconds(35))
         let later = Usage.of()
         let helper = Usage.of(await worker.workerProcessIdentifier ?? 0)
-        let heard = [AudioStream.mic, .system].map { stream in
+        let heard = [SoundStream.mic, .system].map { stream in
             rows.filter { $0.stream == stream }.sorted { $0.startedAt < $1.startedAt }.map(\.text).joined(separator: " ")
         }
         say(
