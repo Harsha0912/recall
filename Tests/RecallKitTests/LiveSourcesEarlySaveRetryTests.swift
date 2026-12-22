@@ -120,10 +120,10 @@ private func started(
 
     clock.set(2)
     let one = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(4)
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 2 }
+    try await waitFor { await source.asked.count == 2 }
     try await Task.sleep(for: .milliseconds(50))
     #expect(waits.count == 1)
 
@@ -146,7 +146,7 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     clock.set(10)
     waits.release()
     await ask.value
@@ -166,7 +166,7 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     try RecordingControl(dataDirectory: folder).write(RecordingState(paused: true))
     clock.set(10)
     waits.release()
@@ -186,7 +186,7 @@ private func started(
 
         clock.set(2)
         let ask = Task { await live.saveBuffered(capturedIn: first) }
-        try await waitFor(within: 10) { !waits.asked.isEmpty }
+        try await waitFor { !waits.asked.isEmpty }
         if ending == "discard" {
             await live.discardBuffered()
         } else {
@@ -213,9 +213,9 @@ private func started(
     let one = Task {
         await live.saveBuffered(capturedIn: first, isWanted: { wanted.isSet })
     }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     let two = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 2 }
+    try await waitFor { await source.asked.count == 2 }
 
     wanted.set(false)
     clock.set(10)
@@ -236,10 +236,10 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { !waits.asked.isEmpty }
+    try await waitFor { !waits.asked.isEmpty }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
-    try await waitFor(within: 10) { waits.count == 2 }
+    try await waitFor { waits.count == 2 }
     #expect(waits.asked == [LiveSources.longestRetryWait])
     waits.release()
     await ask.value
@@ -258,10 +258,10 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(9.5)
     waits.release()
-    try await waitFor(within: 10) { waits.asked == [0.5] }
+    try await waitFor { waits.asked == [0.5] }
     #expect(await source.asked == [first])
 
     clock.set(10)
@@ -282,13 +282,13 @@ private func started(
 
     clock.set(2)
     let ask = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     clock.set(10)
     waits.release()
-    try await waitFor(within: 10) { waits.asked == [10] }
+    try await waitFor { waits.asked == [10] }
     clock.set(15)
     let joining = Task { await live.saveBuffered(capturedIn: second) }
-    try await waitFor(within: 10) { await source.asked.count == 3 }
+    try await waitFor { await source.asked.count == 3 }
     try await Task.sleep(for: .milliseconds(50))
     #expect(waits.count == 2)
 
@@ -312,7 +312,7 @@ private func started(
     defer { try? FileManager.default.removeItem(at: folder) }
 
     let blocking = Task { await live.saveBuffered(capturedIn: first) }
-    try await waitFor(within: 10) { held.count == 1 }
+    try await waitFor { held.count == 1 }
     let discard = Task { await live.discardBuffered() }
     try await Task.sleep(for: .milliseconds(50))
     clock.set(2)
@@ -323,7 +323,7 @@ private func started(
     held.release()
     await blocking.value
     await discard.value
-    try await waitFor(within: 10) { waits.asked == [8] }
+    try await waitFor { waits.asked == [8] }
     #expect(await source.discards == 1)
     #expect(await source.asked == [first, second])
 
