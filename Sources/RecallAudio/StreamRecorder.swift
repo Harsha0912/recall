@@ -296,7 +296,9 @@ actor StreamRecorder {
         }
         running = false
         guard input.endingThrough(generation: inputGeneration) == nil else {
-            endedMeetings[inputGeneration] = await endMeeting()
+            let before = discards
+            let ending = Task { await endMeeting(discardsBefore: before) }
+            endedMeetings[inputGeneration] = await ending.value
             return
         }
         await input.stop()
@@ -318,8 +320,7 @@ actor StreamRecorder {
         }
     }
 
-    private func endMeeting() async -> EndedMeeting {
-        let before = discards
+    private func endMeeting(discardsBefore before: Int) async -> EndedMeeting {
         let check = await input.stopAtMeetingEnd(generation: inputGeneration)
         samplesIn?.finish()
         samplesIn = nil

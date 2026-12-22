@@ -122,6 +122,11 @@ private struct EndingCall {
         recorder.finishMeetingAudio { complete in reports.withLock { $0.append(complete) } }
     }
 
+    func endInOwnTask() throws -> Task<Void, Never> {
+        try #require(input.finishMeeting() != nil)
+        return Task { await recorder.apply(RecordingState()) }
+    }
+
     func report(_ count: Int = 1) async -> Bool? {
         guard await eventually(within: 10, { reports.withLock { $0.count } >= count }) else {
             return nil
@@ -253,13 +258,54 @@ struct MeetingEndTests {
         #expect(call.handler.chunks.isEmpty)
     }
 
-    @Test(arguments: PrivacyStop.allCases)
-    func aPrivacyStopDuringTheFinalCheckDiscardsTheClip(_ stop: PrivacyStop) async throws {
+    @Test(arguments: [false, true])
+    func cancellingTheTaskThatEndsTheCallStillSavesItsLastWords(atOnce: Bool) async throws {
         let call = try EndingCall()
         try await call.talk()
         call.survey.hang()
-        call.hangUp()
+        let ending = try call.endInOwnTask()
+        if atOnce { ending.cancel() }
         try #require(await eventually(within: 10) { call.survey.isWaiting })
+        ending.cancel()
+        call.survey.stopHanging()
+        await ending.value
+        let saved = try call.saved()
+        #expect(saved.count == 1)
+        let clip = try #require(saved.first)
+        #expect(clip.endedAt >= call.at(13.7))
+        #expect(clip.endedAt <= call.at(14))
+        await call.close()
+        #expect(call.handler.chunks.count == 1)
+    }
+
+    @Test func withdrawnConsentStillDiscardsTheClipInACancelledTask() async throws {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        let generation = call.input.meeting.generation
+        let ending = try call.endInOwnTask()
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        ending.cancel()
+        call.input.meeting.closeEnding(generation: generation)
+        call.survey.stopHanging()
+        await ending.value
+        #expect(try call.saved().isEmpty)
+        #expect(try call.files() == 0)
+        await call.close()
+        #expect(call.handler.chunks.isEmpty)
+    }
+
+    @Test(arguments: PrivacyStop.allCases, [false, true])
+    func aPrivacyStopDuringTheFinalCheckDiscardsTheClip(_ stop: PrivacyStop, cancelled: Bool)
+        async throws
+    {
+        let call = try EndingCall()
+        try await call.talk()
+        call.survey.hang()
+        let ending = cancelled ? try call.endInOwnTask() : nil
+        if !cancelled { call.hangUp() }
+        try #require(await eventually(within: 10) { call.survey.isWaiting })
+        ending?.cancel()
         #expect(!call.source.isRunning)
         let stopping = Task { await apply(stop, to: call) }
         if [.pause, .callMode, .sleep, .quit, .stopNotes].contains(stop) {
@@ -269,15 +315,21 @@ struct MeetingEndTests {
         }
         call.survey.stopHanging()
         await stopping.value
-        #expect(await call.report() == false)
+        await ending?.value
+        if !cancelled { #expect(await call.report() == false) }
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()
         #expect(call.handler.chunks.isEmpty)
     }
 
-    @Test(arguments: [PrivacyStop.savedPause, .lock, .lockThenUnlock, .permission, .stopNotes])
-    func aPrivacyStopDuringTheSaveRemovesTheClip(_ stop: PrivacyStop) async throws {
+    @Test(
+        arguments: [PrivacyStop.savedPause, .lock, .lockThenUnlock, .permission, .stopNotes],
+        [false, true]
+    )
+    func aPrivacyStopDuringTheSaveRemovesTheClip(_ stop: PrivacyStop, cancelled: Bool)
+        async throws
+    {
         let base = try makeTestContext()
         let onSave = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
         let call = try EndingCall(context: saving(in: base, onSave: onSave))
@@ -293,8 +345,14 @@ struct MeetingEndTests {
             }
         }
         try await call.talk()
-        call.hangUp()
-        #expect(await call.report() == false)
+        if cancelled {
+            let ending = try call.endInOwnTask()
+            ending.cancel()
+            await ending.value
+        } else {
+            call.hangUp()
+            #expect(await call.report() == false)
+        }
         #expect(try call.saved().isEmpty)
         #expect(try call.files() == 0)
         await call.close()

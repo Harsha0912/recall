@@ -20,6 +20,8 @@ Capture stops first. Then one more privacy check runs with the same rules as any
 
 A privacy stop at any point before the row is committed clears the grant, and the save rolls back. Pause, lock and permission are read again on every storage attempt, so a stop that has not reached the recorder yet still counts. Automatic saves still create no recovery records.
 
+The check and the save run in a task of their own. Whatever reaches the end first starts them, and that can be the timer for an expired approval, which is cancelled as soon as the end is handled. Before, that cancelled the check too, and the last words were dropped. Cancelling the task that started them no longer stops them. No privacy stop relies on cancellation: each clears the grant, fails one of the checks above, or discards the clip.
+
 ## What the review says
 
 A Teams or Webex review starts as incomplete. It becomes complete only when the recorder reports that the ending was saved, or that there was no speech to save. It stays incomplete after a privacy stop, a failed or stalled check, a failed write, audio dropped after a window change, or speech heard after the last confirmation. The same speech check that skips clips without words decides that, so a hang-up sound should not count. A pause that removes the clip before it is transcribed makes it incomplete again.
