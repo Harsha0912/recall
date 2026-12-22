@@ -115,6 +115,7 @@ final class AppPresence: @unchecked Sendable {
         guard app.isBrowser else {
             return survey.exceptedWindowIDs.contains(window.windowID)
         }
+        guard window.mayHoldAPage(among: survey.windows) else { return false }
         var shown = window
         shown.isOnScreen = true
         let read = BrowserVideoRead(

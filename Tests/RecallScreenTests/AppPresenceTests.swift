@@ -253,6 +253,28 @@ private func named(
     }
 }
 
+@Test func aBrowserHelperTooSmallForAPageCountsOnlyWhenItsTitleIsPrivate() {
+    for (title, isKnown) in [("Window", true), ("Private Browsing", false)] {
+        var helper = webWindow(title, shown: true)
+        helper.windowID = 14
+        helper.frame = CGRect(x: 10, y: 280, width: 66, height: 20)
+        var reads = page("https://allowed.example/", titles: ["Plain page - Web"])
+        reads.unreadable.insert(14)
+        let list = named { presence, second in
+            survey(
+                presence,
+                at: second,
+                apps: [notes, web],
+                windows: [notesWindow, webWindow(shown: true), helper],
+                excepted: [14],
+                browser: web.processID,
+                reads: reads
+            )
+        }
+        #expect((list != nil) == isKnown)
+    }
+}
+
 @Test func aPrivateBlockedInternalOrUnreadBrowserWindowMeansNoAppList() {
     var recorded = rules
     recorded.recordsPrivateWindows = true
