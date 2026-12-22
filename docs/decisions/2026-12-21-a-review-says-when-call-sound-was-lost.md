@@ -1,6 +1,6 @@
 # A review says when any sound from the call was lost
 
-A meeting review reported on the end of a call only. A clip of call sound that failed to save in the middle of the call disappeared, and the review could still say its coverage was complete.
+This extends [Save the last words when a detected call ends](2026-12-21-save-the-last-words-when-a-call-ends.md), which made a review report on the end of a call only. A clip of call sound that failed to save in the middle of the call disappeared, and the review could still say its coverage was complete.
 
 ## What counts as lost
 
@@ -11,7 +11,13 @@ A meeting review reported on the end of a call only. A clip of call sound that f
 - Anything a pause drops, even after the call has ended: speech still in memory, a clip being saved, and saved clips of either kind that were waiting for transcription.
 - A word shorter than a second just before a gap, which is too short to become a clip.
 
-A microphone clip that is only waiting in a recovery note is not lost. It joins the review once it is recovered.
+A microphone clip that is only waiting in a recovery note is not lost. It joins the review once it is recovered. When notes use only the microphone, a last clip that had to wait like this can leave the review incomplete, because its words were not there when the call ended.
+
+## With the other warnings
+
+The review can also say that no sound from the browser was recorded, or that Zoom's sound stopped partway. The browser warning is about who is missing and this one is about gaps, so both show when both apply. When Zoom's sound stopped, that message replaces the general one, and it also says coverage is incomplete.
+
+A report that the end was saved never clears a known loss, whether the end came from system audio or from the microphone.
 
 ## What does not count
 
@@ -41,6 +47,8 @@ Only the latest review can still change. If another call has ended since, the ea
 
 Sound already cleared by a privacy check can be lost if the call ends in the instant before it reaches the recorder. That is not reported.
 
-A click shorter than 0.15 seconds does not count, but many of them in one call add up.
+A click shorter than 0.15 seconds does not count, but many of them in one call add up. At the very end of a call, even one click can count if it is still in memory.
+
+Sound from before recording has started is not reported. Neither is audio that cannot be converted to the recorder's format.
 
 Tests use generated audio and scripted signals. `MeetingEndTests.swift`, `LostSoundTests.swift` and `MeetingCoverageTests.swift` cover this.

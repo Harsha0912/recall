@@ -664,6 +664,30 @@ struct MeetingEndTests {
         await call.close()
     }
 
+    @Test(arguments: [true, false])
+    func aShortWordBeforeAGapMakesTheReviewIncomplete(word: Bool) async throws {
+        let call = try EndingCall()
+        call.input.meeting.useManual(false)
+        call.confirm(at: 0, continuing: false)
+        try await call.recorder.start()
+        try #require(await call.startsRecording())
+        call.confirm(at: 1)
+        call.source.push(
+            TestAudio.syllables(seconds: word ? 0.5 : 0.06) + TestAudio.silence(seconds: 0.2),
+            startingAt: call.at(1)
+        )
+        call.confirm(at: 2)
+        await call.input.refreshFilter()
+        #expect(call.input.heldSeconds == 0)
+        for second in 3...4 { call.confirm(at: second) }
+        call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(4))
+        for second in 5...8 { call.confirm(at: second) }
+        call.hangUp()
+        #expect(await call.report() == !word)
+        #expect(try call.saved().count == 1)
+        await call.close()
+    }
+
     @Test func silenceDroppedAtTheEndIsNotCalledALoss() async throws {
         let call = try EndingCall()
         try await call.talk(closing: TestAudio.silence(seconds: 0.7))

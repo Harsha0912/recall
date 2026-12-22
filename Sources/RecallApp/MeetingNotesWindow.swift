@@ -119,7 +119,7 @@ final class MeetingNotesModel: ObservableObject {
     @Published private(set) var incomplete = false
     @Published private(set) var endsMidSpeech = false
     @Published private(set) var missesSound = false
-    var missesTheEnd: Bool { incomplete || endsMidSpeech }
+    var coverageIncomplete: Bool { incomplete || endsMidSpeech }
     static let silentNote =
         "No sound from the browser was recorded, so other people may be missing."
     static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
@@ -266,7 +266,7 @@ final class MeetingNotesModel: ObservableObject {
     }
 
     var warnings: [String] {
-        (missesSound ? [Self.silentNote] : []) + (missesTheEnd ? [gap] : [])
+        (missesSound ? [Self.silentNote] : []) + (coverageIncomplete ? [gap] : [])
     }
 
     var contextText: String {
