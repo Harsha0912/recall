@@ -12,3 +12,4 @@ Every letter used to hide the list and cancel the search before it. With a few m
 - **Hidden, excluded and deleted moments.** Early lists come from the same search code as the final one, with the same filters.
 - **Short words.** Up to three characters are only searched after a pause. They match most of history and cost the most.
 - **Typos and other wording** only show up in the full list, because early lists don't match by meaning.
+- **Recording Recall's own windows.** That check reads the saved moments behind whatever is on screen before keeping a picture. It used to treat the list as empty while a search was running. Now it checks a list for earlier words as well, for as long as it shows.
