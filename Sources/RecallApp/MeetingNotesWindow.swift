@@ -381,10 +381,8 @@ private struct MeetingNotesView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Meeting notes").font(.title2)
                 Text(model.app.displayName).font(.headline)
-                Text(
-                    "\(MeetingNotesRange.stamp(model.range.start)) to \(MeetingNotesRange.stamp(model.range.end))"
-                )
-                .font(.caption).textSelection(.enabled)
+                Text(model.range.shown())
+                    .font(.caption).textSelection(.enabled)
                 Text(
                     "Recall asks before closing with edits. Locking, updating or changing hidden apps discards them."
                 )
@@ -422,7 +420,7 @@ private struct MeetingNotesView: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(model.lines) { line in
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("\(MeetingNotesRange.stamp(line.time)) · \(line.stream)")
+                                Text("\(MeetingNotesRange.clock(line.time)) · \(line.stream)")
                                     .font(.caption.monospacedDigit())
                                     .textSelection(.enabled)
                                     .foregroundStyle(.secondary)

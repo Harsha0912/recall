@@ -166,3 +166,29 @@ import Testing
     #expect(draft.participants == "")
     #expect(draft.title == "First meeting")
 }
+
+@Test func timesAreLocalInTheWindowAndExactInCopiedText() throws {
+    let start = Date(timeIntervalSince1970: 1_797_886_836.672)
+    let range = try #require(
+        MeetingNotesRange(
+            start: start,
+            end: start.addingTimeInterval(120),
+            now: start.addingTimeInterval(120)
+        )
+    )
+    let locale = Locale(identifier: "en_US")
+    let pacific = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+    func plain(_ text: String) -> String {
+        text.map { $0.isWhitespace ? " " : String($0) }.joined()
+    }
+    let shown = plain(range.shown(locale: locale, timeZone: pacific))
+    #expect(shown.contains("Dec 21, 2026"))
+    #expect(shown.contains("1:00"))
+    #expect(shown.contains("1:02 PM"))
+    #expect(plain(range.shown(locale: locale, timeZone: tokyo)).contains("Dec 22, 2026"))
+    let clock = plain(MeetingNotesRange.clock(start, locale: locale, timeZone: pacific))
+    #expect(clock == "1:00:36 PM")
+    let copied = MeetingNotesDraft().context(range: range, app: .webex)
+    #expect(copied.contains("2026-12-21T21:00:36.672Z to 2026-12-21T21:02:36.672Z"))
+}

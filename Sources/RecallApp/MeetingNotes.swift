@@ -20,6 +20,24 @@ struct MeetingNotesRange: Equatable, Sendable {
         return format.string(from: date)
     }
 
+    func shown(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        Date.IntervalFormatStyle(
+            date: .abbreviated,
+            time: .shortened,
+            locale: locale,
+            timeZone: timeZone
+        ).format(start..<end)
+    }
+
+    static func clock(
+        _ date: Date,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        Date.FormatStyle(date: .omitted, time: .standard, locale: locale, timeZone: timeZone)
+            .format(date)
+    }
+
     func context(participants: String, invited: Bool = false, micOnly: Bool = false) -> String {
         var lines = [
             "$recall-context from \(Self.stamp(start)) to \(Self.stamp(end))",
