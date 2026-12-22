@@ -579,7 +579,7 @@ struct SystemAudioNotResponding: Error, CustomStringConvertible {
 }
 
 struct FilterUpdateCall {
-    static let patience: Duration = .seconds(30)
+    static let patience: Duration = .seconds(45)
 
     let id: Int
     let session: Int

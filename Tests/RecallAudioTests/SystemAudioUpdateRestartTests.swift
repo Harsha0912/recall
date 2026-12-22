@@ -245,7 +245,7 @@ private struct RestartRig: Sendable {
         defer { rig.source.release() }
         let old = try await rig.stallAndStop()
         try await rig.start()
-        rig.at(31)
+        rig.at(46)
         rig.survey.set(AudioSilence(bundleIDs: [secondApp.bundleID]))
         await rig.input.refreshFilter()
         #expect(await rig.source.updates.count == 2)
@@ -258,7 +258,7 @@ private struct RestartRig: Sendable {
         await old.value
         try #require(await eventually(within: 3) { await rig.source.active == 0 })
         #expect(await rig.source.updates.count == 2)
-        rig.at(34)
+        rig.at(49)
         await rig.emit(-1, stale: true)
         #expect(rig.input.heldSeconds == 0)
         await rig.emit(0.25)
