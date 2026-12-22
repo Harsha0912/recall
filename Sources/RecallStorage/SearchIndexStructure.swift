@@ -10,8 +10,8 @@ struct SearchIndexStructure: Equatable {
 
     var segments: Set<Int64> { Set(levels.flatMap(\.segments)) }
 
-    var beingMerged: Set<Int64> {
-        Set(levels.flatMap { $0.segments.prefix($0.merging) })
+    var merges: [[Int64]] {
+        levels.filter { $0.merging > 0 }.map { Array($0.segments.prefix($0.merging)) }
     }
 
     init(record: Data) throws {

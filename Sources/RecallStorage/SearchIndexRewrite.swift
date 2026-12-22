@@ -10,8 +10,7 @@ struct SearchIndexRewrite {
     func run(afterStep: (Duration) throws -> Void) throws {
         var left = try step(startRewriting)
         try afterStep(left.took)
-        while !left.old.isEmpty {
-            let old = left.old
+        while let old = left.old {
             left = try step { try keepRewriting(old) }
             try afterStep(left.took)
         }
@@ -29,35 +28,34 @@ struct SearchIndexRewrite {
 
     private static let placeholder: Int64 = -1
 
-    private func startRewriting() throws -> Set<Int64> {
+    private func startRewriting() throws -> [Int64]? {
         try preferSmallMerges()
-        guard let old = try? structure().segments else {
-            try rewriteAtOnce()
-            return []
-        }
-        guard !old.isEmpty else { return [] }
         try addEmptySegment()
         try merge(-pages)
-        let now = try structure()
-        guard now.segments.intersection(old).isSubset(of: now.beingMerged) else {
+        guard let now = try? structure() else {
             try rewriteAtOnce()
-            return []
+            return nil
         }
-        return now.beingMerged.intersection(old)
+        let merging = now.merges.flatMap { $0 }
+        guard now.merges.count <= 1, now.segments.count == merging.count + 1 else {
+            try rewriteAtOnce()
+            return nil
+        }
+        return now.merges.first
     }
 
-    private func keepRewriting(_ old: Set<Int64>) throws -> Set<Int64> {
+    private func keepRewriting(_ old: [Int64]) throws -> [Int64]? {
         let before = database.totalChanges
         try merge(pages)
-        let left = try structure().beingMerged.intersection(old)
-        guard left.isEmpty || database.totalChanges - before >= 2 else {
+        guard try structure().merges.contains(old) else { return nil }
+        guard database.totalChanges - before >= 2 else {
             try rewriteAtOnce()
-            return []
+            return nil
         }
-        return left
+        return old
     }
 
-    private func step(_ body: () throws -> Set<Int64>) throws -> (old: Set<Int64>, took: Duration) {
+    private func step(_ body: () throws -> [Int64]?) throws -> (old: [Int64]?, took: Duration) {
         let start = ContinuousClock.now
         let old = try database.inTransaction(body)
         return (old, ContinuousClock.now - start)
@@ -88,5 +86,23 @@ struct SearchIndexRewrite {
         let setting = try database.prepare("SELECT v FROM \(index)_config WHERE k = 'usermerge'")
         if try setting.step(), setting.int(at: 0) == 2 { return }
         try database.execute("INSERT INTO \(index)(\(index), rank) VALUES ('usermerge', 2)")
+    }
+}
+
+extension RecallDatabase {
+    func erasingInRewrite<Result>(_ body: () throws -> Result) throws -> Result {
+        for index in Schema.searchIndexes { try setErasing(false, in: index) }
+        let result = try body()
+        for index in Schema.searchIndexes {
+            try database.execute("INSERT INTO \(index)(\(index), rank) VALUES ('merge', 1)")
+            try setErasing(true, in: index)
+        }
+        return result
+    }
+
+    private func setErasing(_ on: Bool, in index: String) throws {
+        try database.execute(
+            "INSERT INTO \(index)(\(index), rank) VALUES ('secure-delete', \(on ? 1 : 0))"
+        )
     }
 }

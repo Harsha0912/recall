@@ -58,8 +58,10 @@ extension RecallDatabase {
             _ = try video.deleteFrames(from: start, to: end)
             deleted.videoSegments = try video.deleteSegments(from: start, to: end)
             deleted.frames = framesBefore - (try video.frameCount())
-            deleted.moments = try moments.delete(from: start, to: end)
-            deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
+            try erasingInRewrite {
+                deleted.moments = try moments.delete(from: start, to: end)
+                deleted.transcriptSegments = try transcripts.delete(from: start, to: end)
+            }
             deleted.audioSegments = try audioSegments.delete(from: start, to: end)
             deleted.pins = try pins.delete(from: start, to: end)
             try BackupRetirement.enqueue(in: database, directory: directory)
