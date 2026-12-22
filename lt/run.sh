@@ -14,13 +14,15 @@ eval "$(bash scripts/ci.sh groups)"
 swift build --disable-keychain --cache-path "$p/cache" --build-tests > "$p/build.log" 2>&1 < /dev/null; code=$?
 echo "BUILD EXIT $code"
 [ $code -eq 0 ] || { grep -E 'error: ' "$p/build.log" | grep -v SwiftCompile | cut -c1-300 | sort -u | head -20; rc=1; times=0; }
+hangs=0; slow=0; good=0
 for i in $(seq 1 $times); do
+  [ $hangs -lt 2 ] || break
   swift test --disable-keychain --cache-path "$p/cache" --skip-build --filter '^RecallScreenTests\.' --skip "$probes|$legacy" > "$p/run.log" 2>&1 < /dev/null &
   pid=$!; waited=0
-  while kill -0 $pid 2>/dev/null && [ $waited -lt 420 ]; do sleep 5; waited=$((waited + 5)); done
+  while kill -0 $pid 2>/dev/null && [ $waited -lt 240 ]; do sleep 2; waited=$((waited + 2)); done
   if kill -0 $pid 2>/dev/null; then
     echo "HUNG run $i after $waited s"
-    rc=2
+    rc=2; hangs=$((hangs + 1))
     inner=$(ps -axo pid=,rss=,command= | grep "$p/src/.build" | grep -v grep | sort -k2 -n | tail -1 | awk '{print $1}')
     echo "CPU $(ps -o %cpu=,time=,rss= -p "$inner")"
     /usr/bin/sample "$inner" 3 -file "$p/sample.txt" > /dev/null 2>&1
@@ -36,9 +38,11 @@ Q
     pkill -9 -f "$p/src"; kill -9 $pid 2>/dev/null; sleep 2
   else
     wait $pid; code=$?
-    echo "RUN screen $i SECONDS $waited EXIT $code"; [ $code -eq 0 ] || rc=2
-    grep -E 'Test run with' "$p/run.log"; grep -E '✘|Fatal|unexpected signal' "$p/run.log" | cut -c1-300 | head -10
+    [ $waited -le 40 ] || { slow=$((slow + 1)); echo "SLOW run $i SECONDS $waited"; }
+    if [ $code -eq 0 ]; then good=$((good + 1)); else rc=2; echo "RUN screen $i SECONDS $waited EXIT $code"; fi
+    grep -E '✘|Fatal|unexpected signal' "$p/run.log" | cut -c1-300 | head -10
   fi
 done
+echo "TOTAL good $good hangs $hangs slow $slow last $(grep -E 'Test run with' "$p/run.log" | tail -1)"
 echo "END $(date +%s) CHECK_EXIT=$rc"
 exit 0
