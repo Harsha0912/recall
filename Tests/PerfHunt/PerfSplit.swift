@@ -209,7 +209,9 @@ enum Split {
         -> [String: Double]
     {
         let start = ContinuousClock.now
-        let reply = try client.ask("tools/call", ["name": tool, "arguments": ["q": text]])
+        var arguments = ["q": text]
+        arguments["since"] = ProcessInfo.processInfo.environment["PERF_SINCE"]
+        let reply = try client.ask("tools/call", ["name": tool, "arguments": arguments])
         let total = (ContinuousClock.now - start) / .milliseconds(1)
         guard !reply.isEmpty, !String(decoding: reply, as: UTF8.self).contains("\"isError\"") else {
             fatalError("bad reply \(String(decoding: reply.prefix(300), as: UTF8.self))")
