@@ -178,3 +178,28 @@ func appNamesReadInPagesComeNewestFirst(rowsPerPage: Int) throws {
     #expect(names.first == "Later")
     #expect(!names.contains("Secret"))
 }
+
+@Test(arguments: [false, true])
+func aHiddenAppNeverSharesTheRememberedList(hiddenFirst: Bool) throws {
+    let temp = try TempDatabase()
+    let database = try temp.openDatabase()
+    func vault(_ index: Int, at offset: Double) -> Moment {
+        var secret = moment(index, app: "Vault", at: offset, lasting: nil)
+        secret.bundleID = "com.example.vault"
+        return secret
+    }
+    try database.moments.insert(moment(1, app: "Notes", at: 0, lasting: nil))
+    try database.moments.insert(vault(2, at: 60))
+    let shared = database.hiding(ShareFilter(bundleIDs: ["com.example.vault"], hosts: []))
+    let everything = ["Vault", "Notes"]
+    for round in 0..<4 {
+        if (round % 2 == 0) == hiddenFirst {
+            #expect(try shared.moments.appNames(limit: 10) == ["Notes"])
+        } else {
+            #expect(try database.moments.appNames(limit: 10) == everything)
+        }
+    }
+    try database.moments.insert(vault(3, at: 80))
+    #expect(try shared.moments.appNames(limit: 10) == ["Notes"])
+    #expect(try database.moments.appNames(limit: 10) == everything)
+}
