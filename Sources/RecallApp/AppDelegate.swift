@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onSave = { [weak self] in self?.lifecycleCoordinator.controlChanged() }
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
+        statusItem.meetingNeedsLock = { [weak self] in self?.meetingNeedsLock == true }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
