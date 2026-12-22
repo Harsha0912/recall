@@ -67,6 +67,13 @@ for commit in "$@"; do
     [ "$counting" = 1 ] && lim 300 "$work/count-$short/ListCount" "$work/data-$short" org.example.secret 2>&1 | tail -400
     cp "$work/result-$short.json.gz" "$work/pack/" 2>/dev/null
     mkdir -p "$work/pack/$short"
+    if [ -d "$work/pairs-$short" ]; then
+        mkdir -p "$work/pack/$short/pairs"
+        cp "$work/pairs-$short"/times.txt "$work/pack/$short/pairs/"
+        for picture in "$work/pairs-$short"/*.jpg "$work/pairs-$short"/*.png; do
+            sips -s format jpeg -s formatOptions 65 "$picture" --out "$work/pack/$short/pairs/$(basename "${picture%.*}").jpg" > /dev/null 2>&1
+        done
+    fi
     small() { [ -f "$1" ] && sips -Z 520 -s format jpeg -s formatOptions 35 "$1" --out "$work/pack/$short/$2.jpg" > /dev/null 2>&1; }
     for name in after-setup marker-settings secret-page stopped; do small "$work/shots-$short/$name.png" "$name"; done
     for picture in $(ls "$work/shots-$short"/1-[1-6]-*.png 2>/dev/null | grep -v bare); do small "$picture" "truth-$(basename "$picture" .png)"; done

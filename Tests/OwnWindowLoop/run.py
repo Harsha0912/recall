@@ -132,7 +132,7 @@ recall = drive = None
 known = set()
 
 
-def launch(own):
+def launch(own, *words):
     global recall, drive
     control(own)
     env = dict(
@@ -140,7 +140,7 @@ def launch(own):
         RECALL_KEYCHAIN_SERVICE=f"invalid.recall.window.{os.getpid()}", RECALL_TEST_HOOKS="1",
         DYLD_INSERT_LIBRARIES=str(work / "slow.dylib"), OWN_WINDOW_LOOP_FOLDER=str(work),
     )
-    recall = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=env, stdin=subprocess.DEVNULL, stdout=open(work / f"app-{label}.log", "a"), stderr=subprocess.STDOUT)
+    recall = subprocess.Popen([str(app / "Contents/MacOS/RecallApp"), *words], env=env, stdin=subprocess.DEVNULL, stdout=open(work / f"app-{label}.log", "a"), stderr=subprocess.STDOUT)
     threading.Thread(target=recall.wait, daemon=True).start()
     time.sleep(8)
     drive = Talk(str(work / "drive"), str(recall.pid))
@@ -244,9 +244,10 @@ def scene(name, how, script):
         time.sleep(dwell * 0.5)
         shown = f"{len(this['steps'])} {what}"
         own = [[w["layer"], w["frame"]] for w in drive("screen") or [] if w["pid"] == recall.pid]
+        shot_at = time.time()
         picture = snap(prefix + shown.replace(" ", "-"))
         bare = snap(prefix + shown.replace(" ", "-") + "-bare", False) if both and pointer else None
-        this["steps"].append(dict(more, name=shown, kind=kind, began=start, acted=acted, ended=time.time(), panel=area, pointer=pointer, own=own, cursorPicture=picture, plainPicture=bare))
+        this["steps"].append(dict(more, name=shown, kind=kind, began=start, acted=acted, ended=time.time(), panel=area, pointer=pointer, own=own, shotAt=shot_at, cursorPicture=picture, plainPicture=bare))
 
     step("behind", lambda: None, 1, kind="behind")
     mark(True)
@@ -297,6 +298,50 @@ def still(step):
     step("open", open_search, 1.2, kind="empty", title="Quick Search")
     step("type and wait", lambda: drive("type", 0.15, "silver compass"), 16, kind="silver", query="silver compass")
     step("closed", close, 2, kind="behind")
+
+
+def dark(step):
+    step("open", open_search, 2, kind="empty", title="Quick Search")
+    step("type copper", lambda: drive("type", 0.17, "copper"), 3, kind="copper", query="copper")
+    step("result copper", lambda: drive("key", 36), 4, kind="detail copper", title="Opened memory")
+    step("closed", close, 2, kind="behind")
+
+
+def go_dark():
+    recall.kill()
+    time.sleep(3)
+    drive.process.kill()
+    launch("whileMarking", "-AppleInterfaceStyle", "Dark")
+    time.sleep(5)
+    note("dark: marker works", enable_marker())
+    scene("dark", "0 late", dark)
+
+
+def keep_pairs(this, number):
+    folder = work / f"pairs-{label}"
+    folder.mkdir(exist_ok=True)
+    kept = 0
+    for step in this["steps"]:
+        best = [s for s in this["shots"] if s["windowOnly"] and table.during(step, s) and table.shows(step, s, this["steps"])]
+        if not best or kept == 3:
+            continue
+        shot = max(best, key=lambda s: s["at"])
+        kept += 1
+        name = f"{number}-{this['name']}-{step['name'].replace(' ', '-')}"
+        shutil.copy2(work / f"frames-{label}-{number}" / f"{shot['id']}.jpg", folder / f"{name}-recall.jpg")
+        shutil.copy2(step["cursorPicture"], folder / f"{name}-screen.png")
+        with open(folder / "times.txt", "a") as times:
+            times.write(f"{name}: Recall saved {stamp(shot['at'])}, my screen picture {stamp(step['shotAt'])}\n")
+
+
+def covered(this):
+    found = []
+    for shot in this["shots"]:
+        step = next((s for s in this["steps"] if table.during(s, shot) and table.shows(s, shot, this["steps"])), None)
+        text = table.words(shot)
+        if shot["windowOnly"] and step and "detail" in step["kind"] and any(w in text for w in ("top matches", "latest moments", "search what you")):
+            found.append(shot["id"])
+    return found
 
 
 def dwell(step):
@@ -392,6 +437,9 @@ def collect(this, number):
     rows = table.judge(this, this["shots"], this["moments"])
     this["rows"] = rows
     printed = table.lines(this, rows)
+    if this["name"] in ("normal", "dark"):
+        keep_pairs(this, number)
+        printed.append(f"COVERED {this['name']} {this['mode']} pictures with words of a covered page: {len(covered(this))}")
     if this["name"] == "refused" or this["name"].startswith("list-"):
         seen = [s["id"] for s in this["shots"] if "kestrel" in table.words(s)]
         saved = [m["title"] for m in this["moments"] if "kestrel" in m["text"].lower()]
@@ -467,7 +515,8 @@ try:
     if modes == ["lists"]:
         three_settings()
         modes = []
-    for how in modes:
+    darkens = "dark" in modes
+    for how in [m for m in modes if m != "dark"]:
         how = how.replace("-", " ")
         for name, script in (("still", still), ("normal", normal), ("dwell", dwell), ("fast", fast), ("refused", refused)):
             try:
@@ -475,6 +524,8 @@ try:
             except Exception as error:
                 note("scene", name, how, repr(error)[:300])
                 close()
+    if darkens:
+        go_dark()
     mode("0 late")
     time.sleep(16)
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
