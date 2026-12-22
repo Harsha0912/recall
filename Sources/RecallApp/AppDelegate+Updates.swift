@@ -39,6 +39,7 @@ extension AppDelegate {
             !awayGate.isAway && !controller.state.isAsleep
                 && OnboardingRecord.load(from: dataDirectory) != nil
         }
+        let calls = UpdateCallCheck()
         var quiet = UpdateClientWindow()
         updater.appWait = { [unowned self] in
             let busy =
@@ -46,6 +47,7 @@ extension AppDelegate {
                 || remoteAccess.hasActiveRequests
             let settled = quiet.ready(busy: busy, at: .now)
             if let reason = updateRelaunchWait() { return reason }
+            if calls.onCall { return .onCall }
             if busy { return .held(.clientRequest) }
             guard settled else {
                 Task { @MainActor [weak appUpdater] in

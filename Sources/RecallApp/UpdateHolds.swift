@@ -43,6 +43,7 @@ enum UpdateWait: Equatable, Sendable {
     case held(UpdateHolds.Reason)
     case locked
     case inCall
+    case onCall
     case backupRemoval
     case busy
     case startupFailed
@@ -74,6 +75,7 @@ enum UpdateWait: Equatable, Sendable {
         case .held(.onboarding): "Waiting for setup to finish."
         case .locked: "Waiting until this Mac is unlocked."
         case .inCall: "Waiting for call mode to end."
+        case .onCall: "Waiting for your call to end."
         case .backupRemoval: "Waiting for a backup cleanup to finish."
         case .busy: "Waiting for Recall to finish background work."
         case .startupFailed:
